@@ -1,0 +1,16 @@
+{
+  "id": "venmo-partial-after-security-check",
+  "title": "Venmo: first sync partly failed after a security check",
+  "states": { "FirstSyncOutcome": "partial" },
+  "manifest": "reference-implementation/test/fixtures/shipped-manifests/connectors/venmo/manifest.json",
+  "pages": ["/connect/status/{connectionId}"],
+  "interactions": { "req_security_check": "success" },
+  "messages": [
+    { "type": "INTERACTION", "request_id": "req_security_check", "kind": "otp", "message": "Enter the code Venmo sent to your phone", "timeout_seconds": 30 },
+    { "type": "RECORD", "stream": "profile", "key": "u_scene_owner", "data": { "id": "u_scene_owner", "username": "sam-rivera", "display_name": "Sam Rivera" } },
+    { "type": "RECORD", "stream": "friends", "key": "u_scene_f1", "data": { "id": "u_scene_f1", "username": "alex-chen", "display_name": "Alex Chen" } },
+    { "type": "RECORD", "stream": "friends", "key": "u_scene_f2", "data": { "id": "u_scene_f2", "username": "jo-park", "display_name": "Jo Park" } },
+    { "type": "SKIP_RESULT", "stream": "transactions", "reason": "session_expired", "message": "Venmo ended the session (session_expired) before transactions were read" },
+    { "type": "DONE", "status": "succeeded", "records_emitted": 3 }
+  ]
+}
