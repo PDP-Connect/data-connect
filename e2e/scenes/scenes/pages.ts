@@ -77,7 +77,7 @@ export const pageScenes = [
   defineScene({
     id: "add-source-blocked",
     journey: "add-source",
-    pages: [{ expect: "couldn't check whether", path: "/sources/add/github_browser" }],
+    pages: [{ expect: "couldn't tell whether", path: "/sources/add/github_browser" }],
     step: 3,
     steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
     title: "Add a data source: a browser-sign-in source this computer cannot set up yet",
