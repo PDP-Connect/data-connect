@@ -119,7 +119,8 @@ export function pageChecks(phone: boolean): PageFacts {
     // (WCAG 1.4.11). A control filled with a colour that itself reaches 3:1 has its edge in the fill.
     if (el.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), select, textarea, button, [role=button], a.pdpp-btn") && !el.closest("[disabled],[aria-disabled='true']")) {
       const width = parseFloat(s.borderTopWidth)
-      if (width > 0 && s.borderTopStyle !== "none") {
+      // A transparent border draws nothing, so it is not an edge to measure.
+      if (width > 0 && s.borderTopStyle !== "none" && rgba(s.borderTopColor)[3] > 0.1) {
         const around = backdrop(el.parentElement ?? el)
         const edge = ratio(over(rgba(s.borderTopColor), around), around)
         const fillColor = rgba(s.backgroundColor)
