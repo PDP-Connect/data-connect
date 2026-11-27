@@ -153,6 +153,15 @@ export function pageChecks(phone: boolean): PageFacts {
     }
   }
 
+  // A button that draws its own box (a border or a fill) must be drawn 44px high on the phone; the
+  // invisible ::after hit area below only excuses a bare text link or an unboxed control.
+  const drawnButton = (el: Element) => {
+    if (!el.matches("button,[role=button],a.pdpp-btn,[data-slot=button]")) return false
+    if (el.matches("input,select,textarea,summary")) return false
+    const st = getComputedStyle(el)
+    const border = Number.parseFloat(st.borderTopWidth) > 0 && st.borderTopStyle !== "none" && rgba(st.borderTopColor)[3] > 0.1
+    return border || rgba(st.backgroundColor)[3] > 0.1
+  }
   const interactive = all.filter(el => el.matches("a[href],button,[role=button],[role=link],input:not([type=hidden]),select,textarea,summary"))
   for (const el of interactive) {
     // A checkbox or radio inside a label is pressed through the label: measure the label.
@@ -175,6 +184,7 @@ export function pageChecks(phone: boolean): PageFacts {
     const width = Math.max(r.width, grown ? Number.parseFloat(after.width) || 0 : 0)
     const height = Math.max(r.height, grown ? Number.parseFloat(after.height) || 0 : 0)
     if ((width < 24 || height < 24) && crowded) add("tap-target", "high", "L3", el, `${Math.round(width)}x${Math.round(height)} under 24x24 and crowded: "${text(el).slice(0, 40)}"`)
+    else if (phone && drawnButton(el) && r.height < 44) add("button-height-phone", "medium", "L3", el, `drawn ${Math.round(r.width)}x${Math.round(r.height)}, under 44 high on the phone (an invisible hit area does not make a drawn button taller): "${text(el).slice(0, 40)}"`)
     else if (phone && (width < 44 || height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(width)}x${Math.round(height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
   }
   for (let i = 0; i + 1 < interactive.length; i++) {

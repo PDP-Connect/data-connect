@@ -71,6 +71,14 @@ export const listScenes = [
     title: "Activity: one source synced, no app has read anything yet",
   }),
   defineScene({
+    id: "activity-no-sources",
+    journey: "sync-history",
+    pages: [{ expect: "Activity", name: "audit", path: "/audit" }],
+    step: 0,
+    steps: [],
+    title: "Activity: nothing connected at all",
+  }),
+  defineScene({
     id: "history-today",
     journey: "sync-history",
     pages: [{ expect: "Steam", path: "/syncs" }],

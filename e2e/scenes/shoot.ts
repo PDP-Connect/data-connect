@@ -146,7 +146,7 @@ async function capture(
           const page = await context.newPage()
           const errors: string[] = []
           page.on("console", message => {
-            if (message.type() === "error") errors.push(message.text().slice(0, 300))
+            if (message.type() === "error") errors.push(`${message.text().slice(0, 300)}${message.location().url ? ` [${message.location().url.replace(/^https?:\/\/[^/]+/, "")}]` : ""}`)
           })
           page.on("pageerror", error => errors.push(`pageerror: ${error.message.slice(0, 300)}`))
           const base = `${scene.id}--${String(index + 1).padStart(2, "0")}-${pageName}--${sizeName}-${theme}${loading ? "--loading" : ""}`

@@ -42,6 +42,7 @@ const broken: [string, string][] = [
   ["cut-off", `<div style="width:120px"><code style="display:block;overflow-x:auto;white-space:nowrap">claude mcp add --transport http dataconnect</code></div>`],
   ["control-boundary", `<div style="background:#121110;padding:8px"><input style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
   ["tap-target", `<button style="all:unset;font-size:10px">A</button><button style="all:unset;font-size:10px">B</button>`],
+  ["button-height-phone", `<style>button.t{position:relative}button.t::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}</style><button class="t" style="border:1px solid #666;background:#fff;padding:4px 12px">Try again</button>`],
   ["tap-target-phone", `<a href="/y" style="display:inline-block;padding:4px 8px">Alone</a>`],
   ["contrast", `<p style="color:#bbb">Hard to read</p>`],
   ["tiny-text", `<p style="font-size:10px">Small print</p>`],
@@ -88,13 +89,14 @@ const PASSING = [
   ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
   ["a one-item trail above the title", `<nav aria-label="Breadcrumb"><ol><li><a href="/s" style="display:inline-block;padding:14px">Data sources</a></li></ol></nav><h1>Steam</h1><p>Connected.</p>`],
   ["a small link with an invisible 44px hit area", `<style>a.t{position:relative;display:inline-block}a.t::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}</style><a class="t" href="/z" style="font-size:12px">Small</a>`],
+  ["a drawn button 44px high", `<button style="border:1px solid #666;background:#fff;padding:4px 12px;min-height:44px">Try again</button>`],
   ["a heading with its own content", `<h2>Didn't come</h2><ul aria-label="Didn't come"><li>Transactions</li></ul>`],
   ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px;color:#fff"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
 ]
 for (const [name, body] of PASSING)
   test(`${name} raises no finding of the kinds it could be mistaken for`, async () => {
     const found = await rules(body)
-    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone", "control-boundary"].includes(rule)), [...found].join(","))
+    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone", "button-height-phone", "control-boundary"].includes(rule)), [...found].join(","))
   })
 
 test("an expected console message is dropped only when its page text is there", () => {
