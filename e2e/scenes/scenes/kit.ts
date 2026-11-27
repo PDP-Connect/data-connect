@@ -74,13 +74,14 @@ export function firstSync<const I extends string>(id: I, title: string, steps: S
 }
 
 /** A source-status scene: the Data sources list and the source's own page. */
-export function sourceRow<const I extends string>(id: I, title: string, steps: SceneStep[], listExpect: string, pageExpect = listExpect): Scene & { id: I } {
+export function sourceRow<const I extends string>(id: I, title: string, steps: SceneStep[], listExpect: string, pageExpect = listExpect, extraPages: Scene["pages"] = []): Scene & { id: I } {
   return defineScene({
     id,
     journey: "source-status",
     pages: [
       { expect: listExpect, name: "sources", path: "/sources" },
       { expect: pageExpect, name: "source", path: "/sources/{conn:a}" },
+      ...extraPages,
     ],
     steps,
     title,

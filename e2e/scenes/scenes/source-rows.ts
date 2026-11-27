@@ -20,8 +20,9 @@ export const sourceRowScenes = [
     "row-8-waiting-for-code",
     "Venmo: first sync waits for a security code",
     [venmo("a", { answers: { req_security_check: "leave" }, messages: [venmoSecurityCheck, done(0)] })],
-    "Something stopped Venmo from syncing",
-    "Venmo"
+    "Venmo is waiting for a security code",
+    "Venmo",
+    [{ expect: "Venmo", name: "sync", path: "/syncs/{run:a}" }]
   ),
   sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup in progress", "Venmo"),
   sourceRow("row-10-paused", "Steam: paused", [ok, { on: "a", owner: "pause" }], "Paused"),
@@ -34,17 +35,17 @@ export const sourceRowScenes = [
     "Steam"
   ),
   sourceRow(
-    "row-13-first-sync-503",
+    "row-16-first-sync-503",
     "Steam: first sync failed because Steam answered 503",
     [steam("a", { messages: [failedDone("upstream_unavailable", "Steam answered 503", 0, true)] })],
-    "Waiting on a fix",
+    "Steam was not available",
     "Steam"
   ),
   sourceRow(
-    "row-13-key-rejected",
+    "row-16-key-rejected",
     "Steam: the saved key stopped working",
     [ok, { run: "a", script: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, via: "owner" }],
-    "Waiting on a fix",
+    "Steam no longer accepts the saved key",
     "Steam"
   ),
   sourceRow(
@@ -54,6 +55,6 @@ export const sourceRowScenes = [
     "Some records didn't come",
     "Steam"
   ),
-  sourceRow("row-16-idle-ten-days", "Steam: manual source, last synced ten days ago", [ok, { clock: "+10d" }], "Something stopped Steam", "Steam"),
+  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "A refresh is due", "Steam"),
   sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
 ]
