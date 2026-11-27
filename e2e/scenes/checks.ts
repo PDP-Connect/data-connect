@@ -117,7 +117,8 @@ export function pageChecks(phone: boolean): PageFacts {
     }
     // A control's edge is what tells a person it can be used: its boundary needs 3:1 against what is behind it
     // (WCAG 1.4.11). A control filled with a colour that itself reaches 3:1 has its edge in the fill.
-    if (el.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), select, textarea, button, [role=button], a.pdpp-btn") && !el.closest("[disabled],[aria-disabled='true']")) {
+    if (el.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), select, textarea, button, [role=button], a.pdpp-btn") && !el.closest("[disabled],[aria-disabled='true'],[data-pdpp-stream-ui],.pdpp-stream-corner-controls")) {
+      // The helper's corner controls float over the remote browser's picture, which this page cannot see.
       const width = parseFloat(s.borderTopWidth)
       // A transparent border draws nothing, so it is not an edge to measure.
       if (width > 0 && s.borderTopStyle !== "none" && rgba(s.borderTopColor)[3] > 0.1) {
