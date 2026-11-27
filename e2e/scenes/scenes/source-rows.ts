@@ -15,7 +15,7 @@ const ok = steam("a", steamRun(2))
 export const sourceRowScenes = [
   sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
   sourceRow("row-4-not-installed", "Steam: its program is not installed any more", [ok, { uninstall: "a" }], "Install again"),
-  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "First sync found no records", "Steam"),
+  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "is connected, but nothing came back", "Steam"),
   sourceRow(
     "row-8-waiting-for-code",
     "Venmo: first sync waits for a security code",
