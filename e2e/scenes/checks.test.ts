@@ -40,6 +40,7 @@ const broken: [string, string][] = [
   ["overflow", `<div style="width:600px">wide</div>`],
   ["cut-off", `<p style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">A long name that does not fit</p>`],
   ["cut-off", `<div style="width:120px"><code style="display:block;overflow-x:auto;white-space:nowrap">claude mcp add --transport http dataconnect</code></div>`],
+  ["control-boundary", `<div style="background:#121110;padding:8px"><input style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
   ["tap-target", `<button style="all:unset;font-size:10px">A</button><button style="all:unset;font-size:10px">B</button>`],
   ["tap-target-phone", `<a href="/y" style="display:inline-block;padding:4px 8px">Alone</a>`],
   ["contrast", `<p style="color:#bbb">Hard to read</p>`],
@@ -79,6 +80,8 @@ test("a loading screen whose title moves is found", () => {
 })
 
 const PASSING = [
+  ["an input whose border reaches 3:1 on a dark page", `<div style="background:#121110;padding:8px"><input style="border:1px solid #8a8885;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
+  ["a filled button with no border", `<div style="background:#fff;padding:8px"><button style="border:0;background:#111;color:#fff;min-height:44px;padding:0 16px">Save</button></div>`],
   ["a separator with low contrast", `<nav aria-label="Breadcrumb"><span style="color:#bbb">/</span><a href="/x" style="display:inline-block;padding:14px">Home</a></nav><h1>Home</h1><p>Welcome.</p>`],
   ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
   ["a one-item trail above the title", `<nav aria-label="Breadcrumb"><ol><li><a href="/s" style="display:inline-block;padding:14px">Data sources</a></li></ol></nav><h1>Steam</h1><p>Connected.</p>`],
@@ -89,7 +92,7 @@ const PASSING = [
 for (const [name, body] of PASSING)
   test(`${name} raises no finding of the kinds it could be mistaken for`, async () => {
     const found = await rules(body)
-    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone"].includes(rule)), [...found].join(","))
+    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone", "control-boundary"].includes(rule)), [...found].join(","))
   })
 
 test("an expected console message is dropped only when its page text is there", () => {

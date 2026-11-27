@@ -115,6 +115,18 @@ export function pageChecks(phone: boolean): PageFacts {
         }
       if (!scroller) add("overflow", "high", "L2", el, `right edge at ${Math.round(r.right)}px, window is ${vw}px: "${text(el).slice(0, 60)}"`)
     }
+    // A control's edge is what tells a person it can be used: its boundary needs 3:1 against what is behind it
+    // (WCAG 1.4.11). A control filled with a colour that itself reaches 3:1 has its edge in the fill.
+    if (el.matches("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]), select, textarea, button, [role=button], a.pdpp-btn") && !el.closest("[disabled],[aria-disabled='true']")) {
+      const width = parseFloat(s.borderTopWidth)
+      if (width > 0 && s.borderTopStyle !== "none") {
+        const around = backdrop(el.parentElement ?? el)
+        const edge = ratio(over(rgba(s.borderTopColor), around), around)
+        const fillColor = rgba(s.backgroundColor)
+        const fill = fillColor[3] > 0.5 ? ratio(over(fillColor, around), around) : 1
+        if (edge < 3 && fill < 3) add("control-boundary", "medium", "L7", el, `border ${edge.toFixed(2)}:1 against its surroundings (needs 3): "${(text(el) || el.getAttribute("name") || el.tagName).slice(0, 60)}"`)
+      }
+    }
     if (ownText(el)) {
       const clamped = s.webkitLineClamp !== "none" && s.webkitLineClamp !== "" && el.scrollHeight > el.clientHeight + 2
       const ellipsis = s.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1
