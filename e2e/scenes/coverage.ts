@@ -26,6 +26,38 @@ export const coverage = {
     running: ["first-sync-running"],
     worked: ["first-sync-worked"],
   } satisfies Record<FirstSyncOutcome["kind"], Entry>,
+  // Pages an owner meets most. These states have no console type to key on, so the keys are listed here.
+  Home: {
+    "nothing connected": ["home-nothing-connected"],
+    "one source healthy": ["home-one-healthy"],
+    "one needs attention": ["home-one-needs-attention", "home-source-failed"],
+    "many sources": ["home-many-sources"],
+  } satisfies Record<string, Entry>,
+  AddDataSource: {
+    catalog: ["add-catalog"],
+    "setup form, key kind": ["add-key-form"],
+    "setup form, sign-in kind": { none: "Every username/password and browser sign-in connector answers \"can't be added here yet\" on a scene stack (no browser runtime); add-source-blocked shows that answer instead" },
+    "wrong key rejected at the form": { none: "The scene step list has no form submit; the page after a rejected key is row-16-key-rejected" },
+    "setup in progress": ["add-setup-in-progress"],
+  } satisfies Record<string, Entry>,
+  Settings: {
+    "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
+    "remote access on": { none: "Needs the background service (the remote-access embedding); a scene server has none, and a direct write would not be an honest state" },
+    "earlier setup found": { none: "Needs the same background service" },
+    "service not running": ["settings-default"],
+    "other sections": ["settings-sections"],
+  } satisfies Record<string, Entry>,
+  Apps: {
+    "none can read": ["apps-none"],
+    "one app with a grant": { none: "A grant comes from an app's own sign-in and approval; no owner API makes one, and a direct write would not be an honest state" },
+    "revoked grant": { none: "Needs a grant first" },
+    "connect an app page": ["apps-connect-an-app"],
+  } satisfies Record<string, Entry>,
+  SignInHelper: {
+    "waiting for a password": ["helper-waiting-for-password"],
+    "waiting for a security code": ["helper-waiting-for-security-code"],
+    "browser lost": ["helper-browser-lost"],
+  } satisfies Record<string, Entry>,
   SourceStatusRow: {
     1: { none: "Archived: needs a historical-archive source; no owner or runtime path makes one on a fresh server" },
     2: { none: "Never connected: a failed first sync lands in row 13 instead (see FOUND.md); setup_failed visibility not reached" },
