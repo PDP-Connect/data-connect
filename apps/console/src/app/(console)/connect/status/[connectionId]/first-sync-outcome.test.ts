@@ -285,7 +285,11 @@ test("failed: a known cause gets its plain sentence and action, the raw reason s
   assert.doesNotMatch(text, /venmo_session_failed|What went wrong/);
   assert.match(text, /Technical details/);
   const noRun = firstSyncOutcome(status({ ...failed, run: null }), "Venmo", withOrders);
-  assert.ok(noRun.kind === "failed" && noRun.technical === null && noRun.wentWrong === failed.last_error?.reason);
+  assert.ok(noRun.kind === "failed" && noRun.technical === null);
+  // Owner text is never a raw code: with no run to link to the fold holds the server's plain remediation, or nothing.
+  assert.equal(noRun.wentWrong, null);
+  const prose = firstSyncOutcome(status({ ...failed, run: null, last_error: { reason: "venmo_session_failed: x", remediation: "Wait a few minutes and try again." } }), "Venmo", withOrders);
+  assert.ok(prose.kind === "failed" && prose.wentWrong === "Wait a few minutes and try again.");
 });
 test("partial: a gap with no known cause says DataConnect could not copy it", () => {
   const outcome = firstSyncOutcome(status(), "Northwind", { ...withOrders, gaps: [{ kind: "skip_result", stream: "returns", reason: "odd", message: "odd_code: raw detail" }] });
@@ -375,4 +379,21 @@ test("revoked: says the records stay, and offers the data and a new connection",
   assert.match(text, /Your records stay\./);
   assert.match(text, /See your Steam data/);
   assert.match(text, /Connect Steam again/);
+});
+
+// A service whose saved secret is a username and password signs in again; it has no "key".
+test("a saved username and password says Sign in again, not Enter the key again", () => {
+  const venmoStatus = status({
+    credential: { captured_at: null, credential_kind: "username_password", present: true, rotated_at: null },
+    setup_kind: "static_secret",
+  });
+  const expired = { ...withOrders, gaps: [{ kind: "skip_result", reason: "session_expired", message: "x" }] };
+  const partial = firstSyncOutcome(venmoStatus, "Venmo", expired);
+  assert.equal(partial.kind === "partial" ? partial.retry?.label : null, "Sign in again");
+  const failed = firstSyncOutcome(
+    { ...venmoStatus, last_error: { reason: "static_secret_credential_unavailable", remediation: "x" }, setup_state: "first_sync_failed" },
+    "Venmo",
+    withOrders
+  );
+  assert.equal(failed.kind === "failed" ? failed.retry.label : null, "Sign in again");
 });
