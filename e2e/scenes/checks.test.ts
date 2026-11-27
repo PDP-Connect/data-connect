@@ -46,6 +46,10 @@ const broken: [string, string][] = [
   ["placeholder-name", `<p>Sign in to this data source again.</p>`],
   ["duplicate-neighbour", `<a href="/a" style="display:inline-block;padding:14px">Try again</a><a href="/b" style="display:inline-block;padding:14px">Try again</a>`],
   ["orphan-heading", `<h2>Didn't come</h2><h2>Next</h2><p>x</p>`],
+  ["orphan-heading", `<h2>Didn't come</h2><p>Didn't come</p><h2>Next</h2><p>x</p>`],
+  ["orphan-heading", `<h2>Items</h2><ul aria-label="Items"></ul>`],
+  ["brand-mark", `<header><a href="/" style="display:inline-block;padding:14px"><svg width="12" height="12"></svg>DataConnect</a></header>`],
+  ["brand-mark", `<header style="background:#111"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#222"/></svg>DataConnect</a></header>`],
   ["logo-link", `<header><svg width="20" height="20"></svg>DataConnect</header>`],
   ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li>Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
 ]
@@ -66,3 +70,13 @@ test("a loading screen whose title moves is found", () => {
   assert.equal(outlineCheck(loaded, loaded, "Steam").length, 0)
   assert.ok(outlineCheck([{ box: [0, 40, 300, 40], selector: "main > h1" }], loaded, "").some(f => f.rule === "loading-outline"))
 })
+
+const PASSING = [
+  ["a heading with its own content", `<h2>Didn't come</h2><ul aria-label="Didn't come"><li>Transactions</li></ul>`],
+  ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
+]
+for (const [name, body] of PASSING)
+  test(`${name} raises no heading or mark finding`, async () => {
+    const found = await rules(body)
+    assert.ok(!found.has("orphan-heading") && !found.has("brand-mark"), [...found].join(","))
+  })

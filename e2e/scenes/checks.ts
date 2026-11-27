@@ -159,27 +159,54 @@ export function pageChecks(phone: boolean): PageFacts {
       add("duplicate-neighbour", "medium", "L4", b, `two ${role(a)}s in a row both say "${text(a).slice(0, 40)}"`)
   }
 
-  const headings = all.filter(el => /^H[1-6]$/.test(el.tagName))
+  // Orphan heading (W5): a heading or group label with nothing under it, or whose only
+  // content says the same words again.
+  const isLabel = (el: Element) => /^H[1-6]$/.test(el.tagName) || el.matches("[role=heading],legend")
+  const labels = all.filter(isLabel)
   const flow = [...document.body.querySelectorAll("*")]
-  for (const h of headings) {
-    const level = Number(h.tagName[1])
+  const norm = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  for (const h of labels) {
+    const level = h.matches("legend") ? 7 : Number(h.getAttribute("aria-level") ?? h.tagName[1] ?? 2) || 2
+    const own = norm(text(h))
     let content = false
     for (let i = flow.indexOf(h) + 1; i < flow.length; i++) {
       const el = flow[i]
       if (h.contains(el)) continue
-      if (/^H[1-6]$/.test(el.tagName) && Number(el.tagName[1]) <= level) break
-      if (visible(el) && (ownText(el) || el.matches("a[href],button,input,img,svg,table,ul,ol"))) {
+      if (isLabel(el) && !el.matches("legend") && (Number(el.getAttribute("aria-level") ?? el.tagName[1]) || 2) <= level) break
+      if (!visible(el)) continue
+      const real = ownText(el) || el.matches("a[href],button,input,img,svg,table,select,textarea")
+      if (real && !(own && norm(text(el)) === own && !el.matches("a[href],button,input,img,svg,table,select,textarea"))) {
         content = true
         break
       }
     }
-    if (!content) add("orphan-heading", "medium", "W5", h, `heading with nothing under it: "${text(h).slice(0, 60)}"`)
+    if (!content) add("orphan-heading", "medium", "W5", h, `heading with nothing under it, or only a repeat of itself: "${text(h).slice(0, 60)}"`)
+  }
+  for (const group of all.filter(el => el.matches("[role=group][aria-label],[role=list][aria-label],ul[aria-label],ol[aria-label]"))) {
+    if (!text(group) && !group.querySelector("a[href],button,input,img,svg,select,textarea"))
+      add("orphan-heading", "medium", "W5", group, `group "${(group.getAttribute("aria-label") ?? "").slice(0, 60)}" has nothing in it`)
   }
 
   const brand = document.querySelector("header") ?? document.body
   const mark = brand.querySelector("svg,img,[class*=logo],[class*=brand]")
   if (mark && !mark.closest("a[href='/']"))
     add("logo-link", "high", "B1", mark, "the product mark at the top is not a link to Home")
+
+  if (mark && mark.closest("a[href='/']") && visible(mark)) {
+    const r = mark.getBoundingClientRect()
+    const short = Math.min(r.width, r.height)
+    if (short < 20) add("brand-mark", "medium", "B1", mark, `the product mark is ${Math.round(r.width)}x${Math.round(r.height)} px; its short side is under 20`)
+    // The mark's own colour: an SVG's fill (else its text colour) against the bar behind it.
+    const style = getComputedStyle(mark)
+    const paint = style.fill && style.fill !== "none" && !style.fill.startsWith("url") ? style.fill : style.color
+    const shape = mark.querySelector("path,rect,circle,polygon")
+    const shapeFill = shape ? getComputedStyle(shape).fill : ""
+    const color = shapeFill && shapeFill !== "none" && !shapeFill.startsWith("url") ? shapeFill : paint
+    const bar = backdrop(brand)
+    const markContrast = ratio(over(rgba(color), bar), bar)
+    if (mark.tagName.toLowerCase() === "svg" && markContrast < 3)
+      add("brand-mark", "high", "L7", mark, `the product mark has ${markContrast.toFixed(2)}:1 against the top bar (needs 3:1)`)
+  }
 
   const trailNav = document.querySelector("nav[aria-label*='readcrumb' i], [data-slot=breadcrumb], nav[aria-label*='trail' i]")
   const trail = trailNav ? [...trailNav.querySelectorAll("li, a, span[aria-current]")].map(text).filter(Boolean) : []
