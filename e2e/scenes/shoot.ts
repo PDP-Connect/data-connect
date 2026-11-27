@@ -206,7 +206,7 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
               const seeded = await seedScene(current, stack, owner)
               // A clock step can outlive the owner session; sign in again as the owner would.
               await signIn(owner, stack)
-              const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow())
+              const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
               const shot = await capture(browser, owner, stack, current, seeded, options, shotsDir)
               for (const record of shot) record.observed = { SourceStatusRow: observedRows }
               records.push(...shot)

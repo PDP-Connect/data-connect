@@ -9,7 +9,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 // @ts-expect-error: plain JavaScript module without types.
@@ -42,12 +42,25 @@ for (let i = 1; i < argv.length; i++) {
 const flag = (name: string) => flags.get(name)?.[0]
 const json = flags.has("json") || (!flags.has("human") && !process.stdout.isTTY)
 
+/** Write all of `text` before returning, even to a full non-blocking pipe. */
+function writeAll(fd: number, text: string) {
+  const buffer = Buffer.from(text)
+  for (let offset = 0; offset < buffer.length; ) {
+    try {
+      offset += writeSync(fd, buffer, offset)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error
+    }
+  }
+}
+
 function emit(value: unknown, human: () => string) {
-  process.stdout.write(json ? `${JSON.stringify(value, null, 2)}\n` : `${human()}\n`)
+  // Synchronous: a later process.exit must not cut a large answer short on a pipe.
+  writeAll(1, json ? `${JSON.stringify(value, null, 2)}\n` : `${human()}\n`)
 }
 
 function fail(code: keyof typeof EXIT | "usage", message: string, hint: string): never {
-  process.stderr.write(`${JSON.stringify({ error: { code, hint, message } })}\n`)
+  writeAll(2, `${JSON.stringify({ error: { code, hint, message } })}\n`)
   process.exit(EXIT[code as keyof typeof EXIT] ?? 1)
 }
 
@@ -75,7 +88,10 @@ function pickScenes() {
 }
 
 function codeRoot(): string {
-  return resolve(flag("code") ?? repoRoot)
+  // npm --prefix runs this in e2e/; a relative --code is taken from where npm was started.
+  const root = resolve(process.env.INIT_CWD ?? process.cwd(), flag("code") ?? repoRoot)
+  if (!existsSync(join(root, "apps/console"))) fail("usage", `No checkout at ${root}`, "Give --code an absolute path to a repository checkout")
+  return root
 }
 
 function codeRev(root: string): string {
@@ -131,7 +147,7 @@ async function doctor() {
       encoding: "utf8",
       env: { HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: "1", PATH: process.env.PATH },
     })
-    if (result.status !== 0) fail("environment", `Console build failed:\n${(result.stdout + result.stderr).slice(-1200)}`, "Fix the build, then: npm --prefix e2e run scenes -- doctor --build")
+    if (result.status !== 0) fail("environment", `Console build failed:\n${`${result.error ?? ""}${result.stdout ?? ""}${result.stderr ?? ""}`.slice(-1200)}`, "Fix the build, then: npm --prefix e2e run scenes -- doctor --build")
     report.consoleBuildSeconds = Math.round((Date.now() - started) / 1000)
   }
   report.consoleBuild = consoleBuildId(root)
