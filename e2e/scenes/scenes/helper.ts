@@ -32,7 +32,7 @@ export const helperScenes = [
     journey: "sign-in-helper",
     pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
     step: 2,
-    steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [signInRequest("Enter the code Venmo sent to your phone, in the browser"), done(0)] })],
+    steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "code" } as unknown as SceneMessage, signInRequest("Enter the code Venmo sent to your phone, in the browser"), done(0)] })],
     title: "Venmo: the sign-in helper waits for a security code typed in the browser",
   }),
   defineScene({

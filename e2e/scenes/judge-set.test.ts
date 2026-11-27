@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { writeJudgeSet } from "./judge-set.ts"
+import { situationFor, writeJudgeSet } from "./judge-set.ts"
 
 function shot(scene: string, over: Record<string, unknown> = {}) {
   return {
@@ -47,4 +47,9 @@ test("a scene with both pictures yields the whole-page one, under an anonymous i
   assert.doesNotMatch(readFileSync(join(out, "shots.json"), "utf8"), /phone-dark|full\.png/)
   assert.equal(JSON.parse(readFileSync(mapFile, "utf8")).s001, "shots/a--phone-dark--full.png")
   assert.ok(!mapFile.startsWith(`${out}/`))
+})
+
+test("Remote access shots say the background service is absent in this test stack", () => {
+  assert.match(situationFor({ page: "/settings/remote-access", title: "Settings" }), /background service absent in this test stack/)
+  assert.equal(situationFor({ page: "/settings", title: "Settings" }), "Settings")
 })

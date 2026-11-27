@@ -21,6 +21,11 @@ const pictures = {
   desktop: readFileSync(join(assets, "fake-sign-in-desktop.jpg")).toString("base64"),
   phone: readFileSync(join(assets, "fake-sign-in-phone.jpg")).toString("base64"),
 }
+/** The same invented page one step later: it asks for a security code instead of a password. */
+const codePictures = {
+  desktop: readFileSync(join(assets, "fake-code-desktop.jpg")).toString("base64"),
+  phone: readFileSync(join(assets, "fake-code-phone.jpg")).toString("base64"),
+}
 
 export interface FakeCdp {
   readonly server: Server
@@ -42,6 +47,8 @@ export async function startFakeCdp(port: number): Promise<FakeCdp> {
       socket.terminate()
       return
     }
+    const asksForCode = request.url?.endsWith("-code") === true
+    const shown = asksForCode ? codePictures : pictures
     let width = 1280
     let frames = 0
     const frame = () =>
@@ -49,7 +56,7 @@ export async function startFakeCdp(port: number): Promise<FakeCdp> {
         JSON.stringify({
           method: "Page.screencastFrame",
           params: {
-            data: width < 600 ? pictures.phone : pictures.desktop,
+            data: width < 600 ? shown.phone : shown.desktop,
             metadata: { deviceHeight: 800, deviceWidth: width < 600 ? 390 : 1280, offsetTop: 0, pageScaleFactor: 1, scrollOffsetX: 0, scrollOffsetY: 0, timestamp: Date.now() / 1000 },
             sessionId: ++frames,
           },

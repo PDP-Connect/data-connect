@@ -46,6 +46,11 @@ function order(a: ShotRecord, b: ShotRecord): number {
   )
 }
 
+/** The test stack has no background service, so these pages truthfully say so; a judge must not report that. */
+export function situationFor(shot: Pick<ShotRecord, "page" | "title">): string {
+  return /^\/settings\/remote-access/.test(shot.page) ? `${shot.title} (background service absent in this test stack)` : shot.title
+}
+
 export function writeJudgeSet(options: JudgeSetOptions): { count: number; mapFile: string } {
   const manifest = JSON.parse(readFileSync(join(options.runDir, "manifest.json"), "utf8")) as { shots: ShotRecord[] }
   const chosen = manifest.shots
@@ -61,7 +66,7 @@ export function writeJudgeSet(options: JudgeSetOptions): { count: number; mapFil
     copyFileSync(join(options.runDir, picture), join(options.out, "shots", `${id}.png`))
     const text = join(options.runDir, shot.text)
     if (existsSync(text)) copyFileSync(text, join(options.out, "shots", `${id}.txt`))
-    listed.push({ id, journey: shot.journey, loading: shot.loading, page: shot.page, situation: shot.title, step: shot.step, theme: shot.theme })
+    listed.push({ id, journey: shot.journey, loading: shot.loading, page: shot.page, situation: situationFor(shot), step: shot.step, theme: shot.theme })
     map[id] = picture
   })
   writeFileSync(join(options.out, "shots.json"), `${JSON.stringify(listed, null, 1)}\n`)
