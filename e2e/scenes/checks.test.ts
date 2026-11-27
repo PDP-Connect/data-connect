@@ -98,3 +98,10 @@ test("an expected console message is dropped only when its page text is there", 
   assert.deepEqual(unexpectedConsoleErrors(errors, [rule], "A different page"), errors)
   assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
 })
+
+test("a plain-text last crumb counts, so a trail that ends in the page's title is clean", async () => {
+  const body = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Add a data source</span></nav><h1>Add a data source</h1>`
+  assert.equal((await rules(body)).has("trail-title"), false)
+  const wrong = `<nav aria-label="Breadcrumb"><a href="/">Home</a><span>/</span><a href="/sources">Data sources</a><span>/ Venmo</span></nav><h1>Add a data source</h1>`
+  assert.equal((await rules(wrong)).has("trail-title"), true)
+})
