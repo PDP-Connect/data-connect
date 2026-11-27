@@ -39,6 +39,7 @@ test("a clean page has no findings", async () => {
 const broken: [string, string][] = [
   ["overflow", `<div style="width:600px">wide</div>`],
   ["cut-off", `<p style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">A long name that does not fit</p>`],
+  ["cut-off", `<div style="width:120px"><code style="display:block;overflow-x:auto;white-space:nowrap">claude mcp add --transport http dataconnect</code></div>`],
   ["tap-target", `<button style="all:unset;font-size:10px">A</button><button style="all:unset;font-size:10px">B</button>`],
   ["tap-target-phone", `<a href="/y" style="display:inline-block;padding:4px 8px">Alone</a>`],
   ["contrast", `<p style="color:#bbb">Hard to read</p>`],

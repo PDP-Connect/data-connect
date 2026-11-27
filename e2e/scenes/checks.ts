@@ -119,8 +119,10 @@ export function pageChecks(phone: boolean): PageFacts {
       const clamped = s.webkitLineClamp !== "none" && s.webkitLineClamp !== "" && el.scrollHeight > el.clientHeight + 2
       const ellipsis = s.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1
       const clipped = /hidden|clip/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
-      if (clamped || ellipsis || clipped)
-        add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : "clipped"}: "${text(el).slice(0, 80)}"`)
+      // A code or address box that scrolls sideways hides part of its value from anyone who is not scrolling it.
+      const scrollsCode = (el.matches("code, pre, [data-command]") || s.whiteSpace === "nowrap") && /auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
+      if (clamped || ellipsis || clipped || scrollsCode)
+        add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : scrollsCode ? "scrolls sideways" : "clipped"}: "${text(el).slice(0, 80)}"`)
       const size = parseFloat(s.fontSize)
       if (size < 12) add("tiny-text", "medium", "L8", el, `${size}px text: "${text(el).slice(0, 60)}"`)
       const fg = rgba(s.color)
