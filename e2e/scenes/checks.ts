@@ -127,7 +127,9 @@ export function pageChecks(phone: boolean): PageFacts {
       const bg = backdrop(el)
       const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700)
       const contrast = ratio(over(fg, bg), bg)
-      if (contrast < (large ? 3 : 4.5) && !el.closest("[disabled],[aria-disabled='true']"))
+      // A separator ("/", "·") carries no words: it is decoration, not text to read.
+      const readable = /[\p{L}\p{N}]/u.test(text(el))
+      if (readable && contrast < (large ? 3 : 4.5) && !el.closest("[disabled],[aria-disabled='true']"))
         add("contrast", "high", "L7", el, `${contrast.toFixed(2)}:1 at ${size}px (needs ${large ? 3 : 4.5}): "${text(el).slice(0, 60)}"`)
       const words = text(el)
       if (/this data source|the source\b/i.test(words.replace(/^(this data source|the source)/i, "")))
@@ -137,7 +139,9 @@ export function pageChecks(phone: boolean): PageFacts {
 
   const interactive = all.filter(el => el.matches("a[href],button,[role=button],[role=link],input:not([type=hidden]),select,textarea,summary"))
   for (const el of interactive) {
-    const r = el.getBoundingClientRect()
+    // A checkbox or radio inside a label is pressed through the label: measure the label.
+    const labelled = el.matches("input[type=checkbox],input[type=radio]") ? el.closest("label") : null
+    const r = (labelled ?? el).getBoundingClientRect()
     if (el.matches("a[href]") && getComputedStyle(el).display === "inline" && el.closest("p,li") && text(el.closest("p,li") as Element).length > text(el).length + 3)
       continue // a link inside running text is exempt (WCAG 2.5.8 inline exception)
     // WCAG 2.5.8 spacing exception: an undersized target passes when a 24px
@@ -213,7 +217,8 @@ export function pageChecks(phone: boolean): PageFacts {
   const h1 = document.querySelector("main h1, h1")
   const title = h1 ? text(h1) : ""
   const last = [...new Set(trail)].at(-1)
-  if (trailNav && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
+  // A trail of one parent ("Data sources" above the title) is a way back, not a path to the current page.
+  if (trailNav && new Set(trail).size >= 2 && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
     add("trail-title", "medium", "W9", trailNav, `trail ends "${last}" but the title is "${title.slice(0, 60)}"`)
 
   const outline = [document.querySelector("header"), h1, ...document.querySelectorAll("main > *")]
@@ -241,7 +246,9 @@ export function textChecks(visibleText: string): Finding[] {
 /** The loading screen should have the page's shape: same top-level boxes within 24px. */
 export function outlineCheck(loading: PageFacts["outline"], loaded: PageFacts["outline"], loadingTitle: string): Finding[] {
   const findings: Finding[] = []
-  if (!loadingTitle)
+  const loadingHeading0 = loading.find(item => /h1/.test(item.selector)) ?? loading[1]
+  // A grey bar where the title will be has the page's shape; only a screen with nothing there has no title.
+  if (!loadingTitle && !loadingHeading0)
     findings.push({ bar: "L6", box: [0, 0, 0, 0], detail: "the loading screen has no title", rule: "loading-outline", selector: "h1", severity: "medium" })
   const loadedHeading = loaded.find(item => /h1/.test(item.selector)) ?? loaded[1]
   const loadingHeading = loading.find(item => /h1/.test(item.selector)) ?? loading[1]

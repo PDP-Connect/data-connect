@@ -65,6 +65,12 @@ test("raw codes and stack text are found in owner text", () => {
   assert.equal(textChecks("Venmo asked for a new sign-in.").length, 0)
 })
 
+test("a loading screen with a bar where the title goes is not 'no title'; an empty one is", () => {
+  const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
+  assert.equal(outlineCheck([{ box: [0, 40, 300, 12], selector: "main > div" }, { box: [0, 120, 300, 40], selector: "main > div:nth-of-type(1)" }], loaded, "").length, 0)
+  assert.ok(outlineCheck([], loaded, "").some(f => f.detail.includes("no title")))
+})
+
 test("a loading screen whose title moves is found", () => {
   const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
   assert.equal(outlineCheck(loaded, loaded, "Steam").length, 0)
@@ -72,11 +78,14 @@ test("a loading screen whose title moves is found", () => {
 })
 
 const PASSING = [
+  ["a separator with low contrast", `<nav aria-label="Breadcrumb"><span style="color:#bbb">/</span><a href="/x" style="display:inline-block;padding:14px">Home</a></nav><h1>Home</h1><p>Welcome.</p>`],
+  ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
+  ["a one-item trail above the title", `<nav aria-label="Breadcrumb"><ol><li><a href="/s" style="display:inline-block;padding:14px">Data sources</a></li></ol></nav><h1>Steam</h1><p>Connected.</p>`],
   ["a heading with its own content", `<h2>Didn't come</h2><ul aria-label="Didn't come"><li>Transactions</li></ul>`],
-  ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
+  ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px;color:#fff"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
 ]
 for (const [name, body] of PASSING)
-  test(`${name} raises no heading or mark finding`, async () => {
+  test(`${name} raises no finding of the kinds it could be mistaken for`, async () => {
     const found = await rules(body)
-    assert.ok(!found.has("orphan-heading") && !found.has("brand-mark"), [...found].join(","))
+    assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone"].includes(rule)), [...found].join(","))
   })
