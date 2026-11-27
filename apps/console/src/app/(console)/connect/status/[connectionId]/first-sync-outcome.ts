@@ -74,6 +74,8 @@ export type FirstSyncOutcome =
 			readonly missing: readonly {
 				label: string;
 				message: string;
+				/** What the page says about trying again; null says nothing. */
+				retryNote: string | null;
 				retryable: boolean;
 				/** The cause needs the person (sign-in again), so it cannot retry by itself. */
 				needsPerson: boolean;
@@ -93,7 +95,12 @@ export type FirstSyncOutcome =
 			readonly technical: OutcomeLink | null;
 	  }
 	| { readonly kind: "paused"; readonly open: OutcomeLink }
-	| { readonly kind: "revoked"; readonly addAnother: OutcomeLink };
+	| {
+			readonly kind: "revoked";
+			readonly note: string;
+			readonly open: OutcomeLink;
+			readonly connectAgain: OutcomeLink;
+	  };
 
 const ADD_ANOTHER: OutcomeLink = {
 	href: "/sources/add",
@@ -175,15 +182,60 @@ const NEEDS_YOU_STATES = new Set([
 	"awaiting_credential",
 ]);
 
-function plainGap(gap: KnownGap, name: string) {
+const COULD_NOT_COPY = "DataConnect could not copy this.";
+
+/**
+ * The cause is the same for every kind of service; the words and the button
+ * are the kind's. A file source never gets sign-in words, a saved-key source
+ * says "Enter the key again".
+ */
+function kindSentence(
+	status: ConnectionSetupStatus,
+	cause: { sentence: string; known: boolean },
+): string {
+	if (!cause.known) return COULD_NOT_COPY;
+	return status.setup_kind === "manual_upload" &&
+		/sign[- ]?in/i.test(cause.sentence)
+		? COULD_NOT_COPY
+		: cause.sentence;
+}
+
+function kindActionLabel(
+	status: ConnectionSetupStatus,
+	action: "Sign in again" | "Try again" | null,
+): string | null {
+	if (action === null) return null;
+	if (status.setup_kind === "manual_upload") return "Choose another file";
+	if (status.setup_kind === "static_secret") return "Enter the key again";
+	return action;
+}
+
+function plainGap(gap: KnownGap, name: string, status: ConnectionSetupStatus) {
 	const cause = resolveSyncCause(
 		{ error: gap.message, reason: gap.reason },
 		name,
 	);
 	return {
 		action: cause.known ? cause.action : null,
-		sentence: cause.known ? cause.sentence : "DataConnect could not copy this.",
+		needsPerson: cause.known && cause.needsPerson,
+		sentence: kindSentence(status, cause),
 	};
+}
+
+/**
+ * Promise a retry only when a schedule will make it and the cause does not need
+ * the person. No schedule at all: say so plainly. Schedule unknown: say nothing.
+ */
+function retryNote(
+	name: string,
+	schedule: ScheduleFacts | null | undefined,
+	needsPerson: boolean,
+	retryable: boolean,
+): string | null {
+	if (!retryable || needsPerson || schedule === undefined) return null;
+	if (schedule !== null && /^Every\b/.test(formatSourceRowSchedule(schedule)))
+		return `It will try again the next time DataConnect checks ${name}.`;
+	return `Nothing is scheduled for ${name}, so it will not try again by itself.`;
 }
 
 /** The raw text and codes live on the run's technical page; this is the way there. */
@@ -203,7 +255,15 @@ export function firstSyncOutcome(
 ): FirstSyncOutcome {
 	const retryHref = setupHref(status);
 	if (status.setup_state === "revoked")
-		return { addAnother: { ...ADD_ANOTHER }, kind: "revoked" };
+		return {
+			connectAgain: {
+				href: `/sources/add?source_q=${encodeURIComponent(status.connector_id)}`,
+				label: `Connect ${name} again`,
+			},
+			kind: "revoked",
+			note: "Your records stay.",
+			open: { href: sourceRecordsHref(status), label: outcomeCopy.seeData(name) },
+		};
 	if (status.setup_state === "paused") {
 		return {
 			kind: "paused",
@@ -257,16 +317,15 @@ export function firstSyncOutcome(
 					? "Nothing is lost. Start again when you're ready."
 					: busy
 						? ""
-						: neverStarted ? `DataConnect could not open ${name}'s sign-in page.` : known ? cause.sentence : outcomeCopy.failedFallback,
+						: neverStarted ? `DataConnect could not open ${name}'s sign-in page.` : known ? kindSentence(status, cause) : outcomeCopy.failedFallback,
 			retry: {
 				href: retryHref,
 				label: stopped
 					? "Start again"
 					: timedOut
 						? `Sign in to ${name}`
-						: known && cause.action
-							? cause.action
-							: retryLabel(status),
+						: (known ? kindActionLabel(status, cause.action) : null) ??
+								retryLabel(status),
 			},
 			secondary:
 				stopped && collectedKinds(facts).length > 0
@@ -314,14 +373,15 @@ export function firstSyncOutcome(
 	const collected = collectedKinds(facts);
 	const missing = classifyKnownGaps(facts.gaps ?? []).coverageGaps.map(
 		(gap) => {
-			const plain = plainGap(gap, name);
+			const plain = plainGap(gap, name, status);
 			return {
 				action: plain.action,
 				label: gap.stream ? humanizeFieldLabel(gap.stream) : "Some data",
 				// The service's own text and codes stay on the technical page. A cause we
 				// know gets its plain sentence; any other gets one generic sentence.
 				message: plain.sentence,
-				needsPerson: plain.action === "Sign in again",
+				retryNote: retryNote(name, facts.schedule, plain.needsPerson, gap.recovery_hint?.retryable === true),
+				needsPerson: plain.needsPerson,
 				retryable: gap.recovery_hint?.retryable === true,
 			};
 		},
@@ -345,6 +405,7 @@ export function firstSyncOutcome(
 								? gap.message
 								: `${previous.message} ${gap.message}`,
 						needsPerson: previous.needsPerson || gap.needsPerson,
+						retryNote: previous.retryNote ?? gap.retryNote,
 						retryable: previous.retryable || gap.retryable,
 					}
 				: gap,
@@ -362,9 +423,9 @@ export function firstSyncOutcome(
 				label: outcomeCopy.seeData(name),
 			},
 			retry: gapAction
-				? { href: retryHref, label: gapAction }
+				? { href: retryHref, label: kindActionLabel(status, gapAction) ?? gapAction }
 				: missing.some((gap) => gap.retryable)
-					? { href: retryHref, label: outcomeCopy.retry }
+					? { href: retryHref, label: retryLabel(status) }
 					: null,
 			technical: technicalLink(status.run?.run_id),
 		};

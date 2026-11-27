@@ -312,3 +312,67 @@ test("the trail on a source's own page ends with that source, not 'Add a data so
   assert.doesNotMatch(nav, /Add a data source/);
   assert.match(nav, /href="\/sources\/amazon\?connection_id=conn_1"/);
 });
+
+// Round 3, finding 1: the cause is one thing, the label is the kind of service's.
+test("known recovery matches setup kind", () => {
+  const keyGone = { ...withOrders, gaps: [{ kind: "skip_result", reason: "static_secret_credential_unavailable", message: "x" }] };
+  const key = firstSyncOutcome(status({ setup_kind: "static_secret" }), "Linear", keyGone);
+  assert.equal(key.kind === "partial" ? key.retry?.label : null, "Enter the key again");
+  assert.match(key.kind === "partial" ? key.retry?.href ?? "" : "", /^\/connect\/static-secret\/amazon\?connection_id=conn_1/);
+  const denied = { ...withOrders, gaps: [{ kind: "skip_result", reason: "access_denied", message: "x" }] };
+  const file = firstSyncOutcome(status({ setup_kind: "manual_upload" }), "Takeout", denied);
+  assert.equal(file.kind === "partial" ? file.retry?.label : null, "Choose another file");
+  assert.match(file.kind === "partial" ? file.retry?.href ?? "" : "", /^\/connect\/manual-upload\//);
+  assert.doesNotMatch(JSON.stringify(file), /[Ss]ign[- ]in/);
+  const failedKey = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_failed", last_error: { reason: "static_secret_credential_unavailable", remediation: "x" } }), "Linear", withOrders);
+  assert.equal(failedKey.kind === "failed" ? failedKey.retry.label : null, "Enter the key again");
+  const failedFile = firstSyncOutcome(status({ setup_kind: "manual_upload", setup_state: "first_sync_failed", last_error: { reason: "access_denied", remediation: "x" } }), "Takeout", withOrders);
+  assert.equal(failedFile.kind === "failed" ? failedFile.retry.label : null, "Choose another file");
+  assert.doesNotMatch(JSON.stringify(failedFile), /[Ss]ign[- ]in/);
+});
+
+// Round 3, finding 2: promise a retry only when a schedule will make it and the cause does not need the person.
+test("partial: no automatic-retry promise without an active schedule or when the person is needed", async () => {
+  const { FirstSyncBody } = await bodyModule;
+  const render = (facts: FirstSyncFacts, name = "Amazon") => visibleText(renderToStaticMarkup(createElement(FirstSyncBody, { ...bodyProps(firstSyncOutcome(status(), name, facts)), name }))).replace(/\s+/g, " ");
+  const retryable = { kind: "skip_result", reason: "stream_collection_failed", message: "x", recovery_hint: { retryable: true } };
+  const manual = render({ ...withOrders, schedule: null, gaps: [retryable] });
+  assert.doesNotMatch(manual, /It will try again/);
+  assert.match(manual, /Nothing is scheduled for Amazon, so it will not try again by itself\./);
+  assert.match(manual, /Try again/);
+  const timeout = render({ ...withOrders, gaps: [{ kind: "skip_result", reason: "assistance_timed_out", message: "x", recovery_hint: { retryable: true } }] });
+  assert.doesNotMatch(timeout, /It will try again|Nothing is scheduled/);
+  assert.match(timeout, /Try again/);
+  assert.match(render({ ...withOrders, gaps: [retryable] }), /It will try again the next time DataConnect checks Amazon\./);
+  assert.doesNotMatch(render({ ...withOrders, schedule: undefined, gaps: [retryable] }), /It will try again|Nothing is scheduled/);
+});
+
+// Round 3, finding 3: a present recovery link is the primary button whatever its label.
+test("partial: Try again is the primary button and See your data the secondary", async () => {
+  const { FirstSyncBody } = await bodyModule;
+  const facts = { ...withOrders, gaps: [{ kind: "skip_result", reason: "stream_collection_failed", message: "x", recovery_hint: { retryable: true } }] };
+  const html = renderToStaticMarkup(createElement(FirstSyncBody, bodyProps(firstSyncOutcome(status(), "Amazon", facts))));
+  const cls = (label: string) => new RegExp(`<a[^>]*class="([^"]*)"[^>]*>(?:<!-- -->)?${label}`).exec(html)?.[1] ?? "";
+  // The default variant has no modifier class; the secondary one is the ghost variant.
+  assert.ok(cls("Try again").includes("pdpp-btn"));
+  assert.doesNotMatch(cls("Try again"), /pdpp-btn--ghost/);
+  assert.match(cls("See your Amazon data"), /pdpp-btn--ghost/);
+});
+
+// A disconnected data source is not a dead end: the page says the records stay and offers both ways on.
+test("revoked: says the records stay, and offers the data and a new connection", async () => {
+  const outcome = firstSyncOutcome(status({ setup_state: "revoked" }), "Steam", withOrders);
+  assert.equal(outcome.kind, "revoked");
+  if (outcome.kind !== "revoked") return;
+  assert.equal(headlineFor(outcome, "Steam"), "Steam was disconnected.");
+  assert.equal(outcome.note, "Your records stay.");
+  assert.equal(outcome.open.label, "See your Steam data");
+  assert.match(outcome.open.href, /^\/explore\?connection=conn_1/);
+  assert.equal(outcome.connectAgain.label, "Connect Steam again");
+  assert.equal(outcome.connectAgain.href, "/sources/add?source_q=amazon");
+  const { FirstSyncBody } = await bodyModule;
+  const text = visibleText(renderToStaticMarkup(createElement(FirstSyncBody, { ...bodyProps(outcome), name: "Steam" })));
+  assert.match(text, /Your records stay\./);
+  assert.match(text, /See your Steam data/);
+  assert.match(text, /Connect Steam again/);
+});

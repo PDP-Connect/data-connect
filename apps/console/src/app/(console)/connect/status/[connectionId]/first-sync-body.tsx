@@ -141,24 +141,19 @@ function Body({
 								<p className="text-foreground">{gap.label}</p>
 								<p className="pdpp-caption text-muted-foreground">
 									{gap.message}
-									{gap.retryable && !gap.needsPerson ? ` It will try again the next time DataConnect checks ${name}.` : ""}
+									{gap.retryNote ? ` ${gap.retryNote}` : ""}
 								</p>
 							</li>
 						))}
 					</DataList>
 					<div className="flex flex-wrap gap-2">
-						{outcome.retry?.label === "Sign in again" ? (
+						{outcome.retry ? (
 							<>
 								<LinkButton link={outcome.retry} primary />
 								<LinkButton link={outcome.primary} primary={false} />
 							</>
 						) : (
-							<>
-								<LinkButton link={outcome.primary} primary />
-								{outcome.retry ? (
-									<LinkButton link={outcome.retry} primary={false} />
-								) : null}
-							</>
+							<LinkButton link={outcome.primary} primary />
 						)}
 					</div>
 					{outcome.technical ? (
@@ -215,7 +210,15 @@ function Body({
 				</div>
 			);
 		case "revoked":
-			return <LinkButton link={outcome.addAnother} primary />;
+			return (
+				<>
+					<p className="text-muted-foreground">{outcome.note}</p>
+					<div className="flex flex-wrap gap-2">
+						<LinkButton link={outcome.open} primary />
+						<LinkButton link={outcome.connectAgain} primary={false} />
+					</div>
+				</>
+			);
 	}
 }
 

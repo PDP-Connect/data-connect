@@ -203,7 +203,11 @@ function lifecycleRow(
     if (isDevice && source.local_device_progress?.records_pending === 0) {
       return { row: 20, words: "No records are waiting to be sent", tone: "plain", action: null , sentence: { text: "No records are waiting to be sent.", slot: null }, problem: false };
     }
-    const unknownStep = surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
+    // The server names the pending step in the health conditions (AttentionClear
+    // with reason otp_required). A code is a step for the person, not a failure.
+    const waitingForCode = surface === "provider_interaction" && requiredAction?.target?.kind === "sync" &&
+      Boolean(source.connection_health.conditions?.some(c => c.type === "AttentionClear" && c.reason === "otp_required" && c.status !== "true"));
+    const unknownStep = !waitingForCode && surface === "provider_interaction" && (!requiredAction?.target || requiredAction.cta === "Complete the requested action");
     const devicePending = source.local_device_progress?.records_pending;
     const deviceName = source.local_device_progress?.device_name;
     const deviceHasSteps = Boolean(requiredAction?.remediation?.commands.some(command=>substituteCommandTemplate(command.command_template,{connectionId:source.connection_id,connectorId:source.connector_id,sourceInstanceId:source.local_device_progress?.source_instance_id ?? null,providerUrl:null}) !== null)) ||
@@ -211,8 +215,8 @@ function lifecycleRow(
     const deviceText = deviceHasSteps && typeof devicePending === "number" && devicePending > 0
       ? `The computer that holds this data${deviceName ? ` (${deviceName})` : ""} could not send ${devicePending.toLocaleString()} record${devicePending === 1 ? "" : "s"}.`
       : `Open DataConnect on ${deviceName ?? "the computer that holds this data"} and look for a message about ${name}.`;
-    const sentence = isDevice ? deviceText : unknownStep || !requiredAction ? `Something stopped ${name} from syncing.` : surface === "browser_session" ? `${name} needs you to sign in again.` : surface === "stored_credential" ? `${name} needs its saved sign-in details updated.` : `${name} is waiting for you to finish a step.`;
-    const words = isDevice ? (typeof devicePending === "number" && devicePending > 0 ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device") : unknownStep || !requiredAction ? `Something stopped ${name} from syncing.` : surface === "browser_session"
+    const sentence = waitingForCode ? `${name} is waiting for a security code.` : isDevice ? deviceText : unknownStep || !requiredAction ? `Something stopped ${name} from syncing.` : surface === "browser_session" ? `${name} needs you to sign in again.` : surface === "stored_credential" ? `${name} needs its saved sign-in details updated.` : `${name} is waiting for you to finish a step.`;
+    const words = waitingForCode ? sentence : isDevice ? (typeof devicePending === "number" && devicePending > 0 ? deviceText.replace(FINAL_STOP, "") : "Needs attention on your device") : unknownStep || !requiredAction ? `Something stopped ${name} from syncing.` : surface === "browser_session"
       ? "Needs you to sign in again"
       : surface === "stored_credential"
         ? "Needs its saved sign-in details updated"
@@ -224,7 +228,7 @@ function lifecycleRow(
       words,
       sentence: {text:sentence,slot:null}, problem:true,
       tone: "attention",
-      action: isDevice ? (deviceHasSteps ? action("server_cta", "See what to do on that computer", true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? "Update sign-in details" : requiredAction.cta, true) : null,
+      action: waitingForCode ? action("server_cta", "Enter the code", true) : isDevice ? (deviceHasSteps ? action("server_cta", "See what to do on that computer", true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? "Update sign-in details" : requiredAction.cta, true) : null,
     };
   }
   if (resolver === "setup_in_progress") {
@@ -257,6 +261,27 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
 }
 
+/**
+ * The answer for a failed last run, from that run's own cause. With
+ * `any` false it answers only when the cause is a step for the person or an
+ * unavailable service (the cases the server's maintainer verdict gets wrong).
+ */
+function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
+  const run = source.last_run;
+  if (run?.status !== "failed") return null;
+  const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name);
+  if (!any && !cause.needsPerson && !cause.unavailable) return null;
+  const savedKey = cause.credentialRejected && source.source_binding_kind === "static_secret";
+  const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+  const label = savedKey ? "Enter the key again" : cause.action;
+  const scheduled = cause.unavailable && source.schedule?.enabled === true;
+  if (scheduled) {
+    const text = `${sentence} DataConnect will try again at the next check.`;
+    return { row: 12, words: text, tone: "plain", action: null, sentence: { text, slot: null }, problem: true };
+  }
+  return { row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, true) : null, sentence: { text: sentence, slot: null }, problem: true };
+}
+
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = (source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)).replace(BROWSER_SIGN_IN_SUFFIX, "");
   const projection = projectSourceActionability(source);
@@ -279,6 +304,11 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "blocked_maintainer") {
     if (onlyUnmeasuredCompleteness(source)) return { row: 13, words: `Synced${when ? ` ${when}` : ""}. DataConnect can't yet tell whether it got everything.`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}. DataConnect can't yet tell whether it got everything.`, slot: null }, problem: false };
+    // The server blames the program for every failed run it cannot classify.
+    // When the run's own cause is a step for the person or an unavailable
+    // service, say that; only an unclassified cause keeps the maintainers.
+    const known = failedRunAnswer(source, options, name);
+    if (known) return known;
     return { row: 13, words: "Waiting on a fix from the DataConnect maintainers", tone: "plain", action: null , sentence: { text: "This is waiting on a fix from the people who maintain DataConnect.", slot: null }, problem: true };
   }
   if (
@@ -288,9 +318,15 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return { row: 12, words: withWhen("Trying again on its own"), tone: "plain", action: null , sentence: { text: backoffSentence(source, options, name), slot: null }, problem: true };
   }
   if (source.last_run?.status === "failed") {
-    const run = source.last_run;
-    const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, (source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)).replace(BROWSER_SIGN_IN_SUFFIX, ""));
-    return { row: 16, words: cause.sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: cause.action && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", cause.action, true) : null , sentence: { text: cause.sentence, slot: null }, problem: true };
+    return failedRunAnswer(source, options, name, true)!;
+  }
+  if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
+    // Nothing stopped: the last copy is old. Without a schedule, the person asks.
+    if (source.schedule?.enabled !== true) {
+      const text = `${when ? `Last synced ${when}. ` : ""}DataConnect checks ${name} only when you ask.`;
+      return { row: 17, words: text, tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
+    }
+    return { row: 17, words: withWhen("A refresh is due"), tone: "plain", action: syncAction(source), sentence: { text: `A refresh is due.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
   if (resolver === "system_degraded") {
     const label = source.rendered_verdict?.pill.label;
