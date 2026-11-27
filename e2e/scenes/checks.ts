@@ -218,7 +218,7 @@ export function pageChecks(phone: boolean): PageFacts {
   }
 
   const trailNav = document.querySelector("nav[aria-label*='readcrumb' i], [data-slot=breadcrumb], nav[aria-label*='trail' i]")
-  const trail = trailNav ? [...trailNav.querySelectorAll("li, a, span[aria-current]")].map(text).filter(Boolean) : []
+  const trail = trailNav ? [...trailNav.querySelectorAll("li, a, span[aria-current], :scope > span, :scope > ol > span")].map(item => text(item).replace(/^\/\s*/, "")).filter(Boolean) : []
   const h1 = document.querySelector("main h1, h1")
   const title = h1 ? text(h1) : ""
   const last = [...new Set(trail)].at(-1)
@@ -260,4 +260,13 @@ export function outlineCheck(loading: PageFacts["outline"], loaded: PageFacts["o
   if (loadedHeading && loadingHeading && Math.abs(loadedHeading.box[1] - loadingHeading.box[1]) > 24)
     findings.push({ bar: "L6", box: loadingHeading.box, detail: `title moves ${loadedHeading.box[1] - loadingHeading.box[1]}px when the page arrives`, rule: "loading-outline", selector: loadingHeading.selector, severity: "medium" })
   return findings
+}
+
+/** The console messages left once the ones a scene expects are taken out. */
+export function unexpectedConsoleErrors(
+  errors: readonly string[],
+  expected: readonly { match: string; requireText?: string }[] | undefined,
+  pageText: string
+): string[] {
+  return errors.filter(error => !(expected ?? []).some(rule => new RegExp(rule.match).test(error) && (!rule.requireText || pageText.includes(rule.requireText))))
 }

@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
-import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks } from "./checks.ts"
+import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { writeGallery } from "./gallery.ts"
 import { observeRows } from "./observe.ts"
 import type { Scene } from "./scene-types.ts"
@@ -174,8 +174,9 @@ async function capture(
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
           const checks = loading ? [] : [...facts.findings, ...textChecks(text)]
-          if (errors.length && !loading)
-            checks.push({ bar: "C3", box: [0, 0, 0, 0], detail: errors.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
+          const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
+          if (unexpected.length && !loading)
+            checks.push({ bar: "C3", box: [0, 0, 0, 0], detail: unexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
           const record: ShotRecord = {
             aria: `shots/${base}.aria.yml`,
             checks,

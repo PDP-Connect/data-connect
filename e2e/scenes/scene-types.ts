@@ -81,6 +81,19 @@ export interface ScenePage {
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
   readonly name?: string
+  /**
+   * Console messages this page prints on purpose in this scene, with why. A message that
+   * matches (and whose `requireText`, if any, is on the page) is not a finding.
+   */
+  readonly expectedConsole?: readonly ExpectedConsole[]
+}
+
+export interface ExpectedConsole {
+  /** A regular expression source, matched against the message. */
+  readonly match: string
+  readonly why: string
+  /** The page must also show this text, so the allowance cannot hide a different fault. */
+  readonly requireText?: string
 }
 
 export interface Scene {

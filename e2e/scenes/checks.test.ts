@@ -10,7 +10,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
-import { outlineCheck, pageChecks, textChecks } from "./checks.ts"
+import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { findChromium } from "./shoot.ts"
 
 let browser: Browser
@@ -90,3 +90,11 @@ for (const [name, body] of PASSING)
     const found = await rules(body)
     assert.ok(![...found].some(rule => ["orphan-heading", "brand-mark", "contrast", "trail-title", "tap-target", "tap-target-phone"].includes(rule)), [...found].join(","))
   })
+
+test("an expected console message is dropped only when its page text is there", () => {
+  const errors = ["Failed to load resource: the server responded with a status of 409 (Conflict)", "pageerror: boom"]
+  const rule = { match: "status of 409", requireText: "service isn't running" }
+  assert.deepEqual(unexpectedConsoleErrors(errors, [rule], "The background service isn't running"), ["pageerror: boom"])
+  assert.deepEqual(unexpectedConsoleErrors(errors, [rule], "A different page"), errors)
+  assert.deepEqual(unexpectedConsoleErrors(errors, undefined, ""), errors)
+})
