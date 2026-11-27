@@ -82,7 +82,7 @@ test("a loading screen whose title moves is found", () => {
 const PASSING = [
   ["an input whose border reaches 3:1 on a dark page", `<div style="background:#121110;padding:8px"><input style="border:1px solid #8a8885;background:transparent;color:#eee;min-height:44px" aria-label="Name"/></div>`],
   ["a link-style button with a transparent border", `<div style="background:#121110;padding:8px"><button style="border:1px solid transparent;background:transparent;color:#8cf;min-height:44px">Remove</button></div>`],
-  ["a floating helper control over the remote picture", `<div style="background:#121110;padding:8px"><div class="pdpp-stream-corner-controls"><button style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px">Stop</button></div></div>`],
+  ["a floating helper control over the remote picture", `<div style="background:#121110;padding:8px"><div class="pdpp-stream-corner-controls"><button style="border:1px solid #373533;background:transparent;color:#eee;min-height:44px;min-width:44px;padding:0 16px">Stop</button></div></div>`],
   ["a filled button with no border", `<div style="background:#fff;padding:8px"><button style="border:0;background:#111;color:#fff;min-height:44px;padding:0 16px">Save</button></div>`],
   ["a separator with low contrast", `<nav aria-label="Breadcrumb"><span style="color:#bbb">/</span><a href="/x" style="display:inline-block;padding:14px">Home</a></nav><h1>Home</h1><p>Welcome.</p>`],
   ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
