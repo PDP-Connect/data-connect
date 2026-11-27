@@ -59,7 +59,7 @@ export const sourceRowScenes = [
     "row-16-some-did-not-come",
     "Steam: friends did not come at the last sync (rate limited)",
     [ok, { run: "a", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down (rate_limited)")]), via: "owner" }],
-    "didn't come at the last sync",
+    "Not copied",
     "Steam"
   ),
   sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "A refresh is due", "Steam"),
