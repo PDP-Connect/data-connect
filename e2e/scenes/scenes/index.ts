@@ -8,7 +8,8 @@ import { sourceRowScenes } from "./source-rows.ts"
 import { helperScenes } from "./helper.ts"
 import { pageScenes } from "./pages.ts"
 import { listScenes } from "./lists.ts"
+import { browseScenes } from "./browse.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes] as const
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes] as const
 
 export type SceneId = (typeof scenes)[number]["id"]

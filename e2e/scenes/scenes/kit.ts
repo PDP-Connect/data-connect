@@ -12,7 +12,7 @@ import { defineScene, done, record, type Scene, type SceneMessage, type SceneSte
 
 export const STEAM_ID = "76561190000000001"
 
-export const steamProfile = record("profile", STEAM_ID, { personaname: "sam_plays", steamid: STEAM_ID })
+export const steamProfile = record("profile", STEAM_ID, { personaname: "Sam Plays", steamid: STEAM_ID })
 export const steamGame = (n: number) =>
   record("owned_games", `${STEAM_ID}:${n}`, { appid: 400 + n, id: `${STEAM_ID}:${n}`, name: `Portal ${n}`, playtime_forever: 60 * n, steamid: STEAM_ID })
 

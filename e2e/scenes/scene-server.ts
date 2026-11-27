@@ -64,7 +64,7 @@ const catalogFile = join(dirname(dbPath), "scene-catalog.json")
 const { createSceneInstallService } = await import(join(here, "scene-catalog.ts"))
 
 const server = await startServer({
-  connectorInstallService: createSceneInstallService(catalogFile),
+  connectorInstallService: createSceneInstallService(catalogFile, join(codeRoot, "reference-implementation/test/fixtures/shipped-manifests/connectors")),
   ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
   connectorPathResolver: sceneConnectorPath,
   staticSecretCredentialProber: sceneProber,

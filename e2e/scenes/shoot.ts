@@ -116,6 +116,7 @@ function fillPath(path: string, seeded: Seeded): string {
   return path
     .replace(/\{conn:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.connections[as] ?? `missing-${as}`))
     .replace(/\{run:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.runs[as] ?? `missing-${as}`))
+    .replace(/\{grant:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.grants[as] ?? `missing-${as}`))
 }
 
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((f) => f)"

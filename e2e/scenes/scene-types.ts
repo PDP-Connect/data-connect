@@ -64,6 +64,29 @@ export type SceneStep =
   | { readonly register: readonly ConnectorKey[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
+  /**
+   * An app gets access to a source's streams through the server's real grant flow, with a scripted
+   * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
+   * `as` names the grant for a later `revokeGrant`.
+   */
+  | { readonly grant: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  /**
+   * The owner fills the connector's own setup form in the console and presses its button, as a person
+   * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
+   * `fill` maps a field's visible label (a substring) to what is typed.
+   */
+  | {
+      readonly form: {
+        readonly as: string
+        readonly button: string
+        readonly connector: ConnectorKey
+        readonly fill: Readonly<Record<string, string>>
+        readonly first: Script
+        readonly path: string
+      }
+    }
+  /** The owner revokes an app's access (the grant's own revoke call). */
+  | { readonly revokeGrant: string }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
   | { readonly clock: string }
   /** A real owner action through the owner API. */
@@ -76,7 +99,7 @@ export type SceneStep =
   | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
 
 export interface ScenePage {
-  /** Path with `{conn:<as>}` and `{run:<as>}` placeholders (the last run of that connection). */
+  /** Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection) and `{grant:<as>}` placeholders. */
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string

@@ -11,6 +11,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 
 export interface CatalogFixtureEntry {
   readonly connector: string
@@ -24,7 +25,7 @@ function read(file: string): readonly CatalogFixtureEntry[] {
   return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as CatalogFixtureEntry[]) : []
 }
 
-export function createSceneInstallService(file: string) {
+export function createSceneInstallService(file: string, manifestDir?: string) {
   const refuse = () => Promise.reject(new Error("A scene does not install connectors."))
   const catalog = async () =>
     read(file).map(entry => ({
@@ -61,7 +62,21 @@ export function createSceneInstallService(file: string) {
     addLocalSource: refuse,
     catalog,
     catalogView: async () => ({ entries: await catalog(), fetchedAt: "2026-11-27T00:00:00Z", fresh: true }),
-    inspectSelected: async () => ({ status: "none" as const }),
+    // A real install has a verified package for each installed connector, with its own manifest. The scene
+    // installs the shipped manifest for each connector it lists as installed, so the server's readiness
+    // verdict (browser-bound, host ready) is computed from the real manifest, not from a missing package.
+    inspectSelected: async (connectorId: string) => {
+      const entry = read(file).find(item => item.connector === connectorId || connectorId.endsWith(`/${item.connector}`))
+      const path = entry && manifestDir ? join(manifestDir, entry.connector, "manifest.json") : null
+      if (!(entry && path && existsSync(path))) return { status: "none" as const }
+      return {
+        digest: digest(entry.installed),
+        manifest: JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>,
+        source: "installed" as const,
+        status: "active" as const,
+        version: entry.installed,
+      }
+    },
     install: refuse,
     installedConnectorIds: async () => (await status()).map(record => record.connectorId),
     listLocalSources: async () => [],

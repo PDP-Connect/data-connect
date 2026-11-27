@@ -20,6 +20,8 @@ import { SceneError, type Stack } from "./stack.ts"
 export interface Seeded {
   readonly connections: Record<string, string>
   readonly runs: Record<string, string>
+  /** Grant ids by the `as` of a grant step. */
+  readonly grants: Record<string, string>
   readonly runStatus: Record<string, string>
   readonly sceneNow: () => number
 }
@@ -53,7 +55,8 @@ export async function signIn(context: BrowserContext, stack: Stack): Promise<voi
 }
 
 async function call(request: APIRequestContext, method: string, url: string, data?: unknown) {
-  const response = await request.fetch(url, { data, method })
+  // The consent routes answer a page unless JSON is asked for; the others ignore it.
+  const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
   const text = await response.text()
   let body: any = null
   try {
@@ -274,6 +277,82 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     runStatus[step.run] = await drive(key, runId, step.script)
   }
 
+  async function form(step: Extract<SceneStep, { form: unknown }>["form"]) {
+    await register(step.connector)
+    await enqueue(step.connector, step.first)
+    const page = await context.newPage()
+    try {
+      await page.goto(`${stack.baseUrl}${step.path}`, { waitUntil: "networkidle" })
+      for (const [label, value] of Object.entries(step.fill)) await page.getByLabel(label, { exact: false }).first().fill(value)
+      await Promise.all([
+        page.waitForURL(url => !url.pathname.startsWith(step.path.split("?")[0]!), { timeout: 30_000 }),
+        page.getByRole("button", { name: step.button }).click(),
+      ])
+      await page.waitForLoadState("networkidle").catch(() => null)
+      const onStatus = /\/connect\/status\/([^/?]+)/.exec(page.url())
+      const onRun = /\/syncs\/([^/?]+)/.exec(page.url())
+      if (!(onStatus || onRun)) throw new SceneError("scene", `After the form the page was ${page.url()}, not a first-sync or sign-in page`, "Check the button label and that every required field is in `fill`")
+      let connectionId = onStatus ? decodeURIComponent(onStatus[1]!) : ""
+      let runId = onRun ? decodeURIComponent(onRun[1]!) : ""
+      for (let attempt = 0; attempt < 100 && !(connectionId && runId); attempt++) {
+        const row = (runId
+          ? db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE run_id = ?").get(runId)
+          : db().prepare("SELECT run_id, connector_instance_id FROM run_history WHERE connector_instance_id = ? ORDER BY rowid DESC").get(connectionId)) as { run_id?: string; connector_instance_id?: string } | undefined
+        runId = row?.run_id ?? runId
+        connectionId = row?.connector_instance_id ?? connectionId
+        if (!(connectionId && runId)) await delay(250)
+      }
+      if (!runId) throw new SceneError("scene", "The form started no first sync", "Check the connector's setup")
+      connections[step.as] = connectionId
+      keys[step.as] = step.connector
+      runs[step.as] = runId
+      runStatus[step.as] = await drive(step.connector, runId, step.first)
+    } finally {
+      await page.close()
+    }
+  }
+
+  const grants: Record<string, string> = {}
+  const clients: Record<string, string> = {}
+  async function grant(step: Extract<SceneStep, { grant: unknown }>["grant"]) {
+    await register(step.source)
+    const sourceId = manifestFor(stack, step.source).source?.id
+    if (!sourceId) throw new SceneError("scene", `The manifest for ${step.source} has no source id`, "Use a shipped manifest with a `source`")
+    const origin = stack.baseUrl
+    const client = must(
+      await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      `Registering the app ${step.client}`,
+      "The scripted client uses dynamic registration"
+    )
+    const pushed = must(
+      await call(request, "POST", `${origin}/oauth/par`, {
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name })), type: "https://pdpp.dev/data-access" }],
+        client_id: client.client_id,
+      }),
+      `The app's request for ${step.source}`,
+      "The source id is the manifest's `source.id`; the streams must exist in the manifest"
+    )
+    const review = must(
+      await call(request, "POST", `${origin}/consent/review`, { request_uri: pushed.request_uri }),
+      "The owner's review of the request",
+      "Is the owner signed in?"
+    )
+    const approved = must(
+      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: pushed.request_uri }),
+      "The owner's approval",
+      "The review revision must match"
+    )
+    grants[step.as] = String(approved.grant?.grant_id ?? "")
+    clients[step.as] = String(client.client_id)
+    if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")
+  }
+
+  async function revokeGrant(name: string) {
+    const clientId = clients[name]
+    if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
+    must(await call(request, "POST", `${stack.asUrl}/_ref/app-access/remove`, { client_ids: [clientId] }), "Removing the app's access", "")
+  }
+
   async function setOffset(next: number) {
     offset = next
     await writeFile(stack.clockFile, JSON.stringify({ offsetMs: offset }))
@@ -290,6 +369,9 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await mkdir(queueDir(key), { recursive: true })
       await writeFile(join(queueDir(key), "uninstalled"), "")
     }
+    else if ("form" in step) await form(step.form)
+    else if ("grant" in step) await grant(step.grant)
+    else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
     else if ("catalog" in step) await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
@@ -308,7 +390,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       handle.close()
     }
   }
-  return { connections, runStatus, runs, sceneNow: () => Date.now() + offset }
+  return { connections, grants, runStatus, runs, sceneNow: () => Date.now() + offset }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

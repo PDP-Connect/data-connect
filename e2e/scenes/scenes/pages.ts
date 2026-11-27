@@ -3,7 +3,7 @@
 
 /** The pages an owner meets most, in the states the scene server can honestly be put in. */
 
-import { defineScene, done, type SceneStep } from "../scene-types.ts"
+import { defineScene, done, type SceneMessage, type SceneStep } from "../scene-types.ts"
 import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 
 const auto = (key: string, as: string): SceneStep => ({ as, connect: key, first: "auto" })
@@ -63,7 +63,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", path: "/sources/add" }],
     step: 1,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }, { available: "1.0.0", connector: "github_browser", installed: "1.0.0" }] }],
+    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
     title: "Add a data source: the catalog",
   }),
   defineScene({
@@ -71,7 +71,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "Steam", path: "/sources/add/steam" }],
     step: 2,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }, { available: "1.0.0", connector: "github_browser", installed: "1.0.0" }] }],
+    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
     title: "Add a data source: the form for a source that takes a saved key",
   }),
   defineScene({
@@ -79,8 +79,56 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{ expect: "can't be added here yet", path: "/sources/add/github_browser" }],
     step: 3,
-    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }, { available: "1.0.0", connector: "github_browser", installed: "1.0.0" }] }],
+    steps: [{ register: ["steam", "venmo", "github", "amazon", "chase", "github_browser"] }, { catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }, { available: "1.0.0", connector: "venmo", installed: "1.0.0" }, { available: "1.0.0", connector: "github", installed: "1.0.0" }, { available: "1.0.0", connector: "amazon", installed: "1.0.0" }, { available: "1.0.0", connector: "chase", installed: "1.0.0" }] }],
     title: "Add a data source: a browser-sign-in source this computer cannot set up yet",
+  }),
+  defineScene({
+    id: "add-key-submitted-accepted",
+    journey: "add-source",
+    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    step: 5,
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "ABCDEF0123456789ABCDEF0123456789" }, first: steamRun(2), path: "/connect/static-secret/steam" } }],
+    title: "Add a data source: the Steam form filled in and accepted, landing on the first sync",
+  }),
+  defineScene({
+    id: "add-key-submitted-rejected",
+    journey: "add-source",
+    pages: [{ expect: "Steam", name: "first-sync", path: "/connect/status/{conn:a}" }],
+    step: 6,
+    steps: [{ form: { as: "a", button: "Connect Steam", connector: "steam", fill: { "Steam identity": "76561198000000000", "Steam API Key": "WRONGKEY0000000000000000000000000" }, first: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, path: "/connect/static-secret/steam" } }],
+    title: "Add a data source: the Steam form filled in with a key Steam rejects",
+  }),
+  defineScene({
+    id: "add-signin-form",
+    journey: "add-source",
+    pages: [{ expect: "Venmo", name: "signin-form", path: "/sources/add/venmo" }],
+    step: 7,
+    steps: [{ register: ["venmo"] }, { catalog: [{ available: "1.0.0", connector: "venmo", installed: "1.0.0" }] }],
+    title: "Add a data source: the form for a service that signs in through a browser, package installed",
+  }),
+  defineScene({
+    id: "add-signin-form-submitted",
+    journey: "add-source",
+    pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    step: 8,
+    steps: [
+      { register: ["venmo"] },
+      { catalog: [{ available: "1.0.0", connector: "venmo", installed: "1.0.0" }] },
+      {
+        form: {
+          as: "a",
+          button: "Connect Venmo",
+          connector: "venmo",
+          fill: { "Venmo password": "scene-password", "Venmo phone": "sam@example.com" },
+          first: {
+            answers: { req_sign_in: "leave" },
+            messages: [{ kind: "manual_action", message: "Sign in to Venmo in the browser", request_id: "req_sign_in", timeout_seconds: 600, type: "INTERACTION" } as unknown as SceneMessage, done(0)],
+          },
+          path: "/sources/add/venmo",
+        },
+      },
+    ],
+    title: "Add a data source: the Venmo sign-in form filled in, then the sign-in browser opens",
   }),
   defineScene({
     id: "add-setup-in-progress",
@@ -132,5 +180,21 @@ export const pageScenes = [
     step: 1,
     steps: [],
     title: "Apps that can read: none",
+  }),
+  defineScene({
+    id: "apps-one-app",
+    journey: "apps",
+    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    step: 3,
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
+    title: "Apps that can read: one app with access to Steam, granted through the real consent flow",
+  }),
+  defineScene({
+    id: "apps-access-revoked",
+    journey: "apps",
+    pages: [{ expect: "Scene Assistant", path: "/grants" }],
+    step: 4,
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }, { revokeGrant: "g" }],
+    title: "Apps that can read: the owner revoked an app's access",
   }),
 ] as const
