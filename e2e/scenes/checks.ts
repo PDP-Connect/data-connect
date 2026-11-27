@@ -153,8 +153,13 @@ export function pageChecks(phone: boolean): PageFacts {
       const o = other.getBoundingClientRect()
       return o.left < cx + 12 && o.right > cx - 12 && o.top < cy + 12 && o.bottom > cy - 12
     })
-    if ((r.width < 24 || r.height < 24) && crowded) add("tap-target", "high", "L3", el, `${Math.round(r.width)}x${Math.round(r.height)} under 24x24 and crowded: "${text(el).slice(0, 40)}"`)
-    else if (phone && (r.width < 44 || r.height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(r.width)}x${Math.round(r.height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
+    // An invisible ::after hit area (position:absolute, real size) counts as part of the target.
+    const after = getComputedStyle(el, "::after")
+    const grown = after.content !== "none" && after.position === "absolute"
+    const width = Math.max(r.width, grown ? Number.parseFloat(after.width) || 0 : 0)
+    const height = Math.max(r.height, grown ? Number.parseFloat(after.height) || 0 : 0)
+    if ((width < 24 || height < 24) && crowded) add("tap-target", "high", "L3", el, `${Math.round(width)}x${Math.round(height)} under 24x24 and crowded: "${text(el).slice(0, 40)}"`)
+    else if (phone && (width < 44 || height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(width)}x${Math.round(height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
   }
   for (let i = 0; i + 1 < interactive.length; i++) {
     const [a, b] = [interactive[i], interactive[i + 1]]

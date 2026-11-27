@@ -27,7 +27,7 @@ export async function writeGallery(
           .map(f => `<li class="${f.severity}"><b>${escape(f.rule)}</b> [${escape(f.bar)}] ${escape(f.detail)}</li>`)
           .join("")
         return `<figure><a href="${escape(r.picture)}"><img loading="lazy" src="${escape(r.picture)}" alt="${escape(`${r.title}, ${r.size.name}, ${r.theme}`)}"></a>
-<figcaption>${escape(r.url)} · ${r.size.name} · ${r.theme}${r.loading ? " · loading" : ""}${r.expect.found ? "" : " · <b>expected text missing</b>"}
+<figcaption>${escape(r.url)} · ${r.size.name} · ${r.theme}${r.loading ? " · loading" : ""}${r.fullPicture && r.fullPicture !== r.picture ? ` · <a href="${escape(r.fullPicture)}">whole page (${r.pageHeight}px, fold at ${r.fold}px)</a>` : ""}${r.expect.found ? "" : " · <b>expected text missing</b>"}
 <a href="${escape(r.text)}">text</a> <a href="${escape(r.aria)}">aria</a>${findings ? `<ul>${findings}</ul>` : ""}</figcaption></figure>`
       })
       const states = first ? Object.entries(first.states).map(([type, members]) => `${type}: ${members.join(", ")}`).join("; ") : ""

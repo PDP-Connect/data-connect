@@ -81,6 +81,7 @@ const PASSING = [
   ["a separator with low contrast", `<nav aria-label="Breadcrumb"><span style="color:#bbb">/</span><a href="/x" style="display:inline-block;padding:14px">Home</a></nav><h1>Home</h1><p>Welcome.</p>`],
   ["a checkbox inside a large label", `<label style="display:flex;padding:16px;min-height:48px"><input type="checkbox" style="width:13px;height:13px"/> Failed only</label>`],
   ["a one-item trail above the title", `<nav aria-label="Breadcrumb"><ol><li><a href="/s" style="display:inline-block;padding:14px">Data sources</a></li></ol></nav><h1>Steam</h1><p>Connected.</p>`],
+  ["a small link with an invisible 44px hit area", `<style>a.t{position:relative;display:inline-block}a.t::after{content:"";position:absolute;top:50%;left:50%;width:max(100%,44px);height:max(100%,44px);transform:translate(-50%,-50%)}</style><a class="t" href="/z" style="font-size:12px">Small</a>`],
   ["a heading with its own content", `<h2>Didn't come</h2><ul aria-label="Didn't come"><li>Transactions</li></ul>`],
   ["a mark of 24px with strong contrast on a dark bar", `<header style="background:#111;color:#fff"><a href="/" style="display:inline-block;padding:14px;color:#fff"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#fff"/></svg>DataConnect</a></header>`],
 ]

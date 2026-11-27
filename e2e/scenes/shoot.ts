@@ -11,7 +11,7 @@ import { existsSync, readdirSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { type Browser, type BrowserContext, chromium } from "playwright"
+import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks } from "./checks.ts"
@@ -55,7 +55,14 @@ export interface ShotRecord {
   loading: boolean
   status: number | null
   ms: number
+  /** The first screen, as a person sees it without scrolling. */
   picture: string
+  /** The whole page: the viewport grown to the scroll height of the inner scroller. Same as `picture` when nothing scrolls. */
+  fullPicture: string
+  /** Pixels from the top of the page that are seen without scrolling (the fold line). */
+  fold: number
+  /** Height of the whole page in pixels. */
+  pageHeight: number
   text: string
   aria: string
   consoleErrors: string[]
@@ -64,6 +71,38 @@ export interface ShotRecord {
   observed?: { SourceStatusRow: Record<string, number | null> }
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
+}
+
+/**
+ * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
+ * inside its main area, so a tall page needs the viewport grown by the inner scroller's
+ * hidden height; the viewport is put back after.
+ */
+export async function captureShots(
+  page: Page,
+  viewport: { width: number; height: number },
+  files: { first: string; full: string }
+): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
+  await page.screenshot({ fullPage: false, path: files.first })
+  const hidden = await page.evaluate(() => {
+    let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
+    for (const el of document.querySelectorAll("*")) {
+      const overflow = getComputedStyle(el).overflowY
+      if ((overflow === "auto" || overflow === "scroll") && el.scrollHeight > el.clientHeight + 1)
+        extra = Math.max(extra, el.scrollHeight - el.clientHeight)
+    }
+    return extra
+  })
+  const grown = Math.min(hidden, 16_000)
+  if (grown <= 0) {
+    await page.screenshot({ fullPage: false, path: files.full })
+    return { fold: viewport.height, fullPicture: false, pageHeight: viewport.height }
+  }
+  await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
+  await delay(200)
+  await page.screenshot({ fullPage: true, path: files.full })
+  await page.setViewportSize(viewport)
+  return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
 }
 
 export interface SceneFailure {
@@ -96,7 +135,7 @@ async function capture(
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
-      const context = await browser.newContext({ colorScheme: theme, storageState, viewport })
+      const context = await browser.newContext({ colorScheme: theme, hasTouch: sizeName === "phone", storageState, viewport })
       await context.addInitScript(NAME_SHIM)
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
@@ -113,12 +152,13 @@ async function capture(
           const started = Date.now()
           let status: number | null = null
           let facts: PageFacts
+          let shots: Awaited<ReturnType<typeof captureShots>>
           if (loading) {
             for (const proxy of stack.proxies) proxy.delayMs = 6000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(1500)
             facts = await page.evaluate(pageChecks, sizeName === "phone")
-            await page.screenshot({ fullPage: true, path: join(shotsDir, `${base}.png`) })
+            shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
             for (const proxy of stack.proxies) proxy.delayMs = 0
           } else {
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
@@ -127,7 +167,7 @@ async function capture(
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
             await delay(300)
             facts = await page.evaluate(pageChecks, sizeName === "phone")
-            await page.screenshot({ fullPage: true, path: join(shotsDir, `${base}.png`) })
+            shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           }
           const text = await page.innerText("body").catch(() => "")
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
@@ -146,6 +186,9 @@ async function capture(
             loading,
             ms: Date.now() - started,
             page: scenePage.path,
+            fold: shots.fold,
+            fullPicture: shots.fullPicture ? `shots/${base}--full.png` : `shots/${base}.png`,
+            pageHeight: shots.pageHeight,
             picture: `shots/${base}.png`,
             scene: scene.id,
             seed: { connections: seeded.connections, runStatus: seeded.runStatus, runs: seeded.runs },
