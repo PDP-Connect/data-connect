@@ -67,8 +67,8 @@ export const listScenes = [
     journey: "sync-history",
     pages: [{ expect: "No app has read your data yet", name: "audit", path: "/audit" }],
     step: 1,
-    steps: [],
-    title: "Activity: no app has read anything yet",
+    steps: [steam("a", steamRun(2))],
+    title: "Activity: one source synced, no app has read anything yet",
   }),
   defineScene({
     id: "history-today",
