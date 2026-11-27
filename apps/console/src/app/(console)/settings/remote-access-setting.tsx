@@ -1219,7 +1219,7 @@ export function RemoteAccessSetting({
       {inventory?.earlierSetup === "needs_reentry" ? (
         <p className="text-sm text-muted-foreground">An earlier setup was saved by an older version. Enter it again to turn remote access on.</p>
       ) : null}
-      {journalWarning && state.lifecycle?.cleanup !== "unconfirmed" ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
+      {journalWarning ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
       {state.recovery?.actions.includes("check") ? (
         <Button disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
       ) : null}
