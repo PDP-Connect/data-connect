@@ -18,7 +18,7 @@ export const browseScenes = [
       { expect: "Portal", name: "search", path: "/search?q=Portal" },
       { expect: "Steam", name: "explore", path: "/explore" },
       { expect: "Steam", name: "schedules", path: "/schedules" },
-      { expect: "Steam", name: "audit", path: "/audit" },
+      { expect: "No app has read your data yet", name: "audit", path: "/audit" },
     ],
     step: 1,
     steps: [steam("a", steamRun(2))],
