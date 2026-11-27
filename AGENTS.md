@@ -58,6 +58,7 @@ Use skills only when the task matches; explore the code first.
 - Patch-first debugging: invoke patch-first-debugging for normal bug fixes, regressions, or surgical code changes where the main need is narrow scope, minimal diffs, and targeted verification.
 - Test-fix harnesses: invoke test-fix-loop when the user wants a constrained failing-test repair loop, minimal-patch harness, or automated test-fix workflow; use this for loop orchestration, not ordinary bug fixing.
 - Committing: invoke committing skill only when user explicitly asks to commit.
+- Console states and screenshots: to see a page in a given state (first sync, source status, lists, history) at phone and desktop size, use the scenes tool, `e2e/scenes/README.md`.
 
 ### Contributing
 

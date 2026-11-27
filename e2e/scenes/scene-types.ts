@@ -1,0 +1,103 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The scene format. A scene is a list of owner-visible steps run against a
+ * fresh reference server (setup, runs, clock moves, owner actions), then the
+ * pages to photograph. Messages are the connector protocol's own type, so a
+ * protocol change breaks a scene at type-check; the runtime's validators
+ * reject at seed time what the product would reject.
+ */
+
+import type { EmittedMessage } from "@pdpp/connector-protocol"
+
+type RecordMessage = Extract<EmittedMessage, { type: "RECORD" }>
+
+/** A protocol message; `emitted_at` on records is filled in when the run starts. */
+export type SceneMessage =
+  | Exclude<EmittedMessage, RecordMessage>
+  | (Omit<RecordMessage, "emitted_at"> & { emitted_at?: string })
+  /** Stop here until the shots are taken: the run is still going. */
+  | { type: "_hold" }
+
+export interface Script {
+  readonly messages: readonly SceneMessage[]
+  /**
+   * How the owner answers each INTERACTION, by request id. "leave" keeps it
+   * open (the run waits for the person). Default "success".
+   */
+  readonly answers?: Readonly<Record<string, "success" | "cancelled" | "leave">>
+}
+
+/** A shipped manifest key under reference-implementation/test/fixtures/shipped-manifests/connectors. */
+export type ConnectorKey = string
+
+export type SceneStep =
+  /**
+   * Add a data source the way the owner does. Static-secret connectors: draft
+   * connection, then the sign-in capture, which starts the first sync. Others:
+   * the connector's own "run" action. `as` names the connection for later steps
+   * and page paths.
+   */
+  | {
+      readonly connect: ConnectorKey
+      readonly as: string
+      readonly displayName?: string
+      readonly fields?: Readonly<Record<string, string>>
+      readonly secret?: Readonly<Record<string, string>> | string
+      /** "auto": one schema-valid record for each of the first two streams, then DONE. */
+      readonly first: Script | "auto"
+    }
+  /** Start adding a static-secret source and stop before the sign-in is saved. */
+  | { readonly draft: ConnectorKey; readonly as: string; readonly displayName?: string; readonly fields?: Readonly<Record<string, string>> }
+  /**
+   * Make the connector's program unavailable (no install answers for it), as
+   * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
+   */
+  | { readonly uninstall: string }
+  /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
+  | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
+  /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
+  | { readonly clock: string }
+  /** A real owner action through the owner API. */
+  | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
+  /**
+   * A direct write for a state no owner or runtime path reaches. Marks the
+   * scene `seededBy: "store"`. Runs inside the server's storage, after the
+   * steps before it.
+   */
+  | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
+
+export interface ScenePage {
+  /** Path with `{conn:<as>}` and `{run:<as>}` placeholders (the last run of that connection). */
+  readonly path: string
+  /** Visible text that proves the page shows the scene's state. */
+  readonly expect: string
+  readonly name?: string
+}
+
+export interface Scene {
+  readonly id: string
+  readonly title: string
+  readonly journey?: string
+  readonly step?: number
+  readonly steps: readonly SceneStep[]
+  readonly pages: readonly ScenePage[]
+}
+
+export function defineScene<const T extends Scene>(scene: T): T {
+  return scene
+}
+
+/** A record with its key taken from the data's primary key field. */
+export function record(stream: string, key: string, data: Record<string, unknown>): SceneMessage {
+  return { data: data as RecordMessage["data"], key, stream, type: "RECORD" }
+}
+
+export function done(records: number): SceneMessage {
+  return { records_emitted: records, status: "succeeded", type: "DONE" } as SceneMessage
+}
+
+export function seededBy(scene: Scene): "runtime" | "store" {
+  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
+}

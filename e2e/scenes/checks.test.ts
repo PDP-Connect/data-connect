@@ -1,0 +1,68 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Each mechanical check fires on a page made to break it and stays silent on
+ * a clean page. Needs the Chromium headless shell; run with:
+ * node --import tsx --test e2e/scenes/checks.test.ts
+ */
+
+import assert from "node:assert/strict"
+import { after, before, test } from "node:test"
+import { type Browser, chromium } from "playwright"
+import { outlineCheck, pageChecks, textChecks } from "./checks.ts"
+import { findChromium } from "./shoot.ts"
+
+let browser: Browser
+before(async () => {
+  browser = await chromium.launch({ executablePath: findChromium() })
+})
+after(() => browser.close())
+
+const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
+<nav aria-label="Breadcrumb"><ol><li><a href="/sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
+<main><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></main>`
+
+async function rules(body: string, phone = true, width = 390) {
+  const page = await browser.newPage({ viewport: { height: 844, width } })
+  await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+  await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+  const facts = await page.evaluate(pageChecks, phone)
+  await page.close()
+  return new Set(facts.findings.map(f => f.rule))
+}
+
+test("a clean page has no findings", async () => {
+  assert.deepEqual([...(await rules(CLEAN))], [])
+})
+
+const broken: [string, string][] = [
+  ["overflow", `<div style="width:600px">wide</div>`],
+  ["cut-off", `<p style="width:80px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">A long name that does not fit</p>`],
+  ["tap-target", `<button style="all:unset;font-size:10px">A</button><button style="all:unset;font-size:10px">B</button>`],
+  ["tap-target-phone", `<a href="/y" style="display:inline-block;padding:4px 8px">Alone</a>`],
+  ["contrast", `<p style="color:#bbb">Hard to read</p>`],
+  ["tiny-text", `<p style="font-size:10px">Small print</p>`],
+  ["placeholder-name", `<p>Sign in to this data source again.</p>`],
+  ["duplicate-neighbour", `<a href="/a" style="display:inline-block;padding:14px">Try again</a><a href="/b" style="display:inline-block;padding:14px">Try again</a>`],
+  ["orphan-heading", `<h2>Didn't come</h2><h2>Next</h2><p>x</p>`],
+  ["logo-link", `<header><svg width="20" height="20"></svg>DataConnect</header>`],
+  ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li>Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
+]
+for (const [rule, body] of broken) {
+  test(`${rule} fires on a page that breaks it`, async () => {
+    assert.ok((await rules(body)).has(rule), rule)
+  })
+}
+
+test("raw codes and stack text are found in owner text", () => {
+  assert.ok(textChecks("Failed: session_expired").some(f => f.rule === "raw-code"))
+  assert.ok(textChecks("TypeError: x at run (/app/a.js:1:2)").some(f => f.rule === "raw-code"))
+  assert.equal(textChecks("Venmo asked for a new sign-in.").length, 0)
+})
+
+test("a loading screen whose title moves is found", () => {
+  const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
+  assert.equal(outlineCheck(loaded, loaded, "Steam").length, 0)
+  assert.ok(outlineCheck([{ box: [0, 40, 300, 40], selector: "main > h1" }], loaded, "").some(f => f.rule === "loading-outline"))
+})

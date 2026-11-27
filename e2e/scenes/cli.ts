@@ -1,0 +1,284 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * scenes: make every console state appear on demand, photograph it, check it.
+ * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check> [flags]
+ * Output is JSON when stdout is not a terminal (or with --json); --human forces text.
+ * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed.
+ */
+
+import { execFileSync, spawnSync } from "node:child_process"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+// @ts-expect-error: plain JavaScript module without types.
+import { runOwnedHarness } from "../harness.mjs"
+import { coverage } from "./coverage.ts"
+import type { Finding } from "./checks.ts"
+import { seededBy } from "./scene-types.ts"
+import { scenes } from "./scenes/index.ts"
+import { seedScene, signIn } from "./seed.ts"
+import { findChromium, type ShotRecord, type SceneFailure, SIZES, shoot, type SizeName, type Theme } from "./shoot.ts"
+import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts } from "./stack.ts"
+
+const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2 } as const
+const DEFAULT_OUT = join(homedir(), ".tmp/dc-design/scenes/out")
+process.env.TEST_TMPDIR ??= join(homedir(), ".tmp/dc-scenes-scratch")
+mkdirSync(process.env.TEST_TMPDIR, { recursive: true })
+
+const argv = process.argv.slice(2)
+const command = argv[0]
+const flags = new Map<string, string[]>()
+const positional: string[] = []
+for (let i = 1; i < argv.length; i++) {
+  const arg = argv[i]
+  if (arg.startsWith("--")) {
+    const [name, inline] = arg.slice(2).split("=", 2)
+    const value = inline ?? (argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "true")
+    flags.set(name, [...(flags.get(name) ?? []), ...value.split(",")])
+  } else positional.push(arg)
+}
+const flag = (name: string) => flags.get(name)?.[0]
+const json = flags.has("json") || (!flags.has("human") && !process.stdout.isTTY)
+
+function emit(value: unknown, human: () => string) {
+  process.stdout.write(json ? `${JSON.stringify(value, null, 2)}\n` : `${human()}\n`)
+}
+
+function fail(code: keyof typeof EXIT | "usage", message: string, hint: string): never {
+  process.stderr.write(`${JSON.stringify({ error: { code, hint, message } })}\n`)
+  process.exit(EXIT[code as keyof typeof EXIT] ?? 1)
+}
+
+/** Inverted coverage tables: scene id -> { type: [member] }. */
+function statesByScene(): Record<string, Record<string, string[]>> {
+  const out: Record<string, Record<string, string[]>> = {}
+  for (const [type, table] of Object.entries(coverage)) {
+    for (const [member, entry] of Object.entries(table as Record<string, unknown>)) {
+      if (!Array.isArray(entry)) continue
+      for (const id of entry as string[]) {
+        out[id] ??= {}
+        out[id][type] = [...(out[id][type] ?? []), member]
+      }
+    }
+  }
+  return out
+}
+
+function pickScenes() {
+  const wanted = flags.get("scene")
+  if (!wanted) return [...scenes]
+  const unknown = wanted.filter(id => !scenes.some(scene => scene.id === id))
+  if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, "List them: npm --prefix e2e run scenes -- list")
+  return scenes.filter(scene => wanted.includes(scene.id))
+}
+
+function codeRoot(): string {
+  return resolve(flag("code") ?? repoRoot)
+}
+
+function codeRev(root: string): string {
+  try {
+    const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "apps/console", "reference-implementation"], { encoding: "utf8" }).trim()
+    return dirty ? `${head}+dirty` : head
+  } catch {
+    return "unknown"
+  }
+}
+
+function newestMtime(dir: string): number {
+  let newest = 0
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) newest = Math.max(newest, newestMtime(path))
+    // Tests are not part of the build.
+    else if (!/\.test\.[cm]?[jt]sx?$/.test(entry.name)) newest = Math.max(newest, statSync(path).mtimeMs)
+  }
+  return newest
+}
+
+function buildIsStale(root: string): boolean {
+  const id = join(root, "apps/console/.next/BUILD_ID")
+  return !existsSync(id) || newestMtime(join(root, "apps/console/src")) > statSync(id).mtimeMs
+}
+
+const WORKSPACE_DIST = [
+  "packages/connector-protocol",
+  "packages/collector-runtime",
+  "reference-implementation/vendor/read-core",
+  "reference-implementation/vendor/cli",
+  "reference-implementation/vendor/mcp-server",
+]
+
+async function doctor() {
+  const root = codeRoot()
+  const report: Record<string, unknown> = { codeRoot: root }
+  const built: string[] = []
+  for (const dir of WORKSPACE_DIST) {
+    if (!existsSync(join(root, dir))) continue
+    if (existsSync(join(root, dir, "dist"))) continue
+    const result = spawnSync("npm", ["run", "build"], { cwd: join(root, dir), encoding: "utf8" })
+    if (result.status !== 0) fail("environment", `Building ${dir} failed:\n${(result.stderr || result.stdout).slice(-800)}`, `Build it by hand: (cd ${dir} && npm run build)`)
+    built.push(dir)
+  }
+  report.builtWorkspaceDist = built
+  if (flags.has("build") || buildIsStale(root)) {
+    const started = Date.now()
+    const result = spawnSync(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", "--webpack"], {
+      cwd: join(root, "apps/console"),
+      encoding: "utf8",
+      env: { HOME: process.env.HOME, NEXT_TELEMETRY_DISABLED: "1", PATH: process.env.PATH },
+    })
+    if (result.status !== 0) fail("environment", `Console build failed:\n${(result.stdout + result.stderr).slice(-1200)}`, "Fix the build, then: npm --prefix e2e run scenes -- doctor --build")
+    report.consoleBuildSeconds = Math.round((Date.now() - started) / 1000)
+  }
+  report.consoleBuild = consoleBuildId(root)
+  report.chromium = findChromium() ?? null
+  if (!report.chromium) fail("environment", "No Chromium headless shell under ~/.cache/ms-playwright", "Install it once with network access: npm --prefix e2e exec -- playwright install chromium")
+  const free = await takePorts(5).then(
+    ports => {
+      releasePorts(ports)
+      return true
+    },
+    () => false
+  )
+  report.ports = { free, range: PORT_RANGE }
+  if (!free) fail("environment", "Ports 18700-18749 are busy", "Stop other scene runs (look for scene-server.ts processes)")
+  emit(report, () => Object.entries(report).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n"))
+}
+
+function list() {
+  const states = statesByScene()
+  const rows = scenes.map(scene => ({
+    id: scene.id,
+    journey: scene.journey ?? null,
+    pages: scene.pages.map(page => page.path),
+    seededBy: seededBy(scene),
+    states: states[scene.id] ?? {},
+    step: scene.step ?? null,
+    title: scene.title,
+  }))
+  emit(rows, () => rows.map(row => `${row.id}${row.seededBy === "store" ? " [store]" : ""}  ${row.title}`).join("\n"))
+}
+
+function states() {
+  const rows: { type: string; member: string; scenes: string[]; none?: string }[] = []
+  const known = new Set(scenes.map(scene => scene.id))
+  const unknown: string[] = []
+  for (const [type, table] of Object.entries(coverage)) {
+    for (const [member, entry] of Object.entries(table as Record<string, unknown>)) {
+      if (Array.isArray(entry)) {
+        rows.push({ member, scenes: entry as string[], type })
+        unknown.push(...(entry as string[]).filter(id => !known.has(id)))
+      } else rows.push({ member, none: (entry as { none: string }).none, scenes: [], type })
+    }
+  }
+  const gaps = rows.filter(row => row.scenes.length === 0)
+  emit({ gaps: gaps.length, states: rows, unknownScenes: unknown }, () =>
+    rows.map(row => `${row.type}.${row.member}: ${row.scenes.join(", ") || `NONE (${row.none ?? "no scene"})`}`).join("\n")
+  )
+  if (unknown.length) fail("usage", `Coverage names scenes that do not exist: ${unknown.join(", ")}`, "Fix e2e/scenes/coverage.ts")
+  if (gaps.length) process.exit(EXIT.findings)
+}
+
+function checkStaleOrExit(root: string) {
+  if (buildIsStale(root)) fail("environment", "The console build is older than apps/console/src", `Rebuild: npm --prefix e2e run scenes -- doctor --build${flag("code") ? ` --code ${flag("code")}` : ""}`)
+}
+
+async function runShoot() {
+  const root = codeRoot()
+  checkStaleOrExit(root)
+  const sizes = (flags.get("size") ?? ["phone", "desktop"]) as SizeName[]
+  const themes = (flags.get("theme") ?? ["light", "dark"]) as Theme[]
+  if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,desktop")
+  if (themes.some(theme => theme !== "light" && theme !== "dark")) fail("usage", `Unknown theme in ${themes.join(",")}`, "Use --theme light,dark")
+  const out = resolve(flag("out") ?? DEFAULT_OUT)
+  const result = await shoot({
+    chromium: findChromium(),
+    codeRev: codeRev(root),
+    codeRoot: root,
+    jobs: Number(flag("jobs") ?? 2),
+    loading: flags.has("loading"),
+    log: line => process.stderr.write(`${line}\n`),
+    out,
+    pageFilter: flag("page") ? new RegExp(flag("page") as string) : undefined,
+    scenes: pickScenes(),
+    sizes,
+    states: statesByScene(),
+    themes,
+  })
+  const findings = result.records.reduce((n, r) => n + r.checks.length, 0)
+  emit(
+    { failures: result.failures, findings, manifest: result.manifest, shots: result.records.length },
+    () => `${result.records.length} shots, ${findings} findings, ${result.failures.length} failed scenes\n${result.manifest}`
+  )
+  if (result.failures.length) {
+    const [first] = result.failures
+    fail(first.code === "environment" ? "environment" : "scene", `${result.failures.length} scene(s) failed; first: ${first.scene}: ${first.message}`, first.hint)
+  }
+}
+
+function check() {
+  const manifestPath = resolve(flag("manifest") ?? join(DEFAULT_OUT, "manifest.json"))
+  if (!existsSync(manifestPath)) fail("usage", `No manifest at ${manifestPath}`, "Make one: npm --prefix e2e run scenes -- shoot")
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { shots: ShotRecord[]; failures: SceneFailure[] }
+  const min = { high: 3, low: 1, medium: 2 }[flag("min-severity") ?? "low"] ?? 1
+  const rank = { high: 3, low: 1, medium: 2 }
+  const findings: (Finding & { scene: string; picture: string; size: string; theme: string })[] = []
+  for (const shot of manifest.shots)
+    for (const finding of shot.checks)
+      if (rank[finding.severity] >= min) findings.push({ ...finding, picture: shot.picture, scene: shot.scene, size: shot.size.name, theme: shot.theme })
+  const byRule: Record<string, number> = {}
+  for (const finding of findings) byRule[finding.rule] = (byRule[finding.rule] ?? 0) + 1
+  emit({ byRule, failures: manifest.failures, findings }, () =>
+    [`${findings.length} findings`, ...Object.entries(byRule).map(([rule, n]) => `  ${rule}: ${n}`)].join("\n")
+  )
+  process.exit(findings.length || manifest.failures.length ? EXIT.findings : EXIT.ok)
+}
+
+async function serve() {
+  const id = positional[0]
+  const scene = scenes.find(item => item.id === id)
+  if (!scene) fail("usage", `Unknown scene: ${id ?? "(none)"}`, "List them: npm --prefix e2e run scenes -- list")
+  const root = codeRoot()
+  checkStaleOrExit(root)
+  const { chromium } = await import("playwright")
+  const browser = await chromium.launch({ executablePath: findChromium() })
+  try {
+    await runOwnedHarness(
+      async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
+        const stack = await startStack({ launch, root: scratch, signal }, root)
+        const owner = await browser.newContext()
+        await signIn(owner, stack)
+        const seeded = await seedScene(scene, stack, owner)
+        const passwordFile = join(scratch, "owner-password")
+        writeFileSync(passwordFile, stack.password)
+        chmodSync(passwordFile, 0o600)
+        emit(
+          { baseUrl: stack.baseUrl, connections: seeded.connections, ownerPasswordFile: passwordFile, pages: scene.pages.map(p => p.path), runs: seeded.runs, stop: "Ctrl-C (SIGINT) stops and deletes everything" },
+          () => `${stack.baseUrl}  (password in ${passwordFile})\nCtrl-C stops.`
+        )
+        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
+        return 0
+      },
+      { timeoutMs: Number(flag("minutes") ?? 60) * 60_000 }
+    )
+  } catch (error) {
+    if (error instanceof SceneError) fail(error.code === "environment" ? "environment" : "scene", error.message, error.hint)
+    if (!/interrupted|timed out/.test((error as Error).message)) throw error
+  } finally {
+    await browser.close()
+  }
+}
+
+const commands: Record<string, () => unknown> = { check, doctor, list, serve, shoot: runShoot, states }
+if (!command || !commands[command])
+  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: list, states, doctor, serve <scene>, shoot, check. See e2e/scenes/README.md")
+try {
+  await commands[command]()
+} catch (error) {
+  if (error instanceof SceneError) fail(error.code === "environment" ? "environment" : error.code === "usage" ? "usage" : "scene", error.message, error.hint)
+  fail("environment", (error as Error).stack ?? String(error), "Run: npm --prefix e2e run scenes -- doctor")
+}

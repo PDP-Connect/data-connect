@@ -1,0 +1,224 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Mechanical checks, no model. `pageChecks` runs in the browser through
+ * `page.evaluate`, so it must not close over anything. The rest run on the
+ * captured text and boxes. Each finding names the bar line it maps to
+ * (~/.tmp/dc-design/scenes/judge/BAR.md, W and L lines).
+ */
+
+export type Severity = "high" | "medium" | "low"
+
+export interface Finding {
+  rule: string
+  severity: Severity
+  bar: string
+  selector: string
+  box: [number, number, number, number]
+  detail: string
+}
+
+export interface PageFacts {
+  findings: Finding[]
+  /** Top-level outline for the loading-screen comparison. */
+  outline: { selector: string; box: [number, number, number, number] }[]
+  title: string
+  trail: string[]
+}
+
+export function pageChecks(phone: boolean): PageFacts {
+  const findings: Finding[] = []
+  const vw = window.innerWidth
+  const canvas = document.createElement("canvas")
+  canvas.width = canvas.height = 1
+  const ctx = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D
+  const rgba = (color: string): number[] => {
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillStyle = "rgba(0,0,0,0)"
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 1, 1)
+    const d = ctx.getImageData(0, 0, 1, 1).data
+    return [d[0], d[1], d[2], d[3] / 255]
+  }
+  const over = (top: number[], bottom: number[]) => [0, 1, 2].map(i => top[i] * top[3] + bottom[i] * (1 - top[3]))
+  const luminance = (c: number[]) => {
+    const [r, g, b] = c.map(v => {
+      const s = v / 255
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const ratio = (a: number[], b: number[]) => {
+    const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m)
+    return (x + 0.05) / (y + 0.05)
+  }
+  const backdrop = (el: Element) => {
+    const layers: number[][] = []
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      const c = rgba(getComputedStyle(node).backgroundColor)
+      if (c[3] > 0) layers.push(c)
+      if (c[3] >= 1) break
+    }
+    let base = rgba(getComputedStyle(document.documentElement).backgroundColor)
+    if (base[3] < 1) base = [255, 255, 255, 1]
+    let out = base.slice(0, 3)
+    for (const layer of layers.reverse()) out = over(layer, out)
+    return out
+  }
+  const visible = (el: Element) => {
+    const r = el.getBoundingClientRect()
+    const s = getComputedStyle(el)
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05 &&
+      !el.closest("[aria-hidden='true'],[hidden],.sr-only")
+  }
+  const selector = (el: Element): string => {
+    const parts: string[] = []
+    for (let node: Element | null = el; node && parts.length < 5 && node !== document.body; node = node.parentElement) {
+      const testId = node.getAttribute("data-testid")
+      if (node.id) {
+        parts.unshift(`#${CSS.escape(node.id)}`)
+        break
+      }
+      if (testId) {
+        parts.unshift(`[data-testid="${testId}"]`)
+        break
+      }
+      const parent = node.parentElement
+      const same = parent ? [...parent.children].filter(c => c.tagName === node!.tagName) : []
+      parts.unshift(same.length > 1 ? `${node.tagName.toLowerCase()}:nth-of-type(${same.indexOf(node) + 1})` : node.tagName.toLowerCase())
+    }
+    return parts.join(" > ")
+  }
+  const box = (el: Element): [number, number, number, number] => {
+    const r = el.getBoundingClientRect()
+    return [Math.round(r.x + scrollX), Math.round(r.y + scrollY), Math.round(r.width), Math.round(r.height)]
+  }
+  const text = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim()
+  const ownText = (el: Element) => [...el.childNodes].some(n => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim())
+  const add = (rule: string, severity: Severity, bar: string, el: Element, detail: string) =>
+    findings.push({ bar, box: box(el), detail, rule, selector: selector(el), severity })
+
+  if (document.documentElement.scrollWidth > vw + 1)
+    findings.push({ bar: "L2", box: [0, 0, document.documentElement.scrollWidth, 0], detail: `page is ${document.documentElement.scrollWidth}px wide in a ${vw}px window`, rule: "overflow", selector: "html", severity: "high" })
+
+  const all = [...document.body.querySelectorAll("*")].filter(visible)
+  for (const el of all) {
+    const s = getComputedStyle(el)
+    const r = el.getBoundingClientRect()
+    if (r.right > vw + 1) {
+      let scroller = false
+      for (let p = el.parentElement; p; p = p.parentElement)
+        if (/auto|scroll/.test(getComputedStyle(p).overflowX)) {
+          scroller = true
+          break
+        }
+      if (!scroller) add("overflow", "high", "L2", el, `right edge at ${Math.round(r.right)}px, window is ${vw}px: "${text(el).slice(0, 60)}"`)
+    }
+    if (ownText(el)) {
+      const clamped = s.webkitLineClamp !== "none" && s.webkitLineClamp !== "" && el.scrollHeight > el.clientHeight + 2
+      const ellipsis = s.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1
+      const clipped = /hidden|clip/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 2
+      if (clamped || ellipsis || clipped)
+        add("cut-off", "high", "L1", el, `${clamped ? "line-clamped" : ellipsis ? "ellipsised" : "clipped"}: "${text(el).slice(0, 80)}"`)
+      const size = parseFloat(s.fontSize)
+      if (size < 12) add("tiny-text", "medium", "L8", el, `${size}px text: "${text(el).slice(0, 60)}"`)
+      const fg = rgba(s.color)
+      const bg = backdrop(el)
+      const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700)
+      const contrast = ratio(over(fg, bg), bg)
+      if (contrast < (large ? 3 : 4.5) && !el.closest("[disabled],[aria-disabled='true']"))
+        add("contrast", "high", "L7", el, `${contrast.toFixed(2)}:1 at ${size}px (needs ${large ? 3 : 4.5}): "${text(el).slice(0, 60)}"`)
+      const words = text(el)
+      if (/this data source|the source\b/i.test(words.replace(/^(this data source|the source)/i, "")))
+        add("placeholder-name", "medium", "W3", el, `placeholder name inside a sentence: "${words.slice(0, 100)}"`)
+    }
+  }
+
+  const interactive = all.filter(el => el.matches("a[href],button,[role=button],[role=link],input:not([type=hidden]),select,textarea,summary"))
+  for (const el of interactive) {
+    const r = el.getBoundingClientRect()
+    if (el.matches("a[href]") && getComputedStyle(el).display === "inline" && el.closest("p,li") && text(el.closest("p,li") as Element).length > text(el).length + 3)
+      continue // a link inside running text is exempt (WCAG 2.5.8 inline exception)
+    // WCAG 2.5.8 spacing exception: an undersized target passes when a 24px
+    // square on its centre touches no other target.
+    const cx = r.left + r.width / 2
+    const cy = r.top + r.height / 2
+    const crowded = interactive.some(other => {
+      if (other === el || other.contains(el) || el.contains(other)) return false
+      const o = other.getBoundingClientRect()
+      return o.left < cx + 12 && o.right > cx - 12 && o.top < cy + 12 && o.bottom > cy - 12
+    })
+    if ((r.width < 24 || r.height < 24) && crowded) add("tap-target", "high", "L3", el, `${Math.round(r.width)}x${Math.round(r.height)} under 24x24 and crowded: "${text(el).slice(0, 40)}"`)
+    else if (phone && (r.width < 44 || r.height < 44)) add("tap-target-phone", "low", "L3", el, `${Math.round(r.width)}x${Math.round(r.height)} under 44x44 on the phone: "${text(el).slice(0, 40)}"`)
+  }
+  for (let i = 0; i + 1 < interactive.length; i++) {
+    const [a, b] = [interactive[i], interactive[i + 1]]
+    const role = (el: Element) => el.getAttribute("role") ?? (el.tagName === "A" ? "link" : el.tagName === "BUTTON" ? "button" : el.tagName.toLowerCase())
+    if (role(a) === role(b) && text(a) && text(a) === text(b) && Math.abs(a.getBoundingClientRect().top - b.getBoundingClientRect().top) < 120 && !a.contains(b) && !b.contains(a))
+      add("duplicate-neighbour", "medium", "L4", b, `two ${role(a)}s in a row both say "${text(a).slice(0, 40)}"`)
+  }
+
+  const headings = all.filter(el => /^H[1-6]$/.test(el.tagName))
+  const flow = [...document.body.querySelectorAll("*")]
+  for (const h of headings) {
+    const level = Number(h.tagName[1])
+    let content = false
+    for (let i = flow.indexOf(h) + 1; i < flow.length; i++) {
+      const el = flow[i]
+      if (h.contains(el)) continue
+      if (/^H[1-6]$/.test(el.tagName) && Number(el.tagName[1]) <= level) break
+      if (visible(el) && (ownText(el) || el.matches("a[href],button,input,img,svg,table,ul,ol"))) {
+        content = true
+        break
+      }
+    }
+    if (!content) add("orphan-heading", "medium", "W5", h, `heading with nothing under it: "${text(h).slice(0, 60)}"`)
+  }
+
+  const brand = document.querySelector("header") ?? document.body
+  const mark = brand.querySelector("svg,img,[class*=logo],[class*=brand]")
+  if (mark && !mark.closest("a[href='/']"))
+    add("logo-link", "high", "B1", mark, "the product mark at the top is not a link to Home")
+
+  const trailNav = document.querySelector("nav[aria-label*='readcrumb' i], [data-slot=breadcrumb], nav[aria-label*='trail' i]")
+  const trail = trailNav ? [...trailNav.querySelectorAll("li, a, span[aria-current]")].map(text).filter(Boolean) : []
+  const h1 = document.querySelector("main h1, h1")
+  const title = h1 ? text(h1) : ""
+  const last = [...new Set(trail)].at(-1)
+  if (trailNav && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
+    add("trail-title", "medium", "W9", trailNav, `trail ends "${last}" but the title is "${title.slice(0, 60)}"`)
+
+  const outline = [document.querySelector("header"), h1, ...document.querySelectorAll("main > *")]
+    .filter((el): el is Element => Boolean(el) && visible(el as Element))
+    .slice(0, 8)
+    .map(el => ({ box: box(el), selector: selector(el) }))
+  return { findings, outline, title, trail }
+}
+
+const ALLOWED_CODES = new Set(["e_mail"])
+
+/** Owner-text checks on the visible text. */
+export function textChecks(visibleText: string): Finding[] {
+  const findings: Finding[] = []
+  const lines = visibleText.split("\n").map(line => line.trim()).filter(Boolean)
+  for (const line of lines) {
+    const codes = [...line.matchAll(/\b[a-z]+(?:_[a-z0-9]+)+\b/g)].map(m => m[0]).filter(code => !ALLOWED_CODES.has(code))
+    if (codes.length) findings.push({ bar: "W4", box: [0, 0, 0, 0], detail: `code in owner text: ${codes.slice(0, 3).join(", ")} in "${line.slice(0, 100)}"`, rule: "raw-code", selector: "body", severity: "high" })
+    if (/\b\w+Error:|\bat .+:\d+:\d+/.test(line))
+      findings.push({ bar: "W4", box: [0, 0, 0, 0], detail: `stack or error text: "${line.slice(0, 100)}"`, rule: "raw-code", selector: "body", severity: "high" })
+  }
+  return findings
+}
+
+/** The loading screen should have the page's shape: same top-level boxes within 24px. */
+export function outlineCheck(loading: PageFacts["outline"], loaded: PageFacts["outline"], loadingTitle: string): Finding[] {
+  const findings: Finding[] = []
+  if (!loadingTitle)
+    findings.push({ bar: "L6", box: [0, 0, 0, 0], detail: "the loading screen has no title", rule: "loading-outline", selector: "h1", severity: "medium" })
+  const loadedHeading = loaded.find(item => /h1/.test(item.selector)) ?? loaded[1]
+  const loadingHeading = loading.find(item => /h1/.test(item.selector)) ?? loading[1]
+  if (loadedHeading && loadingHeading && Math.abs(loadedHeading.box[1] - loadingHeading.box[1]) > 24)
+    findings.push({ bar: "L6", box: loadingHeading.box, detail: `title moves ${loadedHeading.box[1] - loadingHeading.box[1]}px when the page arrives`, rule: "loading-outline", selector: loadingHeading.selector, severity: "medium" })
+  return findings
+}
