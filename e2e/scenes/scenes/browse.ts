@@ -53,7 +53,7 @@ export const browseScenes = [
     journey: "apps",
     pages: [{ expect: "Scene Assistant", name: "app", path: "/grants/{grant:g}" }],
     step: 5,
-    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }],
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "An app's access page: what it can read",
   }),
 ] as const
