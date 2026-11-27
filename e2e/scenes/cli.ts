@@ -3,7 +3,7 @@
 
 /**
  * scenes: make every console state appear on demand, photograph it, check it.
- * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check> [flags]
+ * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set> [flags]
  * Output is JSON when stdout is not a terminal (or with --json); --human forces text.
  * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed.
  */
@@ -15,6 +15,7 @@ import { join, resolve } from "node:path"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { coverage } from "./coverage.ts"
+import { writeJudgeSet } from "./judge-set.ts"
 import type { Finding } from "./checks.ts"
 import { seededBy } from "./scene-types.ts"
 import { scenes } from "./scenes/index.ts"
@@ -289,7 +290,24 @@ async function serve() {
   }
 }
 
-const commands: Record<string, () => unknown> = { check, doctor, list, serve, shoot: runShoot, states }
+/** judge-set --run <shoot dir> --out <dir> [--size phone] [--theme dark] [--bar BAR.md] [--skip-loading] */
+function judgeSet() {
+  const run = flag("run")
+  const out = flag("out")
+  if (!run || !out) fail("usage", "judge-set needs --run and --out", "Example: judge-set --run ~/.tmp/dc-design/scenes/head9 --out ~/.tmp/dc-design/scenes/judge/run-head9")
+  const barFile = flag("bar") ?? join(homedir(), ".tmp/dc-design/scenes/judge/BAR.md")
+  const result = writeJudgeSet({
+    bar: readFileSync(barFile, "utf8"),
+    includeLoading: !flags.has("skip-loading"),
+    out: resolve(out),
+    runDir: resolve(run),
+    size: flag("size") ?? "phone",
+    theme: flag("theme") ?? "dark",
+  })
+  emit(result, () => `${result.count} whole-page shots in ${out}; map in ${result.mapFile}`)
+}
+
+const commands: Record<string, () => unknown> = { check, doctor, "judge-set": judgeSet, list, serve, shoot: runShoot, states }
 if (!command || !commands[command])
   fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: list, states, doctor, serve <scene>, shoot, check. See e2e/scenes/README.md")
 try {
