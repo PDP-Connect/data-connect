@@ -31,7 +31,7 @@ export const sourceRowScenes = [
     "row-13-count-mismatch",
     "Steam: the program reported more records than it sent",
     [ok, { run: "a", script: { messages: [steamProfile, steamGame(1), done(5)] }, via: "owner" }],
-    "Waiting on a fix",
+    "stopped for a reason DataConnect could not name",
     "Steam"
   ),
   sourceRow(
@@ -59,7 +59,7 @@ export const sourceRowScenes = [
     "row-16-some-did-not-come",
     "Steam: friends did not come at the last sync (rate limited)",
     [ok, { run: "a", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down (rate_limited)")]), via: "owner" }],
-    "Some records didn't come",
+    "didn't come at the last sync",
     "Steam"
   ),
   sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "A refresh is due", "Steam"),

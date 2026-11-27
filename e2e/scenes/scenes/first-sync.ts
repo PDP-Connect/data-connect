@@ -40,7 +40,7 @@ export const firstSyncScenes = [
     "first-sync-partial-after-security-check",
     "Venmo: first sync partly failed after a security check",
     [venmo("a", venmoPartial)],
-    "some of it didn't come",
+    "Not copied.",
     2
   ),
   firstSync("first-sync-empty", "Steam: first sync found nothing", [steam("a", { messages: [done(0)] })], "nothing came back", 3),
