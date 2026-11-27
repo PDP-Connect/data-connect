@@ -36,7 +36,7 @@ export const helperScenes = [
   defineScene({
     id: "helper-browser-lost",
     journey: "sign-in-helper",
-    pages: [{ expect: "Can't show the browser", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Try again", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
     step: 3,
     steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "lost" } as unknown as SceneMessage, signInInBrowser, done(0)] })],
     title: "Venmo: the remote browser was lost while the helper was open",
