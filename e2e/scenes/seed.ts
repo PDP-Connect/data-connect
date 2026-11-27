@@ -283,6 +283,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   for (const step of scene.steps) {
     if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
+    else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
       const key = keys[step.uninstall]
       if (!key) throw new SceneError("scene", `Unknown connection "${step.uninstall}"`, "Add it with a connect step first")

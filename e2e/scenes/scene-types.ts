@@ -60,6 +60,8 @@ export type SceneStep =
    * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
    */
   | { readonly catalog: readonly { readonly connector: string; readonly installed: string; readonly available: string }[] }
+  /** Make these connectors known to the server (the catalog lists them) without adding a source. */
+  | { readonly register: readonly ConnectorKey[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */

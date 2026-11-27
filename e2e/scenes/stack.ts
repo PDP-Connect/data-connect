@@ -17,6 +17,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
+import { startFakeCdp } from "./fake-cdp.ts"
 
 export const sceneDir = fileURLToPath(new URL(".", import.meta.url))
 export const repoRoot = join(sceneDir, "../..")
@@ -106,8 +107,8 @@ export async function startStack(
 ): Promise<Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }> {
   if (!consoleBuildId(codeRoot))
     throw new SceneError("environment", `No console build in ${codeRoot}/apps/console/.next`, "Run: npm --prefix e2e run scenes -- doctor --build")
-  const ports = await takePorts(5)
-  const [asPort, rsPort, webPort, asProxyPort, rsProxyPort] = ports
+  const ports = await takePorts(6)
+  const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
   const dataDir = join(root, "data")
   await mkdir(dataDir, { mode: 0o700, recursive: true })
   const password = randomBytes(24).toString("hex")
@@ -143,6 +144,12 @@ export async function startStack(
     await startDelayProxy(asProxyPort, shared.PDPP_AS_URL),
     await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL),
   ]
+  // The fake remote browser. The scene connector registers its address for an interaction
+  // (it reads the address from this file: a connector's environment is filtered).
+  const fakeCdp = await startFakeCdp(cdpPort as number)
+  await mkdir(join(dataDir, "scene-queue"), { recursive: true })
+  await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
+  proxies.push(fakeCdp as unknown as DelayProxy)
   // A deployed image has no connector manifests next to the console: the console reads them
   // from the monorepo's package directories relative to its working directory. Run it from a
   // directory that links the build but has no `node_modules` or `packages` above it.

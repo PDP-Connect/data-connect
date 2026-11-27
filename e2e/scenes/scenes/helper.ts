@@ -1,0 +1,44 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** The sign-in helper over the fake remote browser (see ../fake-cdp.ts). */
+
+import { defineScene } from "../scene-types.ts"
+import { done } from "../scene-types.ts"
+import type { SceneMessage } from "../scene-types.ts"
+import { venmo } from "./kit.ts"
+
+const signInInBrowser = {
+  kind: "manual_action",
+  message: "Sign in to Venmo in the browser",
+  request_id: "req_sign_in",
+  timeout_seconds: 600,
+  type: "INTERACTION",
+} as SceneMessage
+
+export const helperScenes = [
+  defineScene({
+    id: "helper-waiting-for-password",
+    journey: "sign-in-helper",
+    pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    step: 1,
+    steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [signInInBrowser, done(0)] })],
+    title: "Venmo: the sign-in helper waits for the password, over a remote browser",
+  }),
+  defineScene({
+    id: "helper-waiting-for-security-code",
+    journey: "sign-in-helper",
+    pages: [{ expect: "Venmo", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    step: 2,
+    steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ ...signInInBrowser, message: "Enter the code Venmo sent to your phone, in the browser" }, done(0)] })],
+    title: "Venmo: the sign-in helper waits for a security code typed in the browser",
+  }),
+  defineScene({
+    id: "helper-browser-lost",
+    journey: "sign-in-helper",
+    pages: [{ expect: "Can't show the browser", name: "helper", path: "/syncs/{run:a}/stream?auto_open=1" }],
+    step: 3,
+    steps: [venmo("a", { answers: { req_sign_in: "leave" }, messages: [{ type: "_fakeBrowser", mode: "lost" } as unknown as SceneMessage, signInInBrowser, done(0)] })],
+    title: "Venmo: the remote browser was lost while the helper was open",
+  }),
+] as const

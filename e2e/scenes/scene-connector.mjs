@@ -28,6 +28,30 @@ function takeScript(dir) {
   return JSON.parse(readFileSync(taken, "utf8"))
 }
 
+/**
+ * Hand the server the address of the scene's fake remote browser for this interaction, as a real
+ * connector hands over its browser's address. Best effort: with no fake browser file, nothing
+ * is registered and the sign-in helper shows what it shows for a run with no browser.
+ */
+async function registerFakeBrowser(dir, message, mode) {
+  const file = join(dir, "..", "cdp-ws")
+  const base = process.env.PDPP_REFERENCE_BASE_URL
+  const token = process.env.PDPP_STREAMING_REGISTRATION_TOKEN
+  const run = process.env.PDPP_RUN_ID
+  if (!existsSync(file) || !base || !token || !run) return
+  const url = `${base}/admin/runs/${encodeURIComponent(run)}/interactions/${encodeURIComponent(message.request_id)}/streaming-target`
+  try {
+    const response = await fetch(url, {
+      body: JSON.stringify({ backend: "cdp", ws_url: readFileSync(file, "utf8").trim() + (mode ? `-${mode}` : "") }),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      method: "PUT",
+    })
+    writeFileSync(join(dir, "registration.log"), `${response.status} ${await response.text()}\n`)
+  } catch (error) {
+    writeFileSync(join(dir, "registration.log"), `error ${String(error)}\n`)
+  }
+}
+
 export async function replayQueue(dir) {
   const script = takeScript(dir)
   const lines = createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator]()
@@ -37,9 +61,14 @@ export async function replayQueue(dir) {
   const start = await next()
   if (start.type !== "START") throw new Error(`Expected START, got ${start.type}`)
   const emittedAt = new Date().toISOString()
+  let fakeBrowserMode = ""
   let failed = false
   for (let message of script.messages) {
     if (message.type === "DONE") failed = message.status !== "succeeded"
+    if (message.type === "_fakeBrowser") {
+      fakeBrowserMode = message.mode
+      continue
+    }
     if (message.type === "_hold") {
       writeFileSync(join(dir, "held"), `${process.env.PDPP_RUN_ID ?? ""}\n`)
       while (!existsSync(join(dir, "release"))) await delay(200)
@@ -62,6 +91,7 @@ export async function replayQueue(dir) {
     }
     emit(message.type === "RECORD" ? { emitted_at: emittedAt, ...message } : message)
     if (message.type === "INTERACTION") {
+      await registerFakeBrowser(dir, message, fakeBrowserMode)
       const response = await next()
       if (response.request_id !== message.request_id) {
         throw new Error(`Unexpected interaction response for ${response.request_id}`)

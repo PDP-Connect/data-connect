@@ -5,8 +5,10 @@
 
 import { firstSyncScenes, manifestWithoutDisplay } from "./first-sync.ts"
 import { sourceRowScenes } from "./source-rows.ts"
+import { helperScenes } from "./helper.ts"
+import { pageScenes } from "./pages.ts"
 import { listScenes } from "./lists.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes] as const
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes] as const
 
 export type SceneId = (typeof scenes)[number]["id"]
