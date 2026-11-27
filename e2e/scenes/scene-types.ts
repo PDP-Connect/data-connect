@@ -55,6 +55,11 @@ export type SceneStep =
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
    */
   | { readonly uninstall: string }
+  /**
+   * Installed and newer-available versions for these connectors, so "Updates are ready" shows.
+   * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
+   */
+  | { readonly catalog: readonly { readonly connector: string; readonly installed: string; readonly available: string }[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
@@ -81,6 +86,11 @@ export interface Scene {
   readonly title: string
   readonly journey?: string
   readonly step?: number
+  /**
+   * "deployed": the console runs without the local connector manifests a deployed image does
+   * not carry. Names and marks must then come from the server.
+   */
+  readonly image?: "deployed"
   readonly steps: readonly SceneStep[]
   readonly pages: readonly ScenePage[]
 }
@@ -99,5 +109,5 @@ export function done(records: number): SceneMessage {
 }
 
 export function seededBy(scene: Scene): "runtime" | "store" {
-  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
+  return scene.steps.some(step => "store" in step || "uninstall" in step || "catalog" in step) ? "store" : "runtime"
 }

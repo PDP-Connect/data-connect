@@ -11,7 +11,7 @@
 
 import { randomBytes } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -101,7 +101,7 @@ export function consoleBuildId(codeRoot: string): string | null {
 }
 
 export async function startStack(
-  { root, launch, signal }: { root: string; launch: Launch; signal: AbortSignal },
+  { root, launch, signal, deployedImage }: { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean },
   codeRoot = repoRoot
 ): Promise<Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }> {
   if (!consoleBuildId(codeRoot))
@@ -143,10 +143,20 @@ export async function startStack(
     await startDelayProxy(asProxyPort, shared.PDPP_AS_URL),
     await startDelayProxy(rsProxyPort, shared.PDPP_RS_URL),
   ]
+  // A deployed image has no connector manifests next to the console: the console reads them
+  // from the monorepo's package directories relative to its working directory. Run it from a
+  // directory that links the build but has no `node_modules` or `packages` above it.
+  let consoleCwd = join(codeRoot, "apps/console")
+  if (deployedImage) {
+    consoleCwd = join(root, "image/apps/console")
+    await mkdir(consoleCwd, { recursive: true })
+    for (const entry of await readdir(join(codeRoot, "apps/console")))
+      await symlink(join(codeRoot, "apps/console", entry), join(consoleCwd, entry))
+  }
   const web = launch(
     ["--import", clock, join(codeRoot, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(webPort)],
     {
-      cwd: join(codeRoot, "apps/console"),
+      cwd: consoleCwd,
       extraEnv: {
         ...shared,
         NEXT_TELEMETRY_DISABLED: "1",

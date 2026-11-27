@@ -59,7 +59,12 @@ const sceneProber = createStaticSecretCredentialProber({
   },
 })
 
+// A scene with a `catalog` step reads its installed and available versions from this file.
+const catalogFile = join(dirname(dbPath), "scene-catalog.json")
+const { createSceneInstallService } = await import(join(here, "scene-catalog.ts"))
+
 const server = await startServer({
+  connectorInstallService: createSceneInstallService(catalogFile),
   ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
   connectorPathResolver: sceneConnectorPath,
   staticSecretCredentialProber: sceneProber,

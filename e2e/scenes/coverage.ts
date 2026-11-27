@@ -38,7 +38,7 @@ export const coverage = {
     9: ["row-9-setup-in-progress"],
     10: ["row-10-paused"],
     11: ["row-11-syncing"],
-    12: { none: "Scheduler back-off: a failed scheduled run lands in row 13; back-off needs a failure the scheduler retries" },
+    12: ["row-12-scheduled-503"],
     13: ["row-13-count-mismatch"],
     14: { none: "Missing optional data: needs a measured (non-grey) verdict; scene runs stay unmeasured (row 21)" },
     15: { none: "Some records stuck: needs pending detail gaps (DETAIL_COVERAGE lanes); not built yet" },

@@ -290,6 +290,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await writeFile(join(queueDir(key), "uninstalled"), "")
     }
     else if ("run" in step) await run(step)
+    else if ("catalog" in step) await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
     else if ("owner" in step) {
       const id = connections[step.on]

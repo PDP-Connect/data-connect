@@ -42,6 +42,13 @@ export const sourceRowScenes = [
     "Steam"
   ),
   sourceRow(
+    "row-12-scheduled-503",
+    "Steam: a scheduled sync found Steam unavailable (503)",
+    [ok, { run: "a", script: { messages: [steamProfile, failedDone("upstream_unavailable", "Steam answered 503", 1, true)] }, via: "schedule" }],
+    "Steam was not available",
+    "Steam"
+  ),
+  sourceRow(
     "row-16-key-rejected",
     "Steam: the saved key stopped working",
     [ok, { run: "a", script: { messages: [failedDone("invalid_credentials", "Steam rejected the key")] }, via: "owner" }],

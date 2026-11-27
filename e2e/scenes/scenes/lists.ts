@@ -93,4 +93,28 @@ export const listScenes = [
     ],
     title: "Sync history: a mixed week, two sources",
   }),
+  defineScene({
+    id: "updates-ready-same-name",
+    journey: "data-sources",
+    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    steps: [
+      steam("a", steamRun(2)),
+      steam("b", steamRun(2), undefined, "76561190000000002"),
+      { catalog: [{ available: "2.0.0", connector: "steam", installed: "1.0.0" }] },
+    ],
+    title: "Data sources: a newer Steam is available, two Steam sources with the same name",
+  }),
+  defineScene({
+    id: "updates-ready-four-sources",
+    journey: "data-sources",
+    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    steps: [
+      steam("a", steamRun(2)),
+      steam("b", steamRun(2), undefined, "76561190000000002"),
+      steam("c", steamRun(2), undefined, "76561190000000003"),
+      steam("d", steamRun(2), undefined, "76561190000000004"),
+      { catalog: [{ available: "2.0.0", connector: "steam", installed: "1.0.0" }] },
+    ],
+    title: "Data sources: a newer Steam is available, four sources of the same name",
+  }),
 ] as const

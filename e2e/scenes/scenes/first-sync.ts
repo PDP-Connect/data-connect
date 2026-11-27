@@ -3,26 +3,43 @@
 
 /** The page after a first sync ends: one scene per FirstSyncOutcome member. */
 
-import { done, record } from "../scene-types.ts"
+import { defineScene, done, record } from "../scene-types.ts"
 import { failedDone, firstSync, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+
+const venmoPartial = {
+  messages: [
+    venmoSecurityCheck,
+    record("profile", "u_scene_owner", { display_name: "Sam Rivera", id: "u_scene_owner", username: "sam-rivera" }),
+    record("friends", "u_scene_f1", { display_name: "Alex Chen", id: "u_scene_f1", username: "alex-chen" }),
+    record("friends", "u_scene_f2", { display_name: "Jo Park", id: "u_scene_f2", username: "jo-park" }),
+    skip("transactions", "session_expired", "Venmo ended the session (session_expired) before transactions were read"),
+    done(3),
+  ],
+}
+
+/**
+ * A deployed image carries no connector manifests next to the console. The server still
+ * names every connection; the page must use that name and mark.
+ */
+export const manifestWithoutDisplay = defineScene({
+  id: "manifest-not-installed-venmo",
+  image: "deployed",
+  journey: "source-status",
+  pages: [
+    { expect: "Venmo", name: "sources", path: "/sources" },
+    { expect: "Venmo", name: "source", path: "/sources/{conn:a}" },
+    { expect: "Venmo", name: "first-sync", path: "/connect/status/{conn:a}" },
+  ],
+  steps: [venmo("a", venmoPartial)],
+  title: "Venmo: the console has no local connector manifests (as on a deployed image)",
+})
 
 export const firstSyncScenes = [
   firstSync("first-sync-worked", "Steam: first sync worked", [steam("a", steamRun(3))], "is connected.", 1),
   firstSync(
     "first-sync-partial-after-security-check",
     "Venmo: first sync partly failed after a security check",
-    [
-      venmo("a", {
-        messages: [
-          venmoSecurityCheck,
-          record("profile", "u_scene_owner", { display_name: "Sam Rivera", id: "u_scene_owner", username: "sam-rivera" }),
-          record("friends", "u_scene_f1", { display_name: "Alex Chen", id: "u_scene_f1", username: "alex-chen" }),
-          record("friends", "u_scene_f2", { display_name: "Jo Park", id: "u_scene_f2", username: "jo-park" }),
-          skip("transactions", "session_expired", "Venmo ended the session (session_expired) before transactions were read"),
-          done(3),
-        ],
-      }),
-    ],
+    [venmo("a", venmoPartial)],
     "some of it didn't come",
     2
   ),

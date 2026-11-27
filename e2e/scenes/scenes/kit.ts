@@ -26,11 +26,11 @@ export function steamRun(games = 2, extra: SceneMessage[] = [], status: "succeed
   return { messages: [...records, ...extra, last] }
 }
 
-export const steam = (as: string, first: Script, displayName?: string): SceneStep => ({
+export const steam = (as: string, first: Script, displayName?: string, steamId = STEAM_ID): SceneStep => ({
   as,
   connect: "steam",
   displayName,
-  fields: { steamid: STEAM_ID },
+  fields: { steamid: steamId },
   first,
 })
 

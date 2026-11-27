@@ -198,7 +198,7 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ deployedImage: current.image === "deployed", launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {
