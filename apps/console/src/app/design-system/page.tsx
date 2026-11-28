@@ -63,6 +63,11 @@ import {
   TypedSm,
 } from "@pdpp/brand-react";
 import type { Metadata } from "next";
+import { buttonClass } from "../(console)/components/button-class.ts";
+import { CopyField } from "../(console)/components/copy-field.tsx";
+import { CheckPage, ListPage, TaskPage, ThingPage } from "../(console)/components/page-kinds.tsx";
+import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
+import { StateMark } from "../(console)/components/state-mark.tsx";
 
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
@@ -94,6 +99,91 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+// ─── Grammar specimens ────────────────────────────────────────────
+// Every shape in every variant. A page file supplies only what these take.
+
+const Tile = ({ letter }: { letter: string }) => (
+  <span
+    aria-hidden="true"
+    style={{
+      alignItems: "center",
+      background: "var(--muted)",
+      border: "1px solid var(--border)",
+      borderRadius: "26%",
+      display: "inline-flex",
+      fontWeight: 600,
+      justifyContent: "center",
+    }}
+  >
+    {letter}
+  </span>
+);
+
+function GrammarSpecimens() {
+  return (
+    <div style={{ display: "grid", gap: "3rem" }}>
+      <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
+        <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing">
+          <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
+          <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
+          <Row action={<a className={buttonClass()} href="#pause">Pause</a>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
+          <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
+          <Row name="Plain row" second="No trailing" />
+        </RowGroup>
+        <RowGroup label="Empty list">
+          <EmptyRows add={{ href: "#create", label: "Create a token" }} note="Tokens you create appear here." />
+        </RowGroup>
+      </ListPage>
+      <ThingPage
+        mark={<Tile letter="V" />}
+        state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ filled: true })} href="#sign-in">Sign in again</a></>}
+        technical="#technical"
+        title="Thing page"
+        trail={[{ href: "#sources", label: "Data sources" }, { label: "Venmo" }]}
+      >
+        <RowGroup label="Manage">
+          <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
+          <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
+        </RowGroup>
+        <RowGroup label="Remove">
+          <Row href="#remove" name="Remove Venmo" second="Deletes its records from this computer." tone="danger" />
+        </RowGroup>
+      </ThingPage>
+      <TaskPage
+        intro="One sentence about the task."
+        submit={<><button className={buttonClass({ filled: true, large: true })} type="button">Allow</button><button className={buttonClass({ large: true })} type="button">Don't allow</button></>}
+        title="Task page"
+        trail={[{ href: "#apps", label: "Apps" }]}
+      >
+        <RowGroup label="What will be shared">
+          <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />
+        </RowGroup>
+        <RowGroup label="Copy field">
+          <CopyField label="Server address" value="https://x.example" />
+        </RowGroup>
+      </TaskPage>
+      <CheckPage technical="#technical" title="Check page" verdict="One thing needs you: the background service is stopped.">
+        <RowGroup label="Checks">
+          <Row name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} action={<a className={buttonClass()} href="#start">Start it</a>} />
+          <Row name="Database" second={<StateMark>Fine</StateMark>} />
+        </RowGroup>
+      </CheckPage>
+      <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: 12 }}>
+        <button className={buttonClass({ filled: true, large: true })} type="button">Large filled</button>
+        <button className={buttonClass({ large: true })} type="button">Large outlined</button>
+        <button className={buttonClass({ filled: true })} type="button">Regular filled</button>
+        <button className={buttonClass()} type="button">Regular outlined</button>
+        <button className={buttonClass({ danger: true })} type="button">Remove</button>
+        <span className="rr-g-chip">Chip</span>
+        <StateMark tone="attention">Attention</StateMark>
+        <StateMark tone="accent">Accent</StateMark>
+        <StateMark tone="danger">Danger</StateMark>
+        <StateMark>None</StateMark>
+      </div>
+    </div>
+  );
+}
+
 function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }) {
   return (
     <div
@@ -111,6 +201,11 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       <div style={{ marginBottom: "2rem" }}>
         <Eyebrow>{label}</Eyebrow>
       </div>
+
+      {/* ─── Grammar: the shapes every page is made of (GRAMMAR.md) ─── */}
+      <Section title="Grammar — page kinds">
+        <GrammarSpecimens />
+      </Section>
 
       {/* ─── Type scale ─── */}
       <Section title="Type scale">

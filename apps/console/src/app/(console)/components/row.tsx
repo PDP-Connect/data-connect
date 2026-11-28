@@ -1,0 +1,168 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One row for every list in the product (GRAMMAR.md 3, 4, 8):
+ *
+ *   [mark 32px]? name (15px/500) / one second line (13px, second text) … [trailing]
+ *
+ * Trailing is exactly one of: a time, a chevron (the row is a link or opens something), one
+ * small outlined button (the row has one action), a switch. 56px minimum height; hairlines
+ * between rows, none above the first or under the last; a link row is pressed anywhere.
+ * Actions on a Thing are rows too ("Rename" / "The name shown in DataConnect"); the
+ * destructive one takes `tone="danger"` and its consequence as the second line.
+ *
+ * No hooks and no directive: server and client components both draw it. A row that opens
+ * something passes `onClick` from a client component.
+ */
+
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+type Trailing =
+  | { time: ReactNode; action?: never; control?: never }
+  | { time?: never; action: ReactNode; control?: never }
+  | { time?: never; action?: never; control: ReactNode }
+  | { time?: never; action?: never; control?: never };
+
+export type RowProps = Trailing & {
+  name: ReactNode;
+  second?: ReactNode;
+  mark?: ReactNode;
+  /** The row is a link: the whole row is the press target, with a chevron unless it shows a time. */
+  href?: string | undefined;
+  /** The row opens something on this page (a confirm, a field): the whole row is a button. */
+  onClick?: (() => void) | undefined;
+  /** Only for removal and a failure that lost something. */
+  tone?: "danger" | undefined;
+  /** What the row opened, drawn under it (a confirm, a form). */
+  children?: ReactNode;
+  id?: string | undefined;
+  /** For tests and pictures: what the row is. */
+  label?: string | undefined;
+  /** Says the row's button opens or closes what is under it. */
+  expanded?: boolean | undefined;
+  /** The row labels its switch: pressing anywhere on the row toggles it. */
+  htmlFor?: string | undefined;
+};
+
+function Inner({ mark, name, second, trail }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode }) {
+  return (
+    <>
+      {mark ? <span className="rr-g-row__mark">{mark}</span> : null}
+      <span className="rr-g-row__text">
+        <span className="rr-g-row__name">{name}</span>
+        {second ? <span className="rr-g-row__second">{second}</span> : null}
+      </span>
+      {trail ? <span className="rr-g-row__trail">{trail}</span> : <span />}
+    </>
+  );
+}
+
+const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" />;
+
+export function Row(props: RowProps) {
+  const { name, second, mark, href, onClick, tone, children, id, label, expanded, htmlFor, time, action, control } = props;
+  const pressable = Boolean(href || onClick);
+  const trail = time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (pressable ? chevron : null);
+  const common = {
+    className: "rr-g-row",
+    "data-mark": mark ? "" : undefined,
+    "data-row": label,
+    "data-tone": tone,
+  };
+  const inner = <Inner mark={mark} name={name} second={second} trail={trail} />;
+  let row: ReactNode;
+  if (href) {
+    row = (
+      <Link {...common} href={href} id={children ? undefined : id}>
+        {inner}
+      </Link>
+    );
+  } else if (onClick) {
+    row = (
+      <button {...common} aria-expanded={expanded} id={children ? undefined : id} onClick={onClick} type="button">
+        {inner}
+      </button>
+    );
+  } else if (htmlFor) {
+    row = (
+      <label {...common} htmlFor={htmlFor} id={children ? undefined : id}>
+        {inner}
+      </label>
+    );
+  } else {
+    row = (
+      <div {...common} id={children ? undefined : id}>
+        {inner}
+      </div>
+    );
+  }
+  if (!children) return row;
+  return (
+    <div className="rr-g-rowwrap" id={id}>
+      {row}
+      <div className="rr-g-row__more">{children}</div>
+    </div>
+  );
+}
+
+/** A group of rows: a label (13px/500, second text, sentence case) with 32px above it. */
+export function RowGroup({
+  label,
+  note,
+  action,
+  id,
+  children,
+}: {
+  label?: ReactNode;
+  /** One line under the label, when the group needs it. */
+  note?: ReactNode;
+  /** One quiet link at the label's right ("See all"). */
+  action?: ReactNode;
+  id?: string | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={typeof label === "string" ? label : undefined} className="rr-g-group" id={id}>
+      {label || action ? (
+        <div className="rr-g-group__head">
+          {label ? <h2 className="rr-g-group__label">{label}</h2> : <span />}
+          {action ? <span className="rr-g-group__label">{action}</span> : null}
+        </div>
+      ) : null}
+      {note ? <p className="rr-g-group__note">{note}</p> : null}
+      <div className="rr-g-group__body">{children}</div>
+    </section>
+  );
+}
+
+/**
+ * An empty list is a designed state: one muted row-height line saying what will appear here,
+ * then the add action as a row, in the place the first row will take.
+ */
+export function EmptyRows({
+  note,
+  add,
+}: {
+  note: ReactNode;
+  add?: { label: string; href?: string; onClick?: () => void } | undefined;
+}) {
+  return (
+    <>
+      <p className="rr-g-empty">{note}</p>
+      {add ? (
+        add.href ? (
+          <Link className="rr-g-row rr-g-row--add" data-row="add" href={add.href}>
+            <Inner name={`+ ${add.label}`} trail={null} />
+          </Link>
+        ) : (
+          <button className="rr-g-row rr-g-row--add" data-row="add" onClick={add.onClick} type="button">
+            <Inner name={`+ ${add.label}`} trail={null} />
+          </button>
+        )
+      ) : null}
+    </>
+  );
+}

@@ -39,8 +39,16 @@ test("buttons that draw a box get a 44px min-height under a coarse pointer, outs
 });
 
 // Round 11 (F27): an outlined button has one size, in the brand sheet and in operator-ui.
-test("outlined buttons share one size whatever size they ask for", () => {
+// GRAMMAR.md 5 replaces it with two sizes for every button: regular 36px and large 44px.
+test("every button draws one of the two sizes whatever size it asks for", () => {
   const read = (rel: string) => readFileSync(join(here, "..", "..", "..", "..", "..", "reference-implementation", "vendor", rel), "utf8");
-  assert.match(read("brand-react/src/components.css"), /\.pdpp-btn--ghost\.pdpp-btn--sm \{\s*min-height: 44px;\s*padding: 9px 18px;\s*font-size: 0\.84rem;/);
-  assert.match(read("operator-ui/src/ui/button.tsx"), /compoundVariants: \[\{ class: "h-11 px-\[18px\] text-\[0\.84rem\]", size: \["default", "sm"\], variant: "outline" \}\]/);
+  const grammar = readFileSync(join(here, "..", "..", "styles", "grammar.css"), "utf8");
+  const tokens = readFileSync(join(here, "..", "..", "styles", "ink-carbon.css"), "utf8");
+  assert.match(tokens, /--button-regular: 36px;/);
+  assert.match(tokens, /--button-large: 44px;/);
+  assert.match(grammar, /\.pdpp-btn,\s*\.pdpp-btn--sm,\s*\.pdpp-btn--ghost\.pdpp-btn--sm \{\s*min-height: var\(--button-regular\);/);
+  assert.match(grammar, /\.pdpp-btn--lg \{\s*min-height: var\(--button-large\);/);
+  const sizes = read("operator-ui/src/ui/button.tsx");
+  for (const size of ["default", "sm", "xs"]) assert.match(sizes, new RegExp(`\\n\\s+${size}: "h-9 `), size);
+  assert.match(sizes, /\n\s+lg: "h-11 /);
 });

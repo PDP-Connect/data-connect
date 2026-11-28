@@ -1,0 +1,107 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The four page kinds (GRAMMAR.md 1-2). Every page is exactly one; the kind owns the head, the
+ * margins, the space between groups and the foot ("Technical details"). A page file supplies
+ * content only: groups of rows (`RowGroup` in ./row.tsx), its words, its one action.
+ *
+ *   ListPage   a head, an optional one-line summary, groups of rows, at most one head action (the add)
+ *   ThingPage  a head with the thing's mark and name, a state line with its one action, groups of rows
+ *   TaskPage   a head that says the task, the facts needed to decide, one filled button last
+ *   CheckPage  a head, a one-sentence verdict, rows of what was checked
+ *
+ * Sizes come from the Grammar tokens in styles/ink-carbon.css, drawn by styles/grammar.css.
+ */
+
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { TechnicalDetailsLink } from "./technical-details-link.tsx";
+
+export type Crumb = { href?: string; label: string };
+export type PageKind = "list" | "thing" | "task" | "check";
+
+type FrameProps = {
+  kind: PageKind;
+  title: ReactNode;
+  /** The breadcrumb line: only when the page is not in the menu. */
+  trail?: readonly Crumb[] | undefined;
+  /** A Thing's mark (its logo tile), drawn 40px left of the name. */
+  mark?: ReactNode;
+  /** One sentence under the title, in second text. */
+  intro?: ReactNode;
+  /** A Thing's state line or a Check's verdict: one sentence at state size, with its one action. */
+  state?: ReactNode;
+  /** The one head action (a List's "add"). */
+  action?: ReactNode;
+  /** A Task's buttons, last: one filled, any outlined beside it. */
+  submit?: ReactNode;
+  /** The href of this page's "Technical details" page, drawn as the foot. */
+  technical?: string | undefined;
+  /** The page's element id, for in-page links. */
+  id?: string;
+  children?: ReactNode;
+};
+
+function Trail({ items }: { items: readonly Crumb[] }) {
+  return (
+    <nav aria-label="Breadcrumb">
+      <p className="rr-g-page__trail">
+        {items.map((item, index) => (
+          <span key={`${item.href ?? "here"}:${item.label}`}>
+            {item.href ? <Link href={item.href}>{item.label}</Link> : <span>{item.label}</span>}
+            {index < items.length - 1 ? <span aria-hidden="true"> / </span> : null}
+          </span>
+        ))}
+      </p>
+    </nav>
+  );
+}
+
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, technical, id, children }: FrameProps) {
+  return (
+    <div className="rr-g-page" data-page-kind={kind} id={id}>
+      <header className="rr-g-page__head">
+        {trail?.length ? <Trail items={trail} /> : null}
+        <div className="rr-g-page__title-row">
+          <div className="rr-g-page__name">
+            {mark ? <span className="rr-g-page__mark">{mark}</span> : null}
+            <h1 className="rr-g-page__title">{title}</h1>
+          </div>
+          {action ? <div>{action}</div> : null}
+        </div>
+        {intro ? <p className="rr-g-page__intro">{intro}</p> : null}
+        {state ? <div className="rr-g-page__state">{state}</div> : null}
+      </header>
+      {children ? <div className="rr-g-page__body">{children}</div> : null}
+      {submit ? <div className="rr-g-page__submit">{submit}</div> : null}
+      {technical ? (
+        <footer className="rr-g-page__foot">
+          <TechnicalDetailsLink href={technical} />
+        </footer>
+      ) : null}
+    </div>
+  );
+}
+
+type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit">;
+
+/** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
+export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode }) {
+  return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
+}
+
+/** One source, one app, one record, one sync, one token. */
+export function ThingPage({ mark, state, ...rest }: Common & { mark?: ReactNode; state?: ReactNode }) {
+  return <PageFrame kind="thing" {...rest} mark={mark} state={state} />;
+}
+
+/** Add a source, a setup step, connect an app, approve a request. */
+export function TaskPage({ submit, ...rest }: Common & { submit?: ReactNode }) {
+  return <PageFrame kind="task" {...rest} submit={submit} />;
+}
+
+/** Server, a failed sync, any "what went wrong". */
+export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }) {
+  return <PageFrame kind="check" {...rest} state={verdict} />;
+}

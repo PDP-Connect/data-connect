@@ -1,0 +1,438 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   GRAMMAR — the few shapes every page is made of
+   apps/console/src/styles/grammar.css
+
+   The look (colours, type, corners) lives in ink-carbon.css. This sheet
+   draws the shapes that use it, so a page file supplies content only:
+     .rr-g-page    ListPage / ThingPage / TaskPage / CheckPage (page-kinds.tsx)
+     .rr-g-group   RowGroup (row.tsx)
+     .rr-g-row     Row, EmptyRows (row.tsx)
+     .rr-g-state   StateMark (state-mark.tsx)
+     .rr-g-copy    CopyField (copy-field.tsx)
+     .pdpp-btn     the two button sizes, for every button in the console
+   Every size here is a token from ink-carbon.css ("Grammar" block).
+   Unlayered on purpose: it must win over page utilities and the brand sheet.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ─── Page: head, margins, groups, foot ─────────────────────────────── */
+.rr-g-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  max-width: var(--page-width);
+  margin-inline: auto;
+}
+.rr-g-page[data-page-kind="task"] {
+  max-width: var(--page-width-task);
+}
+.rr-g-page__head {
+  display: grid;
+  gap: var(--head-gap);
+  min-width: 0;
+}
+.rr-g-page__trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-crumb);
+  line-height: 20px;
+  color: var(--foreground-faint);
+}
+.rr-g-page__trail a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+.rr-g-page__trail a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.rr-g-page__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.rr-g-page__name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.rr-g-page__mark {
+  display: inline-flex;
+  flex: none;
+  width: var(--thing-mark);
+  height: var(--thing-mark);
+}
+.rr-g-page__mark > * {
+  width: 100%;
+  height: 100%;
+}
+.rr-g-page__title {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  color: var(--foreground);
+}
+.rr-g-page__intro {
+  margin: 0;
+  max-width: 40rem;
+  font-size: var(--text-intro);
+  line-height: 22px;
+  color: var(--muted-foreground);
+}
+.rr-g-page__state {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: var(--text-state);
+  line-height: 24px;
+  color: var(--foreground);
+}
+.rr-g-page__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--group-gap);
+  min-width: 0;
+  margin-top: var(--group-gap);
+}
+.rr-g-page__body > * {
+  min-width: 0;
+}
+/* A Task's one filled button, last. Full width only on a phone. */
+.rr-g-page__submit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: var(--group-gap);
+}
+@media (max-width: 560px) {
+  .rr-g-page__submit > .pdpp-btn:not(.pdpp-btn--ghost):not(.pdpp-btn--destructive) {
+    flex: 1 1 100%;
+  }
+}
+.rr-g-page__foot {
+  margin-top: var(--group-gap);
+}
+/* The link is TechnicalDetailsLink; the foot owns the space above it. */
+.rr-g-page__foot > a {
+  margin-top: 0;
+}
+
+/* ─── Group of rows ──────────────────────────────────────────────────── */
+.rr-g-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  scroll-margin-top: 64px;
+}
+.rr-g-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 4px;
+}
+.rr-g-group__label {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.rr-g-group__note {
+  margin: 0 0 4px;
+  max-width: 40rem;
+  font-size: var(--text-second);
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.rr-g-group__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+/* Prose and forms inside a group keep the row rhythm. */
+.rr-g-group__body > :not(.rr-g-row):not(.rr-g-rowwrap) {
+  padding-block: 12px;
+  font-size: var(--text-row);
+  line-height: 22px;
+}
+.rr-g-group__body > * + * {
+  border-top: 1px solid var(--border);
+}
+
+/* Content roles inside a group or under an opened row: a stack, a second-text line, a value. */
+.rr-g-stack {
+  display: grid;
+  gap: 12px;
+  max-width: 40rem;
+  min-width: 0;
+}
+.rr-g-stack > * {
+  margin: 0;
+}
+.rr-g-second {
+  margin: 0;
+  font-size: var(--text-second);
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.rr-g-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+/* Buttons side by side: a confirm's Remove and Cancel, a field and its Save. */
+.rr-g-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A line of quiet links (About's resources). */
+.rr-g-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.rr-g-links a {
+  font-size: var(--text-second);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ─── Row ────────────────────────────────────────────────────────────── */
+.rr-g-rowwrap {
+  display: grid;
+  min-width: 0;
+}
+.rr-g-rowwrap > .rr-g-row__more {
+  padding: 0 0 16px;
+  font-size: var(--text-row);
+}
+.rr-g-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--row-gap);
+  min-height: var(--row-min);
+  padding-block: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+.rr-g-row[data-mark] {
+  grid-template-columns: var(--row-mark) minmax(0, 1fr) auto;
+}
+a.rr-g-row:hover,
+button.rr-g-row:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 16px) 100%;
+}
+a.rr-g-row:focus-visible,
+button.rr-g-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+button.rr-g-row {
+  width: 100%;
+  font: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.rr-g-row__mark {
+  display: inline-flex;
+  width: var(--row-mark);
+  height: var(--row-mark);
+}
+.rr-g-row__mark > * {
+  width: 100%;
+  height: 100%;
+}
+.rr-g-row__text {
+  display: grid;
+  min-width: 0;
+}
+.rr-g-row__name {
+  overflow-wrap: anywhere;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: 22px;
+  color: var(--foreground);
+}
+.rr-g-row[data-tone="danger"] .rr-g-row__name {
+  color: var(--destructive);
+}
+.rr-g-row__second {
+  overflow-wrap: anywhere;
+  font-size: var(--text-second);
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.rr-g-row__trail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+.rr-g-row__time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rr-g-row__chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--foreground-faint);
+}
+/* The add row of an empty or open list: "+ Create a token". */
+.rr-g-row--add .rr-g-row__name {
+  color: var(--primary);
+}
+/* The muted line that says what will appear here. */
+.rr-g-empty {
+  display: flex;
+  align-items: center;
+  min-height: var(--row-min);
+  margin: 0;
+  font-size: var(--text-row);
+  color: var(--muted-foreground);
+}
+
+/* ─── State mark: a dot, then the words ─────────────────────────────── */
+.rr-g-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.rr-g-state__dot {
+  flex: none;
+  width: var(--state-dot);
+  height: var(--state-dot);
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-1px);
+}
+.rr-g-state[data-tone="attention"] {
+  font-weight: 500;
+  color: var(--attention);
+}
+.rr-g-state[data-tone="accent"] {
+  color: var(--primary);
+}
+.rr-g-state[data-tone="danger"] {
+  font-weight: 500;
+  color: var(--destructive);
+}
+
+/* ─── Copy field ─────────────────────────────────────────────────────── */
+.rr-g-copywrap {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rr-g-copy:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.rr-g-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--button-large);
+  padding: 4px 4px 4px 12px;
+  background: var(--background);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+.rr-g-copy__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  font-family: inherit;
+  background: transparent;
+  border: 0;
+  outline: none;
+  text-overflow: ellipsis;
+  font-size: var(--text-row);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--foreground);
+}
+.rr-g-copy__button {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--text-second);
+  font-weight: 500;
+  color: var(--foreground);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+}
+.rr-g-copy__button:hover {
+  background: var(--muted);
+}
+.rr-g-copy__status {
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+}
+
+/* ─── Buttons: two sizes, one width rule ────────────────────────────── */
+/* Regular is every button; large is the single filled button of a Task page and the action of a
+   "needs you" row. `--sm` asked for a third size; it is regular now. Width is the label's. */
+.pdpp-btn,
+.pdpp-btn--sm,
+.pdpp-btn--ghost.pdpp-btn--sm {
+  min-height: var(--button-regular);
+  padding: 0 var(--button-pad);
+  font-size: var(--text-button);
+  font-weight: 500;
+  border-radius: var(--radius-control);
+}
+.pdpp-btn--lg {
+  min-height: var(--button-large);
+  padding: 0 18px;
+  font-size: var(--text-button-large);
+  font-weight: 600;
+}
+/* Filter chips: one height. */
+.rr-g-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--chip);
+  padding: 0 12px;
+  font-size: var(--text-second);
+  font-weight: 500;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+}

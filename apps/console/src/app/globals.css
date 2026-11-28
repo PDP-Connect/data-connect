@@ -25,6 +25,9 @@
    shell.css). Used by the React components in @pdpp/brand-react. */
 @import "@pdpp/brand-react/components.css";
 @import "@pdpp/brand-react/shell.css";
+/* The grammar: page kinds, rows, state marks, copy fields and the two button sizes. Last, so the
+   shapes win over the brand sheet's own sizes. See: apps/console/src/styles/grammar.css. */
+@import "../styles/grammar.css";
 
 /*
  * The operator console renders most of its surfaces from the @pdpp/operator-ui
