@@ -829,7 +829,10 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     if (!schedulerStore) {
       return;
     }
-    await Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
+    // A synchronous store (SQLite) throws instead of rejecting; both are best-effort.
+    try {
+      await schedulerStore.appendRunHistory(toStoredRunRecord(record));
+    } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[scheduler] failed to persist run history for ${connectorId}: ${message}`);
       createRunLogger(baseLogger, {
@@ -837,7 +840,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         connectorInstanceId: record.connectorInstanceId,
         runId: record.runId,
       }).error(`failed to persist run history: ${message}`, { phase: "run_history_persist" });
-    });
+    }
   }
 
   // Appends `record` to in-memory + durable history and stamps the
@@ -1304,10 +1307,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorInstanceId,
       lastError,
     });
+    // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
     await persistRunHistory(failRecord, connectorId, connectorInstanceId);
-    if (lastError?.failure_reason === "store_unreadable") {
-      persistLastRunTime(connectorId, connectorInstanceId, Date.now());
-    }
     handleGrantFailureDisable(failRecord.terminalReason ?? failRecord.failureReason, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;

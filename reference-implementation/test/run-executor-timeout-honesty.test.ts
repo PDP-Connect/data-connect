@@ -549,6 +549,36 @@ test(
 );
 
 test(
+  "a store that throws synchronously on reserve and on history still yields one store_unreadable record",
+  withServerAndTmpDir(async (ctx) => {
+    let starts = 0;
+    const launchRun = makeHarness(freshRuntime(), ctx.rsUrl, WALL_CLOCK_BUDGET_MS, undefined, {
+      schedulerStore: {
+        appendRunHistory: () => {
+          throw new Error("synthetic synchronous history failure");
+        },
+        deleteActiveRun: async () => {},
+        upsertActiveRun: () => {
+          throw new Error("synthetic synchronous reserve failure");
+        },
+      },
+      runConnectorImpl: async () => {
+        starts += 1;
+        throw new Error("connector should not start without a reservation");
+      },
+    });
+    const record = await launchRun(
+      schedule(writeConnector(ctx.tmpDir, 0, false), ctx.ownerToken),
+      false,
+      SCHEDULED_POLICY
+    );
+    assert.equal(starts, 0);
+    assert.equal(record.status, "failed");
+    assert.equal(record.failureReason, "store_unreadable");
+  })
+);
+
+test(
   "a run that durably emits N records before being killed by the wall-clock watchdog reports records_emitted: N, not 0",
   withServerAndTmpDir(async (ctx) => {
     // The connector hangs forever after emitting, so ONLY the watchdog can end
