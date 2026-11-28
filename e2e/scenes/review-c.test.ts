@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { claim, releaseClaim } from "./claims.ts"
 import { hostAlive } from "./hands/registry.ts"
-import { collect, writeCase } from "./judge/cases.ts"
+import { collect, NOT_THE_PAGE, pathPattern, writeCase } from "./judge/cases.ts"
 import { controlsNeeding, silentCheck } from "./judge/silent.ts"
 import { findJob, polarity } from "./jobs/index.ts"
 import type { Seen } from "./jobs/types.ts"
@@ -264,4 +264,14 @@ test("an install record of valid JSON but the wrong shape is unknown, not missin
   assert.throws(() => installRecord(null, "steam"))
   assert.throws(() => installRecord({}, "steam"))
   assert.deepEqual(installRecord({ digest: "d", version: "1" }, "steam"), { digest: "d", version: "1" })
+})
+
+test("a judged page must be the page asked for: placeholders match one segment; sign-in and not-found pages are refused", () => {
+  assert.equal(pathPattern("/connect/status/{conn:a}").test("/connect/status/cin_abc"), true)
+  assert.equal(pathPattern("/connect/status/{conn:a}").test("/connect/status/cin_abc/extra"), false)
+  assert.equal(pathPattern("/search?q=Portal").test("/search"), true)
+  assert.equal(pathPattern("/sources/add/steam").test("/connect/static-secret/steam"), false, "a redirect is seen as one")
+  assert.equal(NOT_THE_PAGE.routes.test("/owner/login"), true)
+  assert.equal(NOT_THE_PAGE.routes.test("/settings/sign-in"), false)
+  assert.equal(NOT_THE_PAGE.words.test("page /x\n\n# This page does not exist.\n"), true)
 })

@@ -23,6 +23,8 @@ export interface CaseMeta {
   readonly kind: JudgeKind
   readonly id: string
   readonly page?: string
+  /** The scene path asked for, when it forwarded to `page`. */
+  readonly requested?: string
   readonly world: string
   readonly dials: string
   readonly files: readonly string[]
@@ -41,19 +43,31 @@ const pathOf = (url: string) => {
   }
 }
 
+/** Where a page may not end: the sign-in and OAuth pages, the not-found and error pages. */
+export const NOT_THE_PAGE = { routes: /^\/(owner|oauth|consent)(\/|$)/, words: /^# (This page does not exist\.|This page could not be loaded\.)$/m }
+
+/** A scene path as a pattern: placeholders ({conn:a}, ...) match one path segment. */
+export const pathPattern = (path: string) => new RegExp(`^${pathOf(new URL(path.replace(/\{[\w:-]+\}/g, "PLACEHOLDER"), "http://x").href).replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/PLACEHOLDER/g, "[^/]+")}$`)
+
 /**
  * Every screen of a page as a person scrolls it, from the top. Throws PageError when the page did
- * not open or the browser ended somewhere else (a redirect, the sign-in page): no case is made for
- * a page that was not shown. Content past the last screen read is marked, never silently dropped.
+ * not open, or ended on the sign-in, not-found or error page: no case is made for a page that was
+ * not shown. A redirect to another console page (a scene path that forwards by design) is kept,
+ * and the page it landed on is returned. Content past the last screen read is marked.
  */
 export async function pageScreens(worldId: string, path: string, maxScreens = 12): Promise<string> {
+  return (await pageShown(worldId, path, maxScreens)).screens
+}
+
+export async function pageShown(worldId: string, path: string, maxScreens = 12): Promise<{ screens: string; landed: string; redirected: boolean }> {
   const opened = await call(worldId, "/act", { args: ["open", path] })
   if (opened.status !== 200) throw new PageError(`${path} did not open: ${opened.body?.error?.message ?? opened.status}`)
   const first = await call(worldId, "/see")
   if (first.status !== 200) throw new PageError(`${path}: see answered ${first.status}`)
   const landed = pathOf(String(first.body.url ?? ""))
-  const wanted = pathOf(new URL(path, "http://x").href)
-  if (landed !== wanted) throw new PageError(`${path} ended on ${landed}`)
+  if (NOT_THE_PAGE.routes.test(landed)) throw new PageError(`${path} ended on ${landed}`)
+  if (NOT_THE_PAGE.words.test(String(first.body.screen ?? ""))) throw new PageError(`${path} showed the not-found or error page`)
+  const redirected = !pathPattern(path).test(landed)
   const screens: string[] = []
   let screen = first.body.screen as string
   for (let n = 1; ; n++) {
@@ -74,7 +88,7 @@ export async function pageScreens(worldId: string, path: string, maxScreens = 12
     }
     screen = next.body.screen as string
   }
-  return screens.join("\n\n")
+  return { landed, redirected, screens: screens.join("\n\n") }
 }
 
 /** A hash of a case's inputs: an answer is valid only for the inputs it was given. */

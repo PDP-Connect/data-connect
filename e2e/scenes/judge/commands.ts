@@ -13,7 +13,7 @@ import type { Scene } from "../scene-types.ts"
 import type { Dials } from "../world/dials.ts"
 import type { WalkResult } from "../walk/walk.ts"
 import { addFindings, applyRecheck, ledgerReport, type NewFinding, readLedger, writeLedger } from "../ledger/ledger.ts"
-import { collect, PageError, pageScreens, walkMarkdown, writeCase } from "./cases.ts"
+import { collect, PageError, pageScreens, pageShown, walkMarkdown, writeCase } from "./cases.ts"
 import { controlsNeeding, silentCheck, traceFilesUnder } from "./silent.ts"
 
 export interface JudgeContext {
@@ -47,8 +47,12 @@ async function pageCases(context: JudgeContext, kind: "truth" | "alike") {
   try {
     for (const path of pages) {
       let screens: string
+      let page = path
       try {
-        screens = await pageScreens(world.id, path)
+        const shown = await pageShown(world.id, path)
+        screens = shown.screens
+        // A scene path that forwards by design is judged, and recorded, as the page it landed on.
+        if (shown.redirected) page = shown.landed
       } catch (error) {
         if (!(error instanceof PageError)) throw error
         skipped.push({ page: path, why: error.message })
@@ -62,7 +66,7 @@ async function pageCases(context: JudgeContext, kind: "truth" | "alike") {
       }
       const facts = JSON.stringify({ readAt: new Date().toISOString(), ...factsAnswer.body }, null, 2)
       const id = `${kind}--${scene.id}${label ? `+${label}` : ""}--${path.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "home"}`
-      written.push(writeCase(out, { dials: label, id, kind, page: path, world: scene.id }, { "facts.json": facts, "screen.txt": screens }))
+      written.push(writeCase(out, { dials: label, id, kind, page, world: scene.id, ...(page !== path ? { requested: path } : {}) }, { "facts.json": facts, "screen.txt": screens }))
     }
   } finally {
     await stopWorld(world.id)

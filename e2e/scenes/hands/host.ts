@@ -19,7 +19,7 @@ import { runOwnedHarness } from "../../harness.mjs"
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
 import { autoScript, seedScene, signIn } from "../seed.ts"
-import { findChromium, SIZES, type SizeName } from "../shoot.ts"
+import { fillPath, findChromium, SIZES, type SizeName } from "../shoot.ts"
 import { releasePorts, SceneError, startStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
@@ -230,7 +230,8 @@ try {
             await page.goBack({ waitUntil: "networkidle" }).catch(() => null)
           } else if (kind === "open") {
             if (!first?.startsWith("/")) throw new HandsError("usage", "open takes a path that starts with /", `Example: scenes act ${options.id} open /settings`)
-            await page.goto(`${stack.baseUrl}${first}`, { waitUntil: "networkidle" })
+            // Scene paths may name seeded things ({conn:a}, {run:a}, ...): fill them as shoot does.
+            await page.goto(`${stack.baseUrl}${fillPath(first, seeded)}`, { waitUntil: "networkidle" })
           } else throw new HandsError("usage", `Unknown action: ${kind ?? "(none)"}`, "Actions: press <n> | type <n> <text> | key <name> | scroll up|down | back | open <path>")
           await page.waitForTimeout(250)
           const after = await show(await screen())
