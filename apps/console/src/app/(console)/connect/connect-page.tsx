@@ -20,6 +20,7 @@ const TRAIL = [
   { href: "/grants", label: "Apps" },
   { href: "/connect", label: "Connect an app" },
 ];
+const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 export function ConnectView({
   origin,
   apps,
@@ -60,7 +61,7 @@ export function ConnectView({
         trail={TRAIL}
         intro={`It can read ${connected.sources.join(", ") || "the data you allowed"}.`}
         submit={
-          <Link className={buttonClass({ tone: "filled", size: "large" })} href="/">
+          <Link className={primaryActionClass} href="/">
             Done
           </Link>
         }
@@ -83,11 +84,11 @@ export function ConnectView({
       </TaskPage>
     );
   }
-  const blocked = assistantNeedsAddress(assistant.id, origin);
+  const blocked = !pending && assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
   if (blocked)
     steps.push({
-      title: `Give DataConnect an address ${assistant.name} can reach`,
+      title: `Get an address ${assistant.name} can reach`,
       state: "current",
       content: (
         <>
@@ -101,12 +102,12 @@ export function ConnectView({
     });
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
-    state: blocked ? "later" : "current",
-    content: blocked ? undefined : (
+    state: pending ? "done" : blocked ? "later" : "current",
+    content: blocked || pending ? undefined : (
       <>
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
-            <li key={step}>{step}</li>
+            <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
         <CopyField value={mcpEndpoint(origin)} label="Server address" />
@@ -118,17 +119,17 @@ export function ConnectView({
   });
   steps.push({
     title: `Choose what ${assistant.name} may read`,
-    state: blocked ? "later" : "waiting",
+    state: pending ? "current" : blocked ? "later" : "waiting",
     content: blocked ? undefined : (
       <>
         {readFailed ? (
           <StateMark tone="attention">Requests could not be checked. Trying again.</StateMark>
         ) : pending ? (
-          <Row name="Review the request" href={`/grants/approvals/${encodeURIComponent(pending.pendingId!)}`} />
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(pending.pendingId!)}`}>Review the request</Link>
         ) : (
           <StateMark tone="accent">Waiting for {assistant.name} to ask</StateMark>
         )}
-        <p className="rr-g-second">This page changes by itself when it does.</p>
+        {!pending ? <p className="rr-g-second">This page updates when {assistant.name} asks.</p> : null}
       </>
     ),
   });

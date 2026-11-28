@@ -61,3 +61,11 @@ test("pending requests link to approval; failed reads are distinct from waiting"
     /Requests could not be checked/
   );
 });
+
+test("round-4: a pending request completes instructions and makes review current", () => {
+  const app = {...buildAppPractice("several").apps[0]!, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1"};
+  const html = render({origin: "https://data.example", apps: [app], appId: "chatgpt"});
+  assert.match(html, /data-state="done"/);
+  assert.doesNotMatch(html, /Open “Plugins”|This page changes by itself/);
+  assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
+});
