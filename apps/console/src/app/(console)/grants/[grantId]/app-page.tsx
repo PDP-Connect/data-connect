@@ -1,14 +1,15 @@
 "use client";
-import { appAccessKinds, appPlaceLine } from "../app-access-words.ts";
+import { appAccessKinds } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
+import { Menu } from "@base-ui/react/menu";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
-import { personDate, personDay } from "../../history/day-cut.ts";
+import { personDate } from "../../history/day-cut.ts";
 import { RecentReading } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
@@ -77,9 +78,7 @@ export function AppPage({
       </>
     ) : reading ? (
       <span>
-        Can read your data{app.since ? ` since ${date(app.since)}` : ""}.{" "}
-        {app.lastRead ? `Last read ${formatAppLastRead(app.lastRead)}.` : ""}{" "}
-        {app.expiresAt ? `Access ends ${date(app.expiresAt)}.` : "Access lasts until you remove it."}
+        Can read your data{app.since ? ` since ${date(app.since)}` : ""}.
       </span>
     ) : (
       <span>
@@ -93,8 +92,7 @@ export function AppPage({
     );
   return (
     <ThingPage
-      intro={appPlaceLine(app) || undefined}
-      state={state}
+      state={<>{state}{!app.verified ? <StateMark tone="attention">Not verified · DataConnect could not confirm who runs this app. Remove its access if you don’t recognise it.</StateMark> : null}</>}
       technical={`/grants/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
       title={app.name}
       trail={[{ href: "/grants", label: "Apps" }]}
@@ -109,21 +107,16 @@ export function AppPage({
             const name = source.name || appSourceName(source.source) || "Data source";
             const kinds = appAccessKinds(source);
             const canRead = reading;
-            const lines = [
-              kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", "),
-              app.since && personDay(source.first_issued_at,offset) === personDay(app.since as string,offset) ? "" : `since ${date(source.first_issued_at)}`,
-              source.last_read_at
-                ? `Last read ${formatAppLastRead(source.last_read_at)}`
-                : source.neverRead && app.lastRead
-                  ? "Has not read anything yet"
-                  : "",
-            ].filter(Boolean);
+            const lines = [kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ")];
             return (
               <Row
                 action={canRead ? (
-                  <Button tone="outlined" aria-label={`Remove ${name}`} onClick={() => removal.setQuestion(key)}>
-                    Remove
-                  </Button>
+                  <Menu.Root>
+                    <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
+                    <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
+                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove</Menu.Item>
+                    </Menu.Popup></Menu.Positioner></Menu.Portal>
+                  </Menu.Root>
                 ) : undefined}
                 key={key}
                 label="source"
@@ -146,20 +139,14 @@ export function AppPage({
               </Row>
             );
           })}
+          {recent && !recent.rows.length ? <p className="rr-g-second">{!app.lastRead ? (app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.") : "No recent reading to show."}</p> : null}
         </RowGroup>
       )}
-      {recent ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      {recent?.rows.length ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
-        <RowGroup
-          label="Remove"
-          note={app.verified ? undefined : "DataConnect could not confirm who runs this app. Remove its access if you don’t recognise it."}
-        >
-          <Row
-            name="Remove access"
-            onClick={() => removal.setQuestion("all")}
-            second={`${app.name} will no longer be able to read your data. It keeps anything it already read.`}
-            tone="danger"
-          >
+        <RowGroup>
+          <p className="rr-g-second">{app.name} will no longer be able to read your data. It keeps anything it already read.</p>
+          <Button tone="danger" onClick={() => removal.setQuestion("all")}>Remove access</Button>
             {question(
               "all",
               `Remove ${app.name}'s access?`,
@@ -168,7 +155,6 @@ export function AppPage({
               "Remove access"
             )}
             {failure("all", () => void removal.remove("all"))}
-          </Row>
         </RowGroup>
       ) : null}
     </ThingPage>

@@ -1,13 +1,13 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { appAccessLines, appPlaceLine } from "./app-access-words.ts";
+import { StateMark } from "../components/state-mark.tsx";
 import { Row } from "../components/row.tsx";
 import { personDate } from "../history/day-cut.ts";
 import { useState } from "react";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 export function sourcePhrase(names: readonly string[]) {
-  return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+  return names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(" and ");
 }
 export function accessEnd(value: string | null, now = Date.now(), offset = -new Date().getTimezoneOffset()) {
   if (!value) {
@@ -40,15 +40,10 @@ export function AppAccessList({
           key={app.hrefId}
           label="app"
           name={app.name}
-          second={[
-            appPlaceLine(app),
-            ...(stopped
-              ? [`${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt)}` : ""}`]
-              : [
-                  `Can read ${sourcePhrase(appAccessLines(app))}`,
-                  `${app.lastRead ? `Last read ${formatAppLastRead(app.lastRead)}` : "Has not read anything yet"}${app.expiresAt ? ` · ${accessEnd(app.expiresAt, Date.now(), app.offset)}` : ""}`,
-                ]),
-          ].filter(Boolean).join(" · ")}
+          second={stopped
+            ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt)}` : ""}`
+            : app.verified ? sourcePhrase([...new Set(app.sources)]) : <StateMark tone="attention">Not verified</StateMark>}
+          time={!stopped && app.lastRead ? `Read ${formatAppLastRead(app.lastRead)}` : undefined}
         />
       ))}
       {stopped && filtered.length > 5 && !showAll ? (
