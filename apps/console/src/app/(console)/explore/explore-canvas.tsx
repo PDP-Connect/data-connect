@@ -149,6 +149,7 @@ import {
   EXPLORE_EMPTY_MESSAGE,
   EXPLORE_FAILED_MESSAGE,
   exploreRecordRow,
+  isMixedFeedRow,
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
 import "./explore-page.css";
@@ -2830,8 +2831,8 @@ export function ExploreCanvas({
   // `data.feed` is already in the requested server order. "Oldest" must be a
   // server ascending keyset page, not a client reversal of the loaded window.
   const visibleFeed = useMemo(
-    () => data.feed.filter((e) => passesClientFilter(e, parsed, serverFilterableFields)),
-    [data.feed, parsed, serverFilterableFields]
+    () => data.feed.filter((e) => isMixedFeedRow(e, selectedStreams) && passesClientFilter(e, parsed, serverFilterableFields)),
+    [data.feed, parsed, serverFilterableFields, selectedStreams]
   );
 
   const showTimeSort = canShowTimeSort(data);

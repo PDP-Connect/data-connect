@@ -364,7 +364,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("row.kind} · ${row.source}"));
+  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -490,7 +490,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("row.kind} · ${row.source}"));
+  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

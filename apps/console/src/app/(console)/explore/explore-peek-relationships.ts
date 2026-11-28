@@ -19,6 +19,7 @@
  * detail page produces — keeping the href logic unforked.
  */
 
+import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExpandCapability } from "../lib/rs-client.ts";
 import {
@@ -158,4 +159,21 @@ export async function buildPeekRelationships(
   const parentBackLinks = mergeParentBackLinks(parentBackLinkFromMeta, childHasOneLinks);
 
   return { parentBackLinks, relatedLinks, reverseChildListLinks };
+}
+
+/** Reuse only declared, parent-filtered links. No child reads and no guessed keys. */
+export function partLinksForRecord(streams: readonly FeedStream[], relationships: Pick<PeekRelationships, "relatedLinks" | "reverseChildListLinks">, connectionId: string) {
+  const candidates = [...relationships.relatedLinks.filter(link => link.navigable && link.href).map(link => ({stream: link.targetStream, href: link.href!})),
+    ...relationships.reverseChildListLinks.map(link => ({stream: link.childStream, href: link.href}))];
+  const seen = new Set<string>();
+  return candidates.flatMap(link => {
+    const declaration = streams.find(stream => stream.name === link.stream);
+    if (!declaration || streamFeedRole(declaration, streams) !== "part" || seen.has(link.stream)) return [];
+    const url = new URL(link.href, "http://local");
+    const filters = [...url.searchParams].filter(([name]) => name.startsWith("filter["));
+    if (!filters.length) return [];
+    seen.add(link.stream);
+    const query = filters.map(([name,value]) => `${name.slice(7,-1)}:${JSON.stringify(value)}`).join(" ");
+    return [{stream: link.stream, href: `/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(link.stream)}&q=${encodeURIComponent(query)}`}];
+  });
 }

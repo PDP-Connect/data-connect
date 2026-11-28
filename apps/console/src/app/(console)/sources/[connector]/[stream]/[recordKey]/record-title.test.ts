@@ -14,10 +14,10 @@ test("a declared title is the record title and the last breadcrumb", () => {
   assert.equal(recordCrumbLabel(preview, "top_tracks"), "Blue Monday");
 });
 
-test("a record with a body but no title keeps the body, as an Explore row does", () => {
+test("round-6: a record with a body but no title uses the kind", () => {
   const preview = recordTitlePreview({ body: "See you at six", kind: "message" }, "message", "messages");
-  assert.equal(rowPrimary(preview), "See you at six");
-  assert.equal(recordCrumbLabel(preview, "messages"), "See you at six");
+  assert.equal(rowPrimary(preview), "Messages");
+  assert.equal(recordCrumbLabel(preview, "messages"), null);
 });
 
 test("a record with only generic fields falls back to the kind name, not a field line", () => {
@@ -47,13 +47,13 @@ test("record page uses the same human title as the kind row", () => {
   const title = recordTitlePreview(preview, "generic", "top_artists");
 
   // DIRECTION.md, “What must stay true” #4: keep working addresses; round 4 item 2 aligns the detail title with its kind row.
-  assert.equal(rowPrimary(title), "Taylor Swift");
+  assert.equal(rowPrimary(title), "Top artists");
   assert.doesNotMatch(rowPrimary(title), /•/);
 });
 
-test("a payment with no text is titled by its amount, not the kind name", () => {
+test("round-6: a payment with no title uses its kind", () => {
   // The header shows one line, so the amount would otherwise be missing from it.
   const preview = recordTitlePreview({ amount: "$12.50", kind: "money" }, "money", "transactions");
-  assert.equal(rowPrimary(preview), "$12.50");
-  assert.equal(recordCrumbLabel(preview, "transactions"), "$12.50");
+  assert.equal(rowPrimary(preview), "Transactions");
+  assert.equal(recordCrumbLabel(preview, "transactions"), null);
 });

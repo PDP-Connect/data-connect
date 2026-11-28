@@ -1,10 +1,12 @@
+import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
+
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
-import { sourceRecordLabel, isOwnerRecordKind } from "../../lib/source-record-label.ts";
+import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { buildAppPractice } from "../../grants/app-practice.ts";
@@ -1001,16 +1003,20 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
 function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
-  const streams = uniqueStreams.filter(stream=>isOwnerRecordKind(stream.name,canonicalConnectorKey(model.connectorId)));
-  const technicalKinds = uniqueStreams.length - streams.length;
+  const declarations = manifest.streams as FeedStream[];
+  const account = (name: string) => {
+    const declaration = declarations.find(stream => stream.name === name);
+    return declaration ? streamFeedRole(declaration, declarations) === "account" : false;
+  };
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
+  const rows = (streams: typeof uniqueStreams) => streams.map(stream => {
+    const kind = sourceKindLine(source, stream.name);
+    const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
+    return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
+  });
   return <>
-    {streams.map((stream) => {
-      const kind = sourceKindLine(source,stream.name);
-      const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
-      return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
-    })}
-    {technicalKinds > 0 ? <p className="rr-g-second"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
+    {rows(uniqueStreams.filter(stream => !account(stream.name)))}
+    {uniqueStreams.some(stream => account(stream.name)) ? <RowGroup label="About this account">{rows(uniqueStreams.filter(stream => account(stream.name)))}</RowGroup> : null}
   </>;
 }
 
