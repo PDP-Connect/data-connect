@@ -104,7 +104,16 @@ export interface WorldFacts {
   readonly sources: Known<readonly SourceFacts[]>
   readonly apps: Known<readonly { readonly client: string; readonly name: Known<string | null>; readonly grants: readonly { readonly id: string; readonly status: string; readonly sources: Known<readonly string[]>; readonly streams: Known<readonly string[]> }[] }[]>
   /** Token rows: `unrevokedUnexpired` compares `expires_at` with the scene clock. */
-  readonly tokens: Known<{ readonly rows: number; readonly revoked: number; readonly expired: number; readonly unrevokedUnexpired: number }>
+  readonly tokens: Known<{
+    readonly rows: number
+    readonly revoked: number
+    readonly expired: number
+    readonly unrevokedUnexpired: number
+    /** Unrevoked, unexpired rows by `token_kind` and client. */
+    readonly liveByKind: Readonly<Record<string, number>>
+  }>
+  /** `GET /_ref/approvals`: app requests waiting for the owner, as the server lists them. */
+  readonly serverPendingApprovals: Known<readonly { readonly client: string | null; readonly id: string }[]>
   readonly devices: {
     readonly ownerSessions: Known<readonly { readonly label: string | null; readonly userAgent: string | null; readonly revoked: boolean; readonly expiredAtSceneTime: Known<boolean> }[]>
     readonly collectors: Known<readonly { readonly name: string | null; readonly status: string }[]>
@@ -115,6 +124,8 @@ export interface WorldFacts {
     readonly serverAnswer: Known<unknown>
     /** The desktop's "owner chose this password" marker file exists. */
     readonly ownerChoseMarkerExists: boolean
+    /** When the stored password verifier last changed (owner_password_verifier.updated_at); null when none is stored. */
+    readonly verifierUpdatedAt: Known<number | null>
   }
   readonly signInApps: {
     /** `GET /_ref/provider-app-config`: the groups the server lists, with each field's `configured` as it says. */
@@ -294,8 +305,9 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
       for (const row of rows<any>("SELECT grant_id, client_id, status, grant_json FROM grants ORDER BY issued_at")) {
         const details = known(() => {
           const grant = strict(row.grant_json, `grant ${row.grant_id}`)
-          const list = grant.authorization_details ?? grant.details
-          if (!Array.isArray(list)) throw new Error(`grant ${row.grant_id} has no authorization details`)
+          // A grant is one source and its streams (`source`, `streams`); older or batch shapes list details.
+          const list = grant.source ? [{ source: grant.source, streams: grant.streams }] : (grant.authorization_details ?? grant.details)
+          if (!Array.isArray(list)) throw new Error(`grant ${row.grant_id} names no source`)
           return list as any[]
         })
         const list = byClient.get(row.client_id) ?? []
@@ -311,12 +323,18 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
     })
 
     const tokens = known(() => {
-      const list = rows<{ revoked: number; expires_at: unknown }>("SELECT revoked, expires_at FROM tokens")
+      const list = rows<{ revoked: number; expires_at: unknown; token_kind: string; client_id: string | null }>("SELECT revoked, expires_at, token_kind, client_id FROM tokens")
       const expired = (row: { expires_at: unknown }) => past(row.expires_at)
+      const liveByKind: Record<string, number> = {}
+      for (const row of list.filter(item => !item.revoked && !expired(item))) {
+        const key = `${row.token_kind}${row.client_id ? ` (${row.client_id})` : ""}`
+        liveByKind[key] = (liveByKind[key] ?? 0) + 1
+      }
       return {
         expired: list.filter(expired).length,
         revoked: list.filter(row => row.revoked).length,
         rows: list.length,
+        liveByKind,
         unrevokedUnexpired: list.filter(row => !row.revoked && !expired(row)).length,
       }
     })
@@ -324,6 +342,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
     const password = await asyncKnown(() => ownerGet(request, `${world.asUrl}/owner/password`))
     const providerApps = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/provider-app-config`))
     const deployment = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/deployment`))
+    const approvals = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/approvals`))
 
     const callSummary: Record<string, { calls: number; last: string }> = {}
     for (const call of readCalls(world.worldDir)) callSummary[call.dependency] = { calls: (callSummary[call.dependency]?.calls ?? 0) + 1, last: `${call.operation}: ${call.answer}` }
@@ -347,6 +366,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
       dials,
       password: {
         ownerChoseMarkerExists: existsSync(join(world.dataDir, "owner-password-owner-set.json")),
+        verifierUpdatedAt: known(() => (rows<{ updated_at: number }>("SELECT updated_at FROM owner_password_verifier")[0]?.updated_at ?? null)),
         serverAnswer: password,
       },
       sceneTime: now === null ? unknown(new Error((offset as { unknown: string }).unknown)) : new Date(now).toISOString(),
@@ -364,6 +384,11 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
             : unknown(new Error("the answer has no `groups` list")),
         sourcesWhoseManifestDeclaresOne: fail(sources) ? sources : sources.filter(source => source.manifestDeclaresSharedSignInApp).map(source => source.id),
       },
+      serverPendingApprovals: fail(approvals)
+        ? approvals
+        : Array.isArray(approvals.data)
+          ? approvals.data.map((item: any) => ({ client: item.client_name ?? item.client_id ?? null, id: String(item.approval_id ?? item.id) }))
+          : unknown(new Error("the answer has no `data` list")),
       sources,
       storage: {
         semanticBackfillRows: known(() => rows("SELECT 1 FROM semantic_search_backfill_progress").length),

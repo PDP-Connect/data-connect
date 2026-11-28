@@ -95,7 +95,7 @@ function sample(schema: any, seed: string): unknown {
 }
 
 /** One schema-valid record for each of the manifest's first two streams. */
-function autoScript(manifest: Record<string, any>, as: string): Script {
+export function autoScript(manifest: Record<string, any>, as: string): Script {
   const messages: Script["messages"][number][] = []
   for (const stream of (manifest.streams ?? []).slice(0, 2)) {
     const props = stream.schema?.properties ?? {}

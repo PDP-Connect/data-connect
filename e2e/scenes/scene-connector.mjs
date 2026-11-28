@@ -20,9 +20,37 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { setTimeout as delay } from "node:timers/promises"
 
+/**
+ * A run nobody scripted (a person pressed Sync now in a running world, or the scheduler ran on):
+ * the provider answers as it did the last time it answered plainly. Replays the newest taken
+ * script that has no prompt, no hold and ended in success; with none, the run fails as before.
+ * Only in worlds a person uses (the hands host writes `replay-plain` after seeding): photographed
+ * scenes keep failing an unscripted run, as their states were made with. A connector with no run
+ * yet takes its default run from `defaults/<key>.json`.
+ */
+function lastPlainScript(dir) {
+  for (const name of readdirSync(dir).filter(item => item.endsWith(".json.taken")).sort().reverse()) {
+    const script = JSON.parse(readFileSync(join(dir, name), "utf8"))
+    const messages = script.messages ?? []
+    const plain = !messages.some(message => message.type === "INTERACTION" || message.type === "_hold")
+    const done = messages.findLast?.(message => message.type === "DONE")
+    if (plain && done?.status === "succeeded") return script
+  }
+  return null
+}
+
 function takeScript(dir) {
   const next = readdirSync(dir).filter(name => name.endsWith(".json")).sort()[0]
-  if (!next) throw new Error(`No scripted run left in ${dir}`)
+  if (!next) {
+    const person = existsSync(join(dir, "..", "replay-plain"))
+    const again = person ? lastPlainScript(dir) : null
+    if (again) return again
+    // A connector this world never ran (a person adds a new account): one plain run of its own
+    // streams, written for every shipped connector by the hands host.
+    const fallback = join(dir, "..", "defaults", `${dir.split("/").pop()}.json`)
+    if (person && existsSync(fallback)) return JSON.parse(readFileSync(fallback, "utf8"))
+    throw new Error(`No scripted run left in ${dir}`)
+  }
   const taken = join(dir, `${next}.taken`)
   renameSync(join(dir, next), taken)
   return JSON.parse(readFileSync(taken, "utf8"))

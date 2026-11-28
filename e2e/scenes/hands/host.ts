@@ -17,12 +17,13 @@ import { type BrowserContext, chromium, type Dialog, type Page } from "playwrigh
 import { runOwnedHarness } from "../../harness.mjs"
 import type { Scene } from "../scene-types.ts"
 import { scenes } from "../scenes/index.ts"
-import { seedScene, signIn } from "../seed.ts"
+import { autoScript, seedScene, signIn } from "../seed.ts"
 import { findChromium, SIZES, type SizeName } from "../shoot.ts"
 import { releasePorts, SceneError, startStack } from "../stack.ts"
 import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
 import { worldFacts } from "../world/facts.ts"
+import { readShippedManifests } from "../world/registry.ts"
 import { worldScene } from "../world/worlds.ts"
 import { controlSocket, RUNS_HOME, type WorldState, worldHome, writeState } from "./registry.ts"
 import { deliver, describeChange, formatSee, resolveDelivered, type SeeResult, settledSee } from "./see.ts"
@@ -76,6 +77,11 @@ try {
         const owner = await browser.newContext()
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
+        // From here a person uses the world: a sync nobody scripted repeats the last plain one (scene-connector.mjs).
+        writeFileSync(join(stack.dataDir, "scene-queue", "replay-plain"), "")
+        mkdirSync(join(stack.dataDir, "scene-queue", "defaults"), { recursive: true })
+        for (const manifest of readShippedManifests(options.codeRoot).values())
+          writeFileSync(join(stack.dataDir, "scene-queue", "defaults", `${String(manifest.connector_key)}.json`), JSON.stringify(autoScript(manifest, "added")))
         await signIn(owner, stack)
         const viewport = SIZES[options.size]
         const person: BrowserContext = await browser.newContext({
