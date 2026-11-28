@@ -603,13 +603,16 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     releaseHostRun: boolean,
     boundRunIds?: ReadonlySet<string>
   ): Promise<void> {
+    let hostRelease: "acknowledged" | "unacknowledged" | undefined;
     if (releaseHostRun) {
       const hostAllocator = browserSurfaceAllocator as
         | (BrowserSurfaceAllocator & { releaseRun?: (runId: string) => Promise<void> })
         | null;
       if (hostAllocator?.releaseRun) {
+        hostRelease = "unacknowledged";
         try {
           await hostAllocator.releaseRun(lease.run_id);
+          hostRelease = "acknowledged";
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           log.warn?.(`[controller] failed to release host browser surface for abandoned run ${lease.run_id}: ${message}`);
@@ -617,7 +620,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       }
     }
     if (connectorInstanceIdByRunId.has(lease.run_id) || boundRunIds?.has(lease.run_id)) {
-      await emitBrowserSurfaceLeaseEvent(eventType, lease.connector_id, lease.run_id, createTraceContext(), lease);
+      await emitBrowserSurfaceLeaseEvent(
+        eventType,
+        lease.connector_id,
+        lease.run_id,
+        createTraceContext(),
+        lease,
+        hostRelease === undefined ? undefined : { host_release: hostRelease }
+      );
     } else {
       log.warn?.(
         `[controller] skipped ${eventType} for ${lease.run_id}: no persisted connector_instance_id is available`

@@ -103,4 +103,4 @@ export {
   type TimeRange,
 } from "./scope-filters.ts";
 
-export { parseFeedRole, streamFeedRole, type FeedRole, type FeedStream } from "./stream-display.ts";
+export { type FeedRole, type FeedStream, parseFeedRole, streamFeedRole } from "./stream-display.ts";
