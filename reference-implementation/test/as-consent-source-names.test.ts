@@ -249,3 +249,24 @@ test("JSON consent review is byte-identical with or without a source-name lookup
 		"JSON review returns before owner-facing labels are resolved",
 	);
 });
+
+test("reviewed source fallback preserves distinct frozen URLs with the same path", async () => {
+	for (const id of [
+		"https://personal.example.test/spotify",
+		"https://work.example.test/spotify",
+	]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.source.id = id;
+		const response = await invoke(
+			mount(undefined, pending),
+			"GET /consent",
+			"html",
+		);
+		assert.equal(response.statusCode, 200);
+		assert.ok(
+			String(response.body).includes(id),
+			"default approval must preserve the complete frozen source identity",
+		);
+	}
+});

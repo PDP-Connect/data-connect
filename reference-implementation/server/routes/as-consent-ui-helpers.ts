@@ -2620,14 +2620,9 @@ ${
 
 function reviewedSourceName(review: SingleApprovalReviewArtifact): string {
   const sourceId = review.source.id;
-  let provider = sourceId;
-  try {
-    provider = new URL(sourceId).pathname.split("/").filter(Boolean).at(-1) || sourceId;
-  } catch {
-    // Connector keys already serve as the provider label.
-  }
+  const provider = URL.canParse(sourceId) ? sourceId : humanizeStreamLabel(sourceId);
   const accounts = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
-  return [humanizeStreamLabel(provider), ...accounts.map(id => `Account ${id}`)].join(" · ");
+  return [provider, ...accounts.map(id => `Account ${id}`)].join(" · ");
 }
 
 function renderRetentionPromise(retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined, ui: ConsentUiRenderer): string {
