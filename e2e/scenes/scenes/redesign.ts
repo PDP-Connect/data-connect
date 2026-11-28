@@ -16,7 +16,7 @@ export const redesignScenes = [
     steps: [],
     pages: [{
       path: "/connect?app=chatgpt",
-      expect: "Give DataConnect an address ChatGPT can reach",
+      expect: "Get an address ChatGPT can reach",
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
   }),
