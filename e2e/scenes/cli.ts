@@ -3,9 +3,10 @@
 
 /**
  * scenes: make every console state appear on demand, photograph it, check it.
- * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set|facts|catalogue|dial> [flags]
+ * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set|facts|catalogue|dial|up|see|act|trace|down|ls> [flags]
  * Output is JSON when stdout is not a terminal (or with --json); --human forces text.
- * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed.
+ * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed,
+ * 5 no such running world, 6 a control is gone (see again), 7 an action failed.
  */
 
 import { execFileSync, spawnSync } from "node:child_process"
@@ -27,9 +28,11 @@ import { worldFacts } from "./world/facts.ts"
 import { kindsOf } from "./world/kinds.ts"
 import { readShippedManifests, SHIPPED_MANIFESTS } from "./world/registry.ts"
 import { WORLD_IDS, worldScene } from "./world/worlds.ts"
+import { act, type Cli, dialWorld, down, factsOf, HANDS_EXIT, HELP, ls, see, trace, up } from "./hands/commands.ts"
+import { isRunning, readState } from "./hands/registry.ts"
 import type { Scene } from "./scene-types.ts"
 
-const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2 } as const
+const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2, ...HANDS_EXIT } as const
 const DEFAULT_OUT = join(homedir(), ".tmp/dc-design/scenes/out")
 process.env.TEST_TMPDIR ??= join(homedir(), ".tmp/dc-scenes-scratch")
 mkdirSync(process.env.TEST_TMPDIR, { recursive: true })
@@ -383,8 +386,9 @@ function catalogue() {
   fail("usage", `Unknown catalogue command: ${sub ?? "(none)"}`, "Use: catalogue kinds | catalogue refresh --from <checkout>")
 }
 
-/** facts <scene|world> [--dial k=v]: start the world, run its steps, print what is so, stop. */
+/** facts <id>: a running world's facts. facts <scene|world> [--dial k=v]: start the world, run its steps, print what is so, stop. */
 async function facts() {
+  if (positional[0] && /^w\d+$/.test(positional[0])) return factsOf(cli, positional[0])
   const root = codeRoot()
   const scene = findScene(positional[0], root)
   if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
@@ -422,6 +426,7 @@ async function facts() {
  * Live dials act on the next call; boot dials (search, password) need the world restarted.
  */
 function dial() {
+  if (positional[0] && isRunning(readState(positional[0]))) return dialWorld(cli)
   const dir = flag("world-dir")
   if (!dir) fail("usage", "dial needs --world-dir (serve prints it)", "Example: dial --world-dir /path/data/world catalogue=down")
   try {
@@ -434,9 +439,40 @@ function dial() {
   }
 }
 
-const commands: Record<string, () => unknown> = { catalogue, check, dial, doctor, facts, "judge-set": judgeSet, list, serve, shoot: runShoot, states }
+const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
+
+function upWorld() {
+  const root = codeRoot()
+  const scene = findScene(positional[0], root)
+  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  checkStaleOrExit(root)
+  return up(cli, { codeRoot: root, dials: dialsFor(scene), scene: positional[0] as string })
+}
+
+const commands: Record<string, () => unknown> = {
+  act: () => act(cli),
+  catalogue,
+  check,
+  dial,
+  doctor,
+  down: () => down(cli),
+  facts,
+  "judge-set": judgeSet,
+  list,
+  ls: () => ls(cli),
+  see: () => see(cli),
+  serve,
+  shoot: runShoot,
+  states,
+  trace: () => trace(cli),
+  up: upWorld,
+}
+if (command && flags.has("help")) {
+  writeAll(1, `${HELP[command] ?? `${command}: see e2e/scenes/README.md`}\n`)
+  process.exit(0)
+}
 if (!command || !commands[command])
-  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: list, states, doctor, serve <scene>, shoot, check, facts <scene>, catalogue kinds|refresh, dial. See e2e/scenes/README.md")
+  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: up, see, act, dial, facts, trace, down, ls; list, states, doctor, serve, shoot, check, catalogue, judge-set. Add --help to any. See e2e/scenes/README.md")
 try {
   await commands[command]()
 } catch (error) {

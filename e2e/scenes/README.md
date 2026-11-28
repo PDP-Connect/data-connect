@@ -25,10 +25,11 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `serve` | `npm --prefix e2e run -s scenes -- serve first-sync-running` (prints URL and password file; Ctrl-C stops) |
 | `shoot` | `npm --prefix e2e run -s scenes -- shoot --scene row-10-paused --size phone --theme dark --loading --out ~/.tmp/x` |
 | `check` | `npm --prefix e2e run -s scenes -- check --manifest ~/.tmp/x/manifest.json --min-severity medium` |
-| `facts` | `npm --prefix e2e run -s scenes -- facts one-of-each-kind --dial catalogue=down` (starts the world, prints what is so, stops) |
+| `facts` | `npm --prefix e2e run -s scenes -- facts w1` (a running world), or `facts one-of-each-kind --dial catalogue=down` (starts the world, prints what is so, stops). For judges only |
 | `catalogue kinds` | `npm --prefix e2e run -s scenes -- catalogue kinds` (each connector kind and its connectors) |
 | `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
-| `dial` | `npm --prefix e2e run -s scenes -- dial --world-dir <worldDir from serve> catalogue=down` (turn a dial of a running world) |
+| `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
+| `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
 `shoot` flags: `--scene a,b`, `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
@@ -42,6 +43,52 @@ seed ids), `facts/<scene>.json`, `journeys.json` and `index.html`.
 connector kind, each a version behind the published one, one up to date, one connector installed and
 unused) and `household --shape <file>` (example: `world/shapes/household-example.json`; a shape taken
 from a real instance stays outside the repository).
+
+## Do a job in a world
+
+A world is a running copy of DataConnect with invented data, on this computer, with no live
+outside services. You use it as a person does: look at the screen, press things, type. Run every
+command from the repository root as `npm --prefix e2e run -s scenes -- <command>`; below that
+prefix is written `scenes`. Add `--human` to read plain text instead of JSON.
+
+1. `scenes up <world>` starts one and prints its `id` (like `w1`) when it is ready and signed in,
+   phone size. Worlds: `one-of-each-kind` (one data source of every kind), `household`, or any
+   scene from `scenes list`. `--size desktop`, `--signed-out` and `--dial name=value` change it.
+2. `scenes see <id>` prints the screen: visible text in reading order (`#` marks headings), each
+   control in the text as `[n] name`, then the controls as `n role "name" (state)`, then whether
+   the page continues. Only what is on screen now; scroll to see more.
+3. `scenes act <id> <action>` does one thing, waits for the page to settle and prints one line
+   saying what changed, then the new screen. Actions: `press <n>`, `type <n> <text>`,
+   `key <name>` (Enter, Escape, Tab), `scroll down`, `scroll up`, `back`, `open <path>`.
+   Numbers come from the last screen and change when the page changes. If a control is gone, the
+   command fails with exit 6: run `see` again.
+4. `scenes dial <id> catalogue=down` makes an outside service fail (see `world/dials.ts`); the next
+   action meets it.
+5. `scenes trace <id> --out file.md` writes every step; `scenes down <id>` stops the world;
+   `scenes ls` lists running worlds.
+
+Rules for a walker: use only `see` and `act`. Do not read `facts` (they are for judges), the
+source code or the server. If the screen does not say how to do the job, that is the finding.
+Errors are one JSON line on stderr, `{"error":{"code","message","hint"}}`; the hint is the next
+command. Exit codes: 0 ok, 2 usage, 3 environment, 5 no such world, 6 control gone, 7 action failed.
+
+Worked example: update the Amazon connector.
+
+```
+$ scenes up one-of-each-kind --human
+w1 is ready at http://127.0.0.1:18702 (phone, signed in)
+$ scenes act w1 open /settings --human        # or press the menu and Settings
+navigated to /settings
+...
+[8] Data source updates 24 available →
+$ scenes act w1 press 8 --human
+navigated to /settings/packages
+...
+Amazon | 0.2.27 | [4] Update
+$ scenes act w1 press 4 --human
+the page changed: "Amazon | 0.2.28"; 1 line gone
+$ scenes trace w1 --out ~/.tmp/update.md && scenes down w1
+```
 
 ## Worlds, dials, facts
 
