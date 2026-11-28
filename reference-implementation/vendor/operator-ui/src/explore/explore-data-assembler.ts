@@ -3123,6 +3123,24 @@ export async function assembleExplorerData(
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
+  // Search snapshots carry excerpts, not bodies. Read only this bounded page's
+  // attributed records so their names use the same declared roles as the feed.
+  if (feedResult.fromSearch) {
+    for (let start = 0; start < feedResult.entries.length; start += 8) {
+      await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
+        if (!entry.connectionId) return;
+        try {
+          const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: entry.connectionId });
+          const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+          const data = recordData(record.data);
+          const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
+          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+        } catch {
+          // A missing body leaves the honest kind and matched excerpt available.
+        }
+      }));
+    }
+  }
 
   // Over-time chart bucket INPUTS — computed synchronously (the same `chartIsVisible`
   // + `chartTargets` gate the inline load used), but the 3.6s bucket aggregate is NO

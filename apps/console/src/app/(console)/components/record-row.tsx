@@ -12,7 +12,7 @@ export function RecordRow({ entry, now }: { entry: ExplorerFeedEntry; now: numbe
   return (
     <Row
       name={named ? row.title : row.kind}
-      second={named ? `${row.kind} · ${row.source}` : row.source}
+      second={entry.snippet && entry.snippet.trim() !== row.title.trim() ? entry.snippet : named ? `${row.kind} · ${row.source}` : row.source}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={
