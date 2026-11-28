@@ -11,7 +11,7 @@ import { DataList } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
-	ConnectHeader,
+	ConnectTask,
 	ConnectWorkingMark,
 	WentWrong,
 } from "../../../sources/add/connect-parts.tsx";
@@ -241,8 +241,8 @@ export function FirstSyncBody({
 	resumeAction: (formData: FormData) => void | Promise<void>;
 }) {
 	return (
-		<div className="[&>header]:mb-0" data-testid={`first-sync-${outcome.kind}`}>
-			<ConnectHeader
+		<div data-testid={`first-sync-${outcome.kind}`}>
+			<ConnectTask
 				connectorKey={connectorId}
 				icon={icon}
 				lastCrumb={{
@@ -252,16 +252,17 @@ export function FirstSyncBody({
 				name={name}
 				title={headlineFor(outcome, name)}
                 step={outcome.kind === "running" && outcome.signIn ? "Step 2 of 2: copy your data" : undefined}
-			/>
-			<div className="grid max-w-xl gap-4 pb-4">
-				<Body
-					connectionId={connectionId}
-					name={name}
-					outcome={outcome}
-					preview={preview}
-					resumeAction={resumeAction}
-				/>
-			</div>
+			>
+				<div className="rr-g-stack">
+					<Body
+						connectionId={connectionId}
+						name={name}
+						outcome={outcome}
+						preview={preview}
+						resumeAction={resumeAction}
+					/>
+				</div>
+			</ConnectTask>
 		</div>
 	);
 }

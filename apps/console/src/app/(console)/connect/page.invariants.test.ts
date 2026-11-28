@@ -14,7 +14,7 @@ test("menu names have one dated source and use the researched current menus", ()
 test("Connect uses the complete app list and warns before copying a private address", () => {
   assert.match(read("./load-connect.ts"), /loadApps/);
   const source = read("./connect-page.tsx");
-  assert.ok(source.indexOf("needsRemoteAccess(origin)") < source.indexOf('title="1. Copy'));
+  assert.ok(source.indexOf("needsRemoteAccess(origin)") < source.indexOf('label="1. Copy'));
   assert.doesNotMatch(source, /<details|AppAccessList/);
   assert.match(source, /No app is connected yet\./);
 });

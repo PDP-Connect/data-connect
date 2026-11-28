@@ -11,7 +11,8 @@ import { findCatalogEntry, readAddSourceCatalog } from "../add-source-catalog-re
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { addSourceHref, existingSourceHref, isConnectableEntry, notFreshCopy, signInBlocked } from "../add-source-list-model.ts";
 import { AddSourceLoadFailed } from "../add-source-list.tsx";
-import { CannotBeAddedHere, ConnectHeader, NewServiceNote } from "../connect-parts.tsx";
+import { AddSourceTask } from "../add-source-header.tsx";
+import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../connect-parts.tsx";
 import { cannotAddWhy } from "../connect-copy.ts";
 import { GettingReady } from "../getting-ready.tsx";
 import { ProgramConnect } from "../program-connect.tsx";
@@ -46,7 +47,9 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     // only from its package is missing; that is not "can't be added".
     return (
       <RecordroomShellWithPalette>
-        <AddSourceLoadFailed href={addSourceHref(connectorKey)} message={notFreshCopy(null)} />
+        <AddSourceTask>
+          <AddSourceLoadFailed href={addSourceHref(connectorKey)} message={notFreshCopy(null)} />
+        </AddSourceTask>
       </RecordroomShellWithPalette>
     );
   }
@@ -85,23 +88,22 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
   if (card.packageAvailabilityUnknown) {
     return (
       <RecordroomShellWithPalette>
-        <ConnectHeader connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName} />
-        <AddSourceLoadFailed href={addSourceHref(entry.connectorKey)} message={notFreshCopy(null)} />
+        <ConnectTask connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName}>
+          <AddSourceLoadFailed href={addSourceHref(entry.connectorKey)} message={notFreshCopy(null)} />
+        </ConnectTask>
       </RecordroomShellWithPalette>
     );
   }
   if (card.setupAction && !isProgramService(entry)) {
     redirect(connectPageHref(entry, card.setupAction.href));
   }
-  const header = (
-    <ConnectHeader connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName} />
-  );
   if (card.setupAction) {
     return (
       <RecordroomShellWithPalette>
-        {header}
-        <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
-        <ProgramConnect connectorKey={entry.connectorKey} name={entry.displayName} />
+        <ConnectTask connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName}>
+          <NewServiceNote name={entry.displayName} tier={entry.publicTier} />
+          <ProgramConnect connectorKey={entry.connectorKey} name={entry.displayName} />
+        </ConnectTask>
       </RecordroomShellWithPalette>
     );
   }
@@ -110,8 +112,9 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     rowModel?.action?.kind === "install" ? { connectorId: rowModel.connectorId, digest: rowModel.action.digest } : null;
   return (
     <RecordroomShellWithPalette>
-      {header}
-      <GettingReady connectorKey={entry.connectorKey} install={install} name={entry.displayName} />
+      <ConnectTask connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName}>
+        <GettingReady connectorKey={entry.connectorKey} install={install} name={entry.displayName} />
+      </ConnectTask>
     </RecordroomShellWithPalette>
   );
 }

@@ -112,8 +112,8 @@ export function ThingPage({ mark, state, count, title, ...rest }: Common & { mar
 }
 
 /** Add a source, a setup step, connect an app, approve a request. */
-export function TaskPage({ submit, ...rest }: Common & { submit?: ReactNode }) {
-  return <PageFrame kind="task" {...rest} submit={submit} />;
+export function TaskPage({ submit, mark, ...rest }: Common & { submit?: ReactNode; mark?: ReactNode }) {
+  return <PageFrame kind="task" {...rest} mark={mark} submit={submit} />;
 }
 
 /** Server, a failed sync, any "what went wrong". */

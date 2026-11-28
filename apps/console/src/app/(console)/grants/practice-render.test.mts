@@ -36,7 +36,10 @@ function plain(element: React.ReactElement) {
     ?.replaceAll("Technical details", "")
     .replaceAll("Add custom MCP server", "")
     .replaceAll("Add custom connector", "")
-    .replaceAll("“/mcp”", "");
+    .replaceAll("“/mcp”", "")
+    // A calendar's kind of record is named "Your events"; a row's lines are now joined by " · ", so
+    // the word stands alone where it used to run into the next line's text.
+    .replaceAll("Your events", "");
   dom.window.close();
   assert.doesNotMatch(
     text || "",
@@ -132,7 +135,7 @@ test("the real-shaped practice has 56 permissions and exactly 45 source rows eve
   assert.equal(app.sources.length, 45);
   assert.equal(app.sourceAccess.length, 45);
   assert.equal(
-    (renderToStaticMarkup(React.createElement(AppPage, { app, demo: "app-fifty-six" })).match(/<li /g) || []).length,
+    (renderToStaticMarkup(React.createElement(AppPage, { app, demo: "app-fifty-six" })).match(/data-row="source"/g) || []).length,
     45
   );
 });

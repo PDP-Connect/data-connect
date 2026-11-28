@@ -165,7 +165,7 @@ test("the Add page builds one list of connectable services from the catalog", as
   assert.match(page, /readAddSourceCatalog\(\)/);
   assert.match(page, /buildAddSourceList\(/);
   assert.match(page, /<AddSourceList /);
-  assert.match(page, /<AddSourceHeader \/>/);
+  assert.match(page, /<AddSourceTask>/);
   assert.match(header, /title=\{ADD_SOURCE_COPY\.heading\}/);
   assert.match(list, /name="source_q"/);
   assert.match(list, /ADD_SOURCE_COPY\.searchPlaceholder/);
@@ -249,7 +249,7 @@ test("Connect apps stays a read-access page that points setup to Sources", async
   const connect = await readFile(CONNECT_PAGE_FILE, "utf8");
   const technical = await readFile(`${HERE}../../connect/technical/page.tsx`, "utf8");
   assert.match(connect, CONNECT_PAGE_TITLE_RE);
-  assert.match(connect, /href="\/connect\/technical"/);
+  assert.match(connect, /technical="\/connect\/technical"/);
   assert.match(technical, /href=\{dashboardRoutes\.section\.addSource\}[\s\S]{0,50}Add a data source/);
   assert.doesNotMatch(connect, LIST_CONNECTOR_MANIFESTS_RE);
   assert.doesNotMatch(connect, ADD_SOURCE_TITLE_RE);

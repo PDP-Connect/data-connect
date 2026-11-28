@@ -1,21 +1,24 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import type { ReactNode } from "react";
+import { TaskPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { ADD_SOURCE_COPY } from "./add-source-list-model.ts";
 
-/** Title, breadcrumb and lead of "Add a data source"; shared by the page and its error boundary. */
-export function AddSourceHeader() {
+/** "Add a data source": the task's page (title, trail, lead); shared by the page and its error boundary. */
+export function AddSourceTask({ children }: { children?: ReactNode }) {
   return (
-    <PageHeader
-      breadcrumbs={[
+    <TaskPage
+      intro={ADD_SOURCE_COPY.lead}
+      title={ADD_SOURCE_COPY.heading}
+      trail={[
         { href: dashboardRoutes.section.overview, label: "Home" },
         { href: dashboardRoutes.section.records, label: "Data sources" },
         { label: ADD_SOURCE_COPY.heading },
       ]}
-      description={ADD_SOURCE_COPY.lead}
-      title={ADD_SOURCE_COPY.heading}
-    />
+    >
+      {children}
+    </TaskPage>
   );
 }

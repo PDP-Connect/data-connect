@@ -126,6 +126,7 @@ export function AppPage({
                   </IcButton>
                 ) : undefined}
                 key={key}
+                label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={
                   <Link href={source.source.connection_id ? `/sources/${encodeURIComponent(source.source.connection_id)}` : "/sources"}>

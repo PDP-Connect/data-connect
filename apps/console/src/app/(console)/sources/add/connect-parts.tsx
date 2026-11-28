@@ -3,7 +3,7 @@
 
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { buttonVariants, IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { TaskPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
@@ -16,8 +16,11 @@ export interface ExistingAccount {
   readonly displayName: string;
 }
 
-/** "Connect <Name>": one logo, the name once, a way back to the list. */
-export function ConnectHeader({
+/**
+ * "Connect <Name>": the setup steps' page (a TaskPage): one logo, the name once, the step, a way back to
+ * the list, then the step's content.
+ */
+export function ConnectTask({
   connectorKey,
   description,
   icon,
@@ -25,6 +28,7 @@ export function ConnectHeader({
   title,
   step,
   lastCrumb,
+  children,
 }: {
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
   lastCrumb?: { href: string; label: string };
@@ -34,22 +38,21 @@ export function ConnectHeader({
   name: string;
   title?: string;
   step?: string;
+  children?: ReactNode;
 }) {
   return (
-    <PageHeader
-      breadcrumbs={[
+    <TaskPage
+      intro={step || description ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}</> : undefined}
+      mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
+      title={title ?? connectHeading(name)}
+      trail={[
         { href: dashboardRoutes.section.overview, label: "Home" },
         { href: dashboardRoutes.section.records, label: "Data sources" },
         ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]),
       ]}
-      description={step ? <><span className="pdpp-caption">{step}</span>{description}</> : description}
-      title={
-        <span className="inline-flex items-center gap-2">
-          <ConnectorMark connectorId={connectorKey} icon={icon} name={name} />
-          {title ?? connectHeading(name)}
-        </span>
-      }
-    />
+    >
+      {children}
+    </TaskPage>
   );
 }
 
@@ -150,24 +153,23 @@ export function CannotBeAddedHere({
   // "Could not tell" is its own verdict: it does not also say "can't be added", and it offers a retry.
   const undecided = reason ? reason === cannotAddWhy(name, "inspection_unavailable").reason : cannotAddWhy(name, null).undecided;
   return (
-    <>
-      <ConnectHeader connectorKey={connectorKey ?? name} icon={icon} name={sentenceName(name)} title={sentenceName(name)} />
-      <div className="grid max-w-xl gap-3 py-4" data-testid="cannot-be-added-here">
+    <ConnectTask connectorKey={connectorKey ?? name} icon={icon} name={sentenceName(name)} title={sentenceName(name)}>
+      <div className="rr-g-stack" data-testid="cannot-be-added-here">
         {undecided ? null : <p className="text-foreground">{cannotAddCopy.heading(sentenceName(name))}</p>}
         {why.reason ? <p className={undecided ? "text-foreground" : "pdpp-caption text-muted-foreground"}>{why.reason}</p> : null}
         <p className="pdpp-caption text-muted-foreground">{why.instead}</p>
-        <div className="flex flex-wrap gap-2">
+        <div className="rr-g-buttons">
           {undecided && connectorKey ? (
-            <Link className={buttonVariants({ size: "sm", variant: "default" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
+            <Link className={buttonVariants({ variant: "default" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
               {gettingReadyCopy.retry}
             </Link>
           ) : null}
-          <Link className={buttonVariants({ size: "sm", variant: undecided && connectorKey ? "ghost" : "default" })} href="/sources/add">
+          <Link className={buttonVariants({ variant: undecided && connectorKey ? "ghost" : "default" })} href="/sources/add">
             {cannotAddCopy.back}
           </Link>
         </div>
       </div>
-    </>
+    </ConnectTask>
   );
 }
 

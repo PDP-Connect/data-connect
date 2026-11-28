@@ -424,6 +424,16 @@ button.rr-g-row {
   padding: 0;
   list-style: none;
 }
+/* Numbered steps inside a group: plain numbers, row-size text. */
+.rr-g-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  font-size: var(--text-row);
+}
+
 /* A small text action inside a row's second line ("Change"): it is not a button on a line of its own. */
 .rr-g-inline {
   padding: 0;
@@ -571,6 +581,11 @@ button.rr-g-row {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--foreground);
+}
+/* A long value (a command) wraps inside the field rather than widening the page. */
+code.rr-g-copy__value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .rr-g-copy__button {
   flex: none;
