@@ -325,7 +325,8 @@ export async function ledgerCommand(context: JudgeContext) {
       }
     }
     writeLedger(file, book)
-    return cli.emit({ entries: book.entries.length, merged, proposed, refused }, () => `${proposed} pairs proposed, ${merged} merged, ${refused} refused by the identity rule; ${book.entries.length} entries`)
+    const { mergeUsage } = await import("../ledger/ground.ts")
+    return cli.emit({ entries: book.entries.length, merged, modelCalls: mergeUsage.calls, proposed, refused, tokens: mergeUsage.tokens }, () => `${proposed} pairs proposed, ${merged} merged, ${refused} refused by the identity rule; ${book.entries.length} entries`)
   }
   if (sub === "ground") {
     const { modelConfig } = await import("../walk/model.ts")

@@ -60,7 +60,7 @@ export interface LedgerEntry {
   /** Every wording of this fault, from each finding that was merged in. */
   wordings?: string[]
   /** The second check against the product's code (`ledger ground`). */
-  grounding?: { readonly verdict: "real" | "partly" | "not a fault" | "needs a stronger check"; readonly where: string | null; readonly why: string; readonly by: string }
+  grounding?: { readonly verdict: "real" | "partly" | "not a fault" | "needs a stronger check"; readonly where: string | null; readonly why: string; readonly by: string; readonly tokens?: number }
   history: { readonly at: string; readonly head: string; readonly event: string }[]
 }
 

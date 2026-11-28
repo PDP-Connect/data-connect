@@ -74,15 +74,18 @@ export async function ground(entry: LedgerEntry, codeRoot: string, config: Model
   try {
     const value = JSON.parse(match?.[0] ?? "")
     const verdict = ["real", "partly", "not a fault", "needs a stronger check"].includes(value.verdict) ? value.verdict : "needs a stronger check"
-    return { by: answer.answeredBy ?? config.model, verdict, where: typeof value.where === "string" ? value.where : sources[0]!.where, why: String(value.why ?? "").slice(0, 400) }
+    return { by: answer.answeredBy ?? config.model, tokens: answer.usage.prompt + answer.usage.completion, verdict, where: typeof value.where === "string" ? value.where : sources[0]!.where, why: String(value.why ?? "").slice(0, 400) }
   } catch {
-    return { by: answer.answeredBy ?? config.model, verdict: "needs a stronger check", where: sources[0]!.where, why: `The model's answer could not be read: ${answer.text.slice(0, 200)}` }
+    return { by: answer.answeredBy ?? config.model, tokens: answer.usage.prompt + answer.usage.completion, verdict: "needs a stronger check", where: sources[0]!.where, why: `The model's answer could not be read: ${answer.text.slice(0, 200)}` }
   }
 }
 
 const MERGE_TASK = `These findings were reported on the same page of DataConnect in the same situation.
 Which of them describe the same fault in different words? Answer with JSON only:
 {"pairs": [[1, 3], [2, 5]]} (numbers from the list; [] when none are the same fault).`
+
+/** Tokens spent by proposePairs in this process (for the run's cost). */
+export const mergeUsage = { calls: 0, tokens: 0 }
 
 /** A cheap model's proposals of same-fault pairs within one page and world state (indexes into `entries`). */
 export async function proposePairs(entries: readonly LedgerEntry[], config: ModelConfig): Promise<[number, number][]> {
@@ -91,6 +94,8 @@ export async function proposePairs(entries: readonly LedgerEntry[], config: Mode
     { content: MERGE_TASK, role: "system" },
     { content: list, role: "user" },
   ])
+  mergeUsage.calls++
+  mergeUsage.tokens += answer.usage.prompt + answer.usage.completion
   try {
     const value = JSON.parse(/\{[\s\S]*\}/.exec(answer.text)?.[0] ?? "")
     return (Array.isArray(value.pairs) ? value.pairs : [])
