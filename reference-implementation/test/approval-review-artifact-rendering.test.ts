@@ -460,3 +460,71 @@ test("client claims are frozen in final review evidence without becoming grant r
     await closeServer(server);
   }
 });
+
+async function defaultPage(asUrl: string, requestUri: string): Promise<string> {
+  const response = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+  const html = await response.text();
+  assert.equal(response.status, 200, html);
+  return html;
+}
+
+test("final default approval distinguishes two accounts of the same provider and states scope limits", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const store = createSqliteConnectorInstanceStore();
+    const original = await store.get(INSTANCE_ID);
+    assert.ok(original);
+    const secondId = "cin_approval_artifact_second";
+    await store.upsert({ ...original, connectorInstanceId: secondId, displayName: "Work listening", sourceBindingKey: secondId });
+    for (const [id, label, other] of [[INSTANCE_ID, INSTANCE_ID, secondId], [secondId, secondId, INSTANCE_ID]]) {
+      const detail = selection("Recommendations");
+      const streams = detail.streams as Array<Record<string, unknown>>;
+      streams[0].instance_ids = [id];
+      const requestUri = await stage(asUrl, [detail]);
+      await finalizeJsonReview(asUrl, requestUri);
+      const html = await defaultPage(asUrl, requestUri);
+      assert.ok(html.includes(label));
+      assert.ok(!html.includes(other));
+      assert.match(html, /Fields:.*Name.*Genres/);
+      assert.match(html, /From 2026-01-01T00:00:00Z through 2026-07-01T00:00:00Z/);
+      assert.match(html, /Limited to 1 specific resource/);
+      assert.doesNotMatch(html, /artist-frozen-42/);
+      const deviceCode = parsePendingConsentRequestUri(requestUri);
+      assert.ok(deviceCode);
+      mutateStagedRequest(deviceCode, () => {});
+      await store.upsert({ ...original, displayName: "MUTABLE ACCOUNT" });
+      assert.equal(await defaultPage(asUrl, requestUri), html);
+    }
+  } finally { await closeServer(server); }
+});
+
+test("final default approval states AI training and the earlier affirmation even with neutral purpose text", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const detail = { ...selection("Improve your experience"), purpose_code: "https://pdpp.dev/purpose/ai_training" };
+    const requestUri = await stage(asUrl, [detail]);
+    await finalizeJsonReview(asUrl, requestUri, { ai_training_consented: true });
+    const html = await defaultPage(asUrl, requestUri);
+    assert.match(html, /AI training/);
+    assert.match(html, /You agreed to this use at the earlier step/);
+    assert.doesNotMatch(html, /name="ai_training_consented"/);
+  } finally { await closeServer(server); }
+});
+
+test("default initial and final approval show retention separately from read duration and the device code", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("Recommendations")]);
+    for (const final of [false, true]) {
+      if (final) await finalizeJsonReview(asUrl, requestUri);
+      const html = await defaultPage(asUrl, requestUri);
+      assert.match(html, /App promises to delete its copy after 30 days/);
+      assert.match(html, /Ongoing access/);
+      assert.match(html, /Verification code/);
+      const deviceCode = parsePendingConsentRequestUri(requestUri);
+      const row = getDb().prepare("SELECT user_code FROM pending_consents WHERE device_code = ?").get<{ user_code: string }>(deviceCode);
+      assert.ok(row?.user_code);
+      assert.ok(html.includes(row.user_code));
+    }
+  } finally { await closeServer(server); }
+});

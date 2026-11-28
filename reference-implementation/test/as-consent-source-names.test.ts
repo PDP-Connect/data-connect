@@ -224,7 +224,7 @@ test("HTML consent review does not consult live source names after freezing the 
 	const response = await invoke(app, "POST /consent/review", "html");
 	assert.equal(response.statusCode, 200);
 	assert.equal(lookups, 0, "frozen review must not read live names");
-	assert.match(String(response.body), /Saved tracks/);
+	assert.match(String(response.body), /Spotify · Account cin_spotify_1/);
 });
 
 test("JSON consent review is byte-identical with or without a source-name lookup", async () => {

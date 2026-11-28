@@ -1451,8 +1451,8 @@ function renderContinuousAccessWarning(expiresAt: string | null | undefined, ui:
   return `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">Ongoing access</span><span class="hosted-ui-warning-body">This app can keep reading your records. ${ui.escapeHtml(duration)}</span></div>`;
 }
 
-function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = ""): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(sourceName)}</span></div>` : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join(""), ui)}</section>`;
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = ""): string {
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(sourceName)}</span></div>` : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("") + limits, ui)}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1646,7 +1646,7 @@ export async function resolvePendingSourceNames(
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // The review freezes source IDs, but carries no display name. Do not re-read the live catalog.
-    return [null];
+    return [reviewedSourceName(pending.review)];
   }
   if (pending.batch) {
     return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams)));
@@ -2618,6 +2618,39 @@ ${
   return renderConsentActionPair([allowAction, denyAction].join("\n"));
 }
 
+function reviewedSourceName(review: SingleApprovalReviewArtifact): string {
+  const sourceId = review.source.id;
+  let provider = sourceId;
+  try {
+    provider = new URL(sourceId).pathname.split("/").filter(Boolean).at(-1) || sourceId;
+  } catch {
+    // Connector keys already serve as the provider label.
+  }
+  const accounts = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
+  return [humanizeStreamLabel(provider), ...accounts.map(id => `Account ${id}`)].join(" · ");
+}
+
+function renderRetentionPromise(retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined, ui: ConsentUiRenderer): string {
+  if (!retention?.max_duration) return "";
+  const action = retention.on_expiry === "anonymize" ? "anonymize" : "delete";
+  const duration = retention.max_duration.replace(/^P(\d+)D$/, "$1 days").replace(/^PT(\d+)H$/, "$1 hours");
+  return renderAuthorshipBlock("client", "Retention promise", `<p>${ui.escapeHtml(`App promises to ${action} its copy after ${duration}.`)} This promise is not enforced by your server.</p>`, ui);
+}
+
+function renderReviewedScopeLimits(streams: ApprovalReviewStream[], ui: ConsentUiRenderer): string {
+  return streams.map(stream => {
+    const limits: string[] = [];
+    if (stream.fields.length) limits.push(`Fields: ${stream.fields.map(humanizeStreamLabel).join(", ")}.`);
+    const time = stream.time_constraint;
+    if (time?.field) limits.push(`Time based on ${humanizeStreamLabel(time.field)}.`);
+    if (time?.since && time.until) limits.push(`From ${time.since} through ${time.until}.`);
+    else if (time?.since) limits.push(`From ${time.since} onward.`);
+    else if (time?.until) limits.push(`Through ${time.until}.`);
+    if (stream.resources?.length) limits.push(`Limited to ${stream.resources.length} specific resource${stream.resources.length === 1 ? "" : "s"}. See Technical details for their identifiers.`);
+    return limits.length ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(`${humanizeStreamLabel(stream.name)} — ${limits.join(" ")}`)}</span></div>` : "";
+  }).join("");
+}
+
 function renderReviewedSingleConsentHtml(
   review: SingleApprovalReviewArtifact,
   pending: PendingGrant,
@@ -2626,7 +2659,6 @@ function renderReviewedSingleConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>,
   technical = false
 ): string {
   const actions = buildSingleConsentActions({
@@ -2640,11 +2672,13 @@ function renderReviewedSingleConsentHtml(
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
   const body = [
     ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
+      title: `${clientDisplay.displayName} wants to read ${reviewedSourceName(review)}`,
     }),
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
-    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui, sourceNames?.[0]),
-    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}</section>`,
+    review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
+    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui, reviewedSourceName(review), "", renderReviewedScopeLimits(review.resolved_streams, ui)),
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
+    pending.userCode ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</div></div>` : "",
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2720,7 +2754,6 @@ export function renderPendingGrantConsentHtml(
       csrfFieldName,
       providerName,
       ui,
-      sourceNames,
       technical
     );
   }
@@ -2803,13 +2836,13 @@ export function renderPendingGrantConsentHtml(
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
     renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
+    codeBlock,
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceNames?.[0], requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : ""),
-    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}</section>`,
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
       children: [
-        codeBlock,
         clientIdentityBlock,
         manifestBlock,
         protocolBlock,
