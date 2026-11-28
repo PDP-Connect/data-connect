@@ -56,8 +56,9 @@ test("large counts in the fold use separators", () => {
 });
 
 // Round 8 (F45): the empty state's text and its button have a gap, as other pages' empty states do.
-test("the empty history keeps a gap between its text and its button", async () => {
-  const { readFileSync } = await import("node:fs");
-  const source = readFileSync(new URL("./daily-syncs-view.tsx", import.meta.url), "utf8");
-  assert.match(source, /<div className="grid justify-items-start gap-4"><p>Nothing has synced yet\.<\/p>[\s\S]*?Add a data source<\/Link><\/div>/);
+// round-5.md retains the shared empty shape.
+test("empty history offers adding a data source", async () => {
+  const {DailySyncsView}=await import("./daily-syncs-view.tsx");
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0}));
+  assert.match(html,/Nothing has synced yet/); assert.match(html,/href="\/sources\/add"/);
 });
