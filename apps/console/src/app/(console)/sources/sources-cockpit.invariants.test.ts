@@ -81,7 +81,8 @@ test("duplicate sources are not collapsed out of the list", async () => {
     readFile(`${HERE}sources-view-model.ts`, "utf8"),
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
-  assert.match(view, /filteredRows\.map\([\s\S]*?<SourceRow/);
+  // message-order-3 partitions the same rows by whether they need the person.
+  assert.match(view, /filteredRows\.filter\(instance => instance.statusWords.needsYou === needsYou\)\.map\([\s\S]*?<SourceRow/);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
   assert.match(model, /return visibleSummaries\.map\(/);
 });

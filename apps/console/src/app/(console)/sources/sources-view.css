@@ -361,7 +361,7 @@
   }
   .rr-s-confirm label {
     align-items: center;
-    min-height: var(--button-large);
+    min-height: 44px;
   }
   .rr-s-confirm input[type="checkbox"] {
     flex: none;
