@@ -1193,14 +1193,7 @@ export function createConsentSourceNameLookup(
             connectorLabel,
           });
           // Like the picker row, keep the service beside the owner's connection name.
-          if (connectionName) {
-            const duplicateName = bindings.some(candidate => {
-              if (candidate === binding) return false;
-              const other = caps.projectBindingForWire(candidate);
-              return ownerFacingConnectionName(other?.display_name, { connectorId, connectorKey, connectorLabel }) === connectionName;
-            });
-            return `${connectorLabel} · ${connectionName}${duplicateName ? ` (${connectionId})` : ""}`;
-          }
+          if (connectionName) return `${connectorLabel} · ${connectionName}`;
         }
       } catch {
         // A failed connection-name read falls back to the known connector label.
@@ -1478,8 +1471,8 @@ function renderContinuousAccessWarning(expiresAt: string | null | undefined, ui:
   return `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">Ongoing access</span><span class="hosted-ui-warning-body">This app can keep reading your records. ${ui.escapeHtml(duration)}</span></div>`;
 }
 
-function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = "", sourceEvidence = ""): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}><span>${ui.escapeHtml(sourceName)}</span></div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("") + limits, ui)}</section>`;
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = "", sourceEvidence = "", accountId?: string | null): string {
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}>${accountId ? `<div><span>${ui.escapeHtml(sourceName)}</span><p class="pdpp-caption">Account ${ui.escapeHtml(accountId)}</p></div>` : `<span>${ui.escapeHtml(sourceName)}</span>`}</div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("") + limits, ui)}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1678,10 +1671,7 @@ export async function resolvePendingSourceNames(
     const review = pending.review;
     const ids = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
     if (ids.length > 1) {
-      const names = await Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true)));
-      return names.map((name, index) => name?.trim()
-        ? names.filter(candidate => candidate === name).length > 1 ? `${name} (Account ${ids[index]})` : name
-        : null);
+      return Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true)));
     }
     return [await resolveSource(review.source, review.resolved_streams, true)];
   }
@@ -2723,7 +2713,7 @@ function renderReviewedSingleConsentHtml(
     const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
     const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids));
     const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
-    return { evidence, name, streams };
+    return { accountId, evidence, name, streams };
   });
   const sourceName = groups.map(group => group.name).join("; ");
   const body = [
@@ -2733,7 +2723,7 @@ function renderReviewedSingleConsentHtml(
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
     review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
     renderReviewedSourceProvenance(review, ui),
-    ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, "", renderReviewedScopeLimits(group.streams, ui), group.evidence)),
+    ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, "", renderReviewedScopeLimits(group.streams, ui), group.evidence, group.accountId)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
     pending.userCode ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</div></div>` : "",
     actions,

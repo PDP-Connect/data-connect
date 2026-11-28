@@ -237,6 +237,10 @@ test("HTML consent review resolves a server name only for the frozen source and 
 		const response = await invoke(app, route, "html");
 		assert.equal(response.statusCode, 200);
 		assert.match(String(response.body), /Spotify · Personal listening/);
+		assert.doesNotMatch(
+			String(response.body),
+			/<p class="pdpp-caption">Account/,
+		);
 		assert.ok(!String(response.body).includes("DIFFERENT SOURCE"));
 		assert.ok(String(response.body).includes('data-source-id="spotify"'));
 		assert.ok(
@@ -311,8 +315,14 @@ test("reviewed accounts with the same display name retain distinct frozen identi
 	}, pending);
 	const response = await invoke(app, "GET /consent", "html");
 	const html = String(response.body);
-	assert.match(html, /Spotify · Listening \(Account first-account\)/);
-	assert.match(html, /Spotify · Listening \(Account second-account\)/);
+	assert.match(
+		html,
+		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account first-account<\/p>/,
+	);
+	assert.match(
+		html,
+		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account second-account<\/p>/,
+	);
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
 		html,
@@ -399,6 +409,8 @@ test("final default page groups each account with only its frozen kinds and limi
 		);
 		assert.ok(first);
 		assert.ok(second);
+		assert.match(first, /<p class="pdpp-caption">Account first-account<\/p>/);
+		assert.match(second, /<p class="pdpp-caption">Account second-account<\/p>/);
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
@@ -440,4 +452,47 @@ test("final default page distinguishes small resource selections under Only thes
 			assert.doesNotMatch(html, /Only these/);
 		}
 	}
+});
+
+test("multi-account final groups visibly identify whitespace look-alike names on a quiet second line", async () => {
+	const pending = structuredClone(PENDING);
+	assert.ok(pending.review?.version === "reference.approval-review.v1");
+	pending.review.resolved_streams = [
+		{ name: "saved_tracks", instance_ids: ["first-account"], fields: [] },
+		{ name: "playlists", instance_ids: ["second-account"], fields: [] },
+	];
+	const response = await invoke(
+		mount(
+			async ({ connectionId }) =>
+				connectionId === "first-account" ? "Work Listening" : "Work  Listening",
+			pending,
+		),
+		"GET /consent",
+		"html",
+	);
+	const groups =
+		String(response.body).match(
+			/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/g,
+		) ?? [];
+	assert.equal(groups.length, 2);
+	const first = groups.find((group) =>
+		group.includes('data-account-ids="first-account"'),
+	);
+	const second = groups.find((group) =>
+		group.includes('data-account-ids="second-account"'),
+	);
+	assert.ok(first);
+	assert.ok(second);
+	assert.match(
+		first,
+		/<span>Work Listening<\/span>\s*<p class="pdpp-caption">Account first-account<\/p>/,
+	);
+	assert.match(
+		second,
+		/<span>Work {2}Listening<\/span>\s*<p class="pdpp-caption">Account second-account<\/p>/,
+	);
+	assert.match(first, /Saved tracks/);
+	assert.doesNotMatch(first, /Playlists|Account second-account/);
+	assert.match(second, /Playlists/);
+	assert.doesNotMatch(second, /Saved tracks|Account first-account/);
 });
