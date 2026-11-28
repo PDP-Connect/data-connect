@@ -97,6 +97,7 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { type WorldSeams, worldConnectorRegistrySeams } from "./world-seams.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -875,6 +876,8 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
+  /** The scene world only (e2e/scenes); refused unless PDPP_SCENE_WORLD=1. See world-seams.ts. */
+  worldSeams?: WorldSeams;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -9005,6 +9008,7 @@ export async function startServer(opts: ServerOpts = {}) {
     opts.connectorInstallService ??
     createConnectorInstallService({
       ...installedConnectorManifestRegistration,
+      ...worldConnectorRegistrySeams(opts.worldSeams),
     });
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
