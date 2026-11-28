@@ -5,9 +5,13 @@
  * The ledger: one entry per fault, kept OUTSIDE the repository (`--ledger <path>`). An entry's
  * identity is the page route (ids folded), the world state that matters (world and failing dials),
  * the defect kind and the element, so the same fault found twice, by any layer, is one entry.
- * Statuses: open; fixed (re-proven by a recorded run); owner's call; not a fault. `verify` re-runs
- * exactly the world, dials and page of each open or fixed entry and checks whether the quoted
- * evidence is still on screen.
+ * Statuses: open; fixed (re-proven by a recorded run); owner's call; not a fault.
+ *
+ * "Fixed" needs a positive observation: the same world and page were shown (the route asserted,
+ * the whole page read) and the check that found the fault ran again and says it is gone. A quote
+ * merely missing is not enough: a redirect, an error page or new wording would look the same. Any
+ * failed precondition is "could not verify" and changes nothing. New evidence of a fixed fault, from
+ * any layer, reopens it.
  */
 
 import { createHash } from "node:crypto"
@@ -23,7 +27,19 @@ export interface Recheck {
   readonly page: string
   /** Words that are on screen while the fault is there. */
   readonly quote: string
+  /** The layer whose check found it (truth, alike, job, silent-faults, ...): verify re-runs that check. */
+  readonly check?: string
 }
+
+/**
+ * One re-run of an entry's check. `present`: the fault is there. `gone`: the page was shown in
+ * full and the check positively says the fault is gone, with the evidence that shows it.
+ * `inconclusive`: a precondition failed (the world, the route, the judge), nothing is concluded.
+ */
+export type Observation =
+  | { readonly kind: "present"; readonly how: string }
+  | { readonly kind: "gone"; readonly how: string }
+  | { readonly kind: "inconclusive"; readonly why: string }
 
 export interface LedgerEntry {
   readonly id: string
@@ -99,9 +115,10 @@ export function writeLedger(path: string, ledger: Ledger): void {
 }
 
 /** Add findings; one already in the ledger is seen again, not added twice. Returns what happened. */
-export function addFindings(ledger: Ledger, findings: readonly NewFinding[], head: string, at = new Date().toISOString()): { added: number; seenAgain: number } {
+export function addFindings(ledger: Ledger, findings: readonly NewFinding[], head: string, at = new Date().toISOString()): { added: number; seenAgain: number; reopened: number } {
   let added = 0
   let seenAgain = 0
+  let reopened = 0
   for (const finding of findings) {
     const { id, identity } = identityOf(finding)
     const existing = ledger.entries.find(entry => entry.id === id)
@@ -111,7 +128,13 @@ export function addFindings(ledger: Ledger, findings: readonly NewFinding[], hea
       existing.lastSeen = head
       if (!existing.layers.includes(finding.layer)) existing.layers.push(finding.layer)
       if (finding.evidence && !existing.evidence.includes(finding.evidence)) existing.evidence.push(finding.evidence)
-      existing.history.push({ at, event: `seen again by ${finding.layer}`, head })
+      if (existing.status === "fixed") {
+        // Found again after it was marked fixed: it is back.
+        existing.status = "open"
+        existing.fixedBy = null
+        existing.history.push({ at, event: `reopened: found again by ${finding.layer}`, head })
+        reopened++
+      } else existing.history.push({ at, event: `seen again by ${finding.layer}`, head })
       continue
     }
     added++
@@ -125,33 +148,37 @@ export function addFindings(ledger: Ledger, findings: readonly NewFinding[], hea
       identity,
       lastSeen: head,
       layers: [finding.layer],
-      recheck: finding.quote ? { dials: (finding.dials ?? "").split(/[,\s]+/).filter(item => /=/.test(item)), page: finding.page, quote: finding.quote, world: finding.world } : null,
+      recheck: finding.quote ? { check: finding.layer, dials: (finding.dials ?? "").split(/[,\s]+/).filter(item => /=/.test(item)), page: finding.page, quote: finding.quote, world: finding.world } : null,
       seen: 1,
       severity: finding.severity ?? "medium",
       status: "open",
       title: finding.title,
     })
   }
-  return { added, seenAgain }
+  return { added, reopened, seenAgain }
 }
 
-/** Apply one re-run of an entry's world: is its quoted evidence still on screen? */
-export function applyRecheck(entry: LedgerEntry, stillThere: boolean, run: string, head: string, at = new Date().toISOString()): string {
-  if (stillThere) {
+/** Apply one re-run of an entry's check (see Observation). Only `gone` can mark it fixed. */
+export function applyRecheck(entry: LedgerEntry, observation: Observation, run: string, head: string, at = new Date().toISOString()): string {
+  if (observation.kind === "inconclusive") {
+    entry.history.push({ at, event: `could not verify: ${observation.why} (run ${run})`, head })
+    return "could not verify"
+  }
+  if (observation.kind === "present") {
     entry.lastSeen = head
     if (entry.status === "fixed") {
       entry.status = "open"
       entry.fixedBy = null
-      entry.history.push({ at, event: `back: the evidence is on screen again (run ${run})`, head })
+      entry.history.push({ at, event: `back: ${observation.how} (run ${run})`, head })
       return "reopened"
     }
-    entry.history.push({ at, event: `still there (run ${run})`, head })
+    entry.history.push({ at, event: `still there: ${observation.how} (run ${run})`, head })
     return "still open"
   }
   if (entry.status === "open") {
     entry.status = "fixed"
     entry.fixedBy = { at, head, run }
-    entry.history.push({ at, event: `fixed: the evidence is gone (run ${run})`, head })
+    entry.history.push({ at, event: `fixed: ${observation.how} (run ${run})`, head })
     return "fixed"
   }
   entry.history.push({ at, event: `still fixed (run ${run})`, head })
@@ -184,3 +211,4 @@ export function ledgerReport(ledger: Ledger): string {
   }
   return lines.join("\n")
 }
+

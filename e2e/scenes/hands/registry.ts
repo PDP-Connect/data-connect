@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { claim } from "../claims.ts"
+import { claim, startTime } from "../claims.ts"
 import type { Dials } from "../world/dials.ts"
 
 export const WORLDS_HOME = process.env.SCENE_WORLDS_HOME ?? join(homedir(), ".tmp/dc-scenes-worlds")
@@ -22,6 +22,8 @@ export interface WorldState {
   readonly id: string
   readonly status: "starting" | "ready" | "failed" | "stopped"
   readonly pid: number
+  /** The host's kernel start time: a reused pid with another start time is not this host. */
+  readonly pidStart?: string | null
   readonly scene: string
   readonly url?: string
   readonly size?: string
@@ -47,13 +49,21 @@ function alive(pid: number): boolean {
   }
 }
 
+/** The world's host is still the process that wrote the state (pid and kernel start time). */
+export function hostAlive(state: Pick<WorldState, "pid" | "pidStart">): boolean {
+  if (!alive(state.pid)) return false
+  if (!state.pidStart) return true
+  const now = startTime(state.pid)
+  return now === null || now === state.pidStart
+}
+
 /** The next free id (`w1`, `w2`, ...), claimed for `pid` so two `up`s never share one. */
 export function newWorldId(): string {
   mkdirSync(WORLDS_HOME, { recursive: true })
   for (let n = 1; ; n++) {
     const id = `w${n}`
     const state = readState(id)
-    if (state && alive(state.pid)) continue
+    if (state && hostAlive(state)) continue
     if (claim(join(WORLDS_HOME, `${id}.claim`), `world ${id}`)) {
       rmSync(worldHome(id), { force: true, recursive: true })
       mkdirSync(join(worldHome(id), "pictures"), { recursive: true })
@@ -97,12 +107,12 @@ export function listWorlds(): WorldState[] {
   const out: WorldState[] = []
   for (const name of readdirSync(WORLDS_HOME).filter(item => /^w\d+$/.test(item)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))) {
     const state = readState(name)
-    if (state && alive(state.pid)) out.push(state)
+    if (state && hostAlive(state)) out.push(state)
     else if (!beingCreated(name)) rmSync(worldHome(name), { force: true, recursive: true })
   }
   return out
 }
 
 export function isRunning(state: WorldState | null): state is WorldState {
-  return Boolean(state && alive(state.pid))
+  return Boolean(state && hostAlive(state))
 }

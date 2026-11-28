@@ -15,6 +15,12 @@ export interface ModelConfig {
 
 export class ModelError extends Error {}
 
+/** Text from the endpoint with the configured key removed (an auth error may echo it), bounded. */
+export function redact(config: Pick<ModelConfig, "key">, text: string, limit = 300): string {
+  const clean = config.key && config.key.length >= 4 ? text.split(config.key).join("[key]") : text
+  return clean.slice(0, limit)
+}
+
 export function modelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
   const missing = ["SCENES_MODEL_BASE_URL", "SCENES_MODEL_KEY", "SCENES_MODEL"].filter(name => !env[name])
   if (missing.length) throw new ModelError(`Missing ${missing.join(", ")}`)
@@ -56,18 +62,18 @@ export async function chat(config: ModelConfig, messages: readonly Message[], to
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (error) {
-    throw new ModelError(`The model endpoint did not answer: ${(error as Error).message}`)
+    throw new ModelError(`The model endpoint did not answer: ${redact(config, (error as Error).message)}`)
   }
   const text = await response.text()
-  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${text.slice(0, 300)}`)
+  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${redact(config, text)}`)
   let body: any
   try {
     body = JSON.parse(text)
   } catch {
-    throw new ModelError(`The model endpoint did not answer JSON: ${text.slice(0, 200)}`)
+    throw new ModelError(`The model endpoint did not answer JSON: ${redact(config, text, 200)}`)
   }
   const message = body.choices?.[0]?.message
-  if (!message) throw new ModelError(`The model answered no message: ${text.slice(0, 200)}`)
+  if (!message) throw new ModelError(`The model answered no message: ${redact(config, text, 200)}`)
   return {
     answeredBy: body.model ?? null,
     message: { content: message.content ?? null, tool_calls: message.tool_calls },
@@ -88,11 +94,16 @@ export async function complete(config: ModelConfig, messages: readonly Message[]
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (error) {
-    throw new ModelError(`The model endpoint did not answer: ${(error as Error).message}`)
+    throw new ModelError(`The model endpoint did not answer: ${redact(config, (error as Error).message)}`)
   }
   const text = await response.text()
-  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${text.slice(0, 300)}`)
-  const body = JSON.parse(text)
+  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${redact(config, text)}`)
+  let body: any
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new ModelError(`The model endpoint did not answer JSON: ${redact(config, text, 200)}`)
+  }
   return {
     answeredBy: body.model ?? null,
     ms: Date.now() - started,

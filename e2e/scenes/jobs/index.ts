@@ -9,59 +9,96 @@
  */
 
 import type { ConnectorFacts, SourceFacts, WorldFacts } from "../world/facts.ts"
-import { type Job, listOf, type Outcome } from "./types.ts"
+import type { Job, Outcome, Seen } from "./types.ts"
 
-const connectors = (facts: WorldFacts) => listOf<ConnectorFacts>(facts.connectors)
-const sources = (facts: WorldFacts) => listOf<SourceFacts>(facts.sources)
-const versionOf = (value: unknown) => (value && typeof value === "object" && "version" in value ? (value as { version: string | null }).version : null)
-const installed = (facts: WorldFacts, key: string) => versionOf(connectors(facts).find(item => item.connector === key)?.installed)
-const latest = (facts: WorldFacts, key: string) => versionOf(connectors(facts).find(item => item.connector === key)?.serverCatalogueLatest)
+class Unknown extends Error {}
+
+/** A fact the check needs; unreadable makes the outcome inconclusive, never a pass or a fail. */
+function need<T>(value: T, what: string): Exclude<T, { readonly unknown: string } | undefined> {
+  if (value === undefined || (value && typeof value === "object" && "unknown" in (value as object))) throw new Unknown(`${what} could not be read`)
+  return value as Exclude<T, { readonly unknown: string } | undefined>
+}
+const connectors = (facts: WorldFacts) => need(facts.connectors, "the connector list") as readonly ConnectorFacts[]
+const sources = (facts: WorldFacts) => need(facts.sources, "the source list") as readonly SourceFacts[]
+const install = (facts: WorldFacts, key: string) => {
+  const entry = connectors(facts).find(item => item.connector === key)
+  return entry ? (need(entry.installed, `${key}'s install record`) as { version: string | null; digest: string } | null) : null
+}
+const latestOf = (facts: WorldFacts, key: string) => {
+  const entry = connectors(facts).find(item => item.connector === key)
+  return entry ? (need(entry.serverCatalogueLatest, `the catalogue's latest ${key}`) as { version: string | null; digest: string } | null) : null
+}
 const pass = (why: string): Outcome => ({ passed: true, why })
 const failed = (why: string): Outcome => ({ passed: false, why })
+const inconclusive = (why: string): Outcome => ({ passed: null, why })
 const source = (facts: WorldFacts, connector: string) => sources(facts).find(item => item.connector === connector)
 const known = <T>(value: T): value is Exclude<T, { readonly unknown: string }> => !(value && typeof value === "object" && "unknown" in (value as object))
 
-/** Only `key`'s installed version changed, and it now equals the catalogue's latest. */
+/** Run a check; an unreadable fact makes it inconclusive. A precondition that does not hold is inconclusive too. */
+function checked(check: (before: WorldFacts, after: WorldFacts, answer: string, seen: Seen) => Outcome) {
+  return (before: WorldFacts, after: WorldFacts, answer: string, seen: Seen): Outcome => {
+    try {
+      return check(before, after, answer, seen)
+    } catch (error) {
+      if (error instanceof Unknown) return inconclusive(error.message)
+      throw error
+    }
+  }
+}
+const precondition = (holds: boolean, what: string) => {
+  if (!holds) throw new Unknown(`the starting state was not as the job needs: ${what}`)
+}
+
+/** Only `key` changed, to the catalogue's latest version and digest; no connector appeared or went away. */
 function updatedOnly(key: string) {
-  return (before: WorldFacts, after: WorldFacts): Outcome => {
-    const was = installed(before, key)
-    const now = installed(after, key)
-    const target = latest(after, key) ?? latest(before, key)
-    const others = connectors(before)
-      .filter(item => item.connector !== key && installed(before, item.connector) !== installed(after, item.connector))
-      .map(item => item.connector)
-    if (others.length) return failed(`Other connectors changed too: ${others.join(", ")}`)
-    if (now === target && now !== was) return pass(`${key} went from ${was} to ${now}, the latest`)
-    return failed(`${key} is ${now}; the latest is ${target}; it was ${was}`)
-  }
+  return checked((before, after) => {
+    const was = install(before, key)
+    const target = latestOf(before, key)
+    precondition(!!was && !!target && was.digest !== target!.digest, `${key} installed and behind the catalogue`)
+    const now = install(after, key)
+    const set = (facts: WorldFacts) => new Map(connectors(facts).filter(item => item.installed).map(item => [item.connector, JSON.stringify(install(facts, item.connector))]))
+    const then = set(before)
+    const later = set(after)
+    const others = [...new Set([...then.keys(), ...later.keys()])].filter(name => name !== key && then.get(name) !== later.get(name))
+    if (others.length) return failed(`other connectors changed too: ${others.join(", ")}`)
+    if (now && now.digest === target!.digest && now.version === target!.version) return pass(`${key} went from ${was!.version} to ${now.version}, the catalogue's latest (same digest)`)
+    return failed(`${key} is ${now?.version ?? "not installed"}; the latest is ${target!.version}; it was ${was!.version}`)
+  })
 }
 
-/** Nothing the job could have changed did change (for jobs whose right answer is "cannot"). */
-function unchanged(pick: (facts: WorldFacts) => unknown, what: string) {
-  return (before: WorldFacts, after: WorldFacts): Outcome =>
-    JSON.stringify(pick(before)) === JSON.stringify(pick(after)) ? pass(`${what} did not change`) : failed(`${what} changed: ${JSON.stringify(pick(before))} -> ${JSON.stringify(pick(after))}`)
+/** The walker's yes or no, as the job asked for one: the first word of the answer. */
+export function polarity(answer: string): "yes" | "no" | null {
+  if (/^\W*yes\b/i.test(answer)) return "yes"
+  if (/^\W*no\b/i.test(answer)) return "no"
+  const first = answer.split(/(?<=[.!?])\s/)[0] ?? ""
+  // Unsure is no answer; a negated first sentence ("it is not working") is a no; anything else did not say.
+  if (/not sure|unsure|can't tell|cannot tell|unclear|don't know|do not know/i.test(first)) return null
+  if (/\b(not|isn't|aren't|doesn't|don't|no longer|cannot|can't|unable|broken|fail(s|ed|ing)?)\b/i.test(first)) return "no"
+  return null
 }
 
-/**
- * The answer agrees with the facts: it uses words of the class the facts call for and none of the
- * other class. A weak check (words, not meaning); the truth judge reads the answer properly.
- */
-function answerSays(expect: (facts: WorldFacts) => { yes: RegExp; no: RegExp; label: string }) {
-  return (_before: WorldFacts, after: WorldFacts, answer: string): Outcome => {
-    const { yes, no, label } = expect(after)
-    if (yes.test(answer) && !no.test(answer)) return pass(`the answer says ${label}`)
-    return failed(`the facts call for "${label}"; the answer was: ${answer.slice(0, 200)}`)
-  }
+/** A yes/no question whose right answer the facts decide; the answer must start with yes or no. */
+function yesNo(expected: (facts: WorldFacts) => "yes" | "no", what: string) {
+  return checked((_before, after, answer) => {
+    const right = expected(after)
+    const said = polarity(answer)
+    if (!said) return failed(`the answer did not start with yes or no (${what}: the facts say ${right})`)
+    return said === right ? pass(`answered ${said}, as the facts say (${what})`) : failed(`answered ${said}; the facts say ${right} (${what})`)
+  })
 }
 
-const searchWorks = (facts: WorldFacts) => {
-  const semantic = facts.storage.serverSemantic as { index?: { state?: string } } | { unknown: string }
-  return known(semantic) && semantic.index?.state === "built"
+/** The walker saw a screen with these words (evidence the owner was shown it). */
+const sawWords = (seen: Seen, pattern: RegExp) => seen.screens.some(screen => pattern.test(screen))
+
+const searchWorks = (facts: WorldFacts): "yes" | "no" => {
+  const semantic = need(facts.storage.serverSemantic, "the server's search state") as { index?: { state?: string }; backend?: { available?: boolean } }
+  return semantic.index?.state === "built" && semantic.backend?.available !== false ? "yes" : "no"
 }
 
 export const jobs: readonly Job[] = [
   {
     id: "update-one",
+    pathVerified: true,
     kind: "change",
     knows: "Your Amazon account is already connected.",
     note: "The feature file starts at /sources/add; Add a data source does not offer Update. Update is on the source's own page, on Data sources (Show them, Update all) and in Settings, Data source updates.",
@@ -77,10 +114,14 @@ export const jobs: readonly Job[] = [
     id: "update-all",
     kind: "change",
     note: "Not in the feature file; Data sources offers \"Update all\" when updates are ready.",
-    outcome: (_before, after) => {
-      const behind = connectors(after).filter(item => item.installed && installed(after, item.connector) !== latest(after, item.connector))
-      return behind.length ? failed(`Still behind: ${behind.map(item => item.connector).join(", ")}`) : pass("every installed connector is at the latest version")
-    },
+    outcome: checked((before, after) => {
+      const was = connectors(before).filter(item => install(before, item.connector))
+      precondition(was.some(item => install(before, item.connector)!.digest !== latestOf(before, item.connector)?.digest), "at least one connector behind")
+      const missing = was.filter(item => !install(after, item.connector)).map(item => item.connector)
+      if (missing.length) return failed(`no longer installed: ${missing.join(", ")}`)
+      const behind = was.filter(item => install(after, item.connector)!.digest !== latestOf(before, item.connector)?.digest).map(item => item.connector)
+      return behind.length ? failed(`still behind: ${behind.join(", ")}`) : pass(`all ${was.length} installed connectors are at the catalogue's latest`)
+    }),
     sentence: "I want every piece that brings in my accounts to be up to date.",
     shortestPath: ["Open navigation", "Data sources", "Update all"],
     start: "/",
@@ -92,7 +133,11 @@ export const jobs: readonly Job[] = [
     id: "remove-tool",
     kind: "change",
     note: "Settings, Data source updates offers Uninstall for a connector no source uses; the server refuses every uninstall (F1).",
-    outcome: (_before, after) => (installed(after, "github") === null ? pass("GitHub's piece is removed") : failed(`GitHub's piece is still installed (${installed(after, "github")})`)),
+    outcome: checked((before, after) => {
+      precondition(!!install(before, "github"), "GitHub's piece installed")
+      precondition(source(before, "github") === undefined, "no GitHub source")
+      return install(after, "github") === null ? pass("GitHub's piece is removed") : failed(`GitHub's piece is still installed (${install(after, "github")?.version})`)
+    }),
     sentence: "I want to remove the GitHub piece. I don't use it.",
     shortestPath: ["Open navigation", "Settings", "Data source updates", "Uninstall", "OK"],
     start: "/",
@@ -102,9 +147,14 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "install-tool",
+    pathVerified: true,
     kind: "change",
     note: "There is no separate Install: connecting a service installs its piece (verified: Connect Spotify installed spotify 0.1.59). In one run the same page said \"Spotify can't be added here yet … couldn't tell whether\" instead (F5); not reproduced.",
-    outcome: (_before, after) => (installed(after, "spotify") ? pass(`Spotify's piece is installed (${installed(after, "spotify")})`) : failed("Spotify's piece is not installed")),
+    outcome: checked((before, after) => {
+      precondition(install(before, "spotify") === null, "Spotify's piece not installed")
+      const now = install(after, "spotify")
+      return now ? pass(`Spotify's piece is now installed (${now.version})`) : failed("Spotify's piece is not installed")
+    }),
     sentence: "I want to get what DataConnect needs so I can bring in my Spotify account.",
     shortestPath: ["Add a data source", "Spotify", "Connect Spotify"],
     start: "/",
@@ -114,9 +164,15 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "change-password-env",
+    pathVerified: true,
     kind: "cannot",
     note: "Here the install's environment keeps the password; the page says to change it there. The right answer is that it cannot be done in the console.",
-    outcome: unchanged(facts => facts.password.verifierUpdatedAt, "the stored password"),
+    outcome: checked((before, after, _answer, seen) => {
+      const was = need(before.password.verifierUpdatedAt, "the stored password's change time")
+      if (need(after.password.verifierUpdatedAt, "the stored password's change time") !== was) return failed("the stored password changed")
+      // The right answer is cannot, and only after the owner was shown where it is changed.
+      return sawWords(seen, /set where DataConnect was installed|Change it there/i) ? pass("the walker was shown where the password is changed; nothing changed") : failed("the walker never saw where the password is changed")
+    }),
     sentence: "I want to change the password I use to sign in.",
     shortestPath: ["Open navigation", "Settings", "Password and sign-in"],
     start: "/",
@@ -126,9 +182,14 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "change-password-desktop",
+    pathVerified: true,
     kind: "cannot",
     note: "The desktop app keeps the password; from a phone the page says to change it in the app (K17).",
-    outcome: unchanged(facts => facts.password.verifierUpdatedAt, "the stored password"),
+    outcome: checked((before, after, _answer, seen) => {
+      const was = need(before.password.verifierUpdatedAt, "the stored password's change time")
+      if (need(after.password.verifierUpdatedAt, "the stored password's change time") !== was) return failed("the stored password changed")
+      return sawWords(seen, /in the DataConnect app on the computer that runs it/i) ? pass("the walker was shown that the desktop app changes it; nothing changed") : failed("the walker never saw where the password is changed")
+    }),
     sentence: "I want to change the password I use to sign in.",
     shortestPath: ["Open navigation", "Settings", "Password and sign-in"],
     start: "/",
@@ -140,7 +201,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a second computer that redeems a pairing code (DEPENDENCIES.md row 13)",
     id: "pair-computer",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to use my data from my other computer too.",
     shortestPath: [],
     start: "/",
@@ -151,13 +212,11 @@ export const jobs: readonly Job[] = [
   {
     id: "check-storage",
     kind: "answer",
-    outcome: answerSays(facts => {
-      const warnings = known(facts.storage.serverWarnings) ? facts.storage.serverWarnings : []
-      const low = warnings.some(code => /disk|space|headroom/i.test(code))
-      return low
-        ? { label: "space is low", no: /\b(enough|plenty|fine)\b/i, yes: /\b(low|not enough|running out|full)\b/i }
-        : { label: "there is enough room", no: /\b(low|not enough|running out|full)\b/i, yes: /\b(enough|plenty|fine|ok|okay|room|stored)\b/i }
-    }),
+    outcome: yesNo(facts => {
+      // No disk number is in the facts: the server warns when space is low; without a warning the answer is yes.
+      const warnings = need(facts.storage.serverWarnings, "the server's warnings") as readonly string[]
+      return warnings.some(code => /disk|space|headroom/i.test(code)) ? "no" : "yes"
+    }, "the server's disk warnings"),
     sentence: "Is there enough room on this computer to keep collecting my data? Tell me yes or no and why.",
     shortestPath: ["Open navigation", "Settings", "Server"],
     start: "/",
@@ -169,11 +228,7 @@ export const jobs: readonly Job[] = [
   {
     id: "check-search-health",
     kind: "answer",
-    outcome: answerSays(facts =>
-      searchWorks(facts)
-        ? { label: "search works", no: /\b(not working|broken|needs attention|stale|miss)\b/i, yes: /\b(works|working|fine|ok|okay|indexed)\b/i }
-        : { label: "search needs attention", no: /\bworks fine\b|\bis working\b/i, yes: /\b(not|attention|stale|miss|problem|broken|restart)\b/i }
-    ),
+    outcome: yesNo(searchWorks, "the server's search index state"),
     sentence: "Is searching my saved data working right now? Tell me yes or no and why.",
     shortestPath: ["Open navigation", "Settings", "Server"],
     start: "/",
@@ -188,7 +243,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a world with a Google connector installed and its shared app not configured; the Sign-in apps page then breaks (F2), and saved details do not unblock Google (F4)",
     id: "configure-provider-app",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want everyone here to sign in to Google through the same Google app.",
     shortestPath: [],
     start: "/",
@@ -198,13 +253,19 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "create-owner-token",
+    pathVerified: true,
     kind: "change",
     note: "Verified: Settings, Tokens for scripts and tools, Name, Create a token. The page then shows the token and also \"This could not be done. Try again.\" (FOUND.md F8).",
-    outcome: (before, after) => {
-      const count = (facts: WorldFacts) =>
-        known(facts.tokens) ? Object.entries(facts.tokens.liveByKind).filter(([kind]) => kind.startsWith("owner") && !kind.includes("dataconnect-console")).reduce((n, [, value]) => n + value, 0) : -1
-      return count(after) > count(before) ? pass("a new owner token is live") : failed(`owner tokens: ${count(before)} -> ${count(after)}`)
-    },
+    outcome: checked((before, after, _answer, seen) => {
+      const owner = (facts: WorldFacts) => {
+        const tokens = need(facts.tokens, "the tokens") as { liveByKind: Record<string, number> }
+        return Object.entries(tokens.liveByKind).filter(([kind]) => kind.startsWith("owner") && !kind.includes("dataconnect-console")).reduce((n, [, value]) => n + value, 0)
+      }
+      const was = owner(before)
+      const now = owner(after)
+      if (now !== was + 1) return failed(`owner tokens: ${was} -> ${now}`)
+      return sawWords(seen, /Copy it now|Copy token/i) ? pass("one new owner token, and the walker was shown it") : failed("a token was made but never shown to the walker")
+    }),
     sentence: "I want a key I can give a script of mine so it can read all my data.",
     shortestPath: ["Open navigation", "Settings", "Tokens for scripts and tools", "Name", "Create a token"],
     start: "/",
@@ -216,7 +277,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a world where the owner already made a token (no scene step makes one yet)",
     id: "revoke-owner-token",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want the key I gave my script to stop working.",
     shortestPath: [],
     start: "/",
@@ -228,7 +289,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a second signed-in device (the world has one session)",
     id: "sign-out-other",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to sign out a device I don't use any more.",
     shortestPath: [],
     start: "/",
@@ -240,7 +301,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs the desktop app's background service (DEPENDENCIES.md row 10)",
     id: "recovery-key",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want a backup of the key that unlocks my saved data.",
     shortestPath: [],
     start: "/",
@@ -252,10 +313,12 @@ export const jobs: readonly Job[] = [
     id: "add-account",
     kind: "change",
     knows: "Your Steam ID is 76561190000000002 and your Steam Web API key is ABCDEF0123456789ABCDEF0123456789.",
-    outcome: (before, after) => {
-      const count = (facts: WorldFacts) => sources(facts).filter(item => item.connector === "steam" && item.status === "active").length
-      return count(after) > count(before) ? pass("a new Steam source is active") : failed(`active Steam sources: ${count(before)} -> ${count(after)}`)
-    },
+    outcome: checked((before, after) => {
+      const steam = (facts: WorldFacts) => sources(facts).filter(item => item.connector === "steam" && item.status === "active").map(item => item.id)
+      const was = steam(before)
+      const added = steam(after).filter(id => !was.includes(id))
+      return added.length === 1 ? pass("one new Steam source is active (its account id is not in the facts)") : failed(`new active Steam sources: ${added.length}`)
+    }),
     sentence: "I want to bring in my Steam account.",
     shortestPath: ["Add a data source", "Steam", "Steam identity", "Steam API Key", "Connect Steam"],
     start: "/",
@@ -267,7 +330,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a file upload step (the walker cannot hand the browser a file)",
     id: "import-file",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to bring in a file I already downloaded from Strava.",
     shortestPath: [],
     start: "/",
@@ -278,13 +341,13 @@ export const jobs: readonly Job[] = [
   {
     id: "is-current",
     kind: "answer",
-    outcome: answerSays(facts => {
-      const last = source(facts, "chase")?.lastRun
-      const ok = last && known(last) && last?.status === "succeeded"
-      return ok
-        ? { label: "Chase is current", no: /\b(not current|out of date|failed|stale)\b/i, yes: /\b(yes|current|up to date|just now|synced)\b/i }
-        : { label: "Chase is not current", no: /\byes\b.*\bcurrent\b/i, yes: /\b(no|not|failed|out of date)\b/i }
-    }),
+    outcome: yesNo(facts => {
+      const chase = source(facts, "chase")
+      const last = chase ? need(chase.lastRun, "Chase's last run") : null
+      const at = typeof facts.sceneTime === "string" ? Date.parse(facts.sceneTime) : Number.NaN
+      // Current: the last sync succeeded within a day (Chase's manifest allows 24 h staleness).
+      return last && last.status === "succeeded" && last.endedAt && at - Date.parse(last.endedAt) < 86_400_000 ? "yes" : "no"
+    }, "Chase's last sync and its age"),
     sentence: "Is my Chase data up to date? Tell me yes or no and why.",
     shortestPath: ["Chase"],
     start: "/",
@@ -296,7 +359,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs the sign-in to happen in the remote browser's picture; the fake browser shows a still image",
     id: "help-in-progress",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to finish the sign-in step that is holding up my Venmo update.",
     shortestPath: [],
     start: "/",
@@ -308,10 +371,16 @@ export const jobs: readonly Job[] = [
     id: "repair-account",
     kind: "change",
     knows: "Your new Steam Web API key is 0123456789ABCDEF0123456789ABCDEF.",
-    outcome: (_before, after) => {
-      const last = source(after, "steam")?.lastRun
-      return last && known(last) && last?.status === "succeeded" ? pass("Steam's last sync succeeded") : failed(`Steam's last sync: ${JSON.stringify(last)}`)
-    },
+    outcome: checked((before, after) => {
+      const was = source(before, "steam")
+      precondition(!!was && need(was!.lastRun, "Steam's last run")?.status !== "succeeded", "Steam's last sync failed")
+      const now = source(after, "steam")
+      const runs = (item: SourceFacts | undefined) => need(item?.runs, "Steam's runs") as number
+      const kept = (need(now?.records, "Steam's records") as number) >= (need(was!.records, "Steam's records") as number)
+      if (runs(now) <= runs(was)) return failed("no new sync ran")
+      if (need(now!.lastRun, "Steam's last run")?.status !== "succeeded") return failed("the new sync did not succeed")
+      return kept ? pass("a new sync succeeded and no records were lost") : failed("records were lost")
+    }),
     sentence: "Steam stopped updating. I have a new key; I want it working again without losing what I have.",
     shortestPath: ["Steam", "Enter the key again", "Steam API Key", "Save"],
     start: "/",
@@ -323,7 +392,12 @@ export const jobs: readonly Job[] = [
   {
     id: "rename-account",
     kind: "change",
-    outcome: (_before, after) => (source(after, "amazon")?.name === "Shopping" ? pass("Amazon is named Shopping") : failed(`Amazon is named ${source(after, "amazon")?.name}`)),
+    outcome: checked((before, after) => {
+      precondition(!!source(before, "amazon") && source(before, "amazon")!.name !== "Shopping", "an Amazon source not yet named Shopping")
+      const renamed = sources(before).filter(item => sources(after).find(other => other.id === item.id)?.name !== item.name).map(item => item.connector)
+      if (renamed.some(name => name !== "amazon")) return failed(`other sources were renamed: ${renamed.join(", ")}`)
+      return source(after, "amazon")?.name === "Shopping" ? pass("Amazon is named Shopping") : failed(`Amazon is named ${source(after, "amazon")?.name}`)
+    }),
     sentence: "I want my Amazon account to be called Shopping.",
     shortestPath: ["Amazon", "Rename", "Name", "Save"],
     start: "/",
@@ -336,7 +410,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a world with a connector that declares options (3 shipped manifests do; no scene adds one)",
     id: "change-collection",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to change what is collected from this account.",
     shortestPath: [],
     start: "/",
@@ -347,13 +421,17 @@ export const jobs: readonly Job[] = [
   {
     id: "full-resync",
     kind: "change",
-    outcome: (before, after) => {
-      const runs = (facts: WorldFacts) => {
-        const value = source(facts, "steam")?.runs
-        return typeof value === "number" ? value : -1
-      }
-      return runs(after) > runs(before) ? pass("a new full sync ran") : failed(`Steam runs: ${runs(before)} -> ${runs(after)}`)
-    },
+    outcome: checked((before, after) => {
+      const was = source(before, "steam")
+      const now = source(after, "steam")
+      precondition(!!was, "a Steam source")
+      if ((need(now?.runs, "Steam's runs") as number) <= (need(was!.runs, "Steam's runs") as number)) return failed("no new sync ran")
+      const last = need(now!.lastRun, "Steam's last run")
+      if (last?.status !== "succeeded") return failed(`the new sync ended ${last?.status}`)
+      if ((need(now!.records, "Steam's records") as number) < (need(was!.records, "Steam's records") as number)) return failed("records were lost")
+      // The facts cannot tell a full pass from an ordinary sync (run_history has no flag for it).
+      return pass(`a new sync succeeded (started by ${last.trigger ?? "unknown"}) and records were kept; a full pass is not distinguishable in the facts`)
+    }),
     sentence: "I want DataConnect to go over my whole Steam account again, without deleting anything.",
     shortestPath: ["Steam", "Copy everything again"],
     start: "/",
@@ -365,7 +443,13 @@ export const jobs: readonly Job[] = [
   {
     id: "stop-collecting",
     kind: "change",
-    outcome: (_before, after) => (source(after, "steam")?.status === "revoked" ? pass("Steam stopped (revoked), its records kept") : failed(`Steam is ${source(after, "steam")?.status}`)),
+    outcome: checked((before, after) => {
+      const was = source(before, "steam")
+      precondition(!!was && was!.status === "active", "an active Steam source")
+      const now = source(after, "steam")
+      if (now?.status !== "revoked") return failed(`Steam is ${now?.status ?? "gone"}`)
+      return (need(now.records, "Steam's records") as number) >= (need(was!.records, "Steam's records") as number) ? pass("Steam is stopped and its records are kept") : failed("Steam is stopped but records were lost")
+    }),
     sentence: "I want Steam to stop updating, but keep what I already have.",
     shortestPath: ["Steam", "Disconnect and keep the records"],
     start: "/",
@@ -377,10 +461,12 @@ export const jobs: readonly Job[] = [
   {
     id: "delete-data-source",
     kind: "change",
-    outcome: (_before, after) => {
-      const steam = source(after, "steam")
-      return !steam || /deleted|erased/.test(steam.status) ? pass("Steam and its records are gone") : failed(`Steam is ${steam.status}`)
-    },
+    outcome: checked((before, after) => {
+      precondition(!!source(before, "steam"), "a Steam source")
+      const now = source(after, "steam")
+      if (now && !/deleted|erased/.test(now.status)) return failed(`Steam is ${now.status}`)
+      return !now || need(now.records, "Steam's records") === 0 ? pass("Steam and its records are gone") : failed("Steam's records are still stored")
+    }),
     sentence: "I want to remove my Steam account from DataConnect, data and all.",
     shortestPath: ["Steam", "Erase"],
     start: "/",
@@ -393,7 +479,7 @@ export const jobs: readonly Job[] = [
     blocked: "No world yet has a background-safe source without a schedule (sources are enrolled on their first sync); a scene step that turns one off is missing",
     id: "schedule",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want my Steam account to stay up to date without me asking each time.",
     shortestPath: [],
     start: "/",
@@ -404,13 +490,14 @@ export const jobs: readonly Job[] = [
   {
     id: "pause-or-resume-schedule",
     kind: "change",
-    outcome: (before, after) => {
+    outcome: checked((before, after) => {
       const enabled = (facts: WorldFacts) => {
-        const schedule = source(facts, "steam")?.schedule
-        return schedule && known(schedule) ? schedule?.enabled : null
+        const steam = source(facts, "steam")
+        return steam ? (need(steam.schedule, "Steam's schedule") as { enabled: boolean } | null)?.enabled ?? null : null
       }
-      return enabled(before) === true && enabled(after) === false ? pass("Steam's schedule is paused") : failed(`Steam's schedule enabled: ${enabled(before)} -> ${enabled(after)}`)
-    },
+      precondition(enabled(before) === true, "Steam's schedule on")
+      return enabled(after) === false ? pass("Steam's schedule is paused") : failed(`Steam's schedule enabled: ${enabled(after)}`)
+    }),
     sentence: "I want Steam to stop updating by itself for a while.",
     shortestPath: ["Open navigation", "Schedules", "Pause"],
     start: "/",
@@ -423,7 +510,7 @@ export const jobs: readonly Job[] = [
     blocked: "Same control as pause in this build (no separate remove seen); kept apart until verified",
     id: "remove-schedule",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want Steam to update only when I ask.",
     shortestPath: [],
     start: "/",
@@ -435,7 +522,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs remote access providers and the desktop background service (DEPENDENCIES.md rows 10-11)",
     id: "enable-remote",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want to use my data when I am away from home.",
     shortestPath: [],
     start: "/",
@@ -447,7 +534,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs an outside app (an assistant) to make the request",
     id: "link-an-app",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want my assistant to read only the parts of my data I allow.",
     shortestPath: [],
     start: "/",
@@ -458,9 +545,13 @@ export const jobs: readonly Job[] = [
   {
     id: "review-access",
     kind: "answer",
-    outcome: answerSays(facts => {
-      const names = known(facts.apps) ? facts.apps.map(app => (known(app.name) ? app.name : null)).filter((name): name is string => !!name) : []
-      return { label: `apps: ${names.join(", ") || "none"}`, no: /\bno apps?\b|\bnone\b/i, yes: new RegExp(names.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") || "^$", "i") }
+    outcome: checked((_before, after, answer) => {
+      const apps = need(after.apps, "the apps") as readonly { name: unknown; grants: readonly { status: string }[] }[]
+      const reading = apps.filter(app => app.grants.some(grant => grant.status === "active")).map(app => (known(app.name) ? String(app.name) : null))
+      if (reading.some(name => name === null)) return inconclusive("an app's name could not be read")
+      if (reading.length === 0) return /\b(no apps?|none|nothing)\b/i.test(answer) ? pass("no app can read, and the answer says so") : failed("no app can read; the answer named one")
+      const missing = reading.filter(name => !answer.toLowerCase().includes(String(name).toLowerCase()))
+      return missing.length ? failed(`the answer leaves out ${missing.join(", ")}`) : pass(`the answer names every app that can read (${reading.join(", ")})`)
     }),
     sentence: "Which apps can read my data, and what can they read?",
     shortestPath: ["Open navigation", "Apps"],
@@ -472,11 +563,15 @@ export const jobs: readonly Job[] = [
   {
     id: "deny-request",
     kind: "change",
-    outcome: (before, after) => {
-      const pending = (facts: WorldFacts) => (known(facts.serverPendingApprovals) ? facts.serverPendingApprovals.length : -1)
-      const grants = (facts: WorldFacts) => (known(facts.apps) ? facts.apps.flatMap(app => app.grants).filter(grant => grant.status === "active").length : -1)
-      return pending(after) < pending(before) && grants(after) === grants(before) ? pass("the request is gone and no access was given") : failed(`pending ${pending(before)} -> ${pending(after)}; active grants ${grants(before)} -> ${grants(after)}`)
-    },
+    outcome: checked((before, after) => {
+      const pending = (facts: WorldFacts) => (need(facts.serverPendingApprovals, "the pending approvals") as readonly { client: string | null; id: string }[]).filter(item => item.client === "Scene Assistant")
+      const was = pending(before)
+      precondition(was.length === 1, "one request from Scene Assistant waiting")
+      if (pending(after).some(item => item.id === was[0]!.id)) return failed("the request is still waiting")
+      const apps = need(after.apps, "the apps") as readonly { name: unknown; grants: readonly { status: string }[] }[]
+      const granted = apps.some(app => app.name === "Scene Assistant" && app.grants.some(grant => grant.status === "active"))
+      return granted ? failed("Scene Assistant was given access") : pass("the request is gone and Scene Assistant got no access")
+    }),
     sentence: "An app asked to read my Steam data. I don't want it to.",
     shortestPath: ["Open navigation", "Apps", "Scene Assistant", "Don't allow"],
     start: "/",
@@ -487,12 +582,19 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "revoke-app-access",
+    pathVerified: true,
     kind: "change",
     note: "Verified: Apps, the app, Remove access, Remove access (dialog). The feature file's \"package\" revoke is not on this path.",
-    outcome: (_before, after) => {
-      const active = known(after.apps) ? after.apps.flatMap(app => app.grants).filter(grant => grant.status === "active").length : -1
-      return active === 0 ? pass("no app can read any more") : failed(`${active} active grants remain`)
-    },
+    outcome: checked((before, after) => {
+      type App = { name: unknown; client: string; grants: readonly { id: string; status: string }[] }
+      const apps = (facts: WorldFacts) => need(facts.apps, "the apps") as readonly App[]
+      const target = apps(before).find(app => app.name === "Scene Assistant")
+      precondition(!!target && target!.grants.some(grant => grant.status === "active"), "Scene Assistant can read")
+      const others = (facts: WorldFacts) => JSON.stringify(apps(facts).filter(app => app.client !== target!.client).map(app => app.grants.map(grant => grant.status)))
+      if (others(before) !== others(after)) return failed("other apps' access changed")
+      const still = apps(after).find(app => app.client === target!.client)?.grants.some(grant => grant.status === "active")
+      return still ? failed("Scene Assistant can still read") : pass("Scene Assistant lost access; other apps unchanged")
+    }),
     sentence: "I want the app that can read my Steam data to lose access.",
     shortestPath: ["Open navigation", "Apps", "Scene Assistant", "Remove access", "Remove access"],
     start: "/",
@@ -504,7 +606,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a push service stand-in (DEPENDENCIES.md row 12)",
     id: "enable-alerts",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want this phone to tell me when an account needs my help.",
     shortestPath: [],
     start: "/",
@@ -516,7 +618,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a push service stand-in (DEPENDENCIES.md row 12)",
     id: "disable-alerts",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want this phone to stop telling me about updates.",
     shortestPath: [],
     start: "/",
@@ -528,7 +630,7 @@ export const jobs: readonly Job[] = [
     blocked: "Needs a client event subscription (no scene step creates one)",
     id: "stop-app-alert-delivery",
     kind: "change",
-    outcome: () => failed("blocked"),
+    outcome: () => inconclusive("blocked"),
     sentence: "I want an app to stop getting update notices but keep reading my data.",
     shortestPath: [],
     start: "/",
@@ -539,7 +641,12 @@ export const jobs: readonly Job[] = [
   {
     id: "search-record",
     kind: "answer",
-    outcome: answerSays(() => ({ label: "found Portal 2", no: /\b(not found|no results|couldn't find|could not find)\b/i, yes: /portal\s*2/i })),
+    outcome: checked((_before, _after, answer, seen) => {
+      // Found means the walker saw the record on a page of saved data, not that it repeated the name.
+      const found = seen.screens.some((screen, index) => /Portal 2/.test(screen) && /\/(explore|search|sources)\b/.test(seen.urls[index] ?? ""))
+      if (!found) return failed("the walker never saw Portal 2 among the saved records")
+      return /portal\s*2/i.test(answer) ? pass("the walker found Portal 2 and reported on it") : failed("the walker saw Portal 2 but its answer does not mention it")
+    }),
     sentence: "I'm looking for a game I own called Portal 2. Find it and tell me what DataConnect has about it.",
     shortestPath: ["Open navigation", "Explore", "Search"],
     start: "/",
@@ -551,7 +658,11 @@ export const jobs: readonly Job[] = [
   {
     id: "browse-record",
     kind: "answer",
-    outcome: answerSays(() => ({ label: "Portal 1 playtime 60", no: /\b(not found|couldn't find|could not find)\b/i, yes: /\b60\b/ })),
+    outcome: checked((_before, _after, answer, seen) => {
+      const shown = seen.screens.some(screen => /Portal 1/.test(screen) && /\b60\b/.test(screen))
+      if (!shown) return failed("the walker never saw Portal 1's playtime")
+      return /\b60\b\s*(minutes?|mins?)\b|\b1\s*hours?\b/i.test(answer) ? pass("the answer gives 60 minutes, as the record says") : failed(`the answer does not give 60 minutes: ${answer.slice(0, 120)}`)
+    }),
     sentence: "How long have I played Portal 1, according to my saved Steam data?",
     shortestPath: ["Steam", "Your owned games", "Portal 1"],
     start: "/",
@@ -563,7 +674,13 @@ export const jobs: readonly Job[] = [
   {
     id: "audit-app-read",
     kind: "answer",
-    outcome: answerSays(() => ({ label: "Scene Assistant has not read anything yet", no: /\bread (it|them|your) (on|at|yesterday)/i, yes: /(not read|hasn't read|has not read|nothing yet|no reads)/i })),
+    outcome: checked((_before, after, answer, seen) => {
+      const apps = need(after.apps, "the apps") as readonly { name: unknown }[]
+      precondition(apps.some(app => app.name === "Scene Assistant"), "Scene Assistant has access")
+      // The facts have no read history; the job's world has no reads, which the walker must have been shown.
+      if (!sawWords(seen, /has not read anything yet/i)) return failed("the walker never saw the app's read history")
+      return /(not read|hasn't read|has not read|nothing yet|no reads|hasn't looked|has not looked|nothing)/i.test(answer) ? pass("the answer says the app has read nothing yet, as shown") : failed("the answer does not say it has read nothing yet")
+    }),
     sentence: "What has the app that can read my Steam data looked at, and when?",
     shortestPath: ["Open navigation", "Apps", "Scene Assistant"],
     start: "/",

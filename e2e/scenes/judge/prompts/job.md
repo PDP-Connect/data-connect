@@ -9,3 +9,9 @@ Find, also in walks that ended well:
 - where it took a wrong turn and why (`wrong-turn`),
 - where the words on the screen made it believe something that was not so (`misled`),
 quoting the words on screen that caused each.
+
+If `walk.md` has a "Fault world" section, something the job needs was failing on purpose. Add to
+your answer `"faultVerdict": {"verdict": "recovered | explained | unexplained", "quote": "..."}`:
+recovered when the job was done anyway; explained when a screen the walker saw told the person what
+failed and what they could do (quote it); unexplained otherwise. A walker that guessed the cause
+without the screen saying it does not make it explained.

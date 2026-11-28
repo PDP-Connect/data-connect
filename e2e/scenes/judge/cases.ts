@@ -8,7 +8,8 @@
  * Task files never hold the answer key, earlier findings or the product's code.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { call } from "../hands/commands.ts"
 import type { WalkResult } from "../walk/walk.ts"
@@ -25,36 +26,91 @@ export interface CaseMeta {
   readonly world: string
   readonly dials: string
   readonly files: readonly string[]
+  /** The hash of the inputs and task; findings.json must carry the same one to count. */
+  readonly inputs?: string
 }
 
-/** Every screen of a page as a person scrolls it, from the top. */
-export async function pageScreens(worldId: string, path: string): Promise<string> {
-  await call(worldId, "/act", { args: ["open", path] })
+export class PageError extends Error {}
+
+/** The path part of a URL, ids kept: the page a person is on. */
+const pathOf = (url: string) => {
+  try {
+    return new URL(url).pathname.replace(/\/$/, "") || "/"
+  } catch {
+    return url
+  }
+}
+
+/**
+ * Every screen of a page as a person scrolls it, from the top. Throws PageError when the page did
+ * not open or the browser ended somewhere else (a redirect, the sign-in page): no case is made for
+ * a page that was not shown. Content past the last screen read is marked, never silently dropped.
+ */
+export async function pageScreens(worldId: string, path: string, maxScreens = 12): Promise<string> {
+  const opened = await call(worldId, "/act", { args: ["open", path] })
+  if (opened.status !== 200) throw new PageError(`${path} did not open: ${opened.body?.error?.message ?? opened.status}`)
+  const first = await call(worldId, "/see")
+  if (first.status !== 200) throw new PageError(`${path}: see answered ${first.status}`)
+  const landed = pathOf(String(first.body.url ?? ""))
+  const wanted = pathOf(new URL(path, "http://x").href)
+  if (landed !== wanted) throw new PageError(`${path} ended on ${landed}`)
   const screens: string[] = []
-  let screen = (await call(worldId, "/see")).body.screen as string
-  for (let n = 1; n <= 12; n++) {
+  let screen = first.body.screen as string
+  for (let n = 1; ; n++) {
     screens.push(`--- screen ${n} ---\n${screen}`)
     if (!/more below/.test(screen)) break
+    if (n >= maxScreens) {
+      screens.push(`--- not read: the page goes on below screen ${n} ---`)
+      break
+    }
     const next = await call(worldId, "/act", { args: ["scroll", "down"] })
-    if (next.status >= 400 || next.body.change === "nothing changed") break
+    if (next.status !== 200) {
+      screens.push(`--- not read: scrolling failed after screen ${n} (${next.body?.error?.message ?? next.status}) ---`)
+      break
+    }
+    if (next.body.change === "nothing changed") {
+      screens.push(`--- not read: the page says there is more below screen ${n}, but scrolling changed nothing ---`)
+      break
+    }
     screen = next.body.screen as string
   }
   return screens.join("\n\n")
 }
 
+/** A hash of a case's inputs: an answer is valid only for the inputs it was given. */
+export const inputsHash = (files: Readonly<Record<string, string>>, task: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([task, Object.entries(files).sort(([a], [b]) => a.localeCompare(b))]))
+    .digest("hex")
+    .slice(0, 16)
+
 export function writeCase(out: string, meta: Omit<CaseMeta, "files">, files: Readonly<Record<string, string>>): string {
   const dir = join(out, meta.id)
   mkdirSync(dir, { recursive: true })
+  const task = `${prompt(meta.kind)}\n${prompt("common")}`
+  const inputs = inputsHash(files, task)
+  const before = existsSync(join(dir, "case.json")) ? (JSON.parse(readFileSync(join(dir, "case.json"), "utf8")) as CaseMeta).inputs : undefined
+  // New inputs make an earlier answer stale: it is removed, never inherited.
+  if (before !== inputs) for (const name of ["findings.json", "answer.md"]) rmSync(join(dir, name), { force: true })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
-  const full: CaseMeta = { ...meta, files: Object.keys(files) }
+  const full: CaseMeta = { ...meta, files: Object.keys(files), inputs }
   writeFileSync(join(dir, "case.json"), `${JSON.stringify(full, null, 2)}\n`)
-  writeFileSync(join(dir, "TASK.md"), `${prompt(meta.kind)}\n${prompt("common")}`)
+  writeFileSync(join(dir, "TASK.md"), task)
   return dir
 }
 
 /** A walk as the job judge reads it: the sentence, each screen, each action and change. No facts. */
 export function walkMarkdown(walk: WalkResult, sentence: string): string {
-  const lines = [`# Walk: ${walk.job} in ${walk.world}${walk.dials ? "" : ""}`, "", `The owner's sentence: "${sentence}"`, `View: ${walk.view}. How it ended: the walker said ${walk.said.result ?? "nothing"}${walk.said.why ? `: "${walk.said.why}"` : ""}.`, ""]
+  const lines = [`# Walk: ${walk.job} in ${walk.world}`, "", `The owner's sentence: "${sentence}"`, `View: ${walk.view}. How it ended: the walker said ${walk.said.result ?? "nothing"}${walk.said.why ? `: "${walk.said.why}"` : ""}.`, ""]
+  if (walk.fault) {
+    lines.push(
+      "## Fault world",
+      `Something this job needs was failing on purpose: ${walk.fault.dials.join(", ")}.`,
+      `The job's check on the stored state after the walk: ${walk.outcome ? `${walk.outcome.passed === null ? "could not tell" : walk.outcome.passed ? "done" : "not done"} (${walk.outcome.why})` : "not run"}.`,
+      "Give `faultVerdict` in your answer (see TASK.md).",
+      ""
+    )
+  }
   for (const step of walk.trace) {
     lines.push(`## Step ${step.n}: ${step.tool}${step.tool === "act" ? ` ${JSON.stringify(step.args)}${step.control ? ` (on "${step.control}")` : ""}` : ""}`)
     if (step.thought) lines.push(`The walker wrote: "${step.thought}"`)
@@ -79,9 +135,36 @@ export interface Finding {
   readonly evidence?: string
 }
 
-/** Every case folder's findings, with the case it came from. */
-export function collect(out: string): { cases: number; answered: number; findings: (Finding & { case: string; judge: JudgeKind })[] } {
+const KINDS = ["contradicts-facts", "omits-needed-fact", "no-cause", "no-next-step", "unexplained-difference", "hesitation", "wrong-turn", "misled", "other"]
+
+/** Why a finding is not usable, or null: it must quote the screen, name a kind, a severity and an element. */
+export function invalidFinding(finding: unknown): string | null {
+  if (!finding || typeof finding !== "object") return "not an object"
+  const value = finding as Record<string, unknown>
+  for (const field of ["visible", "consequence", "element"]) if (typeof value[field] !== "string" || !(value[field] as string).trim()) return `no ${field}`
+  if (!KINDS.includes(String(value.kind))) return `unknown kind ${String(value.kind)}`
+  if (!["high", "medium", "low"].includes(String(value.severity))) return `unknown severity ${String(value.severity)}`
+  return null
+}
+
+/**
+ * Every case folder's findings, with the case it came from. A case counts as answered only when
+ * its findings.json was written for its current inputs and is a findings list; others are listed
+ * as unanswered or invalid, so a reader of the findings alone is not told "no faults".
+ */
+export function collect(out: string): {
+  cases: number
+  answered: number
+  complete: boolean
+  unanswered: string[]
+  invalid: string[]
+  dropped: { case: string; why: string }[]
+  findings: (Finding & { case: string; judge: JudgeKind })[]
+} {
   const findings: (Finding & { case: string; judge: JudgeKind })[] = []
+  const unanswered: string[] = []
+  const invalid: string[] = []
+  const dropped: { case: string; why: string }[] = []
   let cases = 0
   let answered = 0
   const walkDirs = (dir: string) => {
@@ -91,14 +174,30 @@ export function collect(out: string): { cases: number; answered: number; finding
       if (existsSync(join(here, "case.json"))) {
         cases++
         const meta = JSON.parse(readFileSync(join(here, "case.json"), "utf8")) as CaseMeta
-        if (existsSync(join(here, "findings.json"))) {
-          answered++
-          const body = JSON.parse(readFileSync(join(here, "findings.json"), "utf8")) as { findings?: Finding[] }
-          for (const finding of body.findings ?? []) findings.push({ case: here, judge: meta.kind, page: meta.page, world: meta.world, dials: meta.dials, ...finding })
+        if (!existsSync(join(here, "findings.json"))) {
+          unanswered.push(here)
+          continue
+        }
+        let body: { findings?: unknown; inputs?: string }
+        try {
+          body = JSON.parse(readFileSync(join(here, "findings.json"), "utf8"))
+        } catch {
+          invalid.push(here)
+          continue
+        }
+        if (!Array.isArray(body.findings) || (meta.inputs && body.inputs !== meta.inputs)) {
+          invalid.push(here)
+          continue
+        }
+        answered++
+        for (const finding of body.findings) {
+          const why = invalidFinding(finding)
+          if (why) dropped.push({ case: here, why })
+          else findings.push({ ...(finding as Finding), case: here, dials: meta.dials, judge: meta.kind, page: meta.page, world: meta.world })
         }
       } else walkDirs(here)
     }
   }
   if (existsSync(out)) walkDirs(out)
-  return { answered, cases, findings }
+  return { answered, cases, complete: answered === cases, dropped, findings, invalid, unanswered }
 }

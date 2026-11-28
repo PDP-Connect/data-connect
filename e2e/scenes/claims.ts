@@ -25,7 +25,7 @@ const held = new Set<string>()
 let hooked = false
 
 /** The kernel's start time of a process (Linux /proc), so a reused pid is not taken for the owner. */
-function startTime(pid: number): string | null {
+export function startTime(pid: number): string | null {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
     return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null
@@ -85,7 +85,8 @@ function create(file: string, what: string): boolean {
 /**
  * Take over a claim whose owner is gone. Reclaims are serialized by a mutex directory, and the
  * owner is read again inside it, so two reclaimers can never both remove a claim: the second sees
- * the first one's live claim. A mutex left by a crash is cleared after 10 s.
+ * the first one's live claim. A mutex records its owner and is cleared only when that owner is
+ * dead (a mutex with no owner file yet is cleared after 10 s).
  */
 function reclaim(file: string, what: string): boolean {
   const mutex = `${file}.reclaim`
@@ -94,12 +95,16 @@ function reclaim(file: string, what: string): boolean {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     try {
-      if (Date.now() - statSync(mutex).mtimeMs > 10_000) rmdirSync(mutex)
+      // Cleared only when its owner is gone: a live reclaimer, even a slow or suspended one, keeps it.
+      const holder = ownerOf(join(mutex, "owner"))
+      const gone = holder ? !alive(holder) : Date.now() - statSync(mutex).mtimeMs > 10_000
+      if (gone) rmSync(mutex, { force: true, recursive: true })
     } catch {
       // Someone else cleared it.
     }
     return false
   }
+  writeFileSync(join(mutex, "owner"), JSON.stringify({ pid: process.pid, start: startTime(process.pid) }))
   try {
     const owner = ownerOf(file)
     // A file with no readable owner is a claim being created; only an old one is abandoned.
@@ -108,7 +113,7 @@ function reclaim(file: string, what: string): boolean {
     rmSync(file, { force: true })
     return create(file, what)
   } finally {
-    rmdirSync(mutex)
+    rmSync(mutex, { force: true, recursive: true })
   }
 }
 

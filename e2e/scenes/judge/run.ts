@@ -10,7 +10,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { complete, type ModelConfig } from "../walk/model.ts"
-import type { CaseMeta } from "./cases.ts"
+import { type CaseMeta, inputsHash } from "./cases.ts"
 
 function caseDirs(out: string): string[] {
   const found: string[] = []
@@ -27,7 +27,7 @@ function caseDirs(out: string): string[] {
 }
 
 /** The JSON object in a model's answer (a fenced block or the whole text). */
-export function findingsFrom(text: string): { findings: unknown[] } | null {
+export function findingsFrom(text: string): { findings: unknown[]; faultVerdict?: unknown } | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
   for (const candidate of [fenced?.[1], text, text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
     if (!candidate) continue
@@ -46,8 +46,12 @@ export async function runCases(out: string, config: ModelConfig, log: (line: str
   let parsed = 0
   const failed: string[] = []
   for (const dir of caseDirs(out)) {
-    if (existsSync(join(dir, "findings.json"))) continue
     const meta = JSON.parse(readFileSync(join(dir, "case.json"), "utf8")) as CaseMeta
+    if (existsSync(join(dir, "findings.json"))) {
+      // An answer for other inputs is stale: judge again.
+      const answered = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as { inputs?: string }
+      if (!meta.inputs || answered.inputs === meta.inputs) continue
+    }
     const inputs = ["case.json", ...meta.files].map(name => `### File \`${name}\`\n\n${readFileSync(join(dir, name), "utf8")}`).join("\n\n")
     const task = readFileSync(join(dir, "TASK.md"), "utf8")
     ran++
@@ -60,7 +64,8 @@ export async function runCases(out: string, config: ModelConfig, log: (line: str
       const findings = findingsFrom(answer.text)
       if (findings) {
         parsed++
-        writeFileSync(join(dir, "findings.json"), `${JSON.stringify(findings, null, 2)}\n`)
+        const inputs = meta.inputs ?? inputsHash(Object.fromEntries(meta.files.map(name => [name, readFileSync(join(dir, name), "utf8")])), task)
+        writeFileSync(join(dir, "findings.json"), `${JSON.stringify({ ...findings, inputs }, null, 2)}\n`)
       } else failed.push(`${dir}: the answer had no findings JSON`)
       log(`${meta.id}: ${findings ? `${findings.findings.length} findings` : "unparsed"} (${Math.round(answer.ms / 1000)} s)`)
     } catch (error) {

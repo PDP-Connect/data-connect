@@ -89,8 +89,12 @@ export interface SourceFacts {
     readonly startedAt: string | null
     readonly endedAt: string | null
     readonly records: number | null
+    /** How the run was started (run_history.trigger_kind). */
+    readonly trigger: string | null
   } | null>
   readonly runs: Known<number>
+  /** Records stored for this source (rows in `records`). */
+  readonly records: Known<number>
   readonly schedule: Known<{ readonly enabled: boolean; readonly intervalSeconds: number } | null>
   readonly manifestDeclaresSharedSignInApp: boolean
 }
@@ -188,6 +192,15 @@ function strict(text: unknown, what: string): any {
   }
 }
 
+/** An install record must be an object with a digest: valid JSON of another shape is unknown, not missing. */
+export function installRecord(value: unknown, connector: string): { digest: string; version?: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`the install record of ${connector} is not an object`)
+  const record = value as Record<string, unknown>
+  if (typeof record.digest !== "string" || !record.digest) throw new Error(`the install record of ${connector} has no digest`)
+  if (record.version !== undefined && typeof record.version !== "string") throw new Error(`the install record of ${connector} has a version that is not text`)
+  return record as { digest: string; version?: string }
+}
+
 /**
  * The facts of a running world. `request` carries the owner session the world already
  * holds; `connections` names sources by their scene alias.
@@ -226,7 +239,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         new Map(
           rows<{ connector_id: string; record_json: string }>("SELECT connector_id, record_json FROM connector_installs").map(row => [
             row.connector_id,
-            known(() => strict(row.record_json, `the install record of ${row.connector_id}`)),
+            known(() => installRecord(strict(row.record_json, `the install record of ${row.connector_id}`), row.connector_id)),
           ])
         )
     )
@@ -268,7 +281,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
           const manifest = byKey.get(row.connector_id)?.[1]
           const runs = known(() =>
             rows<any>(
-              "SELECT status, terminal_reason, failure_reason, connector_error_json, started_at, completed_at, records_emitted FROM run_history WHERE connector_instance_id = ? ORDER BY id DESC",
+              "SELECT status, terminal_reason, failure_reason, connector_error_json, started_at, completed_at, records_emitted, trigger_kind FROM run_history WHERE connector_instance_id = ? ORDER BY id DESC",
               row.connector_instance_id
             )
           )
@@ -281,6 +294,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
                   records: (last.records_emitted as number | null) ?? null,
                   startedAt: (last.started_at as string | null) ?? null,
                   status: String(last.status),
+                  trigger: (last.trigger_kind as string | null) ?? null,
                 }
               : null
           return {
@@ -290,6 +304,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
             lastRun: fail(runs) ? runs : lastOf(runs[0]),
             manifestDeclaresSharedSignInApp: manifest ? needsSharedSignInApp(manifest) : false,
             name: row.display_name,
+            records: known(() => (rows<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ?", row.connector_instance_id)[0]?.n ?? 0)),
             runs: fail(runs) ? runs : runs.length,
             schedule: known(() => {
               const schedule = rows<any>("SELECT enabled, interval_seconds FROM connector_schedules WHERE connector_instance_id = ?", row.connector_instance_id)[0]

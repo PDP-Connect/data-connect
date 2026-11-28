@@ -9,6 +9,7 @@
  * `down`, on SIGTERM/SIGINT, or when its time runs out (`--minutes`).
  */
 
+import { startTime } from "../claims.ts"
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
@@ -56,7 +57,7 @@ const started = new Date().toISOString()
 /** This run's evidence (trace, pictures): kept after the world stops, never reused. */
 const runDir = join(RUNS_HOME, `${options.id}-${started.replace(/[:.]/g, "-")}`)
 mkdirSync(join(runDir, "pictures"), { recursive: true })
-const base: WorldState = { id: options.id, pid: process.pid, runDir, scene: options.scene, startedAt: started, status: "starting" }
+const base: WorldState = { id: options.id, pid: process.pid, pidStart: startTime(process.pid), runDir, scene: options.scene, startedAt: started, status: "starting" }
 writeState(base)
 
 function findWorldScene(): Scene {
@@ -146,10 +147,13 @@ try {
           const callsBefore = readCalls(stack.worldDir).length
           const before = command.startsWith("see") ? null : await screen()
           const at = new Date().toISOString()
+          // The observation an act resolves its numbers against, and the page it ran on (for attribution).
+          const shown = delivered ? text(delivered) : null
+          const route = page.url()
           const write = (entry: Record<string, unknown>) =>
             appendFileSync(
               join(runDir, "trace.jsonl"),
-              `${JSON.stringify({ at, before: before && text(before), calls: readCalls(stack.worldDir).slice(callsBefore), command, step: ++step, ...entry })}\n`
+              `${JSON.stringify({ at, before: before && text(before), calls: readCalls(stack.worldDir).slice(callsBefore), command, delivered: shown, route, step: ++step, ...entry })}\n`
             )
           try {
             const result = await run()

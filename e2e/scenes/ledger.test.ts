@@ -24,9 +24,9 @@ const finding = (overrides: Record<string, string> = {}) => ({
 
 test("the same fault found twice, by two layers or two runs, is one entry", () => {
   const ledger: Ledger = { entries: [], version: 1 }
-  assert.deepEqual(addFindings(ledger, [finding()], "head1"), { added: 1, seenAgain: 0 })
+  assert.deepEqual(addFindings(ledger, [finding()], "head1"), { added: 1, reopened: 0, seenAgain: 0 })
   // Another run: a different connection id on the same route, a different layer, other words in the element's case.
-  assert.deepEqual(addFindings(ledger, [finding({ element: "update", layer: "truth", page: "/sources/cin_zzz999" })], "head2"), { added: 0, seenAgain: 1 })
+  assert.deepEqual(addFindings(ledger, [finding({ element: "update", layer: "truth", page: "/sources/cin_zzz999" })], "head2"), { added: 0, reopened: 0, seenAgain: 1 })
   assert.equal(ledger.entries.length, 1)
   assert.deepEqual(ledger.entries[0]!.layers, ["silent-faults", "truth"])
   assert.equal(ledger.entries[0]!.lastSeen, "head2")
@@ -37,14 +37,14 @@ test("the same fault found twice, by two layers or two runs, is one entry", () =
   assert.notEqual(identityOf(finding()).id, identityOf(finding({ kind: "contradicts-facts" })).id)
 })
 
-test("verify flips an entry fixed when its evidence is gone, and back to open when it returns", () => {
+test("verify flips an entry fixed when a re-run shows it gone, and back to open when it returns", () => {
   const ledger: Ledger = { entries: [], version: 1 }
   addFindings(ledger, [finding()], "h1")
   const entry = ledger.entries[0]!
-  assert.equal(applyRecheck(entry, false, "run-a", "h2"), "fixed")
+  assert.equal(applyRecheck(entry, { how: "re-judged gone", kind: "gone" }, "run-a", "h2"), "fixed")
   assert.equal(entry.status, "fixed")
   assert.equal(entry.fixedBy?.run, "run-a")
-  assert.equal(applyRecheck(entry, true, "run-b", "h3"), "reopened")
+  assert.equal(applyRecheck(entry, { how: "re-judged present", kind: "present" }, "run-b", "h3"), "reopened")
   assert.equal(entry.status, "open")
   assert.match(ledgerReport(ledger), /1 open/)
 })
@@ -67,10 +67,10 @@ test("silent faults: identical text under a failing dependency, with a control k
     writeFileSync(join(dir, "manifest.json"), JSON.stringify({ shots: [shot("p", "a.txt"), shot("p~catalogue-down~x", "b.txt"), shot("p~catalogue-slow~x", "c.txt")] }))
     writeFileSync(
       join(dir, "trace.jsonl"),
-      `${JSON.stringify({ before: 'page /x\n\ncontrols\n4 button "Update"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4" })}\n${JSON.stringify({ before: 'page /x\n\ncontrols\n5 link "Data sources"\n', calls: [{ dependency: "catalogue", operation: "catalog" }], change: "navigated to /sources", command: "act press 5" })}\n`
+      `${JSON.stringify({ before: 'page /x\n\ncontrols\n4 button "Update"\n', calls: [{ dependency: "catalogue", operation: "download-artifact" }], change: "the page changed", command: "act press 4", route: "http://h/settings/packages" })}\n${JSON.stringify({ before: 'page /x\n\ncontrols\n5 link "Data sources"\n', calls: [{ dependency: "catalogue", operation: "catalog" }], change: "navigated to /sources", command: "act press 5", route: "http://h/settings/packages" })}\n`
     )
     const needs = controlsNeeding([join(dir, "trace.jsonl")])
-    assert.deepEqual([...(needs.get("catalogue") ?? [])], ["Update"])
+    assert.deepEqual([...(needs.get("catalogue\n/settings/packages") ?? [])], ["Update"])
     const found = silentFaults(join(dir, "manifest.json"), needs)
     assert.equal(found.length, 1, "down is silent; slow said something")
     assert.equal(found[0]!.dial, "down")

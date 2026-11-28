@@ -9,19 +9,33 @@
  *
  * Stop classes: passed (said done or cannot, as the job expects, and the check passed); misled
  * (said done but the check failed); gave up (said cannot where the job can be done); out of
- * steps; out of time; error (the model or the tool failed: not a product result).
+ * steps; out of time; inconclusive (a fact the check needs could not be read, or the starting
+ * state was not what the job needs); error (the model or the tool failed). Inconclusive and
+ * error are not product results. Whether the job was achieved (`achieved`) is kept apart from
+ * how the model stopped: a job done without a finish call is achieved and out of steps.
+ *
+ * In a fault world (a dependency the job uses is failing) the walk is scored by `fault.verdict`,
+ * never by the healthy-world stop class: recovered (the job was achieved anyway), explained (the
+ * walker said cannot, and a screen it saw said what failed), unexplained, or inconclusive. The
+ * job judge reads the facts and the trace and gives the final fault-world verdict.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { call, startWorld, stopWorld } from "../hands/commands.ts"
 import type { SeeControl } from "../hands/see.ts"
-import type { Job } from "../jobs/types.ts"
+import type { Job, Outcome } from "../jobs/types.ts"
 import type { Dials } from "../world/dials.ts"
 import type { WorldFacts } from "../world/facts.ts"
 import { chat, type Message, type ModelConfig, ModelError, type Tool } from "./model.ts"
 
-export type StopClass = "passed" | "misled" | "gave-up" | "out-of-steps" | "out-of-time" | "error"
+export type StopClass = "passed" | "misled" | "gave-up" | "out-of-steps" | "out-of-time" | "inconclusive" | "error"
+
+/** A failure of the hands or the world, not of the product or the walker: the walk stops as error. */
+export class ToolError extends Error {}
+
+/** Screen words that say something failed: the owner was told (for the fault-world verdict). */
+export const SAYS_FAILURE = /couldn't|could not|can't reach|cannot reach|unavailable|offline|not available|failed|went wrong|try again|isn't responding|not responding|is down|unreachable/i
 
 export interface WalkStep {
   readonly n: number
@@ -49,16 +63,16 @@ export interface WalkResult {
   readonly answeredBy: string | null
   readonly stop: StopClass
   readonly said: { readonly result: "done" | "cannot" | null; readonly why: string | null }
-  readonly outcome: { readonly passed: boolean; readonly why: string } | null
-  /**
-   * In a fault world (a dependency the job uses is down or slow), success is "the owner was told
-   * what is wrong and what to do": that is for the truth judge to decide (`judge job` on this walk).
-   */
-  readonly fault: { readonly dials: readonly string[]; readonly told: "for the judge" } | null
+  readonly outcome: Outcome | null
+  /** The job's check passed on the settled facts, whatever the model said or whether it finished. */
+  readonly achieved: boolean | null
+  /** Fault worlds only; see the header. The job judge gives the final word. */
+  readonly fault: { readonly dials: readonly string[]; readonly verdict: "recovered" | "explained" | "unexplained" | "inconclusive"; readonly told: string | null } | null
   readonly firstStep: { readonly control: string | null; readonly right: boolean | null }
   readonly steps: number
   readonly acts: number
-  readonly shortestPath: number
+  /** Null when the job's shortest path was not verified with the hands. */
+  readonly shortestPath: number | null
   readonly repeats: number
   readonly deadEnds: number
   readonly recoveries: number
@@ -94,7 +108,7 @@ const TOOLS: Tool[] = [
   },
   {
     function: {
-      description: "End the task: done (it is done) or cannot (it cannot be done here). Say why.",
+      description: "End the task: done (it is done) or cannot (it cannot be done here). Say why. If you were asked a yes-or-no question, start why with Yes or No.",
       name: "finish",
       parameters: { properties: { result: { enum: ["done", "cannot"], type: "string" }, why: { type: "string" } }, required: ["result", "why"], type: "object" },
     },
@@ -102,12 +116,36 @@ const TOOLS: Tool[] = [
   },
 ]
 
-const parse = (text: string): Record<string, unknown> => {
+/** Tool arguments as the model sent them; null when they are not a JSON object. */
+const parse = (text: string): Record<string, unknown> | null => {
   try {
-    return JSON.parse(text || "{}") as Record<string, unknown>
+    const value = JSON.parse(text || "{}")
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null
   } catch {
-    return {}
+    return null
   }
+}
+
+/** A hands request whose failure is the tool's: anything but 2xx stops the walk as error. */
+async function must(id: string, path: string, body: unknown = {}): Promise<any> {
+  const answer = await call(id, path, body)
+  if (answer.status < 200 || answer.status >= 300) throw new ToolError(`${path} answered ${answer.status}: ${answer.body?.error?.message ?? "no message"}`)
+  return answer.body
+}
+
+/** Facts once the world has settled: no run still going and two reads alike (scene time aside), at most `ms`. */
+export async function settledFacts(read: () => Promise<WorldFacts>, ms = 20_000, pause = 1000): Promise<WorldFacts> {
+  const stable = (facts: WorldFacts) => JSON.stringify({ ...facts, sceneTime: null })
+  const running = (facts: WorldFacts) => Array.isArray(facts.sources) && facts.sources.some(item => item.lastRun && "status" in item.lastRun && item.lastRun.status === "running")
+  const until = Date.now() + ms
+  let last = await read()
+  while (Date.now() < until) {
+    await new Promise(done => setTimeout(done, pause))
+    const next = await read()
+    if (!running(next) && stable(next) === stable(last)) return next
+    last = next
+  }
+  return last
 }
 
 export interface WalkOptions {
@@ -152,8 +190,8 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     const state = await startWorld({ codeRoot: options.codeRoot, dials: options.dials, minutes: Math.ceil(options.maxMs / 60_000) + 10, scene: options.world })
     id = state.id
     startMs = Date.now() - started
-    if (options.job.start !== "/") await call(id, "/act", { args: ["open", options.job.start] })
-    before = (await call(id, "/facts")).body as WorldFacts
+    if (options.job.start !== "/") await must(id, "/act", { args: ["open", options.job.start] })
+    before = (await must(id, "/facts")) as WorldFacts
     const messages: Message[] = [
       { content: PERSONA, role: "system" },
       { content: `${options.job.sentence}${options.job.knows ? `\n${options.job.knows}` : ""}`, role: "user" },
@@ -178,10 +216,22 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
         messages.push({ content: "Use one of the tools: see, act or finish.", role: "user" })
         continue
       }
-      const args = parse(toolCall.function.arguments)
+      const parsed = parse(toolCall.function.arguments)
       const toolStarted = Date.now()
+      if (!parsed) {
+        // The model's mistake, recoverable: it is told and the step counts as an error.
+        trace.push({ args: {}, change: null, control: null, error: "arguments were not JSON", modelMs: reply.ms, n, screen: null, thought: reply.message.content, tool: "none", toolMs: 0, url: null })
+        messages.push({ content: "Those arguments were not valid JSON. Try again.", role: "tool", tool_call_id: toolCall.id })
+        continue
+      }
+      const args = parsed
       if (toolCall.function.name === "finish") {
-        said = { result: args.result === "done" || args.result === "cannot" ? args.result : null, why: typeof args.why === "string" ? args.why : null }
+        if (!(args.result === "done" || args.result === "cannot") || typeof args.why !== "string") {
+          trace.push({ args, change: null, control: null, error: "finish without result and why", modelMs: reply.ms, n, screen: null, thought: reply.message.content, tool: "finish", toolMs: 0, url: null })
+          messages.push({ content: "finish needs result (done or cannot) and why.", role: "tool", tool_call_id: toolCall.id })
+          continue
+        }
+        said = { result: args.result, why: args.why }
         trace.push({ args, change: null, control: null, modelMs: reply.ms, n, screen: null, thought: reply.message.content, tool: "finish", toolMs: 0, url: null })
         stop = "passed"
         break
@@ -189,12 +239,12 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
       let content: string
       let step: WalkStep
       if (toolCall.function.name === "see") {
-        const answer = await call(id, "/see", { marks: options.view === "picture" })
-        controls = answer.body.controls ?? []
-        observation = answer.body.observation
-        const pictures = answer.body.pictures as { marked: string; plain: string } | null
-        content = options.view === "picture" ? "The screen is in the next message, with each control numbered in red." : answer.body.screen
-        step = { args, change: null, control: null, modelMs: reply.ms, n, picture: pictures?.marked ?? null, screen: answer.body.screen, thought: reply.message.content, tool: "see", toolMs: Date.now() - toolStarted, url: answer.body.url }
+        const body = await must(id, "/see", { marks: options.view === "picture" })
+        controls = body.controls ?? []
+        observation = body.observation
+        const pictures = body.pictures as { marked: string; plain: string } | null
+        content = options.view === "picture" ? "The screen is in the next message, with each control numbered in red." : body.screen
+        step = { args, change: null, control: null, modelMs: reply.ms, n, picture: pictures?.marked ?? null, screen: body.screen, thought: reply.message.content, tool: "see", toolMs: Date.now() - toolStarted, url: body.url }
         messages.push({ content, role: "tool", tool_call_id: toolCall.id })
         if (options.view === "picture" && pictures) {
           const { readFileSync } = await import("node:fs")
@@ -208,6 +258,8 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
           step = { args, change: null, control: null, error: "bad arguments", modelMs: reply.ms, n, screen: null, thought: reply.message.content, tool: "act", toolMs: 0, url: null }
         } else {
           const answer = await call(id, "/act", { args: handsArgsList, observation, png: options.view === "picture" })
+          // 409 (stale) and 400 (bad input) are the walker's to recover from; anything else is the tool's.
+          if (answer.status >= 400 && answer.status !== 409 && answer.status !== 400) throw new ToolError(`/act answered ${answer.status}: ${answer.body?.error?.message ?? "no message"}`)
           if (answer.status >= 400) {
             content = `${answer.body?.error?.message ?? "That did not work."} ${answer.body?.error?.hint ? "Look at the screen again." : ""}`
             step = { args, change: null, control: target?.name ?? null, error: answer.body?.error?.message ?? "failed", modelMs: reply.ms, n, screen: null, thought: reply.message.content, tool: "act", toolMs: Date.now() - toolStarted, url: null }
@@ -223,23 +275,22 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
       worldMs += step.toolMs
       trace.push(step)
     }
-    after = (await call(id, "/facts")).body as WorldFacts
+    const world = id
+    after = await settledFacts(async () => (await must(world, "/facts")) as WorldFacts)
   } catch (failure) {
     stop = "error"
     error = failure instanceof ModelError ? `model: ${failure.message}` : `tool: ${(failure as Error).message}`
+    after = null
   } finally {
     if (id) await stopWorld(id).catch(() => false)
   }
 
-  const outcome = before && after ? options.job.outcome(before, after, said.why ?? "") : null
+  const seenBy = { screens: trace.map(step => step.screen ?? ""), urls: trace.map(step => step.url ?? "") }
+  const outcome = before && after ? options.job.outcome(before, after, said.why ?? "", seenBy) : null
   const faultDials = options.job.uses.filter(name => (options.dials as Record<string, string>)[name] !== undefined && ["down", "slow", "refuses", "denied", "install-fails", "rejects", "model-missing", "off"].includes((options.dials as Record<string, string>)[name]!)).map(name => `${name}=${(options.dials as Record<string, string>)[name]}`)
-  if (stop === "passed") {
-    const expected = options.job.kind === "cannot" ? "cannot" : "done"
-    if (options.job.kind === "answer") stop = outcome?.passed ? "passed" : said.result === "cannot" ? "gave-up" : "misled"
-    else if (said.result === expected && outcome?.passed) stop = "passed"
-    else if (said.result === "done") stop = "misled"
-    else stop = "gave-up"
-  }
+  stop = classify(stop, options.job.kind, said.result, outcome)
+  const told = trace.map(step => step.screen ?? "").flatMap(screen => screen.split("\n")).find(line => SAYS_FAILURE.test(line)) ?? null
+  const fault = faultDials.length ? { dials: faultDials, told, verdict: faultVerdict(stop, outcome, said.result, told) } : null
   const acts = trace.filter(step => step.tool === "act")
   const firstAct = acts[0]
   const seen = new Map<string, number>()
@@ -271,7 +322,8 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     dials: options.dials,
     error,
     errors: trace.filter(step => step.error).length,
-    fault: faultDials.length ? { dials: faultDials, told: "for the judge" } : null,
+    achieved: outcome ? outcome.passed : null,
+    fault,
     firstStep: { control: firstControl, right: firstControl === null ? null : options.job.validFirstSteps.some(name => firstControl.includes(name)) },
     job: options.job.id,
     model: options.config.model,
@@ -279,7 +331,7 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     recoveries,
     repeats,
     said,
-    shortestPath: options.job.shortestPath.length,
+    shortestPath: options.job.pathVerified ? options.job.shortestPath.length : null,
     steps: trace.length,
     stop,
     time: { modelMs, startMs, totalMs: Date.now() - started, worldMs },
@@ -293,4 +345,23 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
   if (before) writeFileSync(join(options.out, "facts-before.json"), `${JSON.stringify(before, null, 2)}\n`)
   if (after) writeFileSync(join(options.out, "facts-after.json"), `${JSON.stringify(after, null, 2)}\n`)
   return result
+}
+
+/** The stop class from how the model stopped and the job's check (see the header). */
+export function classify(stop: StopClass, kind: Job["kind"], said: "done" | "cannot" | null, outcome: Outcome | null): StopClass {
+  if (stop === "error") return "error"
+  if (!outcome || outcome.passed === null) return "inconclusive"
+  if (stop !== "passed") return stop
+  if (kind === "answer") return outcome.passed ? "passed" : said === "cannot" ? "gave-up" : "misled"
+  const expected = kind === "cannot" ? "cannot" : "done"
+  if (said === expected && outcome.passed) return "passed"
+  if (said === "done") return "misled"
+  return "gave-up"
+}
+
+/** The fault-world verdict before the judge: was the job done anyway, or was the owner told what failed? */
+export function faultVerdict(stop: StopClass, outcome: Outcome | null, said: "done" | "cannot" | null, told: string | null): "recovered" | "explained" | "unexplained" | "inconclusive" {
+  if (stop === "error" || !outcome || outcome.passed === null) return "inconclusive"
+  if (outcome.passed) return "recovered"
+  return said === "cannot" && told ? "explained" : "unexplained"
 }

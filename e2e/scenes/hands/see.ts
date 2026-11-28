@@ -75,6 +75,11 @@ function readScreen() {
     return box
   }
 
+  /** The rect lies wholly inside the clip (a pixel of rounding allowed). */
+  function within(rect: DOMRect, clip: Box): boolean {
+    return rect.top >= clip.top - 1 && rect.bottom <= clip.bottom + 1 && rect.left >= clip.left - 1 && rect.right <= clip.right + 1
+  }
+
   function meets(rect: DOMRect, clip: Box): boolean {
     if (rect.width <= 1 || rect.height <= 1) return false
     const top = Math.max(rect.top, clip.top)
@@ -103,7 +108,8 @@ function readScreen() {
     const seen = rects.filter(rect => meets(rect, clip) && onTop(parent, rect))
     if (seen.length === 0) return ""
     const text = node.textContent ?? ""
-    if (seen.length === rects.length) return text.replace(/\s+/g, " ")
+    // Whole only when every line is fully inside the clip and on top; a line cut by the clip goes word by word.
+    if (seen.length === rects.length && rects.every(rect => within(rect, clip))) return text.replace(/\s+/g, " ")
     const words: string[] = []
     const re = /\S+/g
     for (let match = re.exec(text); match; match = re.exec(text)) {

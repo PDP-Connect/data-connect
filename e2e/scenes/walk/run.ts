@@ -31,11 +31,19 @@ export interface WalkSummary {
   readonly attempts: number
   /** How each attempt stopped: counts out of `attempts`. */
   readonly stops: Readonly<Partial<Record<StopClass, number>>>
+  /**
+   * Product results only: attempts that were neither tool or model errors nor inconclusive, in
+   * healthy worlds. Fault worlds are scored apart by `faultVerdicts`; `product` is then null.
+   */
+  readonly product: { readonly passed: number; readonly achieved: number; readonly of: number } | null
+  readonly faultVerdicts: Readonly<Record<string, number>> | null
+  /** Attempts that are not product results: errors and inconclusive checks. */
+  readonly notProduct: { readonly errors: number; readonly inconclusive: number }
   /** First step right / wrong / no act, out of the attempts that were not errors. */
   readonly firstStep: { readonly right: number; readonly wrong: number; readonly none: number; readonly of: number }
   /** Per attempt, in order (the distribution itself). */
   readonly acts: readonly number[]
-  readonly shortestPath: number
+  readonly shortestPath: number | null
   readonly repeats: readonly number[]
   readonly deadEnds: readonly number[]
   readonly recoveries: readonly number[]
@@ -48,8 +56,14 @@ export interface WalkSummary {
 export function summarize(plan: WalkPlan, results: readonly WalkResult[], outDir: string): WalkSummary {
   const stops: Partial<Record<StopClass, number>> = {}
   for (const result of results) stops[result.stop] = (stops[result.stop] ?? 0) + 1
-  const judged = results.filter(result => result.stop !== "error")
+  const judged = results.filter(result => result.stop !== "error" && result.stop !== "inconclusive")
+  const inFault = results.some(result => result.fault)
+  const faultVerdicts: Record<string, number> = {}
+  for (const result of results) if (result.fault) faultVerdicts[result.fault.verdict] = (faultVerdicts[result.fault.verdict] ?? 0) + 1
   return {
+    faultVerdicts: inFault ? faultVerdicts : null,
+    notProduct: { errors: results.filter(result => result.stop === "error").length, inconclusive: results.filter(result => result.stop === "inconclusive").length },
+    product: inFault ? null : { achieved: judged.filter(result => result.achieved === true).length, of: judged.length, passed: judged.filter(result => result.stop === "passed").length },
     acts: results.map(result => result.acts),
     answeredBy: [...new Set(results.map(result => result.answeredBy).filter((name): name is string => !!name))],
     attempts: results.length,
@@ -67,7 +81,7 @@ export function summarize(plan: WalkPlan, results: readonly WalkResult[], outDir
     outDir,
     recoveries: results.map(result => result.recoveries),
     repeats: results.map(result => result.repeats),
-    shortestPath: plan.job.shortestPath.length,
+    shortestPath: plan.job.pathVerified ? plan.job.shortestPath.length : null,
     stops,
     tokens: results.map(result => result.tokens.prompt + result.tokens.completion),
     view: results[0]?.view ?? "",

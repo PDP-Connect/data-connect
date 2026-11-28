@@ -8,7 +8,14 @@
 
 import type { WorldFacts } from "../world/facts.ts"
 
-export type Outcome = { readonly passed: boolean; readonly why: string }
+/** `passed: null` is inconclusive: a fact the check needs could not be read, or its precondition did not hold. */
+export type Outcome = { readonly passed: boolean | null; readonly why: string }
+
+/** What the walker saw, for checks that need evidence the owner was shown something. */
+export interface Seen {
+  readonly screens: readonly string[]
+  readonly urls: readonly string[]
+}
 
 export interface Job {
   readonly id: string
@@ -26,11 +33,12 @@ export interface Job {
    * - "answer": a question; `outcome` checks the walker's answer against the facts.
    */
   readonly kind: "change" | "cannot" | "answer"
-  readonly outcome: (before: WorldFacts, after: WorldFacts, answer: string) => Outcome
+  readonly outcome: (before: WorldFacts, after: WorldFacts, answer: string, seen: Seen) => Outcome
   /** Names of controls a right first press can have (a substring of the visible name). */
   readonly validFirstSteps: readonly string[]
-  /** The shortest path verified with the hands: control names pressed, in order. */
+  /** The shortest path, control names pressed in order; verified with the hands only when `pathVerified`. */
   readonly shortestPath: readonly string[]
+  readonly pathVerified?: boolean
   /** Outside dependencies the job uses (dial names), for its fault worlds. */
   readonly uses: readonly string[]
   /** Set when no world can do the job yet: which stand-in or step is missing. */
