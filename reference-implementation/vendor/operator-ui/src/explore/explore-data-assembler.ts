@@ -3130,7 +3130,8 @@ export async function assembleExplorerData(
       await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
         if (!entry.connectionId) return;
         try {
-          const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: entry.connectionId });
+          const connection = summaries.find(summary => summary.connection_id === entry.connectionId);
+          const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: connection?.connector_instance_id ?? entry.connectionId });
           const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
