@@ -617,6 +617,24 @@ async function judgeCommand() {
   return judge({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root), writeJudgeSet })
 }
 
+/** changed --before <manifest>[,<manifest>] --after <manifest> [--picture-distance 0.02]: the states a judge must see again (judge/changed.ts). */
+async function changedCmd() {
+  const before = flags.get("before")
+  const after = flag("after")
+  if (!(before && after)) fail("usage", "changed needs --before <manifest> and --after <manifest>", "Example: changed --before ~/.tmp/a/manifest.json --after ~/.tmp/b/manifest.json")
+  const { changedStates } = await import("./judge/changed.ts")
+  const at = (path: string) => resolve(process.env.INIT_CWD ?? process.cwd(), path)
+  const size = flag("size")
+  const theme = flag("theme")
+  const result = await changedStates(before.map(at), at(after), {
+    filter: shot => (!size || shot.size.name === size) && (!theme || shot.theme === theme) && (flags.has("loading") || !shot.loading),
+    pictureDistance: Number(flag("picture-distance") ?? 0.02),
+  })
+  const reasons: Record<string, number> = {}
+  for (const row of result.rejudge) for (const why of row.why) reasons[why.replace(/ \(.*\)$/, "")] = (reasons[why.replace(/ \(.*\)$/, "")] ?? 0) + 1
+  emit({ ...result, reasons }, () => `${result.rejudge.length} of ${result.after} states go back to the judges (${JSON.stringify(reasons)}); ${result.same} keep their judgment\n${result.rejudge.map(row => `${row.key}: ${row.why.join(", ")}`).join("\n")}`)
+}
+
 async function jevCmd() {
   const { jevCommand } = await import("./jev/commands.ts")
   const root = codeRoot()
@@ -654,6 +672,7 @@ function upWorld() {
 const commands: Record<string, () => unknown> = {
   act: () => act(cli),
   catalogue,
+  changed: changedCmd,
   check,
   dial,
   doctor,

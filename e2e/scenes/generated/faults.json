@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T08:33:47.860Z",
+  "generatedAt": "2026-11-28T16:59:46.005Z",
   "inventory": [
     {
       "pages": [
@@ -48,6 +48,12 @@
         "/connect/status/{conn:a}"
       ],
       "scene": "first-sync-revoked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-failed-after-records"
     },
     {
       "pages": [

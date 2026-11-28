@@ -122,10 +122,44 @@ export async function seeWhole(page: Page, viewport: { width: number; height: nu
  * paths, clock times that follow the real seeding time), so a hash moves only when the page does.
  */
 export function stableText(seeText: string): string {
-  return seeText
-    .replace(/\b(cin|run|grt|appr|trc|cli|dc|tok)_[\w-]+/g, "$1_ID")
-    .replace(/\b\d{1,2}:\d{2}(:\d{2})?\s?(AM|PM|am|pm)?\b/g, "HH:MM")
-    .replace(/\b\d+ (second|minute)s? ago\b/g, "N $1s ago")
+  return (
+    seeText
+      // Ids the world mints per run (also inside encoded URLs, so no word boundary before them).
+      .replace(/(cin|run|grt|appr|trc|cli|dc|tok|req)_[0-9a-f][\w-]*/g, "$1_ID")
+      // Each run listens on its own port.
+      .replace(/(127\.0\.0\.1|localhost):\d+/g, "$1:PORT")
+      // Clock times and relative times follow the real seeding time.
+      .replace(/\b\d{1,2}:\d{2}(:\d{2})?\s?(AM|PM|am|pm)?\b/g, "HH:MM")
+      .replace(/\b(just now|a minute ago|an hour ago|\d+ (second|minute|hour)s? ago)\b/g, "RECENTLY")
+      // One-time codes shown to the owner (pairing, consent).
+      .replace(/\b(?=[0-9A-F]*\d)(?=[0-9A-F]*[A-F])[0-9A-F]{6}\b/g, "CODE")
+  )
+}
+
+/**
+ * A picture's signature for "did it change": a difference hash of the picture shrunk to 33x64 grey
+ * pixels (2048 bits). Two runs of the same page differ in a few bits (anti-aliasing, a clock); a moved
+ * or restyled element flips many. Compare with `pictureDistance`.
+ */
+export async function pictureSignature(file: string): Promise<string> {
+  const sharp = (await import("sharp")).default
+  const { data } = await sharp(file).resize(33, 64, { fit: "fill" }).greyscale().raw().toBuffer({ resolveWithObject: true })
+  const bits: number[] = []
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 32; x++) bits.push(data[y * 33 + x]! > data[y * 33 + x + 1]! ? 1 : 0)
+  let hex = ""
+  for (let i = 0; i < bits.length; i += 4) hex += ((bits[i]! << 3) | (bits[i + 1]! << 2) | (bits[i + 2]! << 1) | bits[i + 3]!).toString(16)
+  return hex
+}
+
+/** The share of differing bits between two signatures (0 the same, about 0.5 unrelated). */
+export function pictureDistance(a: string, b: string): number {
+  if (a.length !== b.length) return 1
+  let differ = 0
+  for (let i = 0; i < a.length; i++) {
+    let x = Number.parseInt(a[i]!, 16) ^ Number.parseInt(b[i]!, 16)
+    for (; x; x >>= 1) differ += x & 1
+  }
+  return differ / (a.length * 4)
 }
 
 export const hashOf = (value: string | Buffer) => createHash("sha256").update(value).digest("hex").slice(0, 16)

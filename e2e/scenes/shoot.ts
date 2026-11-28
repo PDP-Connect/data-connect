@@ -26,8 +26,7 @@ import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { readCalls } from "./world/call-log.ts"
 import { formatSee } from "./hands/see.ts"
-import { chooseReveals, findReveals, hashOf, openReveal, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
-import { readFile } from "node:fs/promises"
+import { chooseReveals, findReveals, hashOf, openReveal, pictureSignature, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
 
 export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
@@ -112,6 +111,8 @@ export async function captureShots(
   viewport: { width: number; height: number },
   files: { first: string; full: string }
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
+  // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
+  await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
   await page.screenshot({ fullPage: false, path: files.first })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
@@ -154,6 +155,21 @@ export function fillPath(path: string, seeded: Seeded): string {
 
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((f) => f)"
 
+/**
+ * The in-page checks, read again once when the page navigated while they ran (a page that forwards by
+ * itself after it first paints); a second navigation is a real failure.
+ */
+async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
+  try {
+    return await page.evaluate(pageChecks, phone)
+  } catch (error) {
+    if (!/Execution context was destroyed|navigation/i.test((error as Error).message)) throw error
+    await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => null)
+    await page.evaluate(NAME_SHIM)
+    return await page.evaluate(pageChecks, phone)
+  }
+}
+
 /** The checks on a drawn page and its words. A fold is allowed on a technical page (GRAMMAR.md section 7). */
 function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
   const technical = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
@@ -165,8 +181,9 @@ async function describeState(page: Page, viewport: { width: number; height: numb
   await page.evaluate(NAME_SHIM)
   const whole = formatSee(await seeWhole(page, viewport), baseUrl)
   await writeFile(seeFile, whole)
-  const picture = await readFile(pictureFile).catch(() => Buffer.from(""))
-  return { hash: { picture: hashOf(picture), text: hashOf(stableText(whole)) } }
+  // The picture's signature tolerates rendering noise; compare two with `pictureDistance` (judge/changed.ts).
+  const picture = await pictureSignature(pictureFile).catch(() => "")
+  return { hash: { picture, text: hashOf(stableText(whole)) } }
 }
 
 async function capture(
@@ -208,7 +225,7 @@ async function capture(
             for (const proxy of stack.proxies) proxy.delayMs = 6000
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(1500)
-            facts = await page.evaluate(pageChecks, sizeName === "phone")
+            facts = await checksOf(page, sizeName === "phone")
             shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
             for (const proxy of stack.proxies) proxy.delayMs = 0
           } else {
@@ -217,7 +234,7 @@ async function capture(
             // Streaming pages can settle the network before their content arrives.
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
             await delay(300)
-            facts = await page.evaluate(pageChecks, sizeName === "phone")
+            facts = await checksOf(page, sizeName === "phone")
             shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           }
           const text = await page.innerText("body").catch(() => "")
@@ -336,7 +353,7 @@ async function capture(
           const loadedFacts = await (async () => {
             const page = await context.newPage()
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "networkidle" }).catch(() => null)
-            const result = await page.evaluate(pageChecks, sizeName === "phone")
+            const result = await checksOf(page, sizeName === "phone")
             await page.close()
             return result
           })()

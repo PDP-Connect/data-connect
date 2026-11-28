@@ -136,6 +136,16 @@ test("reach: one control of a repeated kind is opened; the menu only on a scene'
 })
 
 test("a state's words hash the same across runs: ids and clock times are folded", () => {
-  assert.equal(stableText("Steam cin_ab12 synced at 10:42 AM, 3 minutes ago"), stableText("Steam cin_zz99 synced at 11:07 AM, 9 minutes ago"))
+  assert.equal(stableText("Steam cin_ab12 synced at 10:42 AM, 3 minutes ago"), stableText("Steam cin_cd34 synced at 11:07 AM, 9 minutes ago"))
   assert.notEqual(stableText("Steam is connected"), stableText("Steam is paused"))
+})
+
+test("a picture's signature barely moves for the same picture and moves for a different one", async () => {
+  const { pictureDistance } = await import("./reveal.ts")
+  const a = "f".repeat(512)
+  assert.equal(pictureDistance(a, a), 0)
+  assert.equal(pictureDistance(a, "0".repeat(512)), 1)
+  assert.equal(pictureDistance(a, `e${"f".repeat(511)}`), 1 / 2048)
+  assert.equal(stableText("DataConnect is at http://127.0.0.1:18714. Code 83B109"), stableText("DataConnect is at http://127.0.0.1:18720. Code F25E49"))
+  assert.equal(stableText("request_uri=urn%3Apdpp%3Apending-consent%3Adc_5ad868e58c44ad9b"), stableText("request_uri=urn%3Apdpp%3Apending-consent%3Adc_4da2fe870cf37c81"))
 })
