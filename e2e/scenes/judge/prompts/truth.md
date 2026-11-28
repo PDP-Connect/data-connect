@@ -20,3 +20,13 @@ Find:
 Before you report a contradiction, find the exact fact that contradicts the screen and name its path
 in `facts.json` in `consequence`. Two wordings of the same thing are not a contradiction. If a fact
 is `unknown`, it cannot contradict anything.
+
+A claim is contradicted only when a named fact says the opposite. "The facts do not say so" is not a
+finding: a claim the facts are silent on stays unjudged. Facts to use for claims about time and state:
+- the past: `sources[].history` lists every run, newest first, not only `lastRun`; a page that shows
+  an older failure is right when `history` has that failure.
+- what can run now: `sources[].connectorInstalledNow` (the connector's active install). A schedule
+  that is on (`schedule.enabled`) is what is wanted, not what will run.
+- records: `sources[].records` is the total; `sources[].recordsByStream` splits it by stream. Compare a
+  number on the screen with the matching one.
+- dates: subtract them; do not guess how far apart two dates are.

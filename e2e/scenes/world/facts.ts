@@ -93,8 +93,20 @@ export interface SourceFacts {
     readonly trigger: string | null
   } | null>
   readonly runs: Known<number>
+  /**
+   * Every run, newest first (at most 50): a page about the past is judged against the whole history,
+   * not only the last run.
+   */
+  readonly history: Known<readonly { readonly status: string; readonly reason: string | null; readonly startedAt: string | null; readonly endedAt: string | null; readonly records: number | null; readonly trigger: string | null }[]>
   /** Records stored for this source (rows in `records`). */
   readonly records: Known<number>
+  /** Records stored for this source, by stream. */
+  readonly recordsByStream: Known<Readonly<Record<string, number>>>
+  /**
+   * What can run now, not only what is wanted: whether this source's connector has an active install
+   * record at this moment. A schedule that is on (`schedule.enabled`) runs nothing without it.
+   */
+  readonly connectorInstalledNow: Known<boolean>
   readonly schedule: Known<{ readonly enabled: boolean; readonly intervalSeconds: number } | null>
   readonly manifestDeclaresSharedSignInApp: boolean
 }
@@ -297,8 +309,24 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
                   trigger: (last.trigger_kind as string | null) ?? null,
                 }
               : null
+          const runShape = (run: any) => ({
+            endedAt: (run.completed_at as string | null) ?? null,
+            reason: (run.terminal_reason as string | null) ?? (run.failure_reason as string | null) ?? null,
+            records: (run.records_emitted as number | null) ?? null,
+            startedAt: (run.started_at as string | null) ?? null,
+            status: String(run.status),
+            trigger: (run.trigger_kind as string | null) ?? null,
+          })
+          const installedNow = (): Known<boolean> => {
+            if (fail(installs)) return installs
+            const record = installs.get(row.connector_id)
+            return record === undefined ? false : fail(record) ? record : record !== null
+          }
           return {
             connector: row.connector_id,
+            connectorInstalledNow: installedNow(),
+            history: fail(runs) ? runs : runs.slice(0, 50).map(runShape),
+            recordsByStream: known(() => Object.fromEntries(rows<{ stream: string; n: number }>("SELECT stream, COUNT(*) AS n FROM records WHERE connector_instance_id = ? GROUP BY stream ORDER BY stream", row.connector_instance_id).map(item => [item.stream, item.n]))),
             id: alias.has(row.connector_instance_id) ? `${alias.get(row.connector_instance_id)}:${row.connector_instance_id}` : row.connector_instance_id,
             kind: manifest ? connectorKind(manifest) : null,
             lastRun: fail(runs) ? runs : lastOf(runs[0]),
