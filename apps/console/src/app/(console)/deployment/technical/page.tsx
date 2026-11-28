@@ -144,7 +144,7 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <ThingPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }]}>
+      <ThingPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }, { label: "Technical details" }]}>
         <NotificationDiagnostics />
         <nav aria-label="Server settings">
           <RowGroup>
