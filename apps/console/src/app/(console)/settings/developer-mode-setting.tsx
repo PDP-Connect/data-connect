@@ -10,6 +10,7 @@ import {
   setDeveloperMode,
   subscribeToDeveloperMode,
 } from "../lib/source-setup-development.ts"
+import { Row } from "../components/row.tsx"
 
 export function DeveloperModeSetting() {
   const enabled = useSyncExternalStore(
@@ -19,24 +20,19 @@ export function DeveloperModeSetting() {
   )
 
   return (
-    <div className="border-y border-border/70 py-3">
-      <label className="flex min-h-11 items-start gap-3" htmlFor="developer-mode">
+    <Row
+      control={
         <input
           checked={enabled}
-          id="developer-mode"
+          id="developer-mode-switch"
           onChange={event => setDeveloperMode(event.currentTarget.checked)}
           type="checkbox"
         />
-        <span className="grid gap-1">
-          <span className="text-[15px] font-medium text-foreground">
-            Show data sources that are still being built
-          </span>
-          <span className="text-[13px] text-muted-foreground">
-            This shows in-development data sources on Add a data source. It is stored
-            in this browser and is off by default.
-          </span>
-        </span>
-      </label>
-    </div>
+      }
+      htmlFor="developer-mode-switch"
+      id="developer-mode"
+      name="Show data sources that are still being built"
+      second="This shows in-development data sources on Add a data source. It is stored in this browser and is off by default."
+    />
   )
 }

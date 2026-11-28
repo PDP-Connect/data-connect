@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives"
 import type { Metadata } from "next"
+import { TaskPage } from "../../components/page-kinds.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "../../lib/product-identity.ts"
 import { RemoteAccessPractice } from "../remote-access-practice.tsx"
@@ -20,12 +20,9 @@ export default async function RemoteAccessPage({ searchParams }: { searchParams?
   const address = managed ? null : practice ? practice.publicAddress : (await loadSettingsSummary()).publicAddress
   return (
     <RecordroomShellWithPalette>
-      <div className="mx-auto grid min-w-0 w-full max-w-5xl grid-cols-1 gap-6">
-        <PageHeader breadcrumbs={settingsTrail("Remote access")} title="Remote access" />
-        <Section id="remote-access">
-          {!managed ? <ServerRemoteAccess address={address} /> : practice ? <RemoteAccessPractice appVersion={identity.version} name={practice.name} /> : <RemoteAccessSetting appVersion={identity.version} />}
-        </Section>
-      </div>
+      <TaskPage id="remote-access" title="Remote access" trail={settingsTrail("Remote access")}>
+        {!managed ? <ServerRemoteAccess address={address} /> : practice ? <RemoteAccessPractice appVersion={identity.version} name={practice.name} /> : <RemoteAccessSetting appVersion={identity.version} />}
+      </TaskPage>
     </RecordroomShellWithPalette>
   )
 }

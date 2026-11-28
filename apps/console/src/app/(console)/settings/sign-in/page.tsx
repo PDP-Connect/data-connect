@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives"
 import type { Metadata } from "next"
+import { ThingPage } from "../../components/page-kinds.tsx"
+import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "../owner-password-data.ts"
@@ -25,29 +26,24 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
     ])
   return (
     <RecordroomShellWithPalette>
-      <div className="mx-auto grid min-w-0 w-full max-w-5xl grid-cols-1 gap-6">
-        <PageHeader breadcrumbs={settingsTrail("Password and sign-in")} title="Password and sign-in" />
-        <Section>
-          {ownerPasswordSource ? (
-            <div className="border-b border-border/70 pb-5" id="owner-password">
-              <h3 className="mb-2 text-[13px] font-medium text-muted-foreground">Password</h3>
-              <OwnerPasswordSetting
-                canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
-                managedDesktop={managedDesktop}
-                passwordSet={ownerPasswordSet}
-                practice={!!practice}
-                source={ownerPasswordSource}
-              />
-            </div>
-          ) : null}
-          {ownerSessions.enabled ? (
-            <div className="py-5">
-              <h3 className="mb-2 text-[13px] font-medium text-muted-foreground">Where you’re signed in</h3>
-              <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
-            </div>
-          ) : null}
-        </Section>
-      </div>
+      <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
+        {ownerPasswordSource ? (
+          <RowGroup id="owner-password" label="Password">
+            <OwnerPasswordSetting
+              canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              managedDesktop={managedDesktop}
+              passwordSet={ownerPasswordSet}
+              practice={!!practice}
+              source={ownerPasswordSource}
+            />
+          </RowGroup>
+        ) : null}
+        {ownerSessions.enabled ? (
+          <RowGroup label="Where you’re signed in">
+            <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
+          </RowGroup>
+        ) : null}
+      </ThingPage>
     </RecordroomShellWithPalette>
   )
 }

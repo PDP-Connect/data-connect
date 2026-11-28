@@ -36,5 +36,6 @@ test("every Settings sub-page has the same way back, and no page has a second on
 
 test("the release link on Settings is at least 24 px tall, with its row's room around it", async () => {
   const source = await readFile(`${APP}settings/page.tsx`, "utf8");
-  assert.match(source, /className="inline-flex min-h-11 items-center underline">See the latest version/);
+  // GRAMMAR.md 3, 5: it is the Updates row's one outlined button, drawn at the regular 36px.
+  assert.match(source, /className=\{buttonClass\(\)\} href="https:\/\/github.com\/PDP-Connect\/data-connect\/releases">See the latest version/);
 });

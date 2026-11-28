@@ -1,16 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { TechnicalDetailsLink } from "../../components/technical-details-link.tsx";
 import { SupportCopy } from "../../components/support-copy.tsx";
-import { IcButton, IcInput, buttonVariants } from "@pdpp/brand-react"
-import { PageHeader } from "@pdpp/operator-ui/components/primitives"
+import { IcButton, IcInput } from "@pdpp/brand-react"
+import { buttonClass } from "../../components/button-class.ts"
+import { CopyField } from "../../components/copy-field.tsx"
+import { ListPage } from "../../components/page-kinds.tsx"
+import { RowGroup } from "../../components/row.tsx"
 import Link from "next/link"
 import { unstable_rethrow } from "next/navigation"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { takeOwnerBootstrapFlow } from "../../lib/operator-bootstrap.ts"
 import { issueOwnerTokenAction } from "./actions.ts"
 import { loadTokenGroups } from "./token-data.ts"
-import { CopyButton as LabeledCopyButton } from "../../settings/on-card.tsx"
 import { PlainTokenList } from "./plain-token-list.tsx"
 import {
   buildTokenPractice,
@@ -47,17 +48,22 @@ export default async function TokensPage({
   const created = practice?.created ?? flow?.token
   return (
     <RecordroomShellWithPalette>
-      <main className="mx-auto grid w-full max-w-5xl gap-6">
-        <PageHeader breadcrumbs={settingsTrail("Tokens for scripts and tools")} title="Tokens for scripts and tools" />
-        <p className="text-muted-foreground">
-          A token lets a script or tool of yours read all your data without
-          signing in. Give one only to something you run yourself. For ChatGPT,
-          Claude and other apps, use{" "}
-          <Link className="underline" href="/connect">
-            Connect an app
-          </Link>{" "}
-          instead.
-        </p>
+      <ListPage
+        intro={
+          <>
+            A token lets a script or tool of yours read all your data without
+            signing in. Give one only to something you run yourself. For ChatGPT,
+            Claude and other apps, use{" "}
+            <Link className="underline" href="/connect">
+              Connect an app
+            </Link>{" "}
+            instead.
+          </>
+        }
+        technical={`/deployment/tokens/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`}
+        title="Tokens for scripts and tools"
+        trail={settingsTrail("Tokens for scripts and tools")}
+      >
         {params.error || flow?.lastError ? (
           <div role="status">
             <p>This could not be done. Try again.</p>
@@ -75,23 +81,19 @@ export default async function TokensPage({
           </p>
         ) : null}
         {created ? (
-          <section className="grid gap-3">
-            <h2>{flow?.name || (practice ? "Backup script" : "Your new token")}</h2>
-            <div className="flex items-start gap-2">
-              <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all rounded-md border border-border p-3">
-                {created}
-              </pre>
-              <LabeledCopyButton label="Copy token" text={created} />
+          <RowGroup label={flow?.name || (practice ? "Backup script" : "Your new token")}>
+            <div className="rr-g-stack">
+              <CopyField label="Token" value={created} />
+              <p>Copy it now. You won’t see it again.</p>
+              <Link className={buttonClass({ filled: true })} href="/deployment/tokens">
+                Done
+              </Link>
             </div>
-            <p>Copy it now. You won’t see it again.</p>
-            <Link className={buttonVariants({ variant: "default" })} href="/deployment/tokens">
-              Done
-            </Link>
-          </section>
+          </RowGroup>
         ) : (
-          <form action={issueOwnerTokenAction} className="grid gap-2">
+          <form action={issueOwnerTokenAction} className="rr-g-stack">
             <label htmlFor="token-name">Name</label>
-            <div className="flex flex-wrap gap-2">
+            <div className="rr-g-buttons">
               <IcInput
                 id="token-name"
                 name="name"
@@ -105,8 +107,7 @@ export default async function TokensPage({
           </form>
         )}
         <PlainTokenList groups={groups} practice={Boolean(practice)} />
-        <TechnicalDetailsLink href={`/deployment/tokens/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`} />
-      </main>
+      </ListPage>
     </RecordroomShellWithPalette>
   )
 }

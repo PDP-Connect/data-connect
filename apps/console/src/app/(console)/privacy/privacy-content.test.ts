@@ -10,7 +10,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url))
 const PAGE_CONTENT_RE = /<PrivacyContent \/>/
 const SECTION_MAP_RE = /visibleSections\.map\(\(section\) =>/
 const SECTION_RENDER_RE = /<Section\s+id=\{section\.id\}\s+key=\{section\.id\}\s+title=\{section\.title\}\s*>/
-const ABOUT_PRIVACY_LINK_RE = /<Text[\s\S]*?as=\{Link\}[\s\S]*?href="\/privacy"[\s\S]*?>\s*Privacy\s*<\/Text>/
+const ABOUT_PRIVACY_LINK_RE = /<Link[\s\S]*?href="\/privacy"[\s\S]*?>\s*Privacy\s*<\/Link>/
 const PRIVACY_HREF_RE = /href="\/privacy"/g
 const QUOTED_TEXT_RE = /"([^"\n]{12,})"/g
 // RAISE-RULES 4: none of these words on screen outside a folded Details ("access token" is allowed).

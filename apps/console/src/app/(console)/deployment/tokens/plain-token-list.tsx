@@ -11,6 +11,7 @@ import {
   revokeOwnerTokenAction,
 } from "./actions.ts"
 import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
+import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
 export function PlainTokenList({
   groups,
   practice = false,
@@ -18,14 +19,14 @@ export function PlainTokenList({
   groups: TokenGroup[]
   practice?: boolean
 }) {
-  return groups.length ? (
-    <ul className="divide-y divide-border/70 border-y border-border/70">
-      {groups.map(group => (
-        <TokenRow key={group.key} group={group} practice={practice} />
-      ))}
-    </ul>
-  ) : (
-    <p className="py-4 text-muted-foreground">No tokens yet.</p>
+  return (
+    <RowGroup>
+      {groups.length ? (
+        groups.map(group => <TokenRow key={group.key} group={group} practice={practice} />)
+      ) : (
+        <EmptyRows note="No tokens yet." />
+      )}
+    </RowGroup>
   )
 }
 function RemoveOne({
@@ -57,27 +58,27 @@ function RemoveOne({
     }
   }
   return (
-    <div className="grid gap-2">
+    <div className="rr-g-stack">
       {confirm ? (
-        <div role="alertdialog" aria-label={`Remove ${name}`}>
+        <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${name}`}>
           <p>Remove {name}? Anything using it stops working at once.</p>
-          <div className="flex gap-2">
+          <div className="rr-g-buttons">
             {token.clientId ? (
               <form action={revokeOwnerClientTokenAction}>
                 <input type="hidden" name="client_id" value={token.clientId} />
                 <input type="hidden" name="token_id_public" value={token.id} />
-                <IcButton disabled={practice} type="submit" size="sm">
+                <IcButton disabled={practice} type="submit">
                   Remove
                 </IcButton>
               </form>
             ) : (
-              <IcButton disabled={practice || busy} onClick={remove} size="sm">
+              <IcButton disabled={practice || busy} onClick={remove}>
                 Remove
               </IcButton>
             )}
             <IcButton
               variant="ghost"
-              size="sm"
+             
               onClick={() => setConfirm(false)}
             >
               Cancel
@@ -85,7 +86,7 @@ function RemoveOne({
           </div>
         </div>
       ) : (
-        <IcButton variant="ghost" size="sm" onClick={() => setConfirm(true)}>
+        <IcButton variant="ghost" onClick={() => setConfirm(true)}>
           Remove
         </IcButton>
       )}
@@ -125,114 +126,88 @@ function TokenRow({
   }
   const [rename, setRename] = useState(false)
   const [remove, setRemove] = useState(false)
+  const [open, setOpen] = useState(false)
+  const removeLabel = group.count > 1 ? `Remove all ${group.count}` : "Remove"
   return (
-    <li className="grid gap-3 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1">
-          <p>{group.name}</p>
-          <p className="text-sm text-muted-foreground">
-            Can read everything · {madeDate(group.createdAt)}
-            {group.count > 1 ? ` · ${group.count} tokens` : ""}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+    <Row
+      expanded={open}
+      label="token"
+      name={group.name}
+      onClick={() => setOpen(!open)}
+      second={`Can read everything · ${madeDate(group.createdAt)}${group.count > 1 ? ` · ${group.count} tokens` : ""}`}
+    >
+      {open ? (
+        <div className="rr-g-group__body">
           {group.clientId ? (
-            <>
-              <IcButton
-                variant="ghost"
-                size="sm"
-                onClick={() => setRename(!rename)}
-              >
-                Rename
-              </IcButton>
-              <IcButton
-                variant="ghost"
-                size="sm"
-                onClick={() => setRemove(true)}
-              >
-                {group.count > 1 ? `Remove all ${group.count}` : "Remove"}
-              </IcButton>
-            </>
-          ) : group.count === 1 && group.tokens[0] ? (
-            <RemoveOne
-              token={group.tokens[0]}
-              name={group.name}
-              practice={practice}
-            />
+            <Row name="Rename" onClick={() => setRename(!rename)} second="The name shown in DataConnect" expanded={rename}>
+              {rename ? (
+                <form action={renameOwnerTokenAction} className="rr-g-buttons">
+                  <input type="hidden" name="client_id" value={group.clientId} />
+                  <IcInput aria-label={`Name for ${group.name}`} name="client_name" defaultValue={group.name} required />
+                  <IcButton disabled={practice} type="submit">
+                    Save name
+                  </IcButton>
+                  <IcButton variant="ghost" onClick={() => setRename(false)}>
+                    Cancel
+                  </IcButton>
+                </form>
+              ) : null}
+            </Row>
           ) : null}
-          {!group.clientId && group.count > 1 ? <IcButton variant="ghost" onClick={() => setRemove(true)}>Remove all {group.count}</IcButton> : null}
           {group.count > 1 ? (
-            <IcButton variant="ghost" size="sm" onClick={() => setShow(!show)}>
-              {show ? "Hide them" : "Show them"}
-            </IcButton>
+            <Row expanded={show} name={show ? "Hide them" : "Show them"} onClick={() => setShow(!show)}>
+              {show ? (
+                <ul className="rr-g-group__body">
+                  {(showAll ? group.tokens : group.tokens.slice(0, 5)).map((token, index) => (
+                    <li key={token.id}>
+                      <Row
+                        action={<RemoveOne token={token} name={`${group.name} token ${index + 1}`} practice={practice} />}
+                        name={`Token ${index + 1}`}
+                        second={madeDate(token.createdAt)}
+                      />
+                    </li>
+                  ))}
+                  {!showAll && group.tokens.length > 5 ? <li><IcButton variant="ghost" onClick={() => setShowAll(true)}>Show all {group.count}</IcButton></li> : null}
+                </ul>
+              ) : null}
+            </Row>
+          ) : null}
+          {group.clientId || group.count > 1 ? (
+            <Row
+              expanded={remove}
+              name={removeLabel}
+              onClick={() => setRemove(true)}
+              second={group.count > 1 ? "Anything using them stops working at once." : "Anything using it stops working at once."}
+              tone="danger"
+            >
+              {remove && !group.clientId ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><IcButton disabled={practice} onClick={removeAll} variant="destructive">Remove all {group.count}</IcButton><IcButton variant="ghost" onClick={() => setRemove(false)}>Cancel</IcButton></div></div> : null}
+              {remove && group.clientId ? (
+                <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}>
+                  <p>Remove {group.name}? Anything using it stops working at once.</p>
+                  <form action={revokeOwnerTokenAction} className="rr-g-buttons">
+                    <input type="hidden" name="client_id" value={group.clientId} />
+                    <IcButton disabled={practice} type="submit" variant="destructive">
+                      {removeLabel}
+                    </IcButton>
+                    <IcButton variant="ghost" onClick={() => setRemove(false)}>
+                      Cancel
+                    </IcButton>
+                  </form>
+                </div>
+              ) : null}
+            </Row>
+          ) : group.count === 1 && group.tokens[0] ? (
+            <RemoveOne token={group.tokens[0]} name={group.name} practice={practice} />
+          ) : null}
+          {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</IcButton></div> : null}
+          {group.incomplete ? (
+            <p className="rr-g-second">
+              Some individual tokens could not be loaded. Refresh this page to try
+              again. You can still remove the whole script.
+            </p>
           ) : null}
         </div>
-      </div>
-      {rename && group.clientId ? (
-        <form action={renameOwnerTokenAction} className="flex flex-wrap gap-2">
-          <input type="hidden" name="client_id" value={group.clientId} />
-          <IcInput
-            aria-label={`Name for ${group.name}`}
-            name="client_name"
-            defaultValue={group.name}
-            required
-          />
-          <IcButton disabled={practice} type="submit" size="sm">
-            Save name
-          </IcButton>
-          <IcButton variant="ghost" size="sm" onClick={() => setRename(false)}>
-            Cancel
-          </IcButton>
-        </form>
       ) : null}
-      {remove && !group.clientId ? <div role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><IcButton disabled={practice} onClick={removeAll}>Remove all {group.count}</IcButton><IcButton variant="ghost" onClick={() => setRemove(false)}>Cancel</IcButton></div> : null}
-      {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</IcButton></div> : null}
-      {remove && group.clientId ? (
-        <div role="alertdialog" aria-label={`Remove ${group.name}`}>
-          <p>Remove {group.name}? Anything using it stops working at once.</p>
-          <div className="flex gap-2">
-            <form action={revokeOwnerTokenAction}>
-              <input type="hidden" name="client_id" value={group.clientId} />
-              <IcButton disabled={practice} type="submit" size="sm">
-                {group.count > 1 ? `Remove all ${group.count}` : "Remove"}
-              </IcButton>
-            </form>
-            <IcButton
-              variant="ghost"
-              size="sm"
-              onClick={() => setRemove(false)}
-            >
-              Cancel
-            </IcButton>
-          </div>
-        </div>
-      ) : null}
-      {show ? (
-        <ul className="divide-y divide-border pl-4">
-          {(showAll ? group.tokens : group.tokens.slice(0, 5)).map((token, index) => (
-            <li
-              className="flex items-center justify-between gap-3 py-3"
-              key={token.id}
-            >
-              <p className="text-sm text-muted-foreground">
-                Token {index + 1} · {madeDate(token.createdAt)}
-              </p>
-              <RemoveOne
-                token={token}
-                name={`${group.name} token ${index + 1}`}
-                practice={practice}
-              />
-            </li>
-          ))}
-          {!showAll && group.tokens.length > 5 ? <li><IcButton variant="ghost" onClick={() => setShowAll(true)}>Show all {group.count}</IcButton></li> : null}
-        </ul>
-      ) : null}
-      {group.incomplete ? (
-        <p className="text-sm text-muted-foreground">
-          Some individual tokens could not be loaded. Refresh this page to try
-          again. You can still remove the whole script.
-        </p>
-      ) : null}
-    </li>
+    </Row>
   )
 }

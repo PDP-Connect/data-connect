@@ -57,10 +57,16 @@ test("a named failure or a lost route marks the Settings row as needing attentio
   assert.equal(remoteAccessRowNeedsAttention({ ok: false, code: "no_such_code", message: "x" }), false)
 })
 
-test("a Settings row with attention carries the warning mark", async () => {
+// GRAMMAR.md 6: the mark is the attention dot and orange words, not a typed "!".
+test("a Settings row with attention carries the attention state mark", async () => {
   const { renderToStaticMarkup } = await import("react-dom/server")
   const React = await import("react"); const { createElement } = React; (globalThis as { React?: unknown }).React = React
-  const { SettingsRow } = await import("./settings-row.tsx")
-  const html = renderToStaticMarkup(createElement(SettingsRow, { attention: true, href: "/x", state: "Needs your action", title: "Remote access" }))
-  assert.match(html, /aria-label="Needs attention"/)
+  const { Row } = await import("../components/row.tsx")
+  const { StateMark } = await import("../components/state-mark.tsx")
+  const html = renderToStaticMarkup(createElement(Row, { href: "/x", name: "Remote access", second: createElement(StateMark, { children: "Needs your action", tone: "attention" }) }))
+  assert.match(html, /data-tone="attention"/)
+  assert.match(html, /rr-g-state__dot/)
+  assert.doesNotMatch(html, />\s*!\s/)
+  const source = await import("node:fs").then((fs) => fs.readFileSync(new URL("./remote-access-row.tsx", import.meta.url), "utf8"))
+  assert.match(source, /<StateMark tone="attention">/)
 })
