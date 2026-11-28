@@ -15,6 +15,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
+import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
 import { observeRows } from "./observe.ts"
 import type { Scene } from "./scene-types.ts"
@@ -242,6 +243,20 @@ async function capture(
 }
 
 export async function shoot(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+  let release: () => void
+  try {
+    release = claimDirectory(options.out)
+  } catch (error) {
+    throw new SceneError("usage", (error as Error).message, "Give this run its own --out directory")
+  }
+  try {
+    return await shootInto(options)
+  } finally {
+    release()
+  }
+}
+
+async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
   const browser = await chromium.launch({ executablePath: options.chromium })

@@ -17,6 +17,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
+import { claimPort, releasePort } from "./claims.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
 import { bootEnvironment, DEFAULT_DIALS, type Dials, writeDials } from "./world/dials.ts"
 
@@ -59,8 +60,6 @@ type Launch = (args: string[], options?: { cwd?: string; extraEnv?: Record<strin
   diagnostic(): string
 }
 
-const taken = new Set<number>()
-
 function portFree(port: number): Promise<boolean> {
   return new Promise(done => {
     const server = createServer()
@@ -69,22 +68,27 @@ function portFree(port: number): Promise<boolean> {
   })
 }
 
-/** Free ports from the scene range, never handed out twice by this process. */
+/**
+ * Free ports from the scene range, never handed out twice by this process.
+ * Claimed through claims.ts, so no other `scenes` process on this computer gets them
+ * until this one releases them or exits.
+ */
 export async function takePorts(count: number): Promise<number[]> {
   const ports: number[] = []
   for (let port = PORT_RANGE[0]; port <= PORT_RANGE[1] && ports.length < count; port++) {
-    if (!taken.has(port) && (await portFree(port))) {
-      taken.add(port)
-      ports.push(port)
-    }
+    if (!claimPort(port)) continue
+    if (await portFree(port)) ports.push(port)
+    else releasePort(port)
   }
-  if (ports.length < count)
-    throw new SceneError("environment", "No free ports left in 18700-18749", "Stop other scene runs, then retry: npm --prefix e2e run scenes -- doctor")
+  if (ports.length < count) {
+    releasePorts(ports)
+    throw new SceneError("environment", "No free ports left in 18700-18749", "Stop other scene runs or worlds (scenes ls, scenes down <id>), then retry")
+  }
   return ports
 }
 
 export function releasePorts(ports: readonly number[]) {
-  for (const port of ports) taken.delete(port)
+  for (const port of ports) releasePort(port)
 }
 
 async function waitReady(url: string, child: ReturnType<Launch>, signal: AbortSignal): Promise<void> {
@@ -109,13 +113,27 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-export async function startStack(
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS }: { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials },
-  codeRoot = repoRoot
-): Promise<Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }> {
+type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials }
+type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
+
+export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
   if (!consoleBuildId(codeRoot))
     throw new SceneError("environment", `No console build in ${codeRoot}/apps/console/.next`, "Run: npm --prefix e2e run scenes -- doctor --build")
   const ports = await takePorts(6)
+  try {
+    return await startStackOn(ports, options, codeRoot)
+  } catch (error) {
+    // The harness stops the processes; give the ports back for the next scene.
+    releasePorts(ports)
+    throw error
+  }
+}
+
+async function startStackOn(
+  ports: number[],
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS }: StackOptions,
+  codeRoot: string
+): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
   const dataDir = join(root, "data")
   await mkdir(dataDir, { mode: 0o700, recursive: true })

@@ -90,7 +90,8 @@ satisfies Record<TheUnion, Entry>`. A new member with no entry fails `types:chec
 
 `node --import tsx --test e2e/scenes/*.test.ts`: `checks.test.ts` proves each check on a page made to
 break it and on a clean page; `world.test.ts` drives the server's real install service through the
-registry stand-in at each dial; `world-facts.test.ts` proves facts import no console code.
+registry stand-in at each dial; `world-facts.test.ts` proves facts import no console code;
+`claims.test.ts` races processes for one claim.
 
 ## Limits
 
@@ -104,4 +105,6 @@ registry stand-in at each dial; `world-facts.test.ts` proves facts import no con
   browser features) are added, and their first sync fails at launch, as on a real server host.
 - No stand-in yet for the desktop app's background service, remote access providers, push services,
   OAuth providers or a second computer (DEPENDENCIES.md, rows 5 and 10-16).
-- Concurrent `scenes` processes can race for ports; run one at a time.
+- Several `scenes` runs may share the computer: each claims its ports (18700-18749) and its `--out`
+  directory through lock files in `~/.tmp/dc-scenes-ports` and `<out>/.scenes-run.lock`
+  (`claims.ts`); a crashed run's claims are taken over. Two runs into one `--out` are refused.
