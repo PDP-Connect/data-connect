@@ -4,6 +4,7 @@
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
+import { Fragment } from "react";
 import { Check } from "lucide-react";
 import { appSourceName } from "../../app-access.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -372,26 +373,26 @@ export function ApprovalReview({
         </p>
       ) : null}
       {artifact ? (
-        <>
+        <div>
           <RowGroup label="Who is asking">
             <Row name={appName} second={askingLine || undefined} />
             {verified === false ? <p><StateMark tone="attention" className="rr-g-state--sentence">DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</StateMark></p> : null}
           </RowGroup>
           <RowGroup label="Kinds of records">
             {sources.map(({ key, source, streams }) => (
-              <Row
-                key={key}
-                mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
-                name={appSourceName(source) ?? "Data source not available"}
-                >
+              <Fragment key={key}>
+                <Row
+                  mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
+                  name={appSourceName(source) ?? "Data source not available"}
+                />
                 {streams.map(stream => <Row key={stream.name} mark={<Check aria-hidden="true" className="rr-g-icon" />} name={humanizeFieldLabel(stream.name)} />)}
-              </Row>
+              </Fragment>
             ))}
           </RowGroup>
           <RowGroup label="For how long">
             <p>{howLong}</p>
           </RowGroup>
-        </>
+        </div>
       ) : (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
