@@ -304,7 +304,9 @@ test("reviewed source fallback preserves distinct frozen URLs with the same path
 test("reviewed accounts with the same display name retain distinct frozen identifiers", async () => {
 	const pending = structuredClone(PENDING);
 	assert.ok(pending.review?.version === "reference.approval-review.v1");
-	pending.review.resolved_streams[0].instance_ids = [
+	const stream = pending.review.resolved_streams[0];
+	assert.ok(stream);
+	stream.instance_ids = [
 		"first-account",
 		"second-account",
 	];
@@ -437,7 +439,9 @@ test("final default page distinguishes small resource selections under Only thes
 	]) {
 		const pending = structuredClone(PENDING);
 		assert.ok(pending.review?.version === "reference.approval-review.v1");
-		pending.review.resolved_streams[0].resources = resources;
+		const stream = pending.review.resolved_streams[0];
+		assert.ok(stream);
+		stream.resources = resources;
 		const response = await invoke(
 			mount(undefined, pending),
 			"GET /consent",

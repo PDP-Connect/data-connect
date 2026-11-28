@@ -485,10 +485,13 @@ test("final default approval distinguishes two accounts of the same provider and
     assert.ok(original);
     const secondId = "cin_approval_artifact_second";
     await store.upsert({ ...original, connectorInstanceId: secondId, displayName: "Work listening", sourceBindingKey: secondId });
-    for (const [id, label, other] of [[INSTANCE_ID, "Frozen approval account", "Work listening"], [secondId, "Work listening", "Frozen approval account"]]) {
+    const accounts: Array<[string, string, string]> = [[INSTANCE_ID, "Frozen approval account", "Work listening"], [secondId, "Work listening", "Frozen approval account"]];
+    for (const [id, label, other] of accounts) {
       const detail = selection("Recommendations");
       const streams = detail.streams as Array<Record<string, unknown>>;
-      streams[0].instance_ids = [id];
+      const stream = streams[0];
+      assert.ok(stream);
+      stream.instance_ids = [id];
       const requestUri = await stage(asUrl, [detail]);
       await finalizeJsonReview(asUrl, requestUri);
       const html = await defaultPage(asUrl, requestUri);
@@ -499,7 +502,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.match(html, /Only these: artist-frozen-42/);
       assert.match(html, /Top artists[\s\S]*Only these: artist-frozen-42/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
-      assert.ok(deviceCode);
+      if (!deviceCode) throw new Error("staged request URI did not contain a device code");
       mutateStagedRequest(deviceCode, () => {});
       const account = await store.get(id);
       assert.ok(account);
