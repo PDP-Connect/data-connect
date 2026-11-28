@@ -17,7 +17,7 @@ import type { WalkResult } from "../walk/walk.ts"
 const PROMPTS = join(import.meta.dirname, "prompts")
 const prompt = (name: string) => readFileSync(join(PROMPTS, `${name}.md`), "utf8")
 
-export type JudgeKind = "truth" | "alike" | "job"
+export type JudgeKind = "truth" | "alike" | "job" | "look"
 
 export interface CaseMeta {
   readonly kind: JudgeKind
@@ -28,6 +28,10 @@ export interface CaseMeta {
   readonly world: string
   readonly dials: string
   readonly files: readonly string[]
+  /** Pictures sent to the model as images (look); also listed in `files`. */
+  readonly pictures?: readonly string[]
+  /** What the judge may see of this case.json (look hides the scene, whose name tells the intended state). */
+  readonly shown?: Readonly<Record<string, unknown>>
   /** The hash of the inputs and task; findings.json must carry the same one to count. */
   readonly inputs?: string
 }
@@ -92,16 +96,16 @@ export async function pageShown(worldId: string, path: string, maxScreens = 12):
 }
 
 /** A hash of a case's inputs: an answer is valid only for the inputs it was given. */
-export const inputsHash = (files: Readonly<Record<string, string>>, task: string) =>
+export const inputsHash = (files: Readonly<Record<string, string | Buffer>>, task: string) =>
   createHash("sha256")
-    .update(JSON.stringify([task, Object.entries(files).sort(([a], [b]) => a.localeCompare(b))]))
+    .update(JSON.stringify([task, Object.entries(files).map(([name, body]) => [name, typeof body === "string" ? body : createHash("sha256").update(body).digest("hex")]).sort(([a], [b]) => String(a).localeCompare(String(b)))]))
     .digest("hex")
     .slice(0, 16)
 
-export function writeCase(out: string, meta: Omit<CaseMeta, "files">, files: Readonly<Record<string, string>>): string {
+export function writeCase(out: string, meta: Omit<CaseMeta, "files">, files: Readonly<Record<string, string | Buffer>>, extraTask = ""): string {
   const dir = join(out, meta.id)
   mkdirSync(dir, { recursive: true })
-  const task = `${prompt(meta.kind)}\n${prompt("common")}`
+  const task = `${prompt(meta.kind)}\n${extraTask}${extraTask ? "\n" : ""}${prompt("common")}`
   const inputs = inputsHash(files, task)
   const before = existsSync(join(dir, "case.json")) ? (JSON.parse(readFileSync(join(dir, "case.json"), "utf8")) as CaseMeta).inputs : undefined
   // New inputs make an earlier answer stale: it is removed, never inherited.

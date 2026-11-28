@@ -31,6 +31,18 @@ import { chat, type Message, type ModelConfig, ModelError, type Tool } from "./m
 
 export type StopClass = "passed" | "misled" | "gave-up" | "out-of-steps" | "out-of-time" | "inconclusive" | "error"
 
+/** Worlds this process started and has not stopped: stopped on SIGINT/SIGTERM so none outlive an interrupted run. */
+const live = new Set<string>()
+let hooked = false
+function stopLiveOnSignal() {
+  if (hooked) return
+  hooked = true
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => {
+      Promise.allSettled([...live].map(id => stopWorld(id))).finally(() => process.exit(signal === "SIGINT" ? 130 : 143))
+    })
+}
+
 /** A failure of the hands or the world, not of the product or the walker: the walk stops as error. */
 export class ToolError extends Error {}
 
@@ -189,6 +201,8 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
   try {
     const state = await startWorld({ codeRoot: options.codeRoot, dials: options.dials, minutes: Math.ceil(options.maxMs / 60_000) + 10, scene: options.world })
     id = state.id
+    live.add(id)
+    stopLiveOnSignal()
     startMs = Date.now() - started
     if (options.job.start !== "/") await must(id, "/act", { args: ["open", options.job.start] })
     before = (await must(id, "/facts")) as WorldFacts
@@ -282,7 +296,10 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     error = failure instanceof ModelError ? `model: ${failure.message}` : `tool: ${(failure as Error).message}`
     after = null
   } finally {
-    if (id) await stopWorld(id).catch(() => false)
+    if (id) {
+      await stopWorld(id).catch(() => false)
+      live.delete(id)
+    }
   }
 
   const seenBy = { screens: trace.map(step => step.screen ?? ""), urls: trace.map(step => step.url ?? "") }

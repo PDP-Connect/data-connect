@@ -9,7 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { complete, type ModelConfig } from "../walk/model.ts"
+import { complete, type Message, type ModelConfig } from "../walk/model.ts"
 import { type CaseMeta, inputsHash } from "./cases.ts"
 
 function caseDirs(out: string): string[] {
@@ -52,19 +52,24 @@ export async function runCases(out: string, config: ModelConfig, log: (line: str
       const answered = JSON.parse(readFileSync(join(dir, "findings.json"), "utf8")) as { inputs?: string }
       if (!meta.inputs || answered.inputs === meta.inputs) continue
     }
-    const inputs = ["case.json", ...meta.files].map(name => `### File \`${name}\`\n\n${readFileSync(join(dir, name), "utf8")}`).join("\n\n")
+    const pictures = new Set(meta.pictures ?? [])
+    const caseText = meta.shown ? JSON.stringify(meta.shown, null, 2) : readFileSync(join(dir, "case.json"), "utf8")
+    const inputs = [`### File \`case.json\`\n\n${caseText}`, ...meta.files.filter(name => !pictures.has(name)).map(name => `### File \`${name}\`\n\n${readFileSync(join(dir, name), "utf8")}`)].join("\n\n")
+    const content: Message["content"] = pictures.size
+      ? [{ text: inputs, type: "text" }, ...[...pictures].map(name => ({ image_url: { url: `data:image/png;base64,${readFileSync(join(dir, name)).toString("base64")}` }, type: "image_url" as const }))]
+      : inputs
     const task = readFileSync(join(dir, "TASK.md"), "utf8")
     ran++
     try {
       const answer = await complete(config, [
         { content: `${task}\n\nAnswer with the findings JSON only, in one \`\`\`json block.`, role: "system" },
-        { content: inputs, role: "user" },
+        { content, role: "user" },
       ])
       writeFileSync(join(dir, "answer.md"), `<!-- answered by ${answer.answeredBy ?? config.model} in ${Math.round(answer.ms / 1000)} s; tokens ${answer.usage.prompt}+${answer.usage.completion} -->\n${answer.text}\n`)
       const findings = findingsFrom(answer.text)
       if (findings) {
         parsed++
-        const inputs = meta.inputs ?? inputsHash(Object.fromEntries(meta.files.map(name => [name, readFileSync(join(dir, name), "utf8")])), task)
+        const inputs = meta.inputs ?? inputsHash(Object.fromEntries(meta.files.map(name => [name, readFileSync(join(dir, name))])), task)
         writeFileSync(join(dir, "findings.json"), `${JSON.stringify({ ...findings, inputs }, null, 2)}\n`)
       } else failed.push(`${dir}: the answer had no findings JSON`)
       log(`${meta.id}: ${findings ? `${findings.findings.length} findings` : "unparsed"} (${Math.round(answer.ms / 1000)} s)`)

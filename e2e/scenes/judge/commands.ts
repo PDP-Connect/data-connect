@@ -15,6 +15,8 @@ import type { WalkResult } from "../walk/walk.ts"
 import { addFindings, applyRecheck, ledgerReport, type NewFinding, readLedger, writeLedger } from "../ledger/ledger.ts"
 import { collect, PageError, pageScreens, pageShown, walkMarkdown, writeCase } from "./cases.ts"
 import { controlsNeeding, silentCheck, traceFilesUnder } from "./silent.ts"
+import { situationFor, wholePagePicture } from "../judge-set.ts"
+import type { ShotRecord } from "../shoot.ts"
 
 export interface JudgeContext {
   readonly cli: Cli
@@ -74,6 +76,29 @@ async function pageCases(context: JudgeContext, kind: "truth" | "alike") {
   return { out, skipped, written }
 }
 
+/** judge look --cases: one case per shot of a shoot run (size, theme, not loading; optionally some scenes). */
+export function lookCases(runDir: string, out: string, bar: string, options: { scenes: readonly string[] | null; size: string; theme: string }) {
+  const manifest = JSON.parse(readFileSync(join(runDir, "manifest.json"), "utf8")) as { shots: ShotRecord[] }
+  const written: string[] = []
+  for (const shot of manifest.shots) {
+    if (shot.loading || shot.size.name !== options.size || shot.theme !== options.theme) continue
+    if (options.scenes && !options.scenes.includes(shot.scene)) continue
+    const [scene, variant] = shot.scene.split("~") as [string, string | undefined]
+    const dials = variant ? variant.split("~")[0]!.replace("-", "=") : ""
+    const id = `look--${shot.scene.replace(/~/g, "+")}--${shot.page.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "home"}`
+    const text = join(runDir, shot.text)
+    written.push(
+      writeCase(
+        out,
+        { dials, id, kind: "look", page: shot.page, pictures: ["picture.png"], shown: { page: shot.page, situation: situationFor(shot) }, world: scene },
+        { "picture.png": readFileSync(join(runDir, wholePagePicture(shot))), "shot.txt": existsSync(text) ? readFileSync(text, "utf8") : "" },
+        `## The bar\n\n${bar}\n`
+      )
+    )
+  }
+  return { out, written }
+}
+
 /** judge job --walks <dir> --out <dir> [--run]: one case per walk.json under the directory. */
 function jobCases(context: JudgeContext) {
   const cli: Cli = context.cli
@@ -121,6 +146,17 @@ export async function judge(context: JudgeContext) {
     const out = cli.flag("out")
     if (!(run && out)) cli.fail("usage", "judge look needs --run-dir <shoot dir> and --out <dir>", "Example: judge look --run-dir ~/.tmp/shots --out ~/.tmp/look")
     const bar = readFileSync(at(cli, cli.flag("bar") ?? join(process.env.HOME ?? "", ".tmp/dc-design/scenes/judge/BAR.md")), "utf8")
+    if (cli.flags.has("cases")) {
+      // One case folder per shot for the case runner: the picture is sent as an image; the scene is hidden.
+      const result = lookCases(at(cli, run), at(cli, out), bar, { scenes: cli.flags.get("scenes") ?? null, size: cli.flag("size") ?? "phone", theme: cli.flag("theme") ?? "dark" })
+      let ran: unknown = null
+      if (cli.flags.has("run")) {
+        const { modelConfig } = await import("../walk/model.ts")
+        const { runCases } = await import("./run.ts")
+        ran = await runCases(at(cli, out), modelConfig(), line => process.stderr.write(`${line}\n`))
+      }
+      return cli.emit({ ...result, ran }, () => `${result.written.length} look cases in ${out}`)
+    }
     const result = context.writeJudgeSet({ bar, includeLoading: !cli.flags.has("skip-loading"), out: at(cli, out), runDir: at(cli, run), size: cli.flag("size") ?? "phone", theme: cli.flag("theme") ?? "dark" })
     return cli.emit(result, () => `look judge set in ${out}`)
   }

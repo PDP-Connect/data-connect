@@ -4,7 +4,7 @@
 /** The run-1 tooling: ledger merge and grounding, and the --product copy's commit. No model or world. */
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -74,5 +74,26 @@ test("a product worktree's commit is read from its git files", () => {
     assert.equal(headOf(join(root, "none")), null)
   } finally {
     rmSync(root, { force: true, recursive: true })
+  }
+})
+
+test("look cases send the picture as an image and hide the scene name from the judge", async () => {
+  const { lookCases } = await import("./judge/commands.ts")
+  const run = scratch()
+  try {
+    mkdirSync(join(run, "shots"))
+    writeFileSync(join(run, "shots", "a.png"), Buffer.from([137, 80, 78, 71]))
+    writeFileSync(join(run, "shots", "a.txt"), "Settings")
+    const shot = { fullPicture: "shots/a.png", journey: null, loading: false, page: "/settings", picture: "shots/a.png", scene: "settings-password-desktop~search-down~x", size: { name: "phone" }, step: null, text: "shots/a.txt", theme: "dark", title: "t" }
+    writeFileSync(join(run, "manifest.json"), JSON.stringify({ shots: [shot, { ...shot, theme: "light" }] }))
+    const result = lookCases(run, join(run, "out"), "# Bar", { scenes: null, size: "phone", theme: "dark" })
+    assert.equal(result.written.length, 1)
+    const meta = JSON.parse(readFileSync(join(result.written[0]!, "case.json"), "utf8"))
+    assert.deepEqual(meta.pictures, ["picture.png"])
+    assert.equal(meta.dials, "search=down")
+    assert.equal(JSON.stringify(meta.shown).includes("password-desktop"), false)
+    assert.match(readFileSync(join(result.written[0]!, "TASK.md"), "utf8"), /# Bar/)
+  } finally {
+    rmSync(run, { force: true, recursive: true })
   }
 })
