@@ -1155,7 +1155,7 @@ export function createConsentSourceNameLookup(
   return async ({ connectorId, connectionId, matchSourceDeclaration }) => {
     let displayConnectorId = connectorId;
     let manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
-    if (matchSourceDeclaration && manifest?.source_declaration?.source?.id && manifest.source_declaration.source.id !== connectorId) manifest = null;
+    if (matchSourceDeclaration && manifest?.source_declaration?.source?.id !== connectorId) manifest = null;
     if (!manifest && matchSourceDeclaration) {
       // A source declaration may use a different ID from its storage connector.
       // Match the frozen source exactly before using that connector's display text.
@@ -1474,7 +1474,7 @@ export function consentAccessWords(accessMode: unknown, expiresAt?: string | nul
 }
 
 function renderContinuousAccessWarning(expiresAt: string | null | undefined, ui: ConsentUiRenderer): string {
-  const duration = expiresAt ? `Access lasts until ${expiresAt}.` : "There is no explicit expiry. Access lasts until you remove it.";
+  const duration = expiresAt === null ? "There is no explicit expiry. Access lasts until you remove it." : consentAccessWords("continuous", expiresAt);
   return `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">Ongoing access</span><span class="hosted-ui-warning-body">This app can keep reading your records. ${ui.escapeHtml(duration)}</span></div>`;
 }
 
@@ -2904,7 +2904,7 @@ export function renderPendingGrantConsentHtml(
     renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
     codeBlock,
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceName, requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : "", "", "", accountId),
-    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(null, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",

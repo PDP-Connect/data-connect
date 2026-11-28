@@ -563,3 +563,96 @@ test("one requested account shows its id on both default steps when the connecto
 		}
 	}
 });
+
+test("default frozen continuous review distinguishes omitted, null and dated expiry", async () => {
+	for (const expiry of [undefined, null, "2027-01-02T12:00:00Z"]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.access_mode = "continuous";
+		if (expiry === undefined)
+			Reflect.deleteProperty(pending.review, "expires_at");
+		else pending.review.expires_at = expiry;
+		const response = await invoke(
+			mount(undefined, pending),
+			"GET /consent",
+			"html",
+		);
+		const duration = String(response.body).match(
+			/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/,
+		)?.[0];
+		assert.ok(duration);
+		assert.match(duration, /class="hosted-ui-warning"/);
+		assert.match(duration, /<span aria-hidden="true">!<\/span>/);
+		assert.match(duration, /This app can keep reading your records/);
+		if (expiry === undefined) {
+			assert.doesNotMatch(duration, /until you remove it|no explicit expiry/i);
+			assert.match(duration, /Ongoing access/);
+		} else if (expiry === null) {
+			assert.match(duration, /no explicit expiry/i);
+			assert.match(duration, /until you remove it/);
+		} else {
+			assert.match(duration, /Access lasts until 2027-01-02T12:00:00Z/);
+			assert.doesNotMatch(duration, /until you remove it|no explicit expiry/i);
+		}
+	}
+});
+
+test("default legacy continuous review retains its explicit no-expiry warning", async () => {
+	const pending = structuredClone(SINGLE_PENDING);
+	assert.ok(pending.request.selection);
+	pending.request.selection.access_mode = "continuous";
+	const response = await invoke(
+		mount(undefined, pending),
+		"GET /consent",
+		"html",
+	);
+	const duration = String(response.body).match(
+		/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/,
+	)?.[0];
+	assert.ok(duration);
+	assert.match(duration, /class="hosted-ui-warning"/);
+	assert.match(duration, /<span aria-hidden="true">!<\/span>/);
+	assert.match(duration, /This app can keep reading your records/);
+	assert.match(duration, /no explicit expiry/i);
+	assert.match(duration, /until you remove it/);
+});
+
+test("default frozen source label requires an exact declaration on storage hits and scanned matches", async () => {
+	for (const declaration of [
+		undefined,
+		{ source: {} },
+		{ source: { id: "other-source" } },
+	]) {
+		for (const hasMatch of [false, true]) {
+			const caps = {
+				canonicalConnectorKey: (id: string) => id,
+				getConnectorManifest: async (id: string) =>
+					id === "spotify"
+						? {
+								display_name: "Wrong storage label",
+								source_declaration: declaration,
+							}
+						: {
+								display_name: "Verified provider",
+								source_declaration: { source: { id: "spotify" } },
+							},
+				listRegisteredConnectorIds: async () =>
+					hasMatch ? ["spotify", "declared-storage"] : ["spotify"],
+				listActiveBindingsForGrant: async () => [],
+			} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+			const response = await invoke(
+				mount(createConsentSourceNameLookup(caps, "owner_local")),
+				"GET /consent",
+				"html",
+			);
+			const html = String(response.body);
+			assert.doesNotMatch(html, /Wrong storage label/);
+			assert.match(
+				html,
+				hasMatch
+					? /Verified provider · Account cin_spotify_1/
+					: /Spotify · Account cin_spotify_1/,
+			);
+		}
+	}
+});
