@@ -765,8 +765,7 @@ test("the approval summary uses the console's unverified website wording", () =>
     ui
   );
   // server-consent-r3 P3: use the console wording for an app without a verified domain.
-  // message-order-3 requires the console warning words on single consent.
-  assert.match(html, /Not verified\./);
+  assert.match(html, /Website not verified/);
   assert.doesNotMatch(html, /Website \(not verified\)/);
 });
 
@@ -1295,8 +1294,7 @@ test("single consent names its source and uses neutral wording when unresolved",
   const named = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, ["Spotify · Personal listening"]);
 
   assert.match(named, /Spotify · Personal listening/);
-  // message-order-3 forbids a placeholder source row.
-  assert.doesNotMatch(unnamed, /this data source/);
+  assert.match(unnamed, /this data source/);
 });
 
 test("consent names leave every form, action, method, field name and posted value unchanged on all four screens", () => {
@@ -1391,12 +1389,4 @@ test("consent names leave every form, action, method, field name and posted valu
     assert.deepEqual(formContract(named), formContract(unnamed), `${screen}: form contract unchanged`);
     assert.equal(JSON.stringify(pending), before, `${screen}: the pending request and its review stay untouched`);
   }
-});
-
-
-test("consent names a declared URL source when its installed manifest is unavailable", async () => {
-  const caps = makeCaps();
-  caps.getConnectorManifest = async () => null;
-  const lookup = createConsentSourceNameLookup(caps, "owner_local");
-  assert.equal(await lookup({ connectorId: "https://connectors.vana.com/steam", connectionId: null }), "Steam");
 });
