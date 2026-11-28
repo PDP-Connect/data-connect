@@ -77,6 +77,7 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
   retrievalMode?: "lexical" | "semantic" | "hybrid";
@@ -149,6 +150,8 @@ export interface ExplorerFieldCapability {
   role?: string;
   /** Declared presentation TYPE (field_capabilities[].type) — gates formatting. */
   type?: string;
+  currency?: string;
+  currency_field?: string;
 }
 
 export interface ExplorerBlobAffordance {

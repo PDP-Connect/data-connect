@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseFeedRole } from "@pdpp/connector-protocol";
+
 import { resolveConfiguredExpandLimits } from "./record-expand-helpers.ts";
 
 /**
@@ -193,6 +195,8 @@ function buildFieldCapabilityEntry(
     field,
     {
       ...(declaredType ? { type: declaredType } : {}),
+      ...(typeof schema?.x_pdpp_currency === "string" ? {currency: schema.x_pdpp_currency} : {}),
+      ...(typeof schema?.x_pdpp_currency_field === "string" ? {currency_field: schema.x_pdpp_currency_field} : {}),
       ...(declaredRole ? { role: declaredRole } : {}),
       aggregation: buildFieldAggregationCapabilities(aggregations, field, granted),
       granted,
@@ -417,4 +421,11 @@ export function buildStreamDiscoveryCapabilities({
     records_url: buildDiscoveryUrl(`/v1/streams/${encodedStream}/records`, connectorId),
     stream_metadata: true,
   };
+}
+
+/** Authored placement, separate from grant and query capabilities. */
+export function buildStreamDisplay(stream: { display?: unknown }) {
+  const display = stream.display as { feed_role?: unknown } | undefined;
+  const feed_role = parseFeedRole(display?.feed_role);
+  return feed_role ? { feed_role } : undefined;
 }
