@@ -161,6 +161,11 @@ function codeRoot(): string {
 }
 
 function codeRev(root: string): string {
+  // A product copy (--product) has no git; its commit was read when it was built.
+  if (existsSync(join(root, "product.json"))) {
+    const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8")) as { head: string | null; product: string }
+    return `${product.head ?? "unknown"} (copy of ${product.product})`
+  }
   try {
     const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
     const dirty = execFileSync("git", ["-C", root, "status", "--porcelain", "--", "apps/console", "reference-implementation"], { encoding: "utf8" }).trim()
@@ -580,6 +585,9 @@ async function walkCommand() {
   }
   // `--only-jobs a,b` restricts --all to some jobs (a fault-world sample).
   if (flags.get("only-jobs")) plans = plans.filter(plan => !plan.dialLabel || flags.get("only-jobs")!.includes(plan.job.id))
+  // `--worlds healthy|faults` runs one half of --all (so each half can have its own attempts).
+  if (flag("worlds") === "healthy") plans = plans.filter(plan => !plan.dialLabel)
+  if (flag("worlds") === "faults") plans = plans.filter(plan => plan.dialLabel)
   const queue = [...plans]
   const summaries: Awaited<ReturnType<typeof runPlan>>[] = []
   const worker = async () => {

@@ -51,7 +51,24 @@ export interface Reply {
   readonly ms: number
 }
 
-export async function chat(config: ModelConfig, messages: readonly Message[], tools: readonly Tool[], timeoutMs = 180_000): Promise<Reply> {
+/** How long one model request may take (a shared local model can queue for minutes). */
+const TIMEOUT_MS = Number(process.env.SCENES_MODEL_TIMEOUT_MS ?? 400_000)
+
+/** One retry when the endpoint timed out or answered 5xx: a queued shared model, not the caller's error. */
+async function retried<T>(attempt: () => Promise<T>): Promise<T> {
+  try {
+    return await attempt()
+  } catch (error) {
+    if (!(error instanceof ModelError && /did not answer|answered 5\d\d/.test(error.message))) throw error
+    return attempt()
+  }
+}
+
+export function chat(config: ModelConfig, messages: readonly Message[], tools: readonly Tool[], timeoutMs = TIMEOUT_MS): Promise<Reply> {
+  return retried(() => chatOnce(config, messages, tools, timeoutMs))
+}
+
+async function chatOnce(config: ModelConfig, messages: readonly Message[], tools: readonly Tool[], timeoutMs: number): Promise<Reply> {
   const started = Date.now()
   let response: Response
   try {
@@ -83,7 +100,11 @@ export async function chat(config: ModelConfig, messages: readonly Message[], to
 }
 
 /** One plain completion (no tools), for judges. Returns the text. */
-export async function complete(config: ModelConfig, messages: readonly Message[], timeoutMs = 600_000): Promise<{ text: string; answeredBy: string | null; usage: Reply["usage"]; ms: number }> {
+export function complete(config: ModelConfig, messages: readonly Message[], timeoutMs = Math.max(TIMEOUT_MS, 600_000)): Promise<{ text: string; answeredBy: string | null; usage: Reply["usage"]; ms: number }> {
+  return retried(() => completeOnce(config, messages, timeoutMs))
+}
+
+async function completeOnce(config: ModelConfig, messages: readonly Message[], timeoutMs: number): Promise<{ text: string; answeredBy: string | null; usage: Reply["usage"]; ms: number }> {
   const started = Date.now()
   let response: Response
   try {

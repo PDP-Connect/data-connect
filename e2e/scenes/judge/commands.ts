@@ -161,7 +161,7 @@ export async function judge(context: JudgeContext) {
       [`${findings.length} pages say nothing when a dependency fails, of ${check.checked.length} compared; ${check.notExercised.length} fault pages not exercised (controls from ${traces.length} traces)`, ...findings.map(item => `- ${item.title}`)].join("\n")
     )
   }
-  let result: { out: string; written: string[] }
+  let result: { out: string; written: string[]; skipped?: { page: string; why: string }[] }
   if (kind === "truth" || kind === "alike") result = await pageCases(context, kind)
   else if (kind === "job") result = jobCases(context)
   else return cli.fail("usage", `Unknown judge: ${kind ?? "(none)"}`, "Judges: truth, alike, job, look, silent-faults; then run, collect")
@@ -171,7 +171,7 @@ export async function judge(context: JudgeContext) {
     const { runCases } = await import("./run.ts")
     ran = await runCases(result.out, modelConfig(), line => process.stderr.write(`${line}\n`))
   }
-  cli.emit({ cases: result.written, out: result.out, ran }, () => `${result.written.length} ${kind} cases in ${result.out}${ran ? `; ran ${JSON.stringify(ran)}` : ""}`)
+  cli.emit({ cases: result.written, out: result.out, ran, skipped: result.skipped ?? [] }, () => `${result.written.length} ${kind} cases in ${result.out}${result.skipped?.length ? `; ${result.skipped.length} pages not shown: ${result.skipped.map(item => item.why).join("; ")}` : ""}${ran ? `; ran ${JSON.stringify(ran)}` : ""}`)
 }
 
 /** ledger add --from <findings.json> --ledger <path> --head <rev> | verify --ledger --head [--dial] | report --ledger */
