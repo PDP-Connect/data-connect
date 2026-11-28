@@ -38,7 +38,6 @@ const EXEMPT: Record<string, string> = {
 /** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
 const NOT_YET_MOVED = new Set<string>([
   "(console)/explore/page.tsx",
-  "(console)/sources/page.tsx",
 ]);
 
 /**
@@ -91,7 +90,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/sources/[connector]/technical/page.tsx": [196, 181, 2, 13, 7],
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 3],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 1],
-  "(console)/sources/page.tsx": [9, 7, 1, 2, 1],
+  "(console)/sources/page.tsx": [9, 6, 1, 2, 1],
   "(console)/sources/technical/history/page.tsx": [33, 18, 1, 0, 2],
   "(console)/stream-playground/page.tsx": [67, 45, 0, 1, 14],
   "(console)/syncs/[runId]/page.tsx": [136, 71, 2, 3, 5],

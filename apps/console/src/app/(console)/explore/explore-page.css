@@ -4,8 +4,9 @@
  */
 /* Explore's reading layout. Keep this scoped so the shared record components can
    keep their source-page presentation. */
+/* Explore keeps its canvas (rail, filters, feed); its title takes the page kinds' title size. */
 .explore-page .rr-x-h1 {
-  font-size: 26px;
+  font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.022em;

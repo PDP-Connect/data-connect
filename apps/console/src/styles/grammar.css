@@ -244,6 +244,11 @@
   color: var(--foreground-faint);
 }
 
+/* A wrapper that only carries data attributes: it takes no box of its own. */
+.rr-g-contents {
+  display: contents;
+}
+
 /* Two columns on a wide screen (Home: what needs you and the sources, then the apps); one on a phone. */
 .rr-g-split {
   display: grid;
