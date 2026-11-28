@@ -455,7 +455,10 @@
 /* Lead decision (list-pictures 7), narrow list: logo and name with the menu
    at the right of the name line; status beneath; the action beneath the status,
    aligned with the text. The breakpoint follows the list's own width, so a
-   narrow window with the side menu open also gets this layout. */
+   narrow window with the side menu open also gets this layout.
+   Grammar round 2 (owner): a row's button never sits alone on a second line.
+   On a narrow list the row is a link to the source's page, whose state line
+   carries the same action; the menu stays at the right of the name line. */
 @container rr-s-list (max-width: 880px) {
   .rr-s-columns {
     display: none;
@@ -494,10 +497,6 @@
 
   .rr-s-row__action,
   .rr-s-row__action-form {
-    grid-column: 1;
-    grid-row: 2;
-    justify-self: start;
-    max-width: calc(100% - 46px);
-    margin-left: 46px;
+    display: none;
   }
 }

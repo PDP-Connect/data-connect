@@ -44,10 +44,9 @@ test("phone rows keep identity, status, and action while hiding records and sche
     /@container rr-s-list \(max-width:\s*880px\)[\s\S]*?\.rr-s-row__link\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/
   );
   assert.match(css, /\.rr-s-menu-trigger\s*\{\s*grid-column:\s*2;\s*grid-row:\s*1;/);
-  assert.match(
-    css,
-    /\.rr-s-row__action,\s*\.rr-s-row__action-form\s*\{\s*grid-column:\s*1;\s*grid-row:\s*2;[^}]*margin-left:\s*46px/
-  );
+  // Grammar round 2 (owner): a row's button never sits alone on a second line; on a narrow list the
+  // row links to the source's page, whose state line carries the action.
+  assert.match(css, /\.rr-s-row__action,\s*\.rr-s-row__action-form\s*\{\s*display:\s*none;\s*\}/);
   assert.match(css, /\.rr-s-row__records,\s*\.rr-s-row__schedule\s*\{\s*display:\s*none/);
   // DIRECTION.md, “Data sources /sources”: status aligns beneath the data source name.
   assert.match(css, /\.rr-s-row__status\s*\{\s*margin-left:\s*46px/);
