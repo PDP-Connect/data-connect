@@ -303,7 +303,7 @@ export async function ledgerCommand(context: JudgeContext) {
     const { mayMerge, merge } = await import("../ledger/ledger.ts")
     const config = modelConfig()
     const groups = new Map<string, typeof book.entries>()
-    for (const entry of book.entries.filter(item => item.status === "open")) {
+    for (const entry of book.entries.filter(item => item.status === "open" || item.status === "candidate")) {
       const key = `${entry.identity.route}\n${entry.identity.state}`
       groups.set(key, [...(groups.get(key) ?? []), entry])
     }
@@ -334,7 +334,7 @@ export async function ledgerCommand(context: JudgeContext) {
     const config = modelConfig()
     const limit = Number(cli.flag("limit") ?? 1000)
     const rank = (severity: string) => ["high", "medium", "low"].indexOf(severity)
-    const todo = book.entries.filter(entry => entry.status === "open" && !entry.grounding).sort((a, b) => rank(a.severity) - rank(b.severity)).slice(0, limit)
+    const todo = book.entries.filter(entry => (entry.status === "open" || entry.status === "candidate") && !entry.grounding).sort((a, b) => rank(a.severity) - rank(b.severity)).slice(0, limit)
     const verdicts: Record<string, number> = {}
     for (const entry of todo) {
       entry.grounding = await ground(entry, context.codeRoot, config)
@@ -346,9 +346,27 @@ export async function ledgerCommand(context: JudgeContext) {
     }
     return cli.emit({ grounded: todo.length, verdicts }, () => `${todo.length} grounded: ${JSON.stringify(verdicts)}`)
   }
+  if (sub === "ground-cases") {
+    // One folder per candidate for a strong second check (any agent; never the model that found it).
+    const out = cli.flag("out")
+    if (!out) cli.fail("usage", "ledger ground-cases needs --out <dir>", "Example: ledger ground-cases --ledger ~/.tmp/ledger.json --out ~/.tmp/ground")
+    const { groundCases } = await import("../ledger/grounding.ts")
+    const only = cli.flags.get("id") ?? null
+    const layers = cli.flags.get("layers") ?? null
+    const written = groundCases(book, at(cli, out), { layers, only })
+    return cli.emit({ out: at(cli, out), written }, () => `${written.length} grounding cases in ${out}`)
+  }
+  if (sub === "ground-collect") {
+    const out = cli.flag("out")
+    if (!out) cli.fail("usage", "ledger ground-collect needs --out <dir>", "Example: ledger ground-collect --ledger ~/.tmp/ledger.json --out ~/.tmp/ground")
+    const { collectGrounding } = await import("../ledger/grounding.ts")
+    const result = collectGrounding(book, at(cli, out), head)
+    writeLedger(file, book)
+    return cli.emit(result, () => `${result.applied.length} applied (${result.applied.filter(item => item.status === "open").length} opened, ${result.applied.filter(item => item.status === "not a fault").length} not a fault); ${result.refused.length} refused; ${result.unanswered} unanswered`)
+  }
   if (sub === "report") {
     const report = ledgerReport(book)
     return cli.emit({ entries: book.entries, report }, () => report)
   }
-  cli.fail("usage", `Unknown ledger command: ${sub ?? "(none)"}`, "Use: ledger add | merge | ground | verify | report")
+  cli.fail("usage", `Unknown ledger command: ${sub ?? "(none)"}`, "Use: ledger add | merge | ground | ground-cases | ground-collect | verify | report")
 }

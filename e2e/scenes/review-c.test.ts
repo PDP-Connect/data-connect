@@ -17,7 +17,7 @@ import { collect, NOT_THE_PAGE, pathPattern, writeCase } from "./judge/cases.ts"
 import { controlsNeeding, routeKey, silentCheck } from "./judge/silent.ts"
 import { findJob, polarity } from "./jobs/index.ts"
 import type { Seen } from "./jobs/types.ts"
-import { addFindings, applyRecheck, type Ledger } from "./ledger/ledger.ts"
+import { addFindings, applyRecheck, groundEntry, type Ledger } from "./ledger/ledger.ts"
 import { observe, readAnswer } from "./ledger/verify.ts"
 import { redact } from "./walk/model.ts"
 import { classify, faultVerdict } from "./walk/walk.ts"
@@ -42,9 +42,13 @@ const newFinding = (overrides: Record<string, string> = {}) => ({
   ...overrides,
 })
 
+/** A judge's finding is a candidate; a strong second check opens it. */
+const grounded = (ledger: Ledger, index = 0) => groundEntry(ledger.entries[index]!, { by: "test", fact: "sources[0].lastRun", quote: "Nothing needs you", verdict: "confirmed", why: "test" }, "h1")
+
 test("verify: a quote missing is never 'fixed'; only a re-judged 'gone' with an on-screen quote is", async () => {
   const ledger: Ledger = { entries: [], version: 1 }
   addFindings(ledger, [newFinding()], "h1")
+  grounded(ledger)
   const entry = ledger.entries[0]!
   // The page did not open where it should (a redirect, the sign-in page).
   const redirected = await observe(entry, () => Promise.reject(new Error("/ ended on /login")), null)
@@ -78,6 +82,7 @@ test("verify: a page read only in part cannot show a fault gone", async () => {
 test("a fault found again after it was marked fixed is open again", () => {
   const ledger: Ledger = { entries: [], version: 1 }
   addFindings(ledger, [newFinding()], "h1")
+  grounded(ledger)
   applyRecheck(ledger.entries[0]!, { how: "re-judged gone", kind: "gone" }, "r", "h2")
   assert.equal(ledger.entries[0]!.status, "fixed")
   const again = addFindings(ledger, [newFinding({ layer: "alike" })], "h3")

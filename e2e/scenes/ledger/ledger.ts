@@ -5,7 +5,13 @@
  * The ledger: one entry per fault, kept OUTSIDE the repository (`--ledger <path>`). An entry's
  * identity is the page route (ids folded), the world state that matters (world and failing dials),
  * the defect kind and the element, so the same fault found twice, by any layer, is one entry.
- * Statuses: open; fixed (re-proven by a recorded run); owner's call; not a fault.
+ * Statuses: candidate; open; fixed (re-proven by a recorded run); owner's call; not a fault.
+ *
+ * A finding from a judge is a candidate until it is grounded: a strong second check (never the model
+ * that found it, never the local model) confirms from the evidence files that a person would see it
+ * and that it is wrong (`groundEntry`). Only then is it open. A check that is itself a measurement on
+ * the evidence (`GROUNDED_BY_CONSTRUCTION`: the mechanical checks, silent-faults) opens its entry
+ * directly.
  *
  * "Fixed" needs a positive observation: the same world and page were shown (the route asserted,
  * the whole page read) and the check that found the fault ran again and says it is gone. A quote
@@ -17,7 +23,10 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 
-export type Status = "open" | "fixed" | "owner's call" | "not a fault"
+export type Status = "candidate" | "open" | "fixed" | "owner's call" | "not a fault"
+
+/** Layers whose finding is a measurement on the evidence, not a judgment: their entries are open when found. */
+export const GROUNDED_BY_CONSTRUCTION: ReadonlySet<string> = new Set(["silent-faults", "mechanical"])
 export type Grounded = "yes" | "partly" | "no" | "not a fault" | "not checked"
 
 export interface Recheck {
@@ -61,6 +70,8 @@ export interface LedgerEntry {
   wordings?: string[]
   /** The second check against the product's code (`ledger ground`). */
   grounding?: { readonly verdict: "real" | "partly" | "not a fault" | "needs a stronger check"; readonly where: string | null; readonly why: string; readonly by: string; readonly tokens?: number }
+  /** The strong second check that moved a candidate (`groundEntry`). */
+  confirmation?: { readonly verdict: GroundVerdict; readonly by: string; readonly quote: string | null; readonly fact: string | null; readonly why: string }
   history: { readonly at: string; readonly head: string; readonly event: string }[]
 }
 
@@ -157,11 +168,33 @@ export function addFindings(ledger: Ledger, findings: readonly NewFinding[], hea
       recheck: finding.quote ? { check: finding.layer, dials: (finding.dials ?? "").split(/[,\s]+/).filter(item => /=/.test(item)), page: finding.page, quote: finding.quote, world: finding.world } : null,
       seen: 1,
       severity: finding.severity ?? "medium",
-      status: "open",
+      status: GROUNDED_BY_CONSTRUCTION.has(finding.layer) ? "open" : "candidate",
       title: finding.title,
     })
   }
   return { added, reopened, seenAgain }
+}
+
+export type GroundVerdict = "confirmed" | "rejected" | "cannot tell"
+
+/**
+ * Apply a strong second check to a candidate. `confirmed` needs the words a person sees, quoted from
+ * an evidence file (the caller checks the quote is really there); it opens the entry. `rejected`
+ * makes it "not a fault"; `cannot tell` leaves it a candidate. Returns the new status.
+ */
+export function groundEntry(entry: LedgerEntry, check: { verdict: GroundVerdict; by: string; quote: string | null; fact: string | null; why: string }, head: string, at = new Date().toISOString()): Status {
+  if (entry.status !== "candidate") return entry.status
+  if (check.verdict === "confirmed" && !check.quote) throw new Error(`${entry.id}: a confirmation must quote what the person sees`)
+  entry.confirmation = check
+  if (check.verdict === "confirmed") {
+    entry.status = "open"
+    entry.groundedBy = "yes"
+  } else if (check.verdict === "rejected") {
+    entry.status = "not a fault"
+    entry.groundedBy = "not a fault"
+  }
+  entry.history.push({ at, event: `grounding by ${check.by}: ${check.verdict}${check.fact ? ` (${check.fact})` : ""}`, head })
+  return entry.status
 }
 
 /** Apply one re-run of an entry's check (see Observation). Only `gone` can mark it fixed. */
@@ -193,7 +226,8 @@ export function applyRecheck(entry: LedgerEntry, observation: Observation, run: 
 
 export function ledgerReport(ledger: Ledger): string {
   const open = ledger.entries.filter(entry => entry.status === "open")
-  const lines = [`# Ledger: ${ledger.entries.length} entries, ${open.length} open`, ""]
+  const candidates = ledger.entries.filter(entry => entry.status === "candidate")
+  const lines = [`# Ledger: ${ledger.entries.length} entries, ${open.length} open, ${candidates.length} candidates (not grounded yet)`, ""]
   const bySeverity = ["high", "medium", "low"].map(severity => open.filter(entry => entry.severity === severity))
   lines.push("## Open by severity", "")
   ;["high", "medium", "low"].forEach((severity, index) => {
@@ -204,6 +238,12 @@ export function ledgerReport(ledger: Ledger): string {
   const layers = new Map<string, number>()
   for (const entry of open) for (const layer of entry.layers) layers.set(layer, (layers.get(layer) ?? 0) + 1)
   lines.push("## Open by layer", "", ...[...layers].map(([layer, count]) => `- ${layer}: ${count}`), "")
+  // Candidates are kept apart: nothing has confirmed them yet, so they are not faults to fix.
+  const candidateLayers = new Map<string, number>()
+  for (const entry of candidates) for (const layer of entry.layers) candidateLayers.set(layer, (candidateLayers.get(layer) ?? 0) + 1)
+  lines.push(`## Candidates, not grounded (${candidates.length})`, "", ...[...candidateLayers].map(([layer, count]) => `- ${layer}: ${count}`), "")
+  for (const entry of candidates) lines.push(`- \`${entry.id}\` ${entry.identity.route} [${entry.identity.state}] ${entry.identity.kind}: ${entry.title.slice(0, 160)} (layers: ${entry.layers.join(", ")})`)
+  lines.push("")
   // Trend: for each head that appears in any history, how many entries were open after it.
   const heads = [...new Set(ledger.entries.flatMap(entry => entry.history.map(event => event.head)))]
   lines.push("## Trend across heads (entries open after the last event at that head)", "")
@@ -237,6 +277,7 @@ export function merge(ledger: Ledger, a: LedgerEntry, b: LedgerEntry, head: stri
   a.evidence = [...new Set([...a.evidence, ...b.evidence])]
   a.layers = [...new Set([...a.layers, ...b.layers])]
   a.seen += b.seen
+  if (b.status === "open" && a.status === "candidate") a.status = "open"
   const rank = (severity: string) => ["low", "medium", "high"].indexOf(severity)
   if (rank(b.severity) > rank(a.severity)) a.severity = b.severity
   a.history.push({ at, event: `merged ${b.id} ("${b.title.slice(0, 80)}"), proposed by ${by}`, head })

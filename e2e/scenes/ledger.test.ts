@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { findingsFrom } from "./judge/run.ts"
 import { controlsNeeding, silentFaults } from "./judge/silent.ts"
-import { addFindings, applyRecheck, identityOf, type Ledger, ledgerReport, routeOf } from "./ledger/ledger.ts"
+import { collectGrounding, groundCases } from "./ledger/grounding.ts"
+import { addFindings, applyRecheck, groundEntry, identityOf, type Ledger, ledgerReport, routeOf } from "./ledger/ledger.ts"
 
 const finding = (overrides: Record<string, string> = {}) => ({
   dials: "catalogue=down",
@@ -74,6 +75,42 @@ test("silent faults: identical text under a failing dependency, with a control k
     const found = silentFaults(join(dir, "manifest.json"), needs)
     assert.equal(found.length, 1, "down is silent; slow said something")
     assert.equal(found[0]!.dial, "down")
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+})
+
+test("a judge's finding is a candidate until a strong check grounds it; a measurement is open at once", () => {
+  const ledger: Ledger = { entries: [], version: 1 }
+  addFindings(ledger, [finding({ element: "headline", kind: "contradicts-facts", layer: "truth", quote: "Nothing needs you" }), finding()], "h1")
+  const [judged, measured] = ledger.entries
+  assert.equal(judged!.status, "candidate")
+  assert.equal(measured!.status, "open")
+  assert.match(ledgerReport(ledger), /1 open, 1 candidates/)
+  assert.throws(() => groundEntry(judged!, { by: "x", fact: null, quote: null, verdict: "confirmed", why: "y" }, "h2"), /quote/)
+  assert.equal(groundEntry(judged!, { by: "x", fact: null, quote: null, verdict: "cannot tell", why: "y" }, "h2"), "candidate")
+  assert.equal(groundEntry(judged!, { by: "x", fact: "sources[0].lastRun.status", quote: "Nothing needs you", verdict: "confirmed", why: "y" }, "h2"), "open")
+})
+
+test("ground-collect opens a candidate only when its quote is in the evidence and both answers are yes", () => {
+  const dir = mkdtempSync(join(homedir(), ".tmp", "ground-test-"))
+  try {
+    const caseDir = join(dir, "case")
+    mkdirSync(caseDir, { recursive: true })
+    writeFileSync(join(caseDir, "screen.txt"), "# Storage\nThe search index needs attention.\n")
+    const ledger: Ledger = { entries: [], version: 1 }
+    addFindings(ledger, [finding({ element: "search warning", evidence: join(caseDir, "screen.txt"), kind: "no-cause", layer: "truth", quote: "The search index needs attention." }), finding({ element: "other", evidence: join(caseDir, "screen.txt"), kind: "no-cause", layer: "look" })], "h1")
+    const out = join(dir, "ground")
+    const written = groundCases(ledger, out, { layers: null, only: null })
+    assert.equal(written.length, 2)
+    const [first, second] = ledger.entries
+    const inputsOf = (id: string) => JSON.parse(readFileSync(join(out, id, "entry.json"), "utf8")).inputs
+    writeFileSync(join(out, first!.id, "grounding.json"), JSON.stringify({ by: "test", fact: null, inputs: inputsOf(first!.id), quote: "the search index needs  attention.", seen: true, verdict: "confirmed", why: "no cause", wrong: true }))
+    writeFileSync(join(out, second!.id, "grounding.json"), JSON.stringify({ by: "test", fact: null, inputs: inputsOf(second!.id), quote: "Words not on the page", seen: true, verdict: "confirmed", why: "x", wrong: true }))
+    const result = collectGrounding(ledger, out, "h2")
+    assert.deepEqual(result.applied.map(item => item.status), ["open"])
+    assert.equal(result.refused[0]!.why, "the quote is not in any evidence file")
+    assert.equal(second!.status, "candidate")
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }
