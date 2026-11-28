@@ -12,6 +12,8 @@ import Link from "next/link";
 import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";
+import { ListPage } from "../components/page-kinds.tsx";
+import { EmptyRows, RowGroup } from "../components/row.tsx";
 import { ScheduleRow } from "./schedule-row.tsx";
 import { buildSchedulePractice, scheduleSummaryLine } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
@@ -43,13 +45,12 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <div className="mx-auto w-full max-w-5xl">
-            <PageHeading />
-            <p className="text-[15px] text-muted-foreground">
+          <ListPage title="Schedules">
+            <p>
               This could not be loaded. <Link className="text-primary underline" href="/schedules">Try again</Link>.
             </p>
             <SupportCopy details={err.message} />
-          </div>
+          </ListPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -59,13 +60,12 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   if (page.kind === "error") {
     return (
       <RecordroomShellWithPalette>
-        <div className="mx-auto w-full max-w-5xl">
-          <PageHeading />
-          <p className="text-[15px] text-muted-foreground">
+        <ListPage title="Schedules">
+          <p>
             This could not be loaded. <Link className="text-primary underline" href="/schedules">Try again</Link>.
           </p>
           <SupportCopy details={page.message} />
-        </div>
+        </ListPage>
       </RecordroomShellWithPalette>
     );
   }
@@ -80,11 +80,9 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   return (
     <RecordroomShellWithPalette>
       <SchedulesPoller enabled={hasActiveRun} />
-      <div className="mx-auto w-full max-w-5xl">
-        <PageHeading />
-        {summaries.length > 0 ? <p className="mb-6 text-muted-foreground">{scheduleSummaryLine(summaries.length, summaries.filter((s) => s.source_kind !== "local_device" && s.schedule?.enabled).length, page.hasMore)}</p> : null}
+      <ListPage summary={summaries.length > 0 ? scheduleSummaryLine(summaries.length, summaries.filter((s) => s.source_kind !== "local_device" && s.schedule?.enabled).length, page.hasMore) : undefined} title="Schedules">
         {summaries.length > 0 ? (
-          <ul className="border-t border-border/70">
+          <ul className="rr-g-group__body">
             {summaries.map((summary) => (
               <ScheduleRow
                 connectorIcon={connectorIcons[summary.connector_id]}
@@ -98,9 +96,9 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
             ))}
           </ul>
         ) : (
-          <p className="border-y border-border/70 py-5 text-[15px] text-muted-foreground">
-            No data sources yet. <Link href="/sources/new" className="underline">Add a data source</Link>
-          </p>
+          <RowGroup>
+            <EmptyRows add={{ href: "/sources/new", label: "Add a data source" }} note="No data sources yet." />
+          </RowGroup>
         )}
         <ConnectorSummaryPager
           basePath={SCHEDULES_PATH}
@@ -109,18 +107,8 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           isPaged={isPagedRequest(pageState)}
           nextCursor={page.nextCursor}
         />
-
-      </div>
+      </ListPage>
     </RecordroomShellWithPalette>
   );
 }
 
-function PageHeading() {
-  return (
-    <header className="mb-6">
-      <h1 className="text-[23px] font-semibold leading-tight tracking-[-0.022em] text-foreground min-[860px]:text-[26px]">
-        Schedules
-      </h1>
-    </header>
-  );
-}

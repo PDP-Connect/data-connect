@@ -38,8 +38,6 @@ const EXEMPT: Record<string, string> = {
 /** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
 const NOT_YET_MOVED = new Set<string>([
   "(console)/audit/[traceId]/page.tsx",
-  "(console)/audit/day/page.tsx",
-  "(console)/audit/page.tsx",
   "(console)/audit/technical/page.tsx",
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx",
   "(console)/connect/browser-session/[connectorId]/page.tsx",
@@ -55,7 +53,6 @@ const NOT_YET_MOVED = new Set<string>([
   "(console)/grants/packages/page.tsx",
   "(console)/grants/technical/page.tsx",
   "(console)/page.tsx",
-  "(console)/schedules/page.tsx",
   "(console)/search/page.tsx",
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx",
   "(console)/sources/[connector]/[stream]/health/page.tsx",
@@ -66,8 +63,6 @@ const NOT_YET_MOVED = new Set<string>([
   "(console)/sources/technical/history/page.tsx",
   "(console)/syncs/[runId]/page.tsx",
   "(console)/syncs/[runId]/technical/page.tsx",
-  "(console)/syncs/day/page.tsx",
-  "(console)/syncs/page.tsx",
   "consent/page.tsx",
 ]);
 
@@ -78,8 +73,8 @@ const NOT_YET_MOVED = new Set<string>([
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
   "(console)/audit/[traceId]/page.tsx": [23, 11, 1, 3, 0],
-  "(console)/audit/day/page.tsx": [6, 4, 1, 0, 1],
-  "(console)/audit/page.tsx": [15, 6, 1, 0, 1],
+  "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
+  "(console)/audit/page.tsx": [14, 5, 0, 0, 1],
   "(console)/audit/technical/page.tsx": [16, 9, 1, 0, 0],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [13, 9, 0, 1, 0],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [32, 22, 0, 2, 0],
@@ -98,7 +93,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [7, 4, 0, 8, 0],
-  "(console)/grants/[grantId]/page.tsx": [17, 6, 1, 0, 3],
+  "(console)/grants/[grantId]/page.tsx": [16, 5, 0, 0, 3],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
   "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
   "(console)/grants/packages/[packageId]/page.tsx": [31, 20, 2, 1, 2],
@@ -109,7 +104,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/notifications/page.tsx": [49, 25, 2, 1, 3],
   "(console)/page.tsx": [52, 26, 1, 0, 0],
   "(console)/privacy/page.tsx": [6, 1, 0, 1, 0],
-  "(console)/schedules/page.tsx": [46, 22, 0, 1, 7],
+  "(console)/schedules/page.tsx": [43, 17, 0, 1, 7],
   "(console)/search/page.tsx": [19, 17, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [12, 9, 0, 1, 2],
   "(console)/settings/page.tsx": [38, 28, 0, 0, 9],
@@ -129,8 +124,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/[runId]/page.tsx": [151, 73, 3, 3, 5],
   "(console)/syncs/[runId]/stream/page.tsx": [69, 45, 0, 1, 14],
   "(console)/syncs/[runId]/technical/page.tsx": [130, 66, 2, 1, 4],
-  "(console)/syncs/day/page.tsx": [26, 7, 3, 0, 1],
-  "(console)/syncs/page.tsx": [20, 6, 2, 0, 1],
+  "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 1],
+  "(console)/syncs/page.tsx": [9, 1, 0, 0, 1],
   "consent/page.tsx": [2, 30, 0, 3, 3],
   "design-system/page.tsx": [0, 1, 1, 0, 10],
 };

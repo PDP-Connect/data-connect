@@ -235,7 +235,9 @@
   font-size: var(--text-row);
   line-height: 22px;
 }
-.rr-g-group__body > * + * {
+.rr-g-group__body > * + *,
+.rr-g-row + .rr-g-row,
+.rr-g-row__more + .rr-g-row {
   border-top: 1px solid var(--border);
 }
 
@@ -290,6 +292,10 @@
 }
 .rr-g-group__body > .rr-g-row__more {
   border-top: 0;
+}
+/* Under a row with a mark, what it opened starts where the name starts. */
+.rr-g-row[data-mark] + .rr-g-row__more {
+  padding-left: calc(var(--row-mark) + var(--row-gap));
 }
 .rr-g-row {
   display: grid;

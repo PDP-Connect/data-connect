@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../components/page-kinds.tsx";
+import { EmptyRows, RowGroup } from "../components/row.tsx";
 import Link from "next/link";
-import { buttonVariants } from "@/components/ui/button";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
 import type { ReactNode } from "react";
@@ -85,7 +85,7 @@ export function ActivityDays({rows,changes,apps,sources,offset,params={},demo,da
   const items = activityItems({rows,changes,apps,sources,params});
   const shown = visibleDays(items,days);
   return <>
-    {shown.map(day => <Section key={day} title={dayLabel(day,offset)}><ul className="divide-y divide-border">{items.filter(item=>item.day===day).map(item => <li className="py-4" key={item.key}>{"row" in item && item.row ? <div><Link className="flex justify-between gap-4" href={appDayHref(item.row,demo,params.connection_id)}><div><p>{item.row.app.name} read your data {item.row.reads.toLocaleString("en-US")} time{item.row.reads===1?"":"s"}</p>{apps.some(app=>app.name === item.row.app.name && app !== item.row.app) ? <p className="text-[13px] text-muted-foreground">{item.row.app.place}</p> : null}</div><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.row.last_at,offset)}</span></Link><ReadDayLines row={item.row} sources={sources} linked demo={demo} /></div> : "refusal" in item && item.refusal ? <Link className="flex justify-between gap-4" href={appDayHref(item.refusal,demo,params.connection_id)}><p><span className="mr-2" aria-hidden="true">◇</span>{item.refusal.app.name} was refused · {item.refusal.permission_refusals.toLocaleString("en-US")} time{item.refusal.permission_refusals===1?"":"s"}: it asked for something it may not read.</p><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.at,offset)}</span></Link> : "change" in item && item.change ? <ChangeTarget app={byClient.get(item.change.client_id) as AppAccess}><p><span className="mr-2" aria-hidden="true">◇</span>{changeSentence(item.change,byClient.get(item.change.client_id) as AppAccess,sources)}{item.change.count>1 ? ` · ${item.change.count.toLocaleString("en-US")} times` : ""}</p><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.at,offset)}</span></ChangeTarget> : null}</li>)}</ul></Section>)}
+    {shown.map(day => <RowGroup key={day} label={dayLabel(day,offset)}><ul className="rr-g-group__body">{items.filter(item=>item.day===day).map(item => <li className="py-4" key={item.key}>{"row" in item && item.row ? <div><Link className="flex justify-between gap-4" href={appDayHref(item.row,demo,params.connection_id)}><div><p>{item.row.app.name} read your data {item.row.reads.toLocaleString("en-US")} time{item.row.reads===1?"":"s"}</p>{apps.some(app=>app.name === item.row.app.name && app !== item.row.app) ? <p className="text-[13px] text-muted-foreground">{item.row.app.place}</p> : null}</div><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.row.last_at,offset)}</span></Link><ReadDayLines row={item.row} sources={sources} linked demo={demo} /></div> : "refusal" in item && item.refusal ? <Link className="flex justify-between gap-4" href={appDayHref(item.refusal,demo,params.connection_id)}><p><span className="mr-2" aria-hidden="true">◇</span>{item.refusal.app.name} was refused · {item.refusal.permission_refusals.toLocaleString("en-US")} time{item.refusal.permission_refusals===1?"":"s"}: it asked for something it may not read.</p><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.at,offset)}</span></Link> : "change" in item && item.change ? <ChangeTarget app={byClient.get(item.change.client_id) as AppAccess}><p><span className="mr-2" aria-hidden="true">◇</span>{changeSentence(item.change,byClient.get(item.change.client_id) as AppAccess,sources)}{item.change.count>1 ? ` · ${item.change.count.toLocaleString("en-US")} times` : ""}</p><span className="shrink-0 text-[13px] text-muted-foreground">{historyTime(item.at,offset)}</span></ChangeTarget> : null}</li>)}</ul></RowGroup>)}
   </>;
 }
 export function ActivityView({ rows, changes, apps, sources, offset, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
@@ -93,13 +93,11 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
   rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
-  return <>
-    <PageHeader title="Activity" description="What apps read, and when." />
-    <p className="mb-6 text-[13px] text-muted-foreground">DataConnect records what an app read, not what it asked for.</p>
+  return <ListPage intro="What apps read, and when." title="Activity">
+    <p className="rr-g-second">DataConnect records what an app read, not what it asked for.</p>
     {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<select aria-label="App" className="min-h-11 max-w-full rounded-md border border-[var(--control-border)] bg-background px-3" name="app" defaultValue={params.app ?? ""}><option value="">All apps</option>{apps.filter(app=>app.state==="reading" || rows.some(row=>row.app===app && row.reads>0)).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => <option key={app.hrefId} value={app.hrefId}>{app.name}{apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}</option>)}</select><select aria-label="Data source" className="min-h-11 max-w-full rounded-md border border-[var(--control-border)] bg-background px-3" name="connection_id" defaultValue={params.connection_id ?? ""}><option value="">All data sources</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select><label className="flex min-h-11 items-center gap-2"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
-    {!hasItems && (params.app || params.connection_id || params.only_access) ? <><p>Nothing matches.</p><Link href="/audit">Show everything</Link></> : null}
-    {!(hasItems || params.app || params.connection_id || params.only_access) ? <><p>No app has read your data yet.</p><p className="text-muted-foreground">When an app reads, it shows here.</p>{apps.length ? null : <Link className={buttonVariants()} href="/connect">Connect an app</Link>}</> : null}
+    {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/audit", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
+    {!(hasItems || params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={apps.length ? undefined : { href: "/connect", label: "Connect an app" }} note="No app has read your data yet. When an app reads, it shows here." /></RowGroup> : null}
     <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
-
-  </>;
+  </ListPage>;
 }

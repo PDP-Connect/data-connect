@@ -1,7 +1,9 @@
 import { CalendarDateInput } from "../history/calendar-date-input.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../components/page-kinds.tsx";
+import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 import Link from "next/link";
 import { buttonVariants } from "@pdpp/brand-react";
 import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts";
@@ -66,17 +68,29 @@ export function SyncHistoryDays({rows,sources,offset,demo,onlyProblems=false,exp
     const collapsed=fine.length>0 && !onlyProblems;
     // A day with healthy sources folded away: its heading is the link that opens them, so the day is said once.
     const dayHref=historyHref("/syncs/day",{}, {day,connection_id:onlySource,...(demo?{demo:"all-sources",fixture:demo}:{})});
-    return <Section key={day} title={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,offset)} <span aria-hidden="true">›</span></Link> : dayLabel(day,offset)}>
-      {collapsed ? <p className="py-2 text-muted-foreground">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
-      <ul className="divide-y divide-border">{shown.map(row=><li key={row.connection_id} className="py-4">
-        <Link className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4" href={historyHref("/syncs/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}>
-          <div className="flex min-w-0 items-start gap-3 sm:items-center"><ConnectorMark connectorId={row.connector_id} name={name(row)} /><div className="min-w-0"><p>{name(row)}</p><span className="block text-[13px] text-muted-foreground sm:hidden">{historyTime(row.last_at,offset)}</span><p className={row.last_outcome==="failed"?"text-[13px] text-destructive":"text-[13px] text-muted-foreground"}>{syncDaySentence(row,sources.find(source=>source.id===row.connection_id)?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)))}</p></div></div>
-          <span className="hidden shrink-0 text-[13px] text-muted-foreground sm:inline">{historyTime(row.last_at,offset)}</span>
-        </Link>
-        {row.currentState ? <ul className="ml-10 text-[13px] text-muted-foreground">{Object.entries(sources.find(source=>source.id===row.connection_id)?.currentKinds ?? {}).map(([kind,value])=><li key={kind}>{historyKindName(sources,row.connection_id,kind)} · {value.line}</li>)}</ul> : null}
-        {currentActionShown(row) && sources.find(source=>source.id===row.connection_id)?.currentAnswer?.action ? <div className="ml-10 mt-3"><Link className={buttonVariants()} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(sources.find(source=>source.id===row.connection_id)?.currentAnswer?.action?.label ?? "")}</Link></div> : null}
-      </li>)}</ul>
-    </Section>;
+    return <RowGroup key={day} label={collapsed ? <Link className="text-primary hover:underline" href={dayHref}>{dayLabel(day,offset)} <span aria-hidden="true">›</span></Link> : dayLabel(day,offset)}>
+      {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
+      {shown.map(row=>{
+        const source=sources.find(candidate=>candidate.id===row.connection_id);
+        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)));
+        const kinds=row.currentState ? Object.entries(source?.currentKinds ?? {}) : [];
+        const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonVariants()} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
+        return <Row
+          href={historyHref("/syncs/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}
+          key={row.connection_id}
+          label="sync-day"
+          mark={<ConnectorMark connectorId={row.connector_id} name={name(row)} />}
+          name={name(row)}
+          second={row.last_outcome==="failed" ? <StateMark tone="attention">{sentence}</StateMark> : sentence}
+          time={historyTime(row.last_at,offset)}
+        >
+          {kinds.length || action ? <div className="rr-g-stack">
+            {kinds.length ? <ul className="rr-g-second">{kinds.map(([kind,value])=><li key={kind}>{historyKindName(sources,row.connection_id,kind)} · {value.line}</li>)}</ul> : null}
+            {action ? <div>{action}</div> : null}
+          </div> : null}
+        </Row>;
+      })}
+    </RowGroup>;
   })}</>;
 }
 export function DailySyncsView({ rows, sources, current = [], offset, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
@@ -85,16 +99,14 @@ export function DailySyncsView({ rows, sources, current = [], offset, days = 7, 
   offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const shown = visibleDays(rows,days);
-  return <>
-    <PageHeader title="Sync history" description="What DataConnect did to keep your copies up to date." />
+  return <ListPage intro="What DataConnect did to keep your copies up to date." title="Sync history">
     {sources.length ? <HistoryFilters path="/syncs">
       {demo ? <input name="demo" type="hidden" value={demo} /> : null}
       <select aria-label="Data source" className="min-h-11 w-full max-w-full rounded-md sm:w-auto border border-[var(--control-border)] bg-background px-3" defaultValue={params.connection_id ?? ""} name="connection_id"><option value="">All data sources</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
       <label className="flex min-h-11 items-center gap-2"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><label className="flex w-full flex-col gap-1 sm:w-auto" htmlFor="sync-history-date">Date<CalendarDateInput id="sync-history-date" className="min-h-11 w-full max-w-full rounded-md border border-border bg-background px-3" aria-label="Go to a date" name="date" defaultValue={params.date} /></label>
     </HistoryFilters> : null}
-    {current.length ? <Section title="Now"><ul className="divide-y divide-border">{current.map(row => <li className="flex flex-wrap items-center justify-between gap-3 py-4" key={row.id}><Link href={`/syncs/${encodeURIComponent(row.id)}${demo ? `?demo=${row.needs ? "needs-you" : "syncing"}` : ""}`}>{row.name} · {row.needs ? "Needs you to finish signing in" : `Syncing now · started ${startedAgo(row.at)}`}</Link>{row.needs ? <Link className={buttonVariants()} href={`/syncs/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : null}</li>)}</ul></Section> : null}
+    {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonVariants({ size: "lg" })} href={`/syncs/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/syncs/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/syncs/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : null}
     <AppendHistory key={JSON.stringify(params)} initial={{content:<SyncHistoryDays rows={rows.filter(row=>shown.includes(row.day))} sources={sources} offset={offset} demo={demo} onlyProblems={params.only_problems==="true"} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
-    {(shown.length || current.length ) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <><p>Nothing matches.</p><Link href="/syncs">Show everything</Link></> : <div className="grid justify-items-start gap-4"><p>Nothing has synced yet.</p><p className="text-muted-foreground">When you add a data source, each sync shows here.</p><Link className={buttonVariants()} href="/sources/add">Add a data source</Link></div>}
-
-  </>;
+    {(shown.length || current.length ) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/syncs", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
+  </ListPage>;
 }

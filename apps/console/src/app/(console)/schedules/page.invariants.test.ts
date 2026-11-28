@@ -10,7 +10,8 @@ test("schedules keeps the bounded summary read and renders one row per data sour
   assert.match(page, /listConnectorSummaries\(opts\)/);
   assert.match(page, /summaries\.map\(\(summary\) => \(/);
   assert.match(page, /<ScheduleRow/);
-  assert.match(page, /<PageHeading \/>/);
+  // GRAMMAR.md 1: the page kind draws the head.
+  assert.match(page, /<ListPage [^>]*title="Schedules"/);
 });
 
 test("schedule reads keep their failure recovery and hide technical details", async () => {
