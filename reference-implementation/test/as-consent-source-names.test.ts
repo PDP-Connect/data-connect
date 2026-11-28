@@ -7,10 +7,11 @@ import test from "node:test";
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
 import type { MountAsConsentContext } from "../server/routes/as-consent.ts";
 import { mountAsConsent } from "../server/routes/as-consent.ts";
-import type {
-	ConsentSourceNameLookup,
-	ConsentUiRenderer,
-	PendingGrant,
+import {
+	type ConsentSourceNameLookup,
+	type ConsentUiRenderer,
+	createConsentSourceNameLookup,
+	type PendingGrant,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
 type Handler = (req: unknown, res: unknown) => unknown | Promise<unknown>;
@@ -317,4 +318,126 @@ test("reviewed accounts with the same display name retain distinct frozen identi
 		html,
 		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify · Listening/,
 	);
+});
+
+test("final default page visibly identifies the frozen account when its name is unavailable, empty or unreadable", async () => {
+	for (const scenario of ["missing", "empty", "throws"]) {
+		const caps = {
+			canonicalConnectorKey: (id: string) => id,
+			getConnectorManifest: async () => ({
+				display_name: "Spotify",
+				source_declaration: { source: { id: "spotify" } },
+			}),
+			listActiveBindingsForGrant: async () => {
+				if (scenario === "throws") throw new Error("name store unavailable");
+				return scenario === "missing"
+					? []
+					: [{ connectorInstanceId: "cin_spotify_1", display_name: "" }];
+			},
+			projectBindingForWire: (binding: {
+				connectorInstanceId: string;
+				display_name: string;
+			}) => ({
+				connection_id: binding.connectorInstanceId,
+				display_name: binding.display_name,
+			}),
+		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+		const response = await invoke(
+			mount(createConsentSourceNameLookup(caps, "owner_local")),
+			"GET /consent",
+			"html",
+		);
+		assert.equal(response.statusCode, 200);
+		assert.match(
+			String(response.body),
+			/<span>Spotify · Account cin_spotify_1<\/span>/,
+			scenario,
+		);
+	}
+});
+
+test("final default page groups each account with only its frozen kinds and limits", async () => {
+	for (const scenario of ["distinct", "same", "throws"]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.resolved_streams = [
+			{
+				name: "saved_tracks",
+				instance_ids: ["first-account"],
+				fields: ["artist"],
+				time_constraint: { field: "saved_at", since: "2026-01-01" },
+			},
+			{
+				name: "playlists",
+				instance_ids: ["second-account"],
+				fields: ["title"],
+				resources: ["playlist-second-only"],
+			},
+		];
+		const response = await invoke(
+			mount(async ({ connectionId }) => {
+				if (scenario === "throws") throw new Error("name lookup unavailable");
+				if (scenario === "same") return "Spotify · Listening";
+				return connectionId === "first-account"
+					? "Spotify · First listening"
+					: "Spotify · Second listening";
+			}, pending),
+			"GET /consent",
+			"html",
+		);
+		const html = String(response.body);
+		const groups =
+			html.match(
+				/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/g,
+			) ?? [];
+		assert.equal(groups.length, 2, scenario);
+		const first = groups.find((group) =>
+			group.includes('data-account-ids="first-account"'),
+		);
+		const second = groups.find((group) =>
+			group.includes('data-account-ids="second-account"'),
+		);
+		assert.ok(first);
+		assert.ok(second);
+		assert.match(first, /Saved tracks/);
+		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
+		assert.match(first, /Fields: Artist/);
+		assert.match(first, /From 2026-01-01 onward/);
+		assert.match(second, /Playlists/);
+		assert.match(second, /Fields: Title/);
+		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);
+		if (scenario === "distinct") {
+			assert.match(first, /First listening/);
+			assert.match(second, /Second listening/);
+		} else {
+			assert.match(first, /Account first-account/);
+			assert.match(second, /Account second-account/);
+		}
+	}
+});
+
+test("final default page distinguishes small resource selections under Only these", async () => {
+	for (const resources of [
+		["playlist-one"],
+		["playlist-two"],
+		["one", "two", "three", "four", "five"],
+		["one", "two", "three", "four", "five", "six"],
+	]) {
+		const pending = structuredClone(PENDING);
+		assert.ok(pending.review?.version === "reference.approval-review.v1");
+		pending.review.resolved_streams[0].resources = resources;
+		const response = await invoke(
+			mount(undefined, pending),
+			"GET /consent",
+			"html",
+		);
+		const html = String(response.body);
+		if (resources.length <= 5) {
+			for (const resource of resources)
+				assert.match(html, new RegExp(`Only these[\\s\\S]*${resource}`));
+		} else {
+			assert.match(html, /Limited to 6 specific resources/);
+			assert.doesNotMatch(html, /Only these/);
+		}
+	}
 });

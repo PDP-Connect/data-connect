@@ -1206,7 +1206,7 @@ export function createConsentSourceNameLookup(
         // A failed connection-name read falls back to the known connector label.
       }
     }
-    return connectorLabel || null;
+    return matchSourceDeclaration && connectionId ? `${connectorLabel} · Account ${connectionId}` : connectorLabel || null;
   };
 }
 
@@ -1679,9 +1679,9 @@ export async function resolvePendingSourceNames(
     const ids = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
     if (ids.length > 1) {
       const names = await Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true)));
-      return [names.map((name, index) => name
+      return names.map((name, index) => name?.trim()
         ? names.filter(candidate => candidate === name).length > 1 ? `${name} (Account ${ids[index]})` : name
-        : `Account ${ids[index]}`).join("; ")];
+        : null);
     }
     return [await resolveSource(review.source, review.resolved_streams, true)];
   }
@@ -2655,10 +2655,9 @@ ${
   return renderConsentActionPair([allowAction, denyAction].join("\n"));
 }
 
-function reviewedSourceName(review: SingleApprovalReviewArtifact): string {
+function reviewedSourceName(review: SingleApprovalReviewArtifact, accounts = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))]): string {
   const sourceId = review.source.id;
   const provider = URL.canParse(sourceId) ? sourceId : humanizeStreamLabel(sourceId);
-  const accounts = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
   return [provider, ...accounts.map(id => `Account ${id}`)].join(" · ");
 }
 
@@ -2678,9 +2677,23 @@ function renderReviewedScopeLimits(streams: ApprovalReviewStream[], ui: ConsentU
     if (time?.since && time.until) limits.push(`From ${time.since} through ${time.until}.`);
     else if (time?.since) limits.push(`From ${time.since} onward.`);
     else if (time?.until) limits.push(`Through ${time.until}.`);
-    if (stream.resources?.length) limits.push(`Limited to ${stream.resources.length} specific resource${stream.resources.length === 1 ? "" : "s"}. See Technical details for their identifiers.`);
+    if (stream.resources?.length) {
+      limits.push(stream.resources.length <= 5
+        ? `Only these: ${stream.resources.join(", ")}.`
+        : `Limited to ${stream.resources.length} specific resources. See Technical details for their identifiers.`);
+    }
     return limits.length ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(`${humanizeStreamLabel(stream.name)} — ${limits.join(" ")}`)}</span></div>` : "";
   }).join("");
+}
+
+function renderReviewedSourceProvenance(review: SingleApprovalReviewArtifact, ui: ConsentUiRenderer): string {
+  if (review.source.kind !== "provider_native") return "";
+  const authority = review.source_declaration.resource_authority;
+  const holder = authority?.status === "verified"
+    ? `Verified (${authority.authority_binding})`
+    : "Your server (local setup, without verified discovery)";
+  const publisher = review.source_declaration.publisher_attribution?.id ?? "Not recorded";
+  return renderAuthorshipBlock("protocol", "Data authority and connector publisher", `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-body">Data authority: ${ui.escapeHtml(holder)} holds this data. Connector publisher: ${ui.escapeHtml(publisher)} — <span class="hosted-ui-warning-title">Not verified</span>.</span></div>`, ui);
 }
 
 function renderReviewedSingleConsentHtml(
@@ -2704,16 +2717,23 @@ function renderReviewedSingleConsentHtml(
   });
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
   const accountIds = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
-  const displayName = sourceNameOrFallback(sourceNames, 0, reviewedSourceName(review));
-  const sourceName = displayName;
-  const sourceEvidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(accountIds.join(" "))}"`;
+  const groupedAccountIds = accountIds.length > 1 ? accountIds : [null];
+  const groups = groupedAccountIds.map((accountId, index) => {
+    const ids = accountId ? [accountId] : accountIds;
+    const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
+    const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids));
+    const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
+    return { evidence, name, streams };
+  });
+  const sourceName = groups.map(group => group.name).join("; ");
   const body = [
     ui.renderPageIntro({
       title: `${clientDisplay.displayName} wants to read ${sourceName}`,
     }),
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
     review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
-    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui, sourceName, "", renderReviewedScopeLimits(review.resolved_streams, ui), sourceEvidence),
+    renderReviewedSourceProvenance(review, ui),
+    ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, "", renderReviewedScopeLimits(group.streams, ui), group.evidence)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
     pending.userCode ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</div></div>` : "",
     actions,

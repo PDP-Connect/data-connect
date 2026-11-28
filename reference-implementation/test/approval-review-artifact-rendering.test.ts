@@ -495,8 +495,8 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
       assert.match(html, /From 2026-01-01T00:00:00Z through 2026-07-01T00:00:00Z/);
-      assert.match(html, /Limited to 1 specific resource/);
-      assert.doesNotMatch(html, /artist-frozen-42/);
+      assert.match(html, /Only these: artist-frozen-42/);
+      assert.match(html, /Top artists[\s\S]*Only these: artist-frozen-42/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       assert.ok(deviceCode);
       mutateStagedRequest(deviceCode, () => {});
