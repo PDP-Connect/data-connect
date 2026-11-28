@@ -86,10 +86,10 @@ test("facts are grouped by the source they are about, so a question points at on
   const facts = {
     dials: { catalogue: "down" },
     sceneTime: "2026-11-28T12:00:00Z",
-    sources: [{ connector: "steam", connectorInstalledNow: false, history: [{ endedAt: "2026-11-28T11:00:00Z", status: "failed" }], name: "Steam", records: 3, recordsByStream: { profile: 1, games: 2 }, schedule: { enabled: true }, status: "active" }],
+    sources: [{ connector: "steam", connectorInstalledNow: false, serverImplementationState: "not_installed", history: [{ endedAt: "2026-11-28T11:00:00Z", status: "failed" }], name: "Steam", records: 3, recordsByStream: { profile: 1, games: 2 }, schedule: { enabled: true }, status: "active" }],
   }
   const grouped = factsByTopic(facts)
-  assert.match(grouped.sources.Steam!, /NOT installed now/)
+  assert.match(grouped.sources.Steam!, /server says its connector is not installed/)
   assert.match(grouped.sources.Steam!, /ended "failed", 1 hour ago/)
   assert.match(grouped.sources.Steam!, /profile: 1, games: 2/)
   assert.ok(grouped.general.some(line => /catalogue cannot be reached/.test(line)))

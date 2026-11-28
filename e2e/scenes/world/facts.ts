@@ -103,10 +103,16 @@ export interface SourceFacts {
   /** Records stored for this source, by stream. */
   readonly recordsByStream: Known<Readonly<Record<string, number>>>
   /**
-   * What can run now, not only what is wanted: whether this source's connector has an active install
-   * record at this moment. A schedule that is on (`schedule.enabled`) runs nothing without it.
+   * Whether this source's connector has an active record in the install service's table now. A
+   * connector the server registered another way (a scene's fixture catalogue) can run without one,
+   * so this alone does not say a source can run: `serverImplementationState` does.
    */
   readonly connectorInstalledNow: Known<boolean>
+  /**
+   * What can run now, as the server says: `connector_implementation.state` for this connection in
+   * `GET /_ref/connectors` (for example "installed" or "not_installed"); null when the server gives none.
+   */
+  readonly serverImplementationState?: Known<string | null>
   readonly schedule: Known<{ readonly enabled: boolean; readonly intervalSeconds: number } | null>
   readonly manifestDeclaresSharedSignInApp: boolean
 }
@@ -386,6 +392,15 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
     const providerApps = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/provider-app-config`))
     const deployment = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/deployment`))
     const approvals = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/approvals`))
+    // The server's own word on whether each connection's connector can run (the console reads the same list).
+    const connectorList = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/connectors?limit=100`))
+    const implementationOf = (connectionId: string): Known<string | null> => {
+      if (fail(connectorList)) return connectorList
+      if (!Array.isArray(connectorList.data)) return unknown(new Error("the answer has no `data` list"))
+      const item = connectorList.data.find((entry: any) => entry.connector_instance_id === connectionId || entry.connection_id === connectionId)
+      return item ? ((item.connector_implementation?.state as string | undefined) ?? null) : unknown(new Error(`connection ${connectionId} is not in the list`))
+    }
+    const sourcesNow: Known<readonly SourceFacts[]> = fail(sources) ? sources : sources.map(source => ({ ...source, serverImplementationState: implementationOf(source.id.replace(/^[\w-]+:/, "")) }))
 
     const callSummary: Record<string, { calls: number; last: string }> = {}
     for (const call of readCalls(world.worldDir)) callSummary[call.dependency] = { calls: (callSummary[call.dependency]?.calls ?? 0) + 1, last: `${call.operation}: ${call.answer}` }
@@ -432,7 +447,7 @@ export async function worldFacts(world: WorldHandle, request: APIRequestContext,
         : Array.isArray(approvals.data)
           ? approvals.data.map((item: any) => ({ client: item.client_name ?? item.client_id ?? null, id: String(item.approval_id ?? item.id) }))
           : unknown(new Error("the answer has no `data` list")),
-      sources,
+      sources: sourcesNow,
       storage: {
         semanticBackfillRows: known(() => rows("SELECT 1 FROM semantic_search_backfill_progress").length),
         serverSemantic: fail(deployment) ? deployment : (deployment.semantic ?? unknown(new Error("the answer has no `semantic`"))),

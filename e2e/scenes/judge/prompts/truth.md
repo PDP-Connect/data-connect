@@ -25,8 +25,10 @@ A claim is contradicted only when a named fact says the opposite. "The facts do 
 finding: a claim the facts are silent on stays unjudged. Facts to use for claims about time and state:
 - the past: `sources[].history` lists every run, newest first, not only `lastRun`; a page that shows
   an older failure is right when `history` has that failure.
-- what can run now: `sources[].connectorInstalledNow` (the connector's active install). A schedule
-  that is on (`schedule.enabled`) is what is wanted, not what will run.
+- what can run now: `sources[].serverImplementationState` (the server's own word, for example
+  "not_installed"). `connectorInstalledNow` is only the install service's table: a connector
+  registered another way can run without a row there. A schedule that is on (`schedule.enabled`) is
+  what is wanted, not what will run.
 - records: `sources[].records` is the total; `sources[].recordsByStream` splits it by stream. Compare a
   number on the screen with the matching one.
 - dates: subtract them; do not guess how far apart two dates are.

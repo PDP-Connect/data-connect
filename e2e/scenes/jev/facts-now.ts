@@ -53,8 +53,8 @@ export function factsNow(facts: Any): string[] {
     const name = source.name ?? source.connector
     const connector = byConnector.get(source.connector)
     const parts = [`Data source "${name}" (${connector?.name ?? source.connector}) is ${source.status}.`]
-    if (known(source.connectorInstalledNow)) parts.push(source.connectorInstalledNow ? "Its connector is installed." : "Its connector is NOT installed now, so it cannot run.")
-    else if (connector && known(connector.installed)) parts.push(connector.installed ? "Its connector is installed." : "Its connector is NOT installed now, so it cannot run.")
+    // Only the server's own word says whether the connector can run (an install record alone does not).
+    if (known(source.serverImplementationState) && source.serverImplementationState) parts.push(source.serverImplementationState === "not_installed" ? "The server says its connector is not installed." : `The server says its connector is ${String(source.serverImplementationState).replace(/_/g, " ")}.`)
     if (connector && known(connector.installed) && connector.installed && known(connector.serverCatalogueLatest) && connector.serverCatalogueLatest)
       parts.push(connector.installed.digest === connector.serverCatalogueLatest.digest ? "Its connector is up to date." : `Its connector is version ${connector.installed.version}; version ${connector.serverCatalogueLatest.version} is available.`)
     if (known(source.records)) parts.push(`It holds ${source.records} records${known(source.recordsByStream) && Object.keys(source.recordsByStream).length ? ` (${Object.entries(source.recordsByStream).map(([stream, n]) => `${stream}: ${n}`).join(", ")})` : ""}.`)

@@ -31,6 +31,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
 | `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
 | `walk` | `npm --prefix e2e run -s scenes -- walk --job update-one --attempts 3 --out ~/.tmp/walks` (a model does a job; see "Walks") |
+| `changed` | `npm --prefix e2e run -s scenes -- changed --before ~/.tmp/a/manifest.json --after ~/.tmp/b/manifest.json` (the states a judge must see again: words changed with ids, ports and times folded, picture moved past `--picture-distance`, or new; `judge/changed.ts`) |
 | `judge`, `ledger` | `npm --prefix e2e run -s scenes -- judge truth --world one-of-each-kind --out ~/.tmp/judge --run` (see "Judges and the ledger") |
 | `switcher` | `npm --prefix e2e run -s scenes -- switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
