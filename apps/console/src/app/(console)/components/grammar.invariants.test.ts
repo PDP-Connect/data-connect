@@ -37,7 +37,6 @@ const EXEMPT: Record<string, string> = {
 
 /** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
 const NOT_YET_MOVED = new Set<string>([
-  "(console)/explore/page.tsx",
 ]);
 
 /**

@@ -50,6 +50,8 @@ type FrameProps = {
   technicalFold?: ReactNode;
   /** The page's element id, for in-page links. */
   id?: string;
+  /** The page takes the shell's full width (Explore's rail and feed); every other part is the same. */
+  wide?: boolean;
   children?: ReactNode;
 };
 
@@ -68,9 +70,9 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, children }: FrameProps) {
   return (
-    <div className="rr-g-page" data-page-kind={kind} id={id}>
+    <div className="rr-g-page" data-page-kind={kind} data-wide={wide ? "" : undefined} id={id}>
       <header className="rr-g-page__head">
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">

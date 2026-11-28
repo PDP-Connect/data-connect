@@ -24,7 +24,7 @@ const HEADING_FILE: Record<string, string> = {
   "/deployment": `${CONSOLE}deployment/page.tsx`,
   "/device-exporters": `${CONSOLE}device-exporters/page.tsx`,
   "/event-subscriptions": `${CONSOLE}event-subscriptions/page.tsx`,
-  "/explore": `${CONSOLE}explore/explore-canvas.tsx`,
+  "/explore": `${CONSOLE}explore/page.tsx`,
   "/grants": `${CONSOLE}grants/page.tsx`,
   "/notifications": `${CONSOLE}notifications/page.tsx`,
   "/schedules": `${CONSOLE}schedules/page.tsx`,

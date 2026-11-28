@@ -3522,10 +3522,8 @@ export function ExploreCanvas({
           control, never a dim/disable on the interactive content. */}
       <div aria-busy={feedAriaBusy(isPending)} className="rr-x-main">
         {/* The rail's "Explore" span (rr-x-views__name) is a view-selector label,
-            not a page title — it never renders as an h1 and the page had none,
-            failing the single-h1 a11y bar. This is the page's real, visible
-            title, not a visually-hidden duplicate. */}
-        <h1 className="rr-x-h1">Explore</h1>
+            not a page title — it never renders as an h1. The page's real, visible
+            title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <FeedStatusLine exactCountIsCurrent={exactCountIsCurrent} exactTotal={exactTotal} visibleCount={visibleFeed.length} />
         )}

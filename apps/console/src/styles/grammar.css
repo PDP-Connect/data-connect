@@ -35,6 +35,9 @@
 .rr-g-page[data-page-kind="document"] {
   max-width: var(--page-width-reading);
 }
+.rr-g-page[data-wide] {
+  max-width: none;
+}
 /* A technical page sets raw values (ids, JSON, logs) in monospace at the second-text size. */
 .rr-g-page[data-page-kind="technical"] :is(code, pre, kbd) {
   font-family: var(--font-mono);

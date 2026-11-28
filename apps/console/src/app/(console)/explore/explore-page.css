@@ -4,15 +4,7 @@
  */
 /* Explore's reading layout. Keep this scoped so the shared record components can
    keep their source-page presentation. */
-/* Explore keeps its canvas (rail, filters, feed); its title takes the page kinds' title size. */
-.explore-page .rr-x-h1 {
-  font-size: var(--text-title);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.022em;
-  color: var(--foreground);
-}
-
+/* Explore's canvas (rail, filters, feed) sits in a ListPage; the page kind draws its title. */
 .explore-page > .rr-x-main > .rr-x-pulse__note {
   margin: -10px 0 0;
   font-size: 13px;
@@ -353,10 +345,6 @@
 }
 
 @media (max-width: 860px) {
-  .explore-page .rr-x-h1 {
-    font-size: 23px;
-  }
-
   .explore-page .rr-x-searchrow {
     flex-direction: row;
     flex-wrap: wrap;
