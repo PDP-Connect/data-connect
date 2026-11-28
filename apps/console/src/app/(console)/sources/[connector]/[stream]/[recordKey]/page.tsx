@@ -256,12 +256,12 @@ export default async function RecordDetailPage({
       />
       </TechnicalPage> : <ThingPage
         title={detailPreview.title}
-        trail={[{ href: streamHref, label: humanizeFieldLabel(streamName) }]}
+        trail={[{ href: "/explore", label: "Explore" }]}
         intro={<>{humanizeFieldLabel(streamName)} · {sourceLabel} · {updatedAt}</>}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
       >
         <RowGroup>
-          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties).map(([name, value]) => (
+          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title).map(([name, value]) => (
             <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
               <p className="rr-g-record-text">{formatRecordFieldValue(value, name, undefined, deriveFieldSchemaTypes(recordMetadata)[name])?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
             </Field>

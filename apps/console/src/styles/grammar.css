@@ -785,3 +785,8 @@ button.rr-g-chip:focus-visible {
 
 /* Record fields read as text, including multi-paragraph source content. */
 .rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+
+/* Read-only record fields keep the same vertical rhythm as ordinary rows. */
+.rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }
+
+.rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
