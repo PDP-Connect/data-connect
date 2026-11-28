@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRecordPreview } from "@pdpp/display";
-import { exploreRecordTitle } from "./explore-presentation.ts";
+import { exploreRecordTitle, exploreRecordSecond } from "./explore-presentation.ts";
 
 test("round-6: only a declared title names a record", () => {
   for (const preview of [
@@ -61,4 +61,10 @@ test("round-6: shared identity marks a title fallback as derived even with body,
   const identity = recordIdentityView({kind: "message", body: "Body", author: "Sender", amount: "12.00"}, "Messages");
   assert.equal(identity.primary, "Messages");
   assert.equal(identity.isDerived, true);
+});
+
+test("round-6: declared secondary and actor values stay context even when short or numeric", () => {
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", author: "42"}}), "Mail · 42");
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}), "Mail · false");
+  assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", snippet: "123"}), "Mail · 123");
 });

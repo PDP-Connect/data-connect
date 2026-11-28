@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { humanRecordTitle, rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
@@ -81,5 +81,5 @@ export function exploreRecordSecond(entry: Pick<ExplorerFeedEntry, "stream" | "p
   const named = exploreRecordTitle(entry) !== kind;
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
   if (named) return secondary ?? `${exploreKindLabel(entry.stream)} · ${source}`;
-  return [source, secondary ?? humanRecordTitle(entry.preview?.author)].filter(Boolean).join(" · ");
+  return [source, secondary ?? entry.preview?.author?.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ");
 }
