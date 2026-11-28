@@ -70,6 +70,7 @@ export interface StreamRecord {
   emitted_at: string;
   id: string;
   object: "record";
+  expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
    * populated on the single-record-detail read (`getRecord()` below) — the
@@ -259,7 +260,7 @@ async function manifestsDir(): Promise<string | null> {
 }
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | number | undefined | null>) {
+async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -268,7 +269,9 @@ async function authedFetch(path: string, params?: Record<string, string | number
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
+        for (const value of Array.isArray(v) ? v : [v]) {
+          url.searchParams.append(k, String(value));
+        }
       }
     }
   }
@@ -534,9 +537,10 @@ export async function getRecord(
   connectorId: string,
   stream: string,
   recordId: string,
-  opts: ConnectionReadOptions = {}
+  opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
+    "expand[]": opts.expand,
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,

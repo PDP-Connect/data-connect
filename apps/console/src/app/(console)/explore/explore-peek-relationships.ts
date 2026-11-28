@@ -163,16 +163,25 @@ export async function buildPeekRelationships(
 
 /** Reuse only declared, parent-filtered links. No child reads and no guessed keys. */
 export function partLinksForRecord(streams: readonly FeedStream[], relationships: Pick<PeekRelationships, "relatedLinks" | "reverseChildListLinks">) {
-  const candidates = [...relationships.relatedLinks.filter(link => link.navigable && link.href).map(link => ({stream: link.targetStream, href: link.href!})),
-    ...relationships.reverseChildListLinks.map(link => ({stream: link.childStream, href: link.href}))];
+  const forwardLinks = relationships.relatedLinks.flatMap(link => {
+    const reverse = relationships.reverseChildListLinks.find(reverse =>
+      reverse.childStream === link.targetStream && reverse.foreignKey === link.childParentKeyField);
+    const href = link.navigable ? link.href : reverse?.href;
+    return href ? [{stream: link.targetStream, relation: link.relation, href}] : [];
+  });
+  const candidates = [...forwardLinks,
+    ...relationships.reverseChildListLinks.map(link => ({stream: link.childStream, relation: undefined, href: link.href}))];
   const seen = new Set<string>();
+  const linkedStreams = new Set<string>();
   return candidates.flatMap(link => {
+    if (!link.relation && linkedStreams.has(link.stream)) return [];
     const declaration = streams.find(stream => stream.name === link.stream);
-    if (!declaration || streamFeedRole(declaration, streams) !== "part" || seen.has(link.stream)) return [];
+    if (!declaration || streamFeedRole(declaration, streams) !== "part" || seen.has(link.relation ? `relation:${link.relation}` : `stream:${link.stream}`)) return [];
     const url = new URL(link.href, "http://local");
     const filters = [...url.searchParams].filter(([name]) => name.startsWith("filter["));
     if (!filters.length) return [];
-    seen.add(link.stream);
-    return [{stream: link.stream, href: link.href}];
+    seen.add(link.relation ? `relation:${link.relation}` : `stream:${link.stream}`);
+    linkedStreams.add(link.stream);
+    return [link];
   });
 }

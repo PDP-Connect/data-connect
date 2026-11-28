@@ -68,3 +68,25 @@ test("round-6: declared secondary and actor values stay context even when short 
   assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", preview: {kind: "message", body: "false", author: "Sender"}}), "Mail · false");
   assert.equal(exploreRecordSecond({stream: "messages", connectionDisplayName: "Mail", snippet: "123"}), "Mail · 123");
 });
+
+test("part links preserve two declared relations to the same stream", async () => {
+ const {partLinksForRecord} = await import("./explore-peek-relationships.ts");
+ const links = partLinksForRecord([{name: "bodies", display: {feed_role: "part"}}], {
+  relatedLinks: ["archive", "current"].map(relation => ({
+   relation, targetStream: "bodies", cardinality: "has_many" as const, navigable: true,
+   href: "/sources/mail/bodies?filter[message_id]=mail-1"
+  })), reverseChildListLinks: []
+ });
+ assert.deepEqual(links.map(link => link.relation), ["archive", "current"]);
+});
+
+test("a has_one expansion keeps its relation name on the existing reverse link", async () => {
+ const {partLinksForRecord} = await import("./explore-peek-relationships.ts");
+ const {buildRelatedLinks} = await import("../sources/lib/relationships.ts");
+ const links = partLinksForRecord([{name: "bodies", display: {feed_role: "part"}}], {
+  relatedLinks: buildRelatedLinks([{name: "body", target_stream: "bodies", cardinality: "has_one", child_parent_key_field: "message_id", usable: true}], {connectionId: "mail", parentRecordKey: "mail-1"}),
+  reverseChildListLinks: [{childStream: "bodies", foreignKey: "message_id", href: "/sources/mail/bodies?filter[message_id]=mail-1"}]
+ });
+ assert.equal(links.length, 1);
+ assert.equal(links[0]?.relation, "body");
+});

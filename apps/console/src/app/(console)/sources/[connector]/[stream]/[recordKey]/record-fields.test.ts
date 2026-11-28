@@ -11,3 +11,13 @@ test("record fields follow schema order with naming fields first and no empty fi
 test("the field that repeats the record name is omitted", () => {
   assert.deepEqual(recordFieldEntries({ name: "Portal 1", playtime_forever: 60 }, [], undefined, "Portal 1"), [["playtime_forever", 60]]);
 });
+
+test("declared dates and event times use the record's human time, not raw ISO", async () => {
+  const { recordDateText } = await import("./record-fields.ts");
+  const value = "2026-11-28T12:00:00Z";
+  const now = Date.parse("2026-11-28T13:00:00Z");
+  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now), "1 hour ago");
+  assert.equal(recordDateText(value, undefined, "event-time", now), "1 hour ago");
+  assert.equal(recordDateText(value, {}, undefined, now), null);
+  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now), null);
+});

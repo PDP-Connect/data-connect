@@ -1,0 +1,95 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
+import type {
+	ExpandCapability,
+	StreamMetadata,
+	StreamRecord,
+} from "../../../../lib/rs-client.ts";
+
+/** Discovery chooses requests; only the server's expansion authority may return child data. */
+export function partExpansionNames(
+	streams: readonly FeedStream[],
+	capabilities: ExpandCapability[],
+) {
+	return capabilities
+		.filter(
+			(capability) =>
+				capability.usable === true &&
+				capability.granted !== false &&
+				streams.some(
+					(stream) =>
+						stream.name === (capability.target_stream ?? capability.stream) &&
+						streamFeedRole(stream, streams) === "part",
+				),
+		)
+		.map((capability) => capability.name);
+}
+
+/** An optional expansion must never turn a readable record into an error page. */
+export async function readWithOptionalParts<T>(
+	read: (names: string[]) => Promise<T>,
+	names: string[],
+): Promise<T> {
+	try {
+		return await read(names);
+	} catch (error) {
+		if (!names.length) {
+			throw error;
+		}
+		return read([]);
+	}
+}
+
+export function presentRecordParts(
+	links: { stream: string; relation?: string; href: string }[],
+	capabilities: ExpandCapability[],
+	expanded: StreamRecord["expanded"] = {},
+	metadata: Record<string, StreamMetadata | null> = {},
+) {
+	return links.map((link) => {
+		const capability = capabilities.find(
+			(item) => item.name === link.relation &&
+				(item.target_stream ?? item.stream) === link.stream,
+		);
+		const value =
+			capability?.usable === true && capability.granted !== false
+				? expanded?.[capability.name] : undefined;
+		const records = value ? ("id" in value ? [value] : value.data) : [];
+		const texts: string[] = [];
+		const rows: StreamRecord[] = [];
+		for (const record of records) {
+			const text = Object.entries(
+				metadata[link.stream]?.field_capabilities ?? {},
+			).flatMap(([name, field]) => {
+				const value = record.data[name];
+				return field.granted !== false &&
+					capability?.cardinality === "has_one" &&
+					field.role === "primary-title" &&
+					typeof value === "string" &&
+					value.trim() !== ""
+					? [value]
+					: [];
+			});
+			if (text.length) {
+				texts.push(...text);
+			} else {
+				rows.push(record);
+			}
+		}
+		const list = value && !("id" in value) ? value : null;
+		const total = list?.total ?? records.length;
+		return {
+			...link,
+			texts,
+			rows: rows.slice(0, 5),
+			fallback: !value || !records.length,
+			allLabel:
+				rows.length > 5 || list?.has_more
+					? list?.has_more && list.total === undefined
+						? "All"
+						: `All ${total}`
+					: null,
+		};
+	});
+}
