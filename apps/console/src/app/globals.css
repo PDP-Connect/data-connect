@@ -27,6 +27,7 @@
 @import "@pdpp/brand-react/shell.css";
 /* The grammar: page kinds, rows, state marks, copy fields and the two button sizes. Last, so the
    shapes win over the brand sheet's own sizes. See: apps/console/src/styles/grammar.css. */
+@import "../styles/grammar-tokens.css";
 @import "../styles/grammar.css";
 
 /*

@@ -10,17 +10,20 @@
  *     Field (id "token-name", label "Name") around the input with id "token-name"
  *     div.rr-g-form__submit around the submit button
  *
- * `id` ties the label to the control; the control carries the same id.
+ * `id` ties the label to the control; the control carries the same id. It draws the shared brand
+ * field's elements (`.pdpp-field`, its label and hint, as `@pdpp/brand-react` `IcField` does) and
+ * grammar.css sizes them and draws the control inside: a plain input, select or textarea, or the
+ * brand `IcInput`, looks the same here.
  */
 
 import type { ReactNode } from "react";
 
 export function Field({ id, label, help, children }: { id?: string | undefined; label: ReactNode; help?: ReactNode; children: ReactNode }) {
   return (
-    <div className="rr-g-field">
-      {id ? <label className="rr-g-field__label" htmlFor={id}>{label}</label> : <span className="rr-g-field__label">{label}</span>}
+    <div className="pdpp-field rr-g-field">
+      {id ? <label className="pdpp-field__label" htmlFor={id}>{label}</label> : <span className="pdpp-field__label">{label}</span>}
       {children}
-      {help ? <p className="rr-g-field__help">{help}</p> : null}
+      {help ? <span className="pdpp-field__hint">{help}</span> : null}
     </div>
   );
 }

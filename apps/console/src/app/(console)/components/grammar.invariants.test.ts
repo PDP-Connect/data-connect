@@ -51,10 +51,10 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/audit/page.tsx": [14, 5, 0, 0, 1],
   "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 8, 0, 1, 3],
-  "(console)/connect/browser-session/[connectorId]/page.tsx": [28, 21, 0, 2, 3],
-  "(console)/connect/manual-upload/[connectorId]/page.tsx": [63, 40, 0, 2, 4],
+  "(console)/connect/browser-session/[connectorId]/page.tsx": [22, 16, 0, 2, 3],
+  "(console)/connect/manual-upload/[connectorId]/page.tsx": [44, 27, 0, 2, 4],
   "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 8, 0, 1, 3],
-  "(console)/connect/static-secret/[connectorId]/page.tsx": [28, 21, 0, 2, 3],
+  "(console)/connect/static-secret/[connectorId]/page.tsx": [22, 16, 0, 2, 3],
   "(console)/connect/status/[connectionId]/page.tsx": [22, 10, 1, 1, 4],
   "(console)/connect/technical/page.tsx": [43, 28, 3, 0, 1],
   "(console)/deployment/page.tsx": [5, 8, 1, 2, 0],
@@ -77,25 +77,25 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/notifications/page.tsx": [42, 18, 2, 1, 3],
   "(console)/page.tsx": [38, 16, 1, 0, 4],
   "(console)/schedules/page.tsx": [34, 15, 0, 1, 1],
-  "(console)/search/page.tsx": [19, 17, 1, 0, 0],
+  "(console)/search/page.tsx": [15, 15, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [8, 8, 0, 1, 2],
-  "(console)/settings/page.tsx": [32, 21, 0, 0, 2],
-  "(console)/settings/remote-access/page.tsx": [119, 84, 0, 0, 23],
-  "(console)/settings/sign-in/page.tsx": [33, 20, 0, 0, 5],
-  "(console)/settings/technical/page.tsx": [119, 84, 0, 0, 23],
+  "(console)/settings/page.tsx": [18, 14, 0, 0, 2],
+  "(console)/settings/remote-access/page.tsx": [113, 81, 0, 0, 23],
+  "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
+  "(console)/settings/technical/page.tsx": [113, 81, 0, 0, 23],
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [17, 7, 0, 3, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [29, 21, 4, 2, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [29, 19, 4, 2, 0],
   "(console)/sources/[connector]/[stream]/page.tsx": [53, 28, 3, 1, 0],
-  "(console)/sources/[connector]/page.tsx": [192, 179, 2, 13, 16],
-  "(console)/sources/[connector]/technical/page.tsx": [192, 179, 2, 13, 16],
+  "(console)/sources/[connector]/page.tsx": [183, 172, 2, 13, 16],
+  "(console)/sources/[connector]/technical/page.tsx": [183, 172, 2, 13, 16],
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 4],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 0],
   "(console)/sources/page.tsx": [9, 6, 1, 2, 10],
   "(console)/sources/technical/history/page.tsx": [33, 18, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [67, 45, 0, 1, 10],
-  "(console)/syncs/[runId]/page.tsx": [136, 71, 2, 3, 7],
-  "(console)/syncs/[runId]/stream/page.tsx": [64, 44, 0, 1, 11],
-  "(console)/syncs/[runId]/technical/page.tsx": [124, 65, 2, 1, 3],
+  "(console)/stream-playground/page.tsx": [59, 39, 0, 1, 10],
+  "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],
+  "(console)/syncs/[runId]/stream/page.tsx": [56, 38, 0, 1, 11],
+  "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
   "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 4],
   "(console)/syncs/page.tsx": [9, 1, 0, 0, 3],
   "consent/page.tsx": [2, 17, 0, 2, 2],
@@ -183,5 +183,28 @@ test("a page with no budget has at most one filled button and no fold", () => {
         ...(counts.fold > 0 ? [`${page}: a fold outside Technical details`] : []),
       ];
     });
+  assert.deepEqual(offenders, []);
+});
+
+/*
+ * Tokens in two tiers (grammar-tokens.css): the scale holds raw values, each once; a role names
+ * what a value is for and reads only the scale; the shapes (grammar.css) read only roles. So one
+ * sheet that sets roles changes the look everywhere, and no shape holds a literal size or colour.
+ */
+test("the shapes read role tokens only, and roles read the scale only", () => {
+  const styles = join(APP, "..", "styles");
+  const tokens = readFileSync(join(styles, "grammar-tokens.css"), "utf8");
+  const grammar = readFileSync(join(styles, "grammar.css"), "utf8");
+  const declarations = [...tokens.matchAll(/^\s*(--[\w-]+):\s*([^;]+);/gm)].map((m) => ({ name: m[1]!, value: m[2]!.trim() }));
+  const scale = new Set(declarations.filter((d) => /^--(?:scale|type|wght|measure|round|tracking)-/.test(d.name)).map((d) => d.name));
+  const roles = declarations.filter((d) => !scale.has(d.name));
+  const offenders: string[] = [];
+  for (const d of declarations.filter((d) => scale.has(d.name))) if (/var\(/.test(d.value)) offenders.push(`scale ${d.name} reads another token`);
+  for (const d of roles) {
+    if (/\d(?:px|rem|em)\b|^\d+$/.test(d.value) && d.name !== "--leading-title") offenders.push(`role ${d.name} holds a raw value: ${d.value}`);
+  }
+  const body = grammar.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@media[^{]*\{/g, "{");
+  for (const m of body.matchAll(/\b\d+(?:\.\d+)?(?:px|rem|em)\b|#[0-9a-f]{3,8}\b|\boklch\(|\brgba?\(|\bfont-weight:\s*\d/gi)) offenders.push(`grammar.css holds a literal: ${m[0]}`);
+  for (const m of body.matchAll(/var\((--(?:scale|type|wght|measure|round|tracking)-[\w-]+)\)/g)) offenders.push(`grammar.css reads the scale directly: ${m[1]}`);
   assert.deepEqual(offenders, []);
 });

@@ -67,7 +67,9 @@ test("the header shows the account line and a 48px source mark", async () => {
   assert.doesNotMatch(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name \?\? source\.device_id/);
   // DIRECTION.md §One data source: the source logo leads the head. GRAMMAR.md 2: a Thing's mark is 40px.
   assert.match(src, /mark=\{<ConnectorMark connectorId=\{connectorId\}/);
-  assert.match(readFileSync(`${HERE}../../../../styles/ink-carbon.css`, "utf8"), /--thing-mark: 40px;/);
+  const tokens = readFileSync(`${HERE}../../../../styles/grammar-tokens.css`, "utf8");
+  assert.match(tokens, /--thing-mark: var\(--scale-40\);/);
+  assert.match(tokens, /--scale-40: 40px;/);
 });
 
 test("a disconnected source has setup in the header and Manage", async () => {

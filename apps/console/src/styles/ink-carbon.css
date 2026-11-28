@@ -135,35 +135,7 @@
   /* ─── Layout ─────────────────────────────────────────────────── */
   --spacing-sidebar: 232px;
 
-  /* ─── Grammar — the sizes every page shape takes (grammar.css) ─ */
-  /* Page: the shell pads the page by --page-margin; a page never adds its own. */
-  --page-margin: 32px;
-  --page-width: 64rem;
-  --page-width-task: 42rem;
-  --page-width-reading: 40rem;
-  --head-gap: 8px;
-  --group-gap: 32px;
-  /* Row: [mark] name / one second line … [trailing]. */
-  --row-min: 56px;
-  --row-gap: 12px;
-  --row-mark: 32px;
-  --thing-mark: 40px;
-  --text-row: 15px;
-  --text-second: 13px;
-  --text-label: 13px;
-  --text-crumb: 13px;
-  --text-intro: 15px;
-  --text-state: 16px;
-  /* Buttons: two sizes. Chips: one height. State: one dot. */
-  --button-regular: 36px;
-  --button-large: 44px;
-  --button-pad: 14px;
-  --text-button: 14px;
-  --text-button-large: 15px;
-  --chip: 32px;
-  /* Forms: one field height. */
-  --field-height: 40px;
-  --state-dot: 8px;
+  /* The grammar's sizes (page, row, button, field) are in grammar-tokens.css. */
 
   /* ─── Legacy aliases (explorer/labs compatibility) ──────────── */
   --primary-wash: var(--primary-tint);
@@ -264,6 +236,5 @@
   :root {
     --text-title: 23px;
     --text-body: 16px;
-    --page-margin: 16px;
   }
 }

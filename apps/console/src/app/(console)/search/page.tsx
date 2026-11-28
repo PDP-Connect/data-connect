@@ -5,7 +5,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { ListPage } from "../components/page-kinds.tsx";
-import { Input } from "@pdpp/operator-ui/ui/input";
+import { Field } from "../components/field.tsx";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
@@ -149,21 +149,19 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
       trail={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
     >
 
-      <form className="mb-6" method="get">
-        <label className="mb-1 block" htmlFor="jump-q">
-          <span className="pdpp-eyebrow text-muted-foreground">Search by ID</span>
-        </label>
-        <div className="flex min-w-0">
-          <Input
+      <form className="rr-g-form" method="get">
+        <Field id="jump-q" label="Search by ID">
+          <input
             autoFocus
-            className="flex-1 rounded-r-none border-r-0 focus-visible:z-10"
             defaultValue={query}
             id="jump-q"
             name="q"
             placeholder="Paste an ID…"
             type="search"
           />
-          <Button tone="outlined" className="-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10" type="submit">
+        </Field>
+        <div className="rr-g-form__submit">
+          <Button tone="outlined" type="submit">
             Search
           </Button>
         </div>

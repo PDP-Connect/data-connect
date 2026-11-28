@@ -1,9 +1,9 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import type { projectSetupOperation } from "pdpp-reference-implementation/reachability-projection"
-import { Input } from "@/components/ui/input.tsx"
+import { Field } from "../components/field.tsx"
 import { openResource } from "../../../../../../src/lib/open-resource"
 import type { requestReachability } from "./reachability-client.ts"
 import {
@@ -101,6 +101,7 @@ function SetupOperationAction({
   onApprove: (approval: Approval, input: Record<string, string>) => void
 }) {
   const [value, setValue] = useState("")
+  const fieldId = useId()
   const secret = action.kind === "provide-secret"
   // A pasted secret is held by its field alone, as in InputCard: never in state.
   const secretField = useRef<HTMLInputElement>(null)
@@ -172,10 +173,10 @@ function SetupOperationAction({
         </a>
       ) : null}
       {needsInput ? (
-        <label className="grid gap-2">
-          {label}
+        <Field id={fieldId} label={label}>
           {secret ? (
-            <Input
+            <input
+              id={fieldId}
               autoComplete="off"
               disabled={busy}
               onChange={() => setFilled(secretField.current?.value !== "")}
@@ -185,6 +186,7 @@ function SetupOperationAction({
             />
           ) : action.step?.options ? (
             <select
+              id={fieldId}
               disabled={busy}
               onChange={event => setValue(event.target.value)}
               value={value}
@@ -197,7 +199,8 @@ function SetupOperationAction({
               ))}
             </select>
           ) : (
-            <Input
+            <input
+              id={fieldId}
               autoComplete="off"
               disabled={busy}
               onChange={event => setValue(event.target.value)}
@@ -206,7 +209,7 @@ function SetupOperationAction({
               value={value}
             />
           )}
-        </label>
+        </Field>
       ) : null}
     </SetupApprovalCard>
   )
@@ -246,6 +249,7 @@ function InputCard({
   const secret = action.kind === "provide-secret"
   const secretField = useRef<HTMLInputElement>(null)
   const [typed, setTyped] = useState("")
+  const fieldId = useId()
   const [filled, setFilled] = useState(false)
   const approval = approvalFor(action)
 // The action contract says `required: false` for an input that may stay blank; a blank one is omitted.
@@ -258,10 +262,10 @@ function InputCard({
       <h3 className="pdpp-label">Needs your action</h3>
       <p role="status">{secret ? `Add your ${service} token to finish.` : `Add your ${service} details to finish.`}</p>
       {action.help ? <p>{action.help}</p> : null}
-      <label className="grid gap-2">
-        {label}
+      <Field id={fieldId} label={label}>
         {secret ? (
-          <Input
+          <input
+            id={fieldId}
             autoComplete="off"
             disabled={busy}
             onChange={() => setFilled(secretField.current?.value !== "")}
@@ -270,7 +274,7 @@ function InputCard({
             type="password"
           />
         ) : options ? (
-          <select disabled={busy} onChange={event => setTyped(event.target.value)} value={typed}>
+          <select id={fieldId} disabled={busy} onChange={event => setTyped(event.target.value)} value={typed}>
             <option value="">Choose an option</option>
             {options.map(option => (
               <option key={option.value} value={option.value}>
@@ -279,7 +283,8 @@ function InputCard({
             ))}
           </select>
         ) : (
-          <Input
+          <input
+            id={fieldId}
             autoComplete="off"
             disabled={busy}
             onChange={event => setTyped(event.target.value)}
@@ -288,7 +293,7 @@ function InputCard({
             value={typed}
           />
         )}
-      </label>
+      </Field>
       {obtain ? (
         <a className="text-primary underline underline-offset-4" href={obtain.href} rel="noreferrer" target="_blank">
           {secret ? "Get a token" : "Where to get it"}
@@ -581,6 +586,7 @@ export function ProviderSetup({
   // True from the click until the chain stops. Set synchronously, so a second click cannot start a second chain.
   const chainRunning = useRef(false)
   const [account, setAccount] = useState("")
+  const fieldId = useId()
   const [tailnet, setTailnet] = useState("")
   const [dnsUrl, setDnsUrl] = useState<string | null>(null)
   useEffect(() => {
@@ -710,14 +716,12 @@ export function ProviderSetup({
         {cancelButton}
         {chainAsksFields(action) ? (
           <>
-            <label className="grid gap-2">
-              Email address
-              <Input autoComplete="off" disabled={busy} onChange={event => setAccount(event.target.value)} placeholder="name@example.com" type="email" value={account} />
-            </label>
-            <label className="grid gap-2">
-              Your Tailscale address
-              <Input autoComplete="off" disabled={busy} onChange={event => setTailnet(event.target.value)} placeholder="Name shown in Tailscale" type="text" value={tailnet} />
-            </label>
+            <Field id={`${fieldId}-account`} label="Email address">
+              <input id={`${fieldId}-account`} autoComplete="off" disabled={busy} onChange={event => setAccount(event.target.value)} placeholder="name@example.com" type="email" value={account} />
+            </Field>
+            <Field id={`${fieldId}-tailnet`} label="Your Tailscale address">
+              <input id={`${fieldId}-tailnet`} autoComplete="off" disabled={busy} onChange={event => setTailnet(event.target.value)} placeholder="Name shown in Tailscale" type="text" value={tailnet} />
+            </Field>
             <p>
               Find this address on the DNS page of your Tailscale admin console.{" "}
               <a href={dnsUrl ?? TAILNET_NAME_HELP_URL} rel="noreferrer" target="_blank">

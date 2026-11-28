@@ -7,6 +7,8 @@ import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useRef, useState } from "react"
 import { exportRecoveryKitAction } from "./recovery-key-actions.ts"
 import { Button } from "../components/button.tsx";
+import { Field } from "../components/field.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 
 /**
  * Exports the Personal Server recovery kit as a printable code. The kit holds
@@ -116,44 +118,40 @@ export function RecoveryKeySetting({
   }
 
   return (
-    <div className="grid gap-3">
-      <p className="pdpp-caption text-muted-foreground">
+    <div className="rr-g-stack">
+      <p className="rr-g-second">
         DataConnect locks your saved sign-ins with a key that this computer keeps. If the computer ever loses that key, this code unlocks them again. If your DataConnect database is encrypted, it also restores the key that unlocks your data. Keep it somewhere safe, such as a password manager. It does not hold your data: keep a backup of your DataConnect files as well. Anyone who has both can read everything.
       </p>
 
       {notice ? (
-        <p
-          className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          role="alert"
-        >
-          {NOTICE_WORDS[notice === "failed" ? "wrong" : notice]}
-          {notice === "not-set" ? (
-            <>
-              {" "}
-              <a className="underline" href="/settings/sign-in">Password and sign-in</a>
-            </>
-          ) : null}
+        <p role="alert">
+          <StateMark tone="attention">
+            {NOTICE_WORDS[notice === "failed" ? "wrong" : notice]}
+            {notice === "not-set" ? (
+              <>
+                {" "}
+                <a className="underline" href="/settings/sign-in">Password and sign-in</a>
+              </>
+            ) : null}
+          </StateMark>
         </p>
       ) : null}
 
       {error ? (
         <>
-        <p
-          className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          role="alert"
-        >
-          Could not show the recovery code. Try again.
+        <p role="alert">
+          <StateMark tone="attention">Could not show the recovery code. Try again.</StateMark>
         </p>
         <Diagnostics><pre>{error}</pre></Diagnostics></>
       ) : null}
 
       {view === "revealed" && code ? (
-        <div className="grid gap-2">
-          <pre className="select-all break-all rounded-md border border-border/70 bg-muted/10 px-3 py-2 text-[15px] text-foreground">
+        <div className="rr-g-stack">
+          <pre className="rr-g-code select-all">
             {code}
           </pre>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button tone="outlined" className="justify-self-start"
+          <div className="rr-g-buttons">
+            <Button tone="outlined"
               onClick={copyCode}
               type="button"
             >
@@ -163,7 +161,7 @@ export function RecoveryKeySetting({
               Done
             </Button>
             {copyState === "failed" ? (
-              <span className="pdpp-caption text-muted-foreground">
+              <span className="rr-g-second">
                 Could not copy automatically. Select the code above and copy it manually.
               </span>
             ) : null}
@@ -172,41 +170,32 @@ export function RecoveryKeySetting({
       ) : null}
 
       {view === "asking" ? (
-        <form className="grid max-w-xl gap-3" onSubmit={runExport}>
-          <label className="grid gap-1 text-sm">
-            Enter your password to show your recovery code
+        <form className="rr-g-form" onSubmit={runExport}>
+          <Field
+            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/sign-in">Password and sign-in</a>.</> : undefined}
+            id="recovery-password"
+            label="Enter your password to show your recovery code"
+          >
             <input
               autoComplete="current-password"
-              className="rounded-md border border-border bg-background px-3 py-2"
+              id="recovery-password"
               onChange={event => setPassword(event.target.value)}
               required
               type="password"
               value={password}
             />
-          </label>
-          {passwordSource === "desktop" ? (
-            <p className="pdpp-caption text-muted-foreground">
-              You can see your password under <a className="underline" href="/settings/sign-in">Password and sign-in</a>.
-            </p>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button tone="outlined"
-              disabled={busy}
-              type="submit"
-            >
+          </Field>
+          <div className="rr-g-form__submit">
+            <Button tone="outlined" disabled={busy} type="submit">
               {busy ? "Checking…" : "Show recovery code"}
             </Button>
-            <Button tone="outlined"
-              disabled={busy}
-              onClick={cancel}
-              type="button"
-            >
+            <Button tone="outlined" disabled={busy} onClick={cancel} type="button">
               Cancel
             </Button>
           </div>
         </form>
       ) : view === "hidden" ? (
-        <Button tone="outlined" className="justify-self-start"
+        <Button tone="outlined"
           onClick={() => {
             setCode(null)
             setView("asking")

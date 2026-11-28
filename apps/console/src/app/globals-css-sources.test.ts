@@ -85,5 +85,6 @@ test("on a touch screen a text field is at least 44 px high (a field takes no ::
 	assert.ok(coarse, "a coarse-pointer block");
 	const field = coarse.match(/input:not\([^)]*\)[^{]*\{([^}]*)\}/)?.[1];
 	assert.ok(field, "a rule for text fields");
-	assert.match(field, /min-height:\s*44px/);
+	// 44px, or the grammar's --touch-min role, which is the 44px step of the scale (grammar-tokens.css).
+	assert.match(field, /min-height:\s*(?:44px|var\(--touch-min\))/);
 });

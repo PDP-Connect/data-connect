@@ -61,7 +61,7 @@ const TECHNICAL_SECTIONS_FOLDED_RE =
   /<details[\s\S]*?<Section title="Summary">[\s\S]*?<Section title="Freshness">[\s\S]*?<\/details>/;
 const BANNED_MAIN_WORDS_RE = /\b(?:manifest|cursor|sample|has_many|run|connector|grant|trace|projection)\b/i;
 const MISSING_FIELD_SENTENCE_RE = /checked record\$\{field\.nullCount === 1 \? " is" : "s are"\} missing/;
-const ZERO_SAMPLE_GUARD_RE = /health\.sampled === 0 \? <p[^>]*>No records to check yet\.<\/p>[\s\S]*?health\.sampled > 0 && fields\.length > 0/;
+const ZERO_SAMPLE_GUARD_RE = /health\.sampled === 0 \? <EmptyRows note="No records to check yet\." \/>[\s\S]*?health\.sampled > 0 && fields\.length > 0/;
 const EVERY_FIELD_SENTENCE_RE = /Every checked record has/;
 const PLAIN_DETAILS_LEAD_IN_RE = /Here is how we checked these records\./;
 

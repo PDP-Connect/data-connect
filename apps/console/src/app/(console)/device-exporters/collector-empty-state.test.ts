@@ -15,7 +15,7 @@ test("Experimental is a badge, not a plain word in the title", async () => {
   // GRAMMAR.md: the pill is the shared .rr-g-tag, drawn once in grammar.css.
   assert.match(page, /className="rr-g-tag"/);
   const grammar = await readFile(`${HERE}../../../styles/grammar.css`, "utf8");
-  assert.match(grammar, /\.rr-g-tag \{[^}]*border-radius: 999px;/);
+  assert.match(grammar, /\.rr-g-tag \{[^}]*border-radius: var\(--pill\);/);
 });
 
 test("the empty line has room above it, away from the button", async () => {

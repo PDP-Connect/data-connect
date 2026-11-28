@@ -41,7 +41,7 @@
 }
 .rr-g-page[data-page-kind="technical"] pre {
   margin: 0;
-  padding: 12px;
+  padding: var(--pad-block);
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -51,16 +51,16 @@
 /* Prose on a document page: a heading per part, paragraphs at row size. */
 .rr-g-prose {
   display: grid;
-  gap: 12px;
+  gap: var(--gap-stack);
   font-size: var(--text-row);
-  line-height: 24px;
+  line-height: var(--leading-state);
   color: var(--foreground);
 }
 .rr-g-prose :is(h2) {
-  margin: 20px 0 0;
+  margin: var(--prose-head-gap) 0 0;
   font-size: var(--text-state);
-  font-weight: 600;
-  line-height: 24px;
+  font-weight: var(--weight-title);
+  line-height: var(--leading-state);
 }
 .rr-g-prose p {
   margin: 0;
@@ -74,15 +74,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--gap-tight);
   margin: 0;
   font-size: var(--text-crumb);
-  line-height: 20px;
+  line-height: var(--leading-second);
   color: var(--foreground-faint);
 }
 .rr-g-page__trail a {
   color: inherit;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--underline-offset-tight);
 }
 .rr-g-page__trail a:hover {
   color: var(--foreground);
@@ -93,13 +93,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--gap-stack);
   min-width: 0;
 }
 .rr-g-page__name {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--gap-stack);
   min-width: 0;
 }
 .rr-g-page__mark {
@@ -117,24 +117,24 @@
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-title);
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.022em;
+  font-weight: var(--weight-title);
+  line-height: var(--leading-title);
+  letter-spacing: var(--title-tracking);
   color: var(--foreground);
 }
 .rr-g-page__count {
-  margin-left: 8px;
+  margin-left: var(--gap-inline);
   font-size: var(--text-second);
-  font-weight: 400;
+  font-weight: var(--weight-plain);
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 .rr-g-page__intro {
   margin: 0;
-  max-width: 40rem;
+  max-width: var(--prose-width);
   font-size: var(--text-intro);
-  line-height: 22px;
+  line-height: var(--leading-row);
   color: var(--muted-foreground);
 }
 .rr-g-page__state {
@@ -142,9 +142,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: var(--gap-inline) var(--gap-form);
   font-size: var(--text-state);
-  line-height: 24px;
+  line-height: var(--leading-state);
   color: var(--foreground);
 }
 /* A Check page's verdict when the page body draws it (it is computed where the checks run):
@@ -152,7 +152,7 @@
 .rr-g-verdict {
   margin: 0;
   font-size: var(--text-state);
-  line-height: 24px;
+  line-height: var(--leading-state);
   color: var(--foreground);
 }
 .rr-g-page__body > .rr-g-verdict:first-child {
@@ -177,16 +177,16 @@
 .rr-g-page__submit {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--gap-stack);
   margin-top: var(--group-gap);
 }
 .rr-g-page__submit[data-sticky] {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  padding-block: 12px 16px;
+  padding-block: var(--pad-block) var(--pad-sticky-end);
   background: var(--background);
-  border-top: 1px solid var(--border);
+  border-top: var(--hairline) solid var(--border);
 }
 /* A block in the submit slot (a confirm sentence and its buttons) takes the full line; buttons keep their label width. */
 .rr-g-page__submit > :not(.pdpp-btn, a, button) {
@@ -210,36 +210,36 @@
 .rr-g-tag {
   display: flex;
   width: fit-content;
-  margin-bottom: 4px;
-  padding: 1px 8px;
+  margin-bottom: var(--gap-label);
+  padding: var(--hairline) var(--gap-inline);
   font-size: var(--text-second);
-  font-weight: 500;
-  line-height: 20px;
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
   letter-spacing: 0;
   color: var(--muted-foreground);
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill);
 }
 
 /* Technical details folded at the foot: ids and raw answers nobody acts on. */
 .rr-g-technical > summary {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--touch-min);
   font-size: var(--text-second);
   color: var(--muted-foreground);
   text-decoration: underline;
-  text-underline-offset: 4px;
+  text-underline-offset: var(--underline-offset);
   cursor: pointer;
 }
 .rr-g-technical[open] > summary {
-  margin-bottom: 12px;
+  margin-bottom: var(--gap-stack);
 }
 
 /* Line icons from the bundled set: 16px, third text colour (GRAMMAR.md 9). */
 .rr-g-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--icon);
+  height: var(--icon);
   flex: none;
   color: var(--foreground-faint);
 }
@@ -257,7 +257,7 @@
 }
 @media (min-width: 860px) {
   .rr-g-split {
-    grid-template-columns: minmax(0, 1fr) 22rem;
+    grid-template-columns: minmax(0, 1fr) var(--aside-width);
   }
 }
 
@@ -266,7 +266,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  scroll-margin-top: 64px;
+  scroll-margin-top: var(--anchor-offset);
 }
 /* Groups inside a wrapper that is not the page body (a pager) keep the same space between them. */
 :not(.rr-g-page__body) > .rr-g-group + .rr-g-group {
@@ -277,21 +277,21 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 16px;
-  margin-bottom: 4px;
+  gap: var(--gap-label) var(--gap-form);
+  margin-bottom: var(--gap-label);
 }
 .rr-g-group__label {
   margin: 0;
   font-size: var(--text-label);
-  font-weight: 500;
-  line-height: 20px;
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
 .rr-g-group__note {
-  margin: 0 0 4px;
-  max-width: 40rem;
+  margin: 0 0 var(--gap-label);
+  max-width: var(--prose-width);
   font-size: var(--text-second);
-  line-height: 20px;
+  line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
 .rr-g-group__body {
@@ -303,31 +303,47 @@
    row) takes no space of its own. */
 .rr-g-group__body > :where(p, form, dl, pre, nav, .rr-g-stack, [role="status"], [role="alert"]) {
   margin: 0;
-  padding-block: 12px;
+  padding-block: var(--pad-block);
   font-size: var(--text-row);
-  line-height: 22px;
+  line-height: var(--leading-row);
 }
 .rr-g-group__body > * + *,
 .rr-g-row + .rr-g-row,
 .rr-g-row__more + .rr-g-row {
-  border-top: 1px solid var(--border);
+  border-top: var(--hairline) solid var(--border);
 }
 
 /* Content roles inside a group or under an opened row: a stack, a second-text line, a value. */
 .rr-g-stack {
   display: grid;
-  gap: 12px;
-  max-width: 40rem;
+  gap: var(--gap-stack);
+  max-width: var(--prose-width);
   min-width: 0;
 }
 .rr-g-stack > * {
   margin: 0;
 }
+/* A button is the width of its label, also in a stack or a form. */
+:is(.rr-g-stack, .rr-g-form) > .pdpp-btn {
+  justify-self: start;
+}
 .rr-g-second {
   margin: 0;
   font-size: var(--text-second);
-  line-height: 20px;
+  line-height: var(--leading-second);
   color: var(--muted-foreground);
+}
+/* A value shown once to be kept (a recovery code, a password): monospace, wrapped, selectable. */
+.rr-g-code {
+  margin: 0;
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-row);
+  color: var(--foreground);
+  background: var(--muted);
+  border-radius: var(--radius-control);
 }
 .rr-g-value {
   font-variant-numeric: tabular-nums;
@@ -339,27 +355,27 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap-inline);
 }
 
 /* A line of quiet links (About's resources). */
 .rr-g-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--gap-inline) var(--gap-form);
 }
 .rr-g-links a {
   font-size: var(--text-second);
   color: var(--foreground);
   text-decoration: underline;
-  text-underline-offset: 4px;
+  text-underline-offset: var(--underline-offset);
 }
 
 /* ─── Row ────────────────────────────────────────────────────────────── */
 /* What a row opened (a confirm, a field, its own rows), right under it, with no hairline between. */
 .rr-g-row__more {
   min-width: 0;
-  padding: 0 0 16px;
+  padding: 0 0 var(--row-more-pad);
   font-size: var(--text-row);
 }
 .rr-g-group__body > .rr-g-row__more {
@@ -378,7 +394,7 @@
   align-items: center;
   column-gap: var(--row-gap);
   min-height: var(--row-min);
-  padding-block: 8px;
+  padding-block: var(--row-pad);
   color: inherit;
   text-decoration: none;
 }
@@ -387,12 +403,12 @@
 }
 a.rr-g-row:hover,
 button.rr-g-row:hover {
-  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 16px) 100%;
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
 }
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
 }
 button.rr-g-row {
   width: 100%;
@@ -418,8 +434,8 @@ button.rr-g-row {
 .rr-g-row__name {
   overflow-wrap: anywhere;
   font-size: var(--text-row);
-  font-weight: 500;
-  line-height: 22px;
+  font-weight: var(--weight-name);
+  line-height: var(--leading-row);
   color: var(--foreground);
 }
 .rr-g-row[data-tone="danger"] .rr-g-row__name {
@@ -428,7 +444,7 @@ button.rr-g-row {
 .rr-g-row__second {
   overflow-wrap: anywhere;
   font-size: var(--text-second);
-  line-height: 20px;
+  line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
 .rr-g-row__trail {
@@ -444,8 +460,8 @@ button.rr-g-row {
   white-space: nowrap;
 }
 .rr-g-row__chevron {
-  width: 16px;
-  height: 16px;
+  width: var(--icon);
+  height: var(--icon);
   color: var(--foreground-faint);
 }
 /* A list of rows drawn as a list (ul/ol) keeps no bullets or indent of its own. */
@@ -457,9 +473,9 @@ button.rr-g-row {
 /* Numbered steps inside a group: plain numbers, row-size text. */
 .rr-g-steps {
   display: grid;
-  gap: 6px;
+  gap: var(--gap-tight);
   margin: 0;
-  padding-left: 20px;
+  padding-left: var(--steps-indent);
   list-style: decimal;
   font-size: var(--text-row);
 }
@@ -472,7 +488,7 @@ button.rr-g-row {
   cursor: pointer;
   background: none;
   border: 0;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--underline-offset-tight);
 }
 .rr-g-inline:hover {
   text-decoration: underline;
@@ -489,7 +505,7 @@ button.rr-g-row {
   min-height: var(--row-min);
   margin: 0;
   padding-block: 0;
-  line-height: 22px;
+  line-height: var(--leading-row);
   font-size: var(--text-row);
   color: var(--muted-foreground);
 }
@@ -497,54 +513,71 @@ button.rr-g-row {
 /* ─── Form: fields, then the submit right under them ─────────────────── */
 .rr-g-form {
   display: grid;
-  gap: 16px;
-  max-width: 28rem;
+  gap: var(--gap-form);
+  max-width: var(--form-width);
   min-width: 0;
 }
-.rr-g-field {
+.rr-g-field.pdpp-field {
   display: grid;
-  gap: 6px;
+  gap: var(--gap-tight);
   min-width: 0;
 }
-.rr-g-field__label {
+.rr-g-field > .pdpp-field__label {
   font-size: var(--text-label);
-  font-weight: 500;
-  line-height: 20px;
+  font-weight: var(--weight-label);
+  line-height: var(--leading-second);
   color: var(--foreground);
 }
-.rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select) {
+/* The control inside a Field: a plain input, select or textarea, or the brand IcInput, drawn alike. */
+.rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea) {
   width: 100%;
   min-height: var(--field-height);
+  padding: var(--field-pad-block) var(--field-pad-inline);
+  font: inherit;
   font-size: var(--text-row);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
 }
-.rr-g-field textarea {
-  width: 100%;
-  font-size: var(--text-row);
+.rr-g-field :is(input, select, textarea):focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--hairline);
+}
+.rr-g-field :is(input, textarea)::placeholder {
+  color: var(--foreground-faint);
+}
+.rr-g-field input[type="number"] {
+  max-width: var(--field-number-width);
+}
+.rr-g-field input[type="file"] {
+  padding-block: var(--copy-pad);
 }
 /* A field cannot carry the invisible 44px hit area a button has, so on a touch screen it is drawn 44px. */
 @media (pointer: coarse) {
   .rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select) {
-    min-height: 44px;
+    min-height: var(--touch-min);
   }
 }
-.rr-g-field__help {
+.rr-g-field > .pdpp-field__hint {
+  display: block;
   margin: 0;
   font-size: var(--text-second);
-  line-height: 20px;
+  line-height: var(--leading-second);
   color: var(--muted-foreground);
 }
 .rr-g-form__submit {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: -4px;
+  gap: var(--gap-inline);
+  margin-top: calc(-1 * var(--gap-label));
 }
 /* A checkbox field: the box and its sentence on one line. */
 .rr-g-check {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--gap-check);
   font-size: var(--text-row);
 }
 
@@ -552,7 +585,7 @@ button.rr-g-row {
 .rr-g-state {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--gap-tight);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -562,39 +595,39 @@ button.rr-g-row {
   height: var(--state-dot);
   border-radius: 50%;
   background: currentColor;
-  transform: translateY(-1px);
+  transform: translateY(calc(-1 * var(--hairline)));
 }
 .rr-g-state[data-tone="attention"] {
-  font-weight: 500;
+  font-weight: var(--weight-emphasis);
   color: var(--attention);
 }
 .rr-g-state[data-tone="accent"] {
   color: var(--primary);
 }
 .rr-g-state[data-tone="danger"] {
-  font-weight: 500;
+  font-weight: var(--weight-emphasis);
   color: var(--destructive);
 }
 
 /* ─── Copy field ─────────────────────────────────────────────────────── */
 .rr-g-copywrap {
   display: grid;
-  gap: 4px;
+  gap: var(--gap-label);
   min-width: 0;
 }
 .rr-g-copy:focus-within {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--hairline);
 }
 .rr-g-copy {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--gap-inline);
   min-width: 0;
   min-height: var(--button-large);
-  padding: 4px 4px 4px 12px;
+  padding: var(--copy-pad) var(--copy-pad) var(--copy-pad) var(--field-pad-inline);
   background: var(--background);
-  border: 1px solid var(--control-border);
+  border: var(--hairline) solid var(--control-border);
   border-radius: var(--radius-control);
 }
 .rr-g-copy__value {
@@ -619,15 +652,15 @@ code.rr-g-copy__value {
 }
 .rr-g-copy__button {
   flex: none;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: var(--copy-button);
+  padding: 0 var(--select-pad);
   font: inherit;
   font-size: var(--text-second);
-  font-weight: 500;
+  font-weight: var(--weight-label);
   color: var(--foreground);
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--border-strong);
+  border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-control);
 }
 .rr-g-copy__button:hover {
@@ -647,7 +680,7 @@ code.rr-g-copy__value {
   min-height: var(--button-regular);
   padding: 0 var(--button-pad);
   font-size: var(--text-button);
-  font-weight: 500;
+  font-weight: var(--weight-button);
   border-radius: var(--radius-control);
 }
 /* A button that asked for the old 44px floor (`min-h-11`) draws the regular size; its press area is the
@@ -659,19 +692,19 @@ code.rr-g-copy__value {
 .pdpp-btn--lg,
 .pdpp-btn--lg.min-h-11 {
   min-height: var(--button-large);
-  padding: 0 18px;
+  padding: 0 var(--button-large-pad);
   font-size: var(--text-button-large);
-  font-weight: 600;
+  font-weight: var(--weight-button-large);
 }
 /* A select beside a filter's Apply: the regular button's height. */
 .rr-g-select {
   min-height: var(--button-regular);
-  padding: 0 10px;
+  padding: 0 var(--select-pad);
   font: inherit;
   font-size: var(--text-button);
   color: var(--foreground);
   background: var(--background);
-  border: 1px solid var(--control-border);
+  border: var(--hairline) solid var(--control-border);
   border-radius: var(--radius-control);
 }
 /* A quiet button: a text button with no box (a toggle, "Show all"); same height and press area. */
@@ -688,11 +721,11 @@ code.rr-g-copy__value {
 .rr-g-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--gap-tight);
   min-height: var(--chip);
-  padding: 0 12px;
+  padding: 0 var(--chip-pad);
   font-size: var(--text-second);
-  font-weight: 500;
-  border: 1px solid var(--control-border);
-  border-radius: 999px;
+  font-weight: var(--weight-label);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--pill);
 }

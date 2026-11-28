@@ -374,7 +374,8 @@ test("settings show one explanation per choice, a narrow number, and only useful
   assert.equal((settings.textContent ?? "").split("Increase this to copy older messages.").length, 2);
   assert.match(settings.textContent ?? "", /Last changed/);
   assert.ok(![...settings.querySelectorAll("button")].some((node) => node.textContent === "Cancel"));
-  assert.match(settings.querySelector('input[type="number"]')?.className ?? "", /!w-28/);
+  // The Field shape draws a number narrow (grammar.css, --field-number-width).
+  assert.ok(settings.querySelector('.rr-g-field input[type="number"]'));
   const pending = (await renderDemo("settings-question")).window.document.querySelector("#configuration");
   assert.match(pending?.textContent ?? "", /ChatGPT asked to change this/);
   assert.ok([...pending?.querySelectorAll("button") ?? []].some((node) => node.textContent === "Don't change"));

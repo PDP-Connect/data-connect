@@ -5,6 +5,7 @@ import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { CheckPage } from "../../../../components/page-kinds.tsx";
+import { EmptyRows } from "../../../../components/row.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
@@ -154,10 +155,8 @@ function StreamHealthReport({
         }>
 
       <Section title="What the records show">
-        {health.sampled === 0 ? <p className="pdpp-caption text-muted-foreground">No records to check yet.</p> : null}
-        {health.sampled > 0 && fields.length === 0 ? (
-          <p className="pdpp-caption text-muted-foreground">No field information is available.</p>
-        ) : null}
+        {health.sampled === 0 ? <EmptyRows note="No records to check yet." /> : null}
+        {health.sampled > 0 && fields.length === 0 ? <EmptyRows note="No field information is available." /> : null}
         {health.sampled > 0 && fields.length > 0 ? (
           <ul className="divide-y divide-border/70 border-border/70 border-y">
             {fields.map((field) => (

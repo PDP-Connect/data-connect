@@ -42,9 +42,11 @@ test("every button's press area is at least 44px on a coarse pointer, without dr
 test("every button draws one of the two sizes whatever size it asks for", () => {
   const read = (rel: string) => readFileSync(join(here, "..", "..", "..", "..", "..", "reference-implementation", "vendor", rel), "utf8");
   const grammar = readFileSync(join(here, "..", "..", "styles", "grammar.css"), "utf8");
-  const tokens = readFileSync(join(here, "..", "..", "styles", "ink-carbon.css"), "utf8");
-  assert.match(tokens, /--button-regular: 36px;/);
-  assert.match(tokens, /--button-large: 44px;/);
+  const tokens = readFileSync(join(here, "..", "..", "styles", "grammar-tokens.css"), "utf8");
+  assert.match(tokens, /--button-regular: var\(--scale-36\);/);
+  assert.match(tokens, /--scale-36: 36px;/);
+  assert.match(tokens, /--button-large: var\(--scale-44\);/);
+  assert.match(tokens, /--scale-44: 44px;/);
   assert.match(grammar, /\.pdpp-btn,\s*\.pdpp-btn--sm,\s*\.pdpp-btn--ghost\.pdpp-btn--sm \{\s*min-height: var\(--button-regular\);/);
   assert.match(grammar, /\.pdpp-btn--lg,\s*\.pdpp-btn--lg\.min-h-11 \{\s*min-height: var\(--button-large\);/);
   const sizes = read("operator-ui/src/ui/button.tsx");

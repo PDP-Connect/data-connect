@@ -9,7 +9,7 @@ import type {
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Input } from "@/components/ui/input.tsx";
+import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
@@ -1549,17 +1549,15 @@ export function RemoteAccessSetting({
               Target: {host.value.target.known ? host.value.target.value : `Unknown: ${host.value.target.reason}`}
             </p>
             <div className="grid gap-2">
-              <label className="grid gap-1 text-sm" htmlFor="remote-access-port">
-                Port
-                <Input
-                  className="w-32"
+              <Field id="remote-access-port" label="Port">
+                <input
                   id="remote-access-port"
                   inputMode="numeric"
                   onChange={(event) => setPort(event.target.value)}
                   placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
                   value={port}
                 />
-              </label>
+              </Field>
               <div className="flex flex-wrap gap-3">
                 {confirmPortSave ? (
                   <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">

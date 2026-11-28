@@ -81,7 +81,7 @@ test("the reveal client forwards the cookie value as the proof for RI verificati
 test("the reveal warning is about screen visibility", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
   const warningMatch = setting.match(
-    /<p className="pdpp-caption text-muted-foreground">\s*([\s\S]*?)\s*<\/p>/
+    /<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/
   )
   assert.ok(warningMatch, "expected a rendered warning paragraph")
   const warningText = warningMatch?.[1] ?? ""

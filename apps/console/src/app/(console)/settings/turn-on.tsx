@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { Input } from "@/components/ui/input.tsx";
+import { Field } from "../components/field.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
@@ -208,17 +208,16 @@ export function AllowCard({
       </ul>
       {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
       {field ? (
-        <label className="grid gap-2">
-          <span className="text-sm">{plain(field.label)}</span>
-          <Input
+        <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
+          <input
             autoComplete="off"
+            id="turn-on-field"
             onChange={(event) => setValue(event.target.value)}
             placeholder={field.secret ? "Paste it here" : "Type it here"}
             type={field.secret ? "password" : "text"}
             value={value}
           />
-          {field.help ? <span className="pdpp-caption">{field.help}</span> : null}
-        </label>
+        </Field>
       ) : null}
       {complete ? null : (
         <p className="text-sm" role="status">
