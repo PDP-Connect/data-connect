@@ -57,8 +57,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         </RowGroup>
         <RowGroup label="Advanced" note="For scripts, other devices, and people who run DataConnect on a server.">
           {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
-          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : `${summary.collectors} sending`} />
-          <Row href="/event-subscriptions" name="Webhooks" second={summary.webhooks === null ? "Could not check" : String(summary.webhooks)} />
+          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : summary.collectors ? `${summary.collectors} sending` : "None sending"} />
+          <Row href="/event-subscriptions" name="Webhooks" second={summary.webhooks === null ? "Could not check" : summary.webhooks ? String(summary.webhooks) : "None"} />
           <Row href="/deployment" name="Server" second="Checks that DataConnect itself is working" />
           <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
           <DeveloperModeSetting />
