@@ -3,10 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
+import { buttonVariants, IcButton } from "@pdpp/brand-react";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { Row, RowGroup } from "../components/row.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   embeddingCacheRow,
@@ -30,7 +32,35 @@ function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs
 }
 export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
   const [restart, setRestart] = useState(false);
-  return <><Text as="p" role="status" size="heading">{checksHeadline(rows)}</Text><Section title="Checks"><ul className="divide-y divide-border/70 border-y border-border/70">{rows.map(row => <li className="grid gap-1 py-4 sm:grid-cols-[10rem_1fr]" key={row.name}><Text>{row.status === "error" || row.status === "warn" ? <span className="text-attention" aria-label="Needs attention">! </span> : null}{row.name}</Text><div className="grid gap-1"><Text color="muted">{row.sentence}</Text>{row.action ? row.href ? <Link className={buttonVariants({ variant: "ghost" })} href={row.href}>{row.action}</Link> : row.action === "Restart DataConnect." ? <IcButton className="w-fit" variant="ghost" onClick={() => setRestart(!restart)}>How to restart DataConnect</IcButton> : <Text color="muted">{row.action}</Text> : null}</div></li>)}</ul></Section>{restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}</>;
+  return (
+    <>
+      <p className="rr-g-verdict" role="status">{checksHeadline(rows)}</p>
+      <RowGroup label="Checks">
+        {rows.map((row) => {
+          const needsYou = row.status === "error" || row.status === "warn";
+          const action = row.action
+            ? row.href
+              ? <Link className={buttonVariants({ variant: "ghost" })} href={row.href}>{row.action}</Link>
+              : row.action === "Restart DataConnect."
+                ? <IcButton variant="ghost" onClick={() => setRestart(!restart)}>How to restart DataConnect</IcButton>
+                : null
+            : null;
+          return (
+            <Row
+              action={action ?? undefined}
+              key={row.name}
+              label="check"
+              name={row.name}
+              second={needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence}
+            >
+              {row.action && !action ? <p className="rr-g-second">{row.action}</p> : null}
+            </Row>
+          );
+        })}
+      </RowGroup>
+      {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
+    </>
+  );
 }
 function TechnicalServerChecks({ inputs }: { inputs: ServerInputs }) {
   const browserOrigin = useBrowserOrigin();

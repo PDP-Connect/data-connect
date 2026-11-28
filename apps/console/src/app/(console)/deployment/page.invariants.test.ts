@@ -47,7 +47,8 @@ test("server page leads with reachability and folds diagnostics under Details", 
   assert.doesNotMatch(src, /The server is reachable/);
   assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
   assert.doesNotMatch(src, /<details/);
-  assert.match(src, /href="\/deployment\/technical"/);
+  // GRAMMAR.md 1: the page kind draws the Technical details foot.
+  assert.match(src, /technical="\/deployment\/technical"/);
 });
 
 test("the Details fold opens when the rebuild action returns, so its result is seen", async () => {

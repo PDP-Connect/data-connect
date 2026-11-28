@@ -6,8 +6,8 @@ import {
   isDeploymentIndexing,
 } from "@pdpp/operator-ui/components/views/deployment-diagnostics-view"
 import { retainedBytesFromDatasetSummary } from "@pdpp/operator-ui/lib/storage-footprint"
-import Link from "next/link"
-import { PageHeader } from "@pdpp/operator-ui/components/primitives"
+import { ThingPage } from "../../components/page-kinds.tsx"
+import { Row, RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { loadConnectorSummaryPage } from "../../components/connector-summary-page.tsx"
 import { LivePoller } from "../../components/live-poller.tsx"
@@ -144,25 +144,13 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <main className="mx-auto grid w-full max-w-5xl gap-6">
-        <PageHeader title="Technical details" />
+      <ThingPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }]}>
         <NotificationDiagnostics />
-        <nav
-          aria-label="Server settings"
-          className="grid border-y border-border/70 sm:grid-cols-2"
-        >
-          <Link
-            className="flex min-h-11 items-center border-b border-border/70 py-3 text-[15px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:border-r sm:pr-4"
-            href="/deployment/provider-apps"
-          >
-            Sign-in apps for data sources
-          </Link>
-          <Link
-            className="flex min-h-11 items-center py-3 text-[15px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pl-4"
-            href="/deployment/tokens"
-          >
-            Tokens for scripts and tools
-          </Link>
+        <nav aria-label="Server settings">
+          <RowGroup>
+            <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
+            <Row href="/deployment/tokens" name="Tokens for scripts and tools" />
+          </RowGroup>
         </nav>
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}
@@ -196,7 +184,7 @@ export default async function DeploymentPage({
             topRecords={topRecords}
           />
         </details>
-      </main>
+      </ThingPage>
     </RecordroomShellWithPalette>
   )
 }

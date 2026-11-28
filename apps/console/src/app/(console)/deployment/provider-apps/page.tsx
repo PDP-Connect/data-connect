@@ -1,7 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../../components/page-kinds.tsx";
+import { EmptyRows, RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import { SupportCopy } from "../../components/support-copy.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
@@ -18,11 +21,11 @@ interface PageParams {
 }
 
 function InlineError({ message }: { message: string }) {
-  return <p className="mb-4 text-[13px] text-destructive">{message}</p>;
+  return <p role="status"><StateMark tone="attention">{message}</StateMark></p>;
 }
 
 function InlineNotice({ message }: { message: string }) {
-  return <p className="mb-4 text-[13px] text-muted-foreground">{message}</p>;
+  return <p role="status">{message}</p>;
 }
 
 export default async function ProviderAppConfigPage({ searchParams }: { searchParams: Promise<PageParams> }) {
@@ -35,8 +38,9 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader breadcrumbs={settingsTrail("Sign-in apps for data sources")} title="Sign-in apps for data sources" />
-          <ServerUnreachable />
+          <ListPage title="Sign-in apps for data sources" trail={settingsTrail("Sign-in apps for data sources")}>
+            <ServerUnreachable />
+          </ListPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -45,34 +49,29 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={settingsTrail("Sign-in apps for data sources")}
-        description="These details let data sources start a sign-in with their provider."
+      <ListPage
+        intro="These details let data sources start a sign-in with their provider."
         title="Sign-in apps for data sources"
-      />
+        trail={settingsTrail("Sign-in apps for data sources")}
+      >
+        {params.error ? (
+          <div className="rr-g-stack">
+            <InlineError message="This could not be saved. Try again." />
+            <SupportCopy details={params.error} />
+          </div>
+        ) : null}
+        {params.notice === "saved" ? <InlineNotice message="Saved." /> : null}
 
-      {params.error ? (
-        <div className="mb-4">
-          <InlineError message="This could not be saved. Try again." />
-          <details className="mt-2">
-            <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
-            <p className="break-words font-mono text-[12px] text-muted-foreground">{params.error}</p>
-          </details>
-        </div>
-      ) : null}
-      {params.notice === "saved" ? <InlineNotice message="Saved." /> : null}
-
-      {groups.length === 0 ? (
-        <p className="py-4 text-[15px] text-muted-foreground">
-          No data source needs shared sign-in details right now.
-        </p>
-      ) : (
-        <div className="grid gap-6">
-          {groups.map((group) => (
+        {groups.length === 0 ? (
+          <RowGroup>
+            <EmptyRows note="No data source needs shared sign-in details right now." />
+          </RowGroup>
+        ) : (
+          groups.map((group) => (
             <GroupForm action={setProviderAppConfigAction} group={group} key={group.identity_group} />
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </ListPage>
     </RecordroomShellWithPalette>
   );
 }

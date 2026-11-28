@@ -73,38 +73,39 @@ export function Row(props: RowProps) {
     "data-tone": tone,
   };
   const inner = <Inner mark={mark} name={name} second={second} trail={trail} />;
+  // The row keeps one place in the tree whether or not something is open under it, so a press
+  // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
   if (href) {
     row = (
-      <Link {...common} href={href} id={children ? undefined : id}>
+      <Link {...common} href={href} id={id}>
         {inner}
       </Link>
     );
   } else if (onClick) {
     row = (
-      <button {...common} aria-expanded={expanded} id={children ? undefined : id} onClick={onClick} type="button">
+      <button {...common} aria-expanded={expanded} id={id} onClick={onClick} type="button">
         {inner}
       </button>
     );
   } else if (htmlFor) {
     row = (
-      <label {...common} htmlFor={htmlFor} id={children ? undefined : id}>
+      <label {...common} htmlFor={htmlFor} id={id}>
         {inner}
       </label>
     );
   } else {
     row = (
-      <div {...common} id={children ? undefined : id}>
+      <div {...common} id={id}>
         {inner}
       </div>
     );
   }
-  if (!children) return row;
   return (
-    <div className="rr-g-rowwrap" id={id}>
+    <>
       {row}
-      <div className="rr-g-row__more">{children}</div>
-    </div>
+      {children ? <div className="rr-g-row__more">{children}</div> : null}
+    </>
   );
 }
 
@@ -125,7 +126,7 @@ export function RowGroup({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={typeof label === "string" ? label : undefined} className="rr-g-group" id={id}>
+    <section className="rr-g-group" id={id}>
       {label || action ? (
         <div className="rr-g-group__head">
           {label ? <h2 className="rr-g-group__label">{label}</h2> : <span />}

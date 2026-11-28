@@ -3,6 +3,8 @@
 
 import { IcButton, IcInput } from "@pdpp/brand-react";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
 
 // One field within a group's single form. Only `label` is ever rendered — the
 // field's underlying logical key travels as part of the input `name` so the
@@ -14,22 +16,19 @@ import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 // the DOM for the owner (or anyone reading a page source dump) to see.
 function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number] }) {
   return (
-    <label className="grid min-w-0 gap-1" htmlFor={`field-${field.logical_key}`}>
-      <span className="flex min-h-11 flex-wrap items-baseline gap-x-2 text-[13px] font-medium text-foreground">
-        {field.label}
-        <span className={field.configured ? "text-muted-foreground" : "text-attention"}>
-          {field.configured ? "Configured" : "Missing"}
-        </span>
-      </span>
+    <Row
+      htmlFor={`field-${field.logical_key}`}
+      name={field.label}
+      second={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+    >
       <IcInput
         autoComplete="off"
-        className="min-h-11 w-full"
         id={`field-${field.logical_key}`}
         name={`field_${field.logical_key}`}
         placeholder={field.configured ? "Leave blank to keep the current value" : "Enter value"}
         type={field.secret ? "password" : "text"}
       />
-    </label>
+    </Row>
   );
 }
 
@@ -60,25 +59,20 @@ export function GroupForm({
 }) {
   const allConfigured = group.fields.every((field) => field.configured);
   return (
-    <section className="min-w-0 border-t border-border/70">
-      <div className="py-3">
-        <h2 className="text-[15px] font-medium text-foreground">{group.provider_identity_label}</h2>
-      </div>
-      <form action={action} className="grid gap-3">
-        <input name="identity_group" type="hidden" value={group.identity_group} />
-        <div className="grid divide-y divide-border/70">
-          {group.fields.map((field) => (
-            <div className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(16rem,1.2fr)] sm:items-center" key={field.logical_key}>
-              <FieldInput field={field} />
-            </div>
-          ))}
+    <form action={action}>
+      <input name="identity_group" type="hidden" value={group.identity_group} />
+      <RowGroup label={group.provider_identity_label}>
+        {group.fields.map((field) => (
+          <FieldInput field={field} key={field.logical_key} />
+        ))}
+        <div className="rr-g-stack">
+          <div>
+            <IcButton type="submit" variant="ghost">
+              {allConfigured ? "Update" : "Save"}
+            </IcButton>
+          </div>
         </div>
-        <div className="py-2">
-          <IcButton size="sm" type="submit" variant="ghost">
-            {allConfigured ? "Update" : "Save"}
-          </IcButton>
-        </div>
-      </form>
-    </section>
+      </RowGroup>
+    </form>
   );
 }

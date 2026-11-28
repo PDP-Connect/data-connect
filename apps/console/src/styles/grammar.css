@@ -105,6 +105,17 @@
   line-height: 24px;
   color: var(--foreground);
 }
+/* A Check page's verdict when the page body draws it (it is computed where the checks run):
+   it sits under the head like the state line. */
+.rr-g-verdict {
+  margin: 0;
+  font-size: var(--text-state);
+  line-height: 24px;
+  color: var(--foreground);
+}
+.rr-g-page__body > .rr-g-verdict:first-child {
+  margin-top: calc(var(--head-gap) - var(--group-gap));
+}
 .rr-g-page__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -134,6 +145,21 @@
 /* The link is TechnicalDetailsLink; the foot owns the space above it. */
 .rr-g-page__foot > a {
   margin-top: 0;
+}
+
+/* A word about the whole page ("Experimental"), on its own small line above the title. */
+.rr-g-tag {
+  display: flex;
+  width: fit-content;
+  margin-bottom: 4px;
+  padding: 1px 8px;
+  font-size: var(--text-second);
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: 0;
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
+  border-radius: 999px;
 }
 
 /* ─── Group of rows ──────────────────────────────────────────────────── */
@@ -170,8 +196,10 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
-/* Prose and forms inside a group keep the row rhythm. */
-.rr-g-group__body > :not(.rr-g-row):not(.rr-g-rowwrap) {
+/* Prose, forms and stacks inside a group keep the row rhythm. A plain wrapper (a div around a
+   row) takes no space of its own. */
+.rr-g-group__body > :where(p, form, dl, pre, nav, .rr-g-stack, [role="status"], [role="alert"]) {
+  margin: 0;
   padding-block: 12px;
   font-size: var(--text-row);
   line-height: 22px;
@@ -223,13 +251,14 @@
 }
 
 /* ─── Row ────────────────────────────────────────────────────────────── */
-.rr-g-rowwrap {
-  display: grid;
+/* What a row opened (a confirm, a field, its own rows), right under it, with no hairline between. */
+.rr-g-row__more {
   min-width: 0;
-}
-.rr-g-rowwrap > .rr-g-row__more {
   padding: 0 0 16px;
   font-size: var(--text-row);
+}
+.rr-g-group__body > .rr-g-row__more {
+  border-top: 0;
 }
 .rr-g-row {
   display: grid;
@@ -423,6 +452,17 @@ button.rr-g-row {
   padding: 0 18px;
   font-size: var(--text-button-large);
   font-weight: 600;
+}
+/* A select beside a filter's Apply: the regular button's height. */
+.rr-g-select {
+  min-height: var(--button-regular);
+  padding: 0 10px;
+  font: inherit;
+  font-size: var(--text-button);
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
 }
 /* Filter chips: one height. */
 .rr-g-chip {

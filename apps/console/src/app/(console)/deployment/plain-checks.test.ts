@@ -63,7 +63,8 @@ test("a search check that could not run is not reported as working", () => {
 test("the headline is a status line, so no heading is left with only another heading under it", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./server-checks.tsx", import.meta.url), "utf8");
-  assert.match(source, /<Text as="p" role="status" size="heading">\{checksHeadline\(rows\)\}<\/Text>/);
+  // GRAMMAR.md 1: a Check page's one-sentence verdict, drawn under the head.
+  assert.match(source, /<p className="rr-g-verdict" role="status">\{checksHeadline\(rows\)\}<\/p>/);
 });
 
 test("the headline does not say everything works while configured search is still getting ready", () => {

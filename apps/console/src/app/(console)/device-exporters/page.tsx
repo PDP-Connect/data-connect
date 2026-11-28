@@ -3,7 +3,9 @@
 
 import { SupportCopy } from "../components/support-copy.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display"
-import { Callout, PageHeader } from "@pdpp/operator-ui/components/primitives"
+import type { ReactNode } from "react"
+import { ListPage } from "../components/page-kinds.tsx"
+import { Row, RowGroup } from "../components/row.tsx"
 import Link from "next/link"
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
@@ -46,11 +48,10 @@ export default async function DeviceExportersPage({
   if (practice)
     return (
       <RecordroomShellWithPalette>
-        <main className="mx-auto grid max-w-5xl gap-6">
-          <CollectorHeading />
+        <CollectorPage>
           <CollectorList devices={practice} practice />
           <CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />
-        </main>
+        </CollectorPage>
       </RecordroomShellWithPalette>
     )
   const connectorParam = resolvedSearchParams?.connector
@@ -97,12 +98,13 @@ export default async function DeviceExportersPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader breadcrumbs={settingsTrail("Collectors on your devices")} title="Collectors on your devices" />
-          <p>
-            This could not be loaded.{" "}
-            <Link href="/device-exporters">Try again</Link>.
-          </p>
-          <SupportCopy details={err.message} />
+          <CollectorPage>
+            <p>
+              This could not be loaded.{" "}
+              <Link href="/device-exporters">Try again</Link>.
+            </p>
+            <SupportCopy details={err.message} />
+          </CollectorPage>
         </RecordroomShellWithPalette>
       )
     }
@@ -122,21 +124,21 @@ export default async function DeviceExportersPage({
 
   return (
     <RecordroomShellWithPalette>
-      <CollectorHeading breadcrumbs={addConnectionBreadcrumbs} />
+      <CollectorPage breadcrumbs={addConnectionBreadcrumbs}>
+        {browserBoundRequest ? (
+          <BrowserBoundEnrollmentNotice
+            connectorIcon={connectorIcons[browserBoundRequest]}
+            connectorId={browserBoundRequest}
+          />
+        ) : null}
 
-      {browserBoundRequest ? (
-        <BrowserBoundEnrollmentNotice
-          connectorIcon={connectorIcons[browserBoundRequest]}
-          connectorId={browserBoundRequest}
+        <CollectorSetup
+          collectorConnectorIds={collectorConnectorIds}
+          defaultConnectorId={defaultConnectorId}
+          referenceBaseUrl={referenceBaseUrl}
         />
-      ) : null}
-
-      <CollectorSetup
-        collectorConnectorIds={collectorConnectorIds}
-        defaultConnectorId={defaultConnectorId}
-        referenceBaseUrl={referenceBaseUrl}
-      />
-      <CollectorList devices={devices} collectorConnectorIds={collectorConnectorIds} referenceBaseUrl={referenceBaseUrl} />
+        <CollectorList devices={devices} collectorConnectorIds={collectorConnectorIds} referenceBaseUrl={referenceBaseUrl} />
+      </CollectorPage>
     </RecordroomShellWithPalette>
   )
 }
@@ -153,22 +155,19 @@ function BrowserBoundEnrollmentNotice({
   connectorId: string
 }) {
   return (
-    <Callout
-      className="mb-4"
-      description={`${formatConnectorKeyForDisplay(connectorId)} needs a browser sign-in. Browser setup is not available in this dashboard yet.`}
-      surface="human"
-      title={
-        <span className="inline-flex items-center gap-2">
+    <RowGroup label="Browser setup not available yet">
+      <Row
+        mark={
           <ConnectorMark
             connectorId={connectorId}
             icon={connectorIcon}
             name={formatConnectorKeyForDisplay(connectorId)}
           />
-          Browser setup not available yet
-        </span>
-      }
-    >
-      <p className="pdpp-caption text-muted-foreground">
+        }
+        name={formatConnectorKeyForDisplay(connectorId)}
+        second={`${formatConnectorKeyForDisplay(connectorId)} needs a browser sign-in. Browser setup is not available in this dashboard yet.`}
+      />
+      <p>
         Existing data remains available. Adding another account is not available
         yet. See available setup paths on the{" "}
         <Link
@@ -179,25 +178,29 @@ function BrowserBoundEnrollmentNotice({
         </Link>{" "}
         page.
       </p>
-    </Callout>
+    </RowGroup>
   )
 }
 
-function CollectorHeading({
+function CollectorPage({
   breadcrumbs,
+  children,
 }: {
-  breadcrumbs?: { label: string; href?: string }[]
+  breadcrumbs?: { label: string; href?: string }[] | undefined
+  children: ReactNode
 }) {
   return (
-    <PageHeader
-      breadcrumbs={breadcrumbs ?? settingsTrail("Collectors on your devices")}
+    <ListPage
+      intro="A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
       title={
         <>
-          <span className="mb-1 flex w-fit items-center rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground" data-testid="experimental-badge">Experimental</span>
+          <span className="rr-g-tag" data-testid="experimental-badge">Experimental</span>
           Collectors on your devices
         </>
       }
-      description="A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
-    />
+      trail={breadcrumbs ?? settingsTrail("Collectors on your devices")}
+    >
+      {children}
+    </ListPage>
   )
 }

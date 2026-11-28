@@ -24,7 +24,8 @@ const VALUE_INPUT_NO_DEFAULT_RE = /<IcInput[\s\S]*?name=\{`field_\$\{field\.logi
 const DEFAULT_VALUE_ATTR_RE = /defaultValue/;
 const ONE_FORM_PER_GROUP_RE = /export function GroupForm/;
 const ONE_SAVE_PER_FIELD_RE = /function FieldRow/;
-const ROW_LAYOUT_RE = /divide-y divide-border\/70/;
+// GRAMMAR.md 3: each field is the shared Row, inside the group's RowGroup (hairlines between rows).
+const ROW_LAYOUT_RE = /<RowGroup label=\{group\.provider_identity_label\}>[\s\S]*<FieldInput/;
 
 test("group form renders manifest-declared field labels, not logical/env keys", async () => {
   const src = await readFile(GROUP_FORM_FILE, "utf8");

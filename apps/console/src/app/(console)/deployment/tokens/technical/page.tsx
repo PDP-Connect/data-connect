@@ -6,7 +6,8 @@ import {
   IcTimestamp,
 } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
-import { Callout, PageHeader } from "@pdpp/operator-ui/components/primitives"
+import { Callout } from "@pdpp/operator-ui/components/primitives"
+import { ThingPage } from "../../../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import {
@@ -353,23 +354,14 @@ export default async function DeploymentTokensPage({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        actions={
-          <Link
-            className={buttonVariants({ size: "sm", variant: "ghost" })}
-            href="/deployment"
-          >
-            Server
-          </Link>
-        }
-        breadcrumbs={[
+      <ThingPage
+        intro="For scripts and tools that read your data without signing in."
+        title="Tokens for scripts and tools"
+        trail={[
           { href: "/deployment", label: "Server" },
           { label: "Tokens for scripts and tools" },
         ]}
-        description="For scripts and tools that read your data without signing in."
-        title="Tokens for scripts and tools"
-      />
-
+      >
       {error ? (
         <div className="mb-4">
           <p className="text-[13px] text-destructive">
@@ -418,6 +410,7 @@ export default async function DeploymentTokensPage({
           ) : null}
         </div>
       </details>
+      </ThingPage>
     </RecordroomShellWithPalette>
   )
 }
