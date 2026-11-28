@@ -39,6 +39,7 @@
  */
 "use client";
 
+import { Search } from "lucide-react";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import {
@@ -879,7 +880,7 @@ function QueryInput(props: QueryInputProps) {
     <div className="rr-x-queryinput">
       <div className="rr-x-searchrow__input">
         <span aria-hidden className="rr-x-queryinput__icon">
-          🔍
+          <Search className="rr-g-icon" data-icon="search" />
         </span>
         <IcInput
           aria-activedescendant={

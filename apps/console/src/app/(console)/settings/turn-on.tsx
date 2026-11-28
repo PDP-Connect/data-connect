@@ -1,7 +1,8 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
+import { Eye, Lock, Timer } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
@@ -10,10 +11,11 @@ import { plain } from "./plain-text.ts";
 
 // The icon each short fact line carries, as in the approved mockups: who must
 // sign in, who can read traffic, and what it costs or how long it lasts.
-const factIcons: Record<FactKind, string> = {
-  access: "🔒",
-  traffic: "👁",
-  deal: "⏱",
+// Line icons from the bundled set, not emoji (GRAMMAR.md 9).
+const factIcons: Record<FactKind, ReactNode> = {
+  access: <Lock aria-hidden="true" className="rr-g-icon" data-icon="lock" />,
+  traffic: <Eye aria-hidden="true" className="rr-g-icon" data-icon="eye" />,
+  deal: <Timer aria-hidden="true" className="rr-g-icon" data-icon="timer" />,
 };
 
 /** One short fact line with its icon. */

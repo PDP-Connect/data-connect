@@ -177,6 +177,14 @@
   margin-bottom: 12px;
 }
 
+/* Line icons from the bundled set: 16px, third text colour (GRAMMAR.md 9). */
+.rr-g-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--foreground-faint);
+}
+
 /* ─── Group of rows ──────────────────────────────────────────────────── */
 .rr-g-group {
   display: grid;

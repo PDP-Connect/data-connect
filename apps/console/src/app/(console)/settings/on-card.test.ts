@@ -253,11 +253,13 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
     assert.ok(onCard, "the On card is mounted");
     const factLines = [...onCard.querySelectorAll(":scope > div > ul > li")].map((node) => node.textContent ?? "");
     assert.equal(factLines.length, 3, factLines.join("|"));
-    assert.match(factLines[0] ?? "", /⏱/);
+    // GRAMMAR.md 9: each line's icon is a line icon from the bundled set, not an emoji.
+    const icon = (index: number, name: string) => assert.ok(onCard.querySelectorAll(":scope > div > ul > li")[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
+    icon(0, "timer");
     assert.match(factLines[0] ?? "", /Turns off at .*\. Keep this computer awake and online until then\./);
-    assert.match(factLines[1] ?? "", /↔/);
+    icon(1, "through");
     assert.ok((factLines[1] ?? "").includes("Through Tunnel service · Free"), factLines[1] ?? "no way line");
-    assert.match(factLines[2] ?? "", /👁/);
+    icon(2, "eye");
     assert.ok((factLines[2] ?? "").includes("The tunnel relay can read the traffic."), factLines[2] ?? "no readers line");
     // The next step names the apps; the link to them sits on its right.
     assert.ok(visible.includes("Next: connect ChatGPT or Claude"), visible);

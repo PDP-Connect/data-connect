@@ -155,12 +155,12 @@ export default async function DeploymentPage({
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}
         <details
-          className="border-t border-border/70 pt-3"
+          className="rr-g-technical"
           open={
             Boolean(params.error) || params.notice === "dataset_summary_rebuilt"
           }
         >
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">
+          <summary>
             Details
           </summary>
           <DeploymentDiagnosticsView

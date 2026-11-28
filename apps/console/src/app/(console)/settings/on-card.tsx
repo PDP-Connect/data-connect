@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
+import { ArrowLeftRight, Eye, Timer } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button.tsx";
 import type { Inventory } from "./prepare-remote-access.ts";
@@ -37,7 +38,7 @@ export function CopyButton({
 }
 
 /** One fact line under the address: an icon, then the sentence. */
-function FactLine({ icon, children }: { icon: string; children: ReactNode }) {
+function FactLine({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <li className="flex items-start gap-2.5 text-sm">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
@@ -200,9 +201,9 @@ export function OnCard({
           <p className="pdpp-caption">Your address: Not available yet</p>
         )}
         <ul className="grid gap-2">
-          {ends ? <FactLine icon="⏱">{end !== null ? `${ends}. Keep this computer awake and online until then.` : ends}</FactLine> : null}
-          {through ? <FactLine icon="↔">{through}</FactLine> : null}
-          {readers ? <FactLine icon="👁">{readers}</FactLine> : null}
+          {ends ? <FactLine icon={<Timer aria-hidden="true" className="rr-g-icon" data-icon="timer" />}>{end !== null ? `${ends}. Keep this computer awake and online until then.` : ends}</FactLine> : null}
+          {through ? <FactLine icon={<ArrowLeftRight aria-hidden="true" className="rr-g-icon" data-icon="through" />}>{through}</FactLine> : null}
+          {readers ? <FactLine icon={<Eye aria-hidden="true" className="rr-g-icon" data-icon="eye" />}>{readers}</FactLine> : null}
         </ul>
         <section aria-label="Who can open this address" className="grid border-y border-border/70">
           <ReachStatus access={access.chatgpt} label="ChatGPT" />
