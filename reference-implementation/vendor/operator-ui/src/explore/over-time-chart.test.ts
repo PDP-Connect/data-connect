@@ -227,6 +227,15 @@ test("deriveBucketSeries flags partial when a source is not-ok and never fabrica
   assert.equal(series.total, 4); // the not-ok source contributes nothing
 });
 
+test("deriveBucketSeries flags partial when a group key cannot be placed", () => {
+  const series = deriveBucketSeries(
+    [{ granularity: "hour", groups: [{ count: 5, key: "2026-05-03T10:00:00+00:00" }, { count: 7, key: "garbage-key" }], ok: true }],
+    "hour"
+  );
+  assert.equal(series.partial, true);
+  assert.equal(series.total, 5); // the unplaceable group is not counted, and the series says so
+});
+
 test("deriveBucketSeries flags partial on a granularity mismatch (cannot union honestly)", () => {
   const series = deriveBucketSeries(
     [

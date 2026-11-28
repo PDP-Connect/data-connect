@@ -252,8 +252,9 @@ export function deriveBucketSeries(sources: readonly AggregateSource[], granular
  * different offsets union. The first server key seen for an instant is kept.
  * A not-ok source contributes nothing (we never fabricate); a
  * granularity-mismatched source is skipped (cannot union honestly). Either makes
- * the series `partial`. The null or unparseable bucket is excluded (no axis
- * position).
+ * the series `partial`. The null bucket is excluded (no axis position). An
+ * unparseable key is excluded too, and marks the series `partial` because its
+ * count is missing from the total.
  */
 function accumulateSourceCounts(
   sources: readonly AggregateSource[],
@@ -272,6 +273,8 @@ function accumulateSourceCounts(
       }
       const { startMs, endMs } = bucketBounds(group.key, granularity);
       if (Number.isNaN(startMs)) {
+        // A counted group the chart cannot place: the total would undercount silently.
+        partial = true;
         continue;
       }
       const existing = present.get(startMs);
