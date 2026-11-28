@@ -46,12 +46,9 @@ const NOT_YET_MOVED = new Set<string>([
   "(console)/connect/provider-auth/[connectorId]/page.tsx",
   "(console)/connect/static-secret/[connectorId]/page.tsx",
   "(console)/connect/status/[connectionId]/page.tsx",
-  "(console)/connect/technical/page.tsx",
   "(console)/explore/page.tsx",
-  "(console)/grants/[grantId]/technical/page.tsx",
   "(console)/grants/packages/[packageId]/page.tsx",
   "(console)/grants/packages/page.tsx",
-  "(console)/grants/technical/page.tsx",
   "(console)/page.tsx",
   "(console)/search/page.tsx",
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx",
@@ -61,8 +58,6 @@ const NOT_YET_MOVED = new Set<string>([
   "(console)/sources/add/page.tsx",
   "(console)/sources/page.tsx",
   "(console)/sources/technical/history/page.tsx",
-  "(console)/syncs/[runId]/page.tsx",
-  "(console)/syncs/[runId]/technical/page.tsx",
   "consent/page.tsx",
 ]);
 
@@ -121,9 +116,9 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/sources/page.tsx": [9, 7, 1, 2, 1],
   "(console)/sources/technical/history/page.tsx": [35, 21, 1, 5, 2],
   "(console)/stream-playground/page.tsx": [72, 46, 0, 1, 14],
-  "(console)/syncs/[runId]/page.tsx": [151, 73, 3, 3, 5],
+  "(console)/syncs/[runId]/page.tsx": [141, 72, 2, 3, 5],
   "(console)/syncs/[runId]/stream/page.tsx": [69, 45, 0, 1, 14],
-  "(console)/syncs/[runId]/technical/page.tsx": [130, 66, 2, 1, 4],
+  "(console)/syncs/[runId]/technical/page.tsx": [129, 66, 2, 1, 4],
   "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 1],
   "(console)/syncs/page.tsx": [9, 1, 0, 0, 1],
   "consent/page.tsx": [2, 30, 0, 3, 3],
@@ -147,6 +142,9 @@ test("the not-yet-moved list only shrinks: a page that now uses a kind leaves it
 /** Moved pages whose own file still holds drawn parts of its own, and why. Shrinks only. */
 const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/deployment/tokens/technical/page.tsx": "a technical page whose file holds its own panels (setup card, flow inspector); not split yet",
+  "(console)/connect/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
+  "(console)/grants/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
+  "(console)/grants/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
 };
 
 test("a moved page's own file sets no margin, font size or head of its own", () => {

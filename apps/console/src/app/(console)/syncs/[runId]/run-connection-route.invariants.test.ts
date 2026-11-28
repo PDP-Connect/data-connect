@@ -27,18 +27,19 @@ test("all run source links share the encoded resolved connection route", async (
 
 test("the header no longer duplicates the source breadcrumb in its description", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  const headerStart = src.indexOf("<PageHeader");
+  const headerStart = src.indexOf("<ThingPage");
   const headerEnd = src.indexOf("<CurrentAssistanceSection", headerStart);
   const header = src.slice(headerStart, headerEnd);
-  assert.match(header, /breadcrumbs=\{\[/);
-  assert.match(header, /description=\{/);
+  // GRAMMAR.md 2: the page kind's head takes the trail and the intro.
+  assert.match(header, /trail=\{\[/);
+  assert.match(header, /intro=\{/);
   assert.doesNotMatch(header, /href=\{sourceHref\}|connectorLabel/);
 });
 
 test("breadcrumbs include a source only when its connection route is known", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, “What must stay true” #4: the source breadcrumb remains conditional and singular.
-  assert.match(src, /breadcrumbs=\{\[[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
+  assert.match(src, /trail=\{\[[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
   assert.match(src, /label: "Sync history"/);
   assert.match(src, /label: `\$\{connectorName\} sync`/);
 });

@@ -3,7 +3,8 @@
 
 import { buttonVariants, IcButton, IcField, IcInput } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -326,7 +327,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
   return (
     <RecordroomShellWithPalette host="this server">
-      <PageHeader title="Technical details for connecting an app" />
+      <ThingPage title="Technical details for connecting an app" trail={[{ href: "/connect", label: "Connect an app" }]}>
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
@@ -430,6 +431,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       <Section title="Connected apps">
         <AppAccessList apps={groupGrantAccessByApp(registrations)} />
       </Section>
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }

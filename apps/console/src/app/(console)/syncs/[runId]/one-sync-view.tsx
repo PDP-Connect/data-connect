@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { TechnicalDetailsLink } from "../../components/technical-details-link.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../components/page-kinds.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../history/day-cut.ts";
@@ -25,22 +26,27 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     : m.outcome === "interrupted" ? "Interrupted when DataConnect restarted."
     : `Failed${took ? ` after ${took}` : ""}.`;
   const cause = resolveSyncCause(m.evidence ?? {reason:m.cause},m.currentSource?.serviceName ?? m.name);
-  return <>
-    <PageHeader breadcrumbs={[{ href: "/syncs", label: "Sync history" }, { href: m.connection ? `/sources/${encodeURIComponent(m.connection)}` : "/sources", label: m.name }]} title={<span className="inline-flex items-center gap-3"><ConnectorMark connectorId={m.connector} name={m.name} /><span>{m.name}{m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}</span></span>} />
-    <div className="mb-8 space-y-3"><p className={m.outcome === "failed" ? "text-destructive" : m.outcome === "needs_you" ? "font-medium text-attention" : "text-foreground"}>{sentence}</p>
-    {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
-    {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
-    {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" ? (m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} initialRunning={false} variant="default" /> : <Link className={buttonVariants()} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>) : null}
-    {m.outcome === "syncing" ? <StopCopying name={m.name} runId={m.id} preview={practice} /> : null}
-    {m.outcome === "needs_you" ? <Link className={buttonVariants()} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link> : null}
-    {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
-    {m.trigger ? <p className="mb-6 text-[13px] text-muted-foreground">{m.trigger === "manual" ? "You started it." : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
-    </div>
-    {m.kinds?.some(kind => kind.count > 0) ? <Section title="What it brought"><ul className="divide-y divide-border">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <li className="py-3" key={kind.kind}><Link className="flex justify-between gap-4" href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`}><span>{m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)}</span><span>{copiedRecords(kind.count)}</span></Link></li>)}</ul></Section> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || m.total > 0) ? <p className="my-6">{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
-    {m.currentSource?.currentKinds ? <Section title={hereNowTitle(m.outcome, Boolean(m.kinds?.some(kind => kind.count > 0)))}><ul>{Object.entries(m.currentSource.currentKinds).map(([kind,value])=><li key={kind}>{m.kindNames?.[kind] ?? recordKindName(kind)} · {value.line}</li>)}</ul></Section> : null}
+  const tone = m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
+  return <ThingPage
+    mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
+    state={<div className="rr-g-stack" data-testid="sync-state">
+      <p><StateMark tone={tone}>{sentence}</StateMark></p>
+      {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
+      {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
+      {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} initialRunning={false} variant="default" /> : <Link className={buttonVariants()} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
+      {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
+      {m.outcome === "needs_you" ? <div><Link className={buttonVariants({ size: "lg" })} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
+      {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
+      {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? "You started it." : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
+    </div>}
+    technical={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
+    title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}
+    trail={[{ href: "/syncs", label: "Sync history" }, { href: m.connection ? `/sources/${encodeURIComponent(m.connection)}` : "/sources", label: m.name }]}
+  >
+    {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={copiedRecords(kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || m.total > 0) ? <p>{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
+    {m.currentSource?.currentKinds ? <RowGroup label={hereNowTitle(m.outcome, Boolean(m.kinds?.some(kind => kind.count > 0)))}>{Object.entries(m.currentSource.currentKinds).map(([kind,value])=><Row key={kind} name={m.kindNames?.[kind] ?? recordKindName(kind)} second={value.line} />)}</RowGroup> : null}
     {m.missing.some(row=>row.name === "records") ? <p>Some records didn’t come.</p> : null}
-    {m.missing.some(row=>row.name !== "records") ? <Section title="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <div className="py-3" key={row.name}><p>{row.name}</p><p>Didn’t come at this sync.</p></div>)}</Section> : null}
-    {m.connection ? <p className="my-6"><Link className="text-primary underline-offset-4 hover:underline" href={`/sources/${encodeURIComponent(m.connection)}`}>See {m.name}</Link></p> : null}
-    <TechnicalDetailsLink href={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`} />
-  </>;
+    {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second="Didn’t come at this sync." />)}</RowGroup> : null}
+    {m.connection ? <RowGroup><Row href={`/sources/${encodeURIComponent(m.connection)}`} name={`See ${m.name}`} /></RowGroup> : null}
+  </ThingPage>;
 }
