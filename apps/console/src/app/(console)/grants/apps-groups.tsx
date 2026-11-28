@@ -2,7 +2,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { IcButton, IcInput, Text } from "@pdpp/brand-react";
-import { Section } from "@pdpp/operator-ui/components/primitives";
+import { StateMark } from "../components/state-mark.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
@@ -66,28 +67,25 @@ export function AppsGroups({
         />
       ) : null}
       {waiting?.length ? (
-        <Section id="pending-approvals" title="Waiting for you">
-          <ul>
-            {waiting
-              .filter((row) => `${row.name} ${row.place}`.toLowerCase().includes(query.trim().toLowerCase()))
-              .map((row, index) => (
-                <li key={index}>{row.node}</li>
-              ))}
-          </ul>
-        </Section>
+        <RowGroup id="pending-approvals" label="Waiting for you">
+          {waiting
+            .filter((row) => `${row.name} ${row.place}`.toLowerCase().includes(query.trim().toLowerCase()))
+            .map((row, index) => (
+              <div key={index}>{row.node}</div>
+            ))}
+        </RowGroup>
       ) : null}
       {reading.length ? (
-        <Section title={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}>
+        <>
+        <RowGroup label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}>
           {recent.length ? <AppAccessList apps={recent} demo={demo} query={query} /> : null}
+        </RowGroup>
           {unused.length ? (
-            <div className="mt-6 space-y-3">
-              <h3 className="pdpp-title text-foreground">
-                Not used in the last 30 days · {unused.length}
-              </h3>
-              <Text as="p">
-                Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read.
-              </Text>
-              {choosing ? <div className="flex flex-wrap gap-2">
+            <RowGroup
+              label={`Not used in the last 30 days · ${unused.length}`}
+              note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read."
+            >
+              {choosing ? <div className="rr-g-buttons">
                 <IcButton onClick={() => setSelected(unused.map(app=>app.hrefId))} variant="ghost">Tick all</IcButton>
                 <IcButton onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}} variant="ghost">Cancel</IcButton>
                 <IcButton disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)} variant="destructive">Remove access for {chosen.length} apps</IcButton>
@@ -95,7 +93,7 @@ export function AppsGroups({
               {confirm ? (
                 <div
                   aria-label="Remove unused apps"
-                  className="space-y-3 rounded-md border border-border p-3"
+                  className="rr-g-stack"
                   role="alertdialog"
                 >
                   <Text as="p">Remove access for {chosen.length} apps?</Text>
@@ -110,31 +108,29 @@ export function AppsGroups({
                 </div>
               ) : null}
               {failed.length ? (
-                <div className="text-destructive" role="alert">
-                  <Text as="p">Access could not be removed for {failed.join(", ")}.</Text>
+                <div className="rr-g-stack" role="alert">
+                  <StateMark tone="attention">Access could not be removed for {failed.join(", ")}.</StateMark>
                   <IcButton disabled={busy} onClick={() => setConfirm(true)} variant="ghost">
                     Try again
                   </IcButton>
                 </div>
               ) : null}
-              {choosing ? <ul>{unused.filter(matches).map(app=><li className="flex items-center gap-3 py-3" key={app.hrefId}><input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} /><Text>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}</Text></li>)}</ul> : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} />}
+              {choosing ? unused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} />}
               {!(choosing || showAll ) && unused.filter(matches).length > 5 ? (
-                <IcButton onClick={() => setShowAll(true)} variant="ghost">
-                  Show all {unused.filter(matches).length}
-                </IcButton>
+                <Row name={`Show all ${unused.filter(matches).length}`} onClick={() => setShowAll(true)} />
               ) : null}
-            </div>
+            </RowGroup>
           ) : null}
-        </Section>
+        </>
       ) : (
-        <Section title={`No app can read your data ${stopped.length ? "now" : "yet"}.`}>
+        <RowGroup label={`No app can read your data ${stopped.length ? "now" : "yet"}.`}>
           <p>Use the button above to let one read it.</p>
-        </Section>
+        </RowGroup>
       )}
       {stopped.length ? (
-        <Section title="No longer have access">
+        <RowGroup label="No longer have access">
           <AppAccessList apps={stopped} demo={demo} query={query} stopped />
-        </Section>
+        </RowGroup>
       ) : null}
     </>
   );

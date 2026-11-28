@@ -1,5 +1,4 @@
 import { readPersonOffset } from "../../history/server-day.ts";
-import { TechnicalDetailsLink } from "../../components/technical-details-link.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel, isOwnerRecordKind } from "../../lib/source-record-label.ts";
@@ -23,7 +22,9 @@ import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { DataList, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../components/page-kinds.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
 import { buildBreakdownLabel } from "@pdpp/operator-ui/lib/source-storage";
 import { formatTotalRecordsLabel } from "../../lib/total-records-label.ts";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
@@ -461,8 +462,9 @@ export default async function ConnectorPage({
       if (err instanceof ReferenceServerUnreachableError) {
         return (
           <RecordroomShellWithPalette>
-            <PageHeader title="Sources" />
-            <ServerUnreachable />
+            <ThingPage title="Sources">
+              <ServerUnreachable />
+            </ThingPage>
           </RecordroomShellWithPalette>
         );
       }
@@ -872,38 +874,35 @@ function ConnectorPageView({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[{ href: "/sources", label: "Data sources" }]}
+      <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        description={undefined}
-        title={
-          <span>
-            <span className="mr-2 inline-block align-middle [&_.pdpp-connector-icon]:size-12">
-              <ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />
-            </span>
-            {displayName}
-          </span>
+        mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
+        state={
+          <>
+            <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {headerActions || (running && runningRunId) ? <div className="rr-g-buttons" data-testid="source-actions">{headerActions}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+          </>
         }
-      />
-
+        technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
+        title={displayName}
+        trail={[{ href: "/sources", label: "Data sources" }]}
+      >
       {!neverConnected ? otherAccounts : null}
-      <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-      {headerActions || (running && runningRunId) ? <div className="mb-6 flex flex-wrap items-center gap-3" data-testid="source-actions">{headerActions}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived && !neverConnected && !/synced|syncing|imported|last updated|last successful sync/i.test(stateSentence.text) && sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at) ? <p className="pdpp-body mb-6 text-muted-foreground">Last updated {sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at)}.</p> : null}
+      {!archived && !neverConnected && !/synced|syncing|imported|last updated|last successful sync/i.test(stateSentence.text) && sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at) ? <p className="rr-g-second">Last updated {sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at)}.</p> : null}
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <Section action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} title="What is here">
+      {!neverConnected ? <RowGroup action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} label="What is here">
         <SourceRecords model={model} />
-        {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="pdpp-body mt-3 text-muted-foreground">{UNMEASURED_CAVEAT}</p> : null}
-        {manualUploadHref ? <div className="mt-3 flex flex-wrap gap-3">
+        {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="rr-g-second">{UNMEASURED_CAVEAT}</p> : null}
+        {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
-      </Section> : null}
+      </RowGroup> : null}
       {!neverConnected ? apps : null}
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={[...recentRuns.filter(isRunningSync), ...recentRuns.filter((run) => !isRunningSync(run))]} /> : null}
@@ -951,13 +950,13 @@ function ConnectorPageView({
             />
           </SourceManage>
 
-      <div className="mb-8"><TechnicalDetailsLink href={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`} /></div>
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
-  return neverConnected ? children : <Section title="Manage">{children}</Section>;
+  return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
 function SourceRecords({ model }: { model: ConnectorPageModel }) {
@@ -967,14 +966,12 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const technicalKinds = uniqueStreams.length - streams.length;
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
   return <>
-    <DataList>{streams.map((stream) => {
+    {streams.map((stream) => {
       const kind = sourceKindLine(source,stream.name);
       const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
-      return <li key={stream.name}><Link className="flex flex-col gap-1 px-3 py-3 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:gap-4" href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(stream.name)}`}>
-        <span className="flex min-w-0 flex-col gap-1"><span className="pdpp-body text-foreground">{label(stream.name)}</span><span className="pdpp-caption text-muted-foreground">{kind.line}{newest ? ` · newest ${newest}` : ""}</span></span>
-      </Link></li>;
-    })}</DataList>
-    {technicalKinds > 0 ? <p className="pdpp-body mt-3 text-muted-foreground"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
+      return <Row href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
+    })}
+    {technicalKinds > 0 ? <p className="rr-g-second"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
   </>;
 }
 
@@ -1507,16 +1504,16 @@ function AcquisitionCoverageSection({
     return null;
   }
   return (
-    <Section
-      description="Recent imports and device transfers, including repeated files, older exports, and missing media."
-      title="What was collected"
+    <RowGroup
+      label="What was collected"
+      note="Recent imports and device transfers, including repeated files, older exports, and missing media."
     >
       <DataList ariaLabel="Collected batches">
         {batches.map((batch, index) => (
           <AcquisitionBatchRow batch={batch} connectionId={connectionId} key={batch.batch_id} latest={index === 0} />
         ))}
       </DataList>
-    </Section>
+    </RowGroup>
   );
 }
 
@@ -1648,34 +1645,18 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
 function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
   if (recentRuns.length === 0) return null;
   return (
-    <Section
-      action={
-        <div className="flex gap-3">
-          <Link className="text-primary hover:underline" href="/syncs">All sync history</Link>
-        </div>
-      }
-      title="Recent syncs"
-    >
-              <DataList>
-          {recentRuns.slice(0, 3).map((r) => (
-            <li key={r.run_id}>
-              <Link
-                className="flex flex-col gap-1 px-3 py-3 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                href={`/syncs/${encodeURIComponent(r.run_id)}`}
-              >
-                <span className="pdpp-caption flex items-center gap-2">
-                  <span>{syncOutcome(r)}</span>
-                  {syncOutcome(r) === "Failed" && syncFailureSentence(r.failure_reason) ? <span>{syncFailureSentence(r.failure_reason)}</span> : null}
-                </span>
-                <span className="pdpp-caption inline-flex flex-wrap items-baseline gap-x-1 text-muted-foreground tabular-nums">
-                  <span>{sourceTimeLabel(r.first_at) ?? "Time unavailable"}</span>
-
-                </span>
-              </Link>
-            </li>
-          ))}
-        </DataList>
-    </Section>
+    <RowGroup action={<Link className="text-primary hover:underline" href="/syncs">All sync history</Link>} label="Recent syncs">
+      {recentRuns.slice(0, 3).map((r) => (
+        <Row
+          href={`/syncs/${encodeURIComponent(r.run_id)}`}
+          key={r.run_id}
+          label="sync"
+          name={syncOutcome(r)}
+          second={syncOutcome(r) === "Failed" ? syncFailureSentence(r.failure_reason) ?? undefined : undefined}
+          time={sourceTimeLabel(r.first_at) ?? "Time unavailable"}
+        />
+      ))}
+    </RowGroup>
   );
 }
 
@@ -1905,11 +1886,11 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInsta
   const deviceName = device?.device_display_name ?? device?.local_binding_name;
   const heard = sourceTimeLabel(device?.last_heartbeat_at);
   if (!text && !next && !(device && deviceName && heard)) return null;
-  return <Section title="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>
+  return <RowGroup label="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>
     {text ? <p className="pdpp-body text-muted-foreground" data-testid="source-schedule-summary">{text}</p> : null}
     {next ? <p className="text-sm text-muted-foreground">Next check {next}.</p> : null}
     {device && deviceName && heard ? <p className="text-sm text-muted-foreground">It runs on {deviceName}, last heard from {heard}. {showDeviceLink ? <Link className="underline underline-offset-4 hover:text-foreground" href={`/device-exporters#${encodeURIComponent(device.device_id)}`}>View this device</Link> : null}</p> : null}
-  </Section>;
+  </RowGroup>;
 }
 
 function CredentialRepairLinks({

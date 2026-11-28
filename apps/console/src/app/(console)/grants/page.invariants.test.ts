@@ -7,7 +7,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 test("Apps reads the complete list and keeps records on the technical route", () => {
   assert.match(read("./load-apps.ts"), /groupGrantAccessByApp\(list.data,/);
   assert.doesNotMatch(read("./page.tsx"), /listGrants|<details|IcSelect/);
-  assert.match(read("./page.tsx"), /href="\/grants\/technical"/);
+  assert.match(read("./page.tsx"), /technical="\/grants\/technical"/);
   assert.match(read("./technical/page.tsx"), /listGrants\(filters\)/);
 });
 test("old permission addresses resolve through the complete app list", () => {

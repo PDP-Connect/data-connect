@@ -102,9 +102,10 @@ export function ListPage({ summary, action, ...rest }: Common & { summary?: Reac
   return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
 }
 
-/** One source, one app, one record, one sync, one token. */
-export function ThingPage({ mark, state, ...rest }: Common & { mark?: ReactNode; state?: ReactNode }) {
-  return <PageFrame kind="thing" {...rest} mark={mark} state={state} />;
+/** One source, one app, one record, one sync, one token. `count` is what it holds, beside its name. */
+export function ThingPage({ mark, state, count, title, ...rest }: Common & { mark?: ReactNode; state?: ReactNode; count?: ReactNode }) {
+  const named = count === undefined || count === null ? title : <>{title} <span className="rr-g-page__count">{count}</span></>;
+  return <PageFrame kind="thing" {...rest} mark={mark} state={state} title={named} />;
 }
 
 /** Add a source, a setup step, connect an app, approve a request. */
