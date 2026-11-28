@@ -3,7 +3,7 @@
 
 "use client";
 
-import { Row } from "../components/row.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
@@ -113,8 +113,10 @@ export function SourcesView({
         ) : null}
 
 
+        {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
+        {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
         <ul className="rr-s-list">
-          {filteredRows.map((instance) => (
+          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance) => (
             <SourceRow
               instance={instance}
               interactive={interactive}
@@ -127,16 +129,16 @@ export function SourcesView({
               runNowAction={runNowAction}
             />
           ))}
-          {filteredRows.length === 0 ? (
+          {!needsYou && filteredRows.length === 0 ? (
             <li className="rr-s-no-results">
               {query ? "No data sources match that filter." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
             </li>
           ) : null}
-        </ul>
+        </ul></RowGroup> : null}</div>)}
 
-      <FoldedGroup open={onlyDisconnected} instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Their records stay available. Set up again to start collecting again." />
-      <FoldedGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
-      <FoldedGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
+      <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
+      <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
+      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Their records stay available. Set up again to start collecting again." />
       </section>
     </>
   );
@@ -192,9 +194,9 @@ function SourceRow({
     <li className="rr-s-shared-row" data-source-row={instance.id}>
       <Row href={instance.detailHref} name={instance.displayName}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
-        second={<>{instance.listKind ? <>{instance.listKind} · </> : null}<SourceRowStatus instance={instance} />{instance.scheduleLabel ? <> · {instance.scheduleLabel}</> : null}</>}
-        time={instance.recordsLabel} />
-      <RowAction
+        second={<SourceRowStatus instance={instance} />}
+        time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
+      {instance.statusWords.needsYou ? <RowAction
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -202,13 +204,16 @@ function SourceRow({
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
         resumeSetupAction={resumeSetupAction}
-      />
+      /> : null}
       <SourceRowMenu
         instance={instance}
         interactive={interactive}
         pending={pending}
         onSync={() => startSync()}
         onReprocess={() => startSync(true)}
+        resumeAction={resumeAction}
+        resumeScheduleAction={resumeScheduleAction}
+        resumeSetupAction={resumeSetupAction}
         reactivateAction={reactivateAction}
         revokeAction={revokeAction}
       />
@@ -294,12 +299,15 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   );
 }
 
-function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, reactivateAction, revokeAction }: {
+function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, resumeSetupAction, reactivateAction, revokeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
   onSync: () => void;
   onReprocess: () => void;
+  resumeAction: FormAction;
+  resumeScheduleAction: FormAction;
+  resumeSetupAction: FormAction;
   reactivateAction: FormAction;
   revokeAction: FormAction;
 }) {
@@ -314,6 +322,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
+              {!instance.statusWords.needsYou ? <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} /> : null}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -387,9 +396,8 @@ function ReactivateCeremony({
   );
 }
 
-function FoldedGroup({ instances, interactive, open = false, reactivateAction, resumeAction, resumeScheduleAction, resumeSetupAction, revokeAction, runNowAction, label, note }: {
+function SourceGroup({ instances, interactive, reactivateAction, resumeAction, resumeScheduleAction, resumeSetupAction, revokeAction, runNowAction, label, note }: {
   instances: SourceInstanceView[];
-  open?: boolean;
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
@@ -402,8 +410,7 @@ function FoldedGroup({ instances, interactive, open = false, reactivateAction, r
 }) {
   if (instances.length === 0) return null;
   return (
-    <details className="rr-s-folded" open={open}>
-      <summary>{label} · {instances.length.toLocaleString()}</summary>
+    <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`}>
       <Text as="p" className="rr-s-folded__note" color="muted">{note}</Text>
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
@@ -420,7 +427,7 @@ function FoldedGroup({ instances, interactive, open = false, reactivateAction, r
           />
         ))}
       </ul>
-    </details>
+    </RowGroup>
   );
 }
 

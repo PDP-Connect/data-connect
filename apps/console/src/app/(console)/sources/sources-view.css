@@ -361,7 +361,7 @@
   }
   .rr-s-confirm label {
     align-items: center;
-    min-height: 44px;
+    min-height: var(--button-large);
   }
   .rr-s-confirm input[type="checkbox"] {
     flex: none;
@@ -507,3 +507,15 @@
 .rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
 .rr-s-shared-row .rr-s-row__status-parts { display: inline; }
 .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 8px 8px 0; }
+
+/* message-order-3: attention actions trail the desktop row and fill the phone row. */
+.rr-s-needs-you { border: 1px solid var(--border); border-radius: var(--radius); padding-inline: var(--pad-block); }
+.rr-s-shared-row { display: flex; align-items: center; gap: var(--gap-tight); }
+.rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
+@media (max-width: 600px) {
+  .rr-s-shared-row { flex-wrap: wrap; padding-bottom: var(--pad-block); }
+  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; }
+  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; }
+  .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
+}

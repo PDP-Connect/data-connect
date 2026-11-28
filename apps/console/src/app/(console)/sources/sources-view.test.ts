@@ -144,7 +144,8 @@ test("View this device links to the data source page when the list has no device
   };
   const html = renderSourcesView([local]);
   assert.ok(html.includes(`href="${local.detailHref}"`));
-  assert.match(renderedCopy(html), /View this device/);
+  // message-order-3: optional actions are in the row menu.
+  assert.match(renderedCopy(html), /More actions/);
 });
 
 // DIRECTION.md, “Data sources /sources”: a successful row action links to the returned sync detail.
@@ -273,7 +274,8 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
   assert.ok(renamed, "the mixed sample must hold a renamed row");
   assert.equal(renamed.listKind, "Signal");
   const html = renderSourcesView([renamed]);
-  assert.match(html, /Signal · /);
+  // message-order-3: the second line contains state only.
+  assert.doesNotMatch(html, /Signal · /);
   const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
@@ -371,7 +373,9 @@ test("only disconnected data sources: say so and show them, never an empty page 
   // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
   assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
   assert.doesNotMatch(one, /No data sources on this page/);
-  assert.match(one, /<details[^>]*\bopen\b[^>]*>\s*<summary>Disconnected · 1/);
+  // message-order-3: disconnected rows are visible in a plain group.
+  assert.match(one, /<h2[^>]*>Disconnected<\/h2>/);
+  assert.doesNotMatch(one, /<details/);
   const two = renderSourcesView([{ ...base, id: "gone", revoked: true }, { ...base, id: "gone-2", revoked: true }]);
   assert.match(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
@@ -392,4 +396,17 @@ test("a source waiting for a security code leads to the sync where the code is e
   };
   const html = renderSourcesView(toSourcesView([waiting], { now: NOW }));
   assert.match(html, /<a[^>]*href="\/syncs\/run-code"[^>]*>Enter the code<\/a>/);
+});
+
+
+test("attention comes first, unknown counts and list schedules stay out", () => {
+  const { instances } = seededViews("mixed");
+  const active = instances.filter(row => !row.archived && !row.revoked && !row.setupFailed);
+  const needs = active.find(row => row.statusWords.needsYou);
+  const quiet = active.find(row => !row.statusWords.needsYou);
+  assert.ok(needs && quiet);
+  const html = renderSourcesView([{ ...quiet, recordsLabel: "—" }, { ...needs, recordsLabel: "—" }]);
+  assert.ok(html.indexOf("Needs you") < html.indexOf(needs.displayName));
+  assert.ok(html.indexOf(needs.displayName) < html.indexOf(quiet.displayName));
+  assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
 });
