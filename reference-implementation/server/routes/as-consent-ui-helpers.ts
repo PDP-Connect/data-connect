@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { formatConnectorNameForDisplay, humanizeFieldLabel } from "../../vendor/display/src/index.ts";
 import { createHash } from "node:crypto";
 import {
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
@@ -1154,7 +1155,12 @@ export function createConsentSourceNameLookup(
 ): ConsentSourceNameLookup {
   return async ({ connectorId, connectionId }) => {
     const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
-    if (!manifest) return null;
+    if (!manifest) {
+      // The console approval uses the declared source URL as its service identity too.
+      if (!/^https?:\/\//.test(connectorId)) return null;
+      const service = formatConnectorNameForDisplay({ connectorId });
+      return service === service.toLowerCase() ? humanizeFieldLabel(service) : service;
+    }
 
     const connectorKey = ownerFacingConnectorKey(connectorId, caps);
     const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
@@ -1432,6 +1438,10 @@ ${rows}
 </div>`;
 }
 
+function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
+  return `<section class="hosted-ui-surface"><h2 class="pdpp-title">Who is asking</h2><p>${ui.escapeHtml(client.displayName)}</p>${client.isUnverified ? '<p class="hosted-ui-client-trust" data-trust="unverified">Not verified.</p><p>DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</p>' : renderConsentTrustLine(client, ui)}</section>`;
+}
+
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
 export function consentAccessWords(accessMode: unknown, expiresAt?: string | null): string {
   if (expiresAt) return `Access lasts until ${expiresAt}.`;
@@ -1440,8 +1450,8 @@ export function consentAccessWords(accessMode: unknown, expiresAt?: string | nul
   return "Access duration is not known yet.";
 }
 
-function renderConsentKinds(names: string[], ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null): string {
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(sourceName)}</span></div>` : ""}${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -2626,14 +2636,13 @@ function renderReviewedSingleConsentHtml(
     ui,
   });
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
-  const recordCount = review.resolved_streams.length;
   const body = [
     ui.renderPageIntro({
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
-    renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
+    renderSingleConsentIdentity(clientDisplay, ui),
     review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "",
-    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui),
+    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui, sourceNames?.[0]),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
@@ -2798,17 +2807,14 @@ export function renderPendingGrantConsentHtml(
     requestUri,
     ui,
   });
-  const recordCount = requestedStreams.length === 1 && requestedStreams[0]?.name === "*"
-    ? manifestStreamNames?.length || 1
-    : requestedStreams.length;
 
   const body = [
     ui.renderPageIntro({
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
-    renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
+    renderSingleConsentIdentity(clientDisplay, ui),
     selection.purpose_description ? `<p>${ui.escapeHtml(selection.purpose_description)}</p>` : "",
-    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui),
+    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceNames?.[0]),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
