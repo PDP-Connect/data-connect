@@ -24,8 +24,8 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
     record("github", "user_stats", {id: "s1", user_id: "g-user_id", followers: 2}),
     record("chase", "balances", {id: "b1", ledger_balance_cents: 12345}),
     record("steam", "owned_games", {appid: 1, name: "Portal"}),
-    record("steam", "profile", {steamid: "s1", personaname: "Sam Plays"}),
-    record("steam", "steam_level", {steamid: "s1", player_level: 4}),
+    record("steam", "profile", {steamid: "76561198000000001", personaname: "Sam Plays"}),
+    record("steam", "steam_level", {steamid: "76561198000000001", player_level: 4}),
   ], [], source);
   assert.deepEqual(entries.map(entry => exploreRecordRow(entry).title), ["User", "User stats", "Balances", "Portal", "Sam Plays", "Steam level"]);
   // Chase declares neither currency nor a monetary presentation type; never guess dollars from the field name.
