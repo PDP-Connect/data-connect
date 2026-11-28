@@ -55,6 +55,12 @@ export interface LedgerEntry {
   lastSeen: string
   seen: number
   recheck: Recheck | null
+  /** Identities of entries merged into this one (the same fault, worded differently). */
+  aliases?: string[]
+  /** Every wording of this fault, from each finding that was merged in. */
+  wordings?: string[]
+  /** The second check against the product's code (`ledger ground`). */
+  grounding?: { readonly verdict: "real" | "partly" | "not a fault" | "needs a stronger check"; readonly where: string | null; readonly why: string; readonly by: string }
   history: { readonly at: string; readonly head: string; readonly event: string }[]
 }
 
@@ -121,7 +127,7 @@ export function addFindings(ledger: Ledger, findings: readonly NewFinding[], hea
   let reopened = 0
   for (const finding of findings) {
     const { id, identity } = identityOf(finding)
-    const existing = ledger.entries.find(entry => entry.id === id)
+    const existing = ledger.entries.find(entry => entry.id === id || entry.aliases?.includes(id))
     if (existing) {
       seenAgain++
       existing.seen++
@@ -212,3 +218,27 @@ export function ledgerReport(ledger: Ledger): string {
   return lines.join("\n")
 }
 
+/**
+ * The identity rule for merging two entries a model says are the same fault: they must be on the
+ * same route in the same world state, and share the defect kind or a word of the element. A model's
+ * proposal can never merge across pages or world states.
+ */
+export function mayMerge(a: LedgerEntry, b: LedgerEntry): boolean {
+  if (a.id === b.id || a.identity.route !== b.identity.route || a.identity.state !== b.identity.state) return false
+  const words = (text: string) => new Set(text.split(" ").filter(word => word.length > 3))
+  const shared = [...words(a.identity.element)].some(word => words(b.identity.element).has(word))
+  return a.identity.kind === b.identity.kind || shared
+}
+
+/** Merge `b` into `a`: one entry, both wordings and all evidence kept. */
+export function merge(ledger: Ledger, a: LedgerEntry, b: LedgerEntry, head: string, by: string, at = new Date().toISOString()): void {
+  a.aliases = [...new Set([...(a.aliases ?? []), b.id, ...(b.aliases ?? [])])]
+  a.wordings = [...new Set([...(a.wordings ?? [a.title]), b.title, ...(b.wordings ?? [])])]
+  a.evidence = [...new Set([...a.evidence, ...b.evidence])]
+  a.layers = [...new Set([...a.layers, ...b.layers])]
+  a.seen += b.seen
+  const rank = (severity: string) => ["low", "medium", "high"].indexOf(severity)
+  if (rank(b.severity) > rank(a.severity)) a.severity = b.severity
+  a.history.push({ at, event: `merged ${b.id} ("${b.title.slice(0, 80)}"), proposed by ${by}`, head })
+  ledger.entries = ledger.entries.filter(entry => entry !== b)
+}

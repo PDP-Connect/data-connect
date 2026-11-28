@@ -256,9 +256,58 @@ export async function ledgerCommand(context: JudgeContext) {
     writeLedger(file, book)
     return cli.emit({ results }, () => results.map(item => `${item.id}: ${item.result}`).join("\n") || "nothing to verify")
   }
+  if (sub === "merge") {
+    // A cheap model proposes same-fault pairs within one page and world state; the identity rule decides.
+    const { modelConfig } = await import("../walk/model.ts")
+    const { proposePairs } = await import("../ledger/ground.ts")
+    const { mayMerge, merge } = await import("../ledger/ledger.ts")
+    const config = modelConfig()
+    const groups = new Map<string, typeof book.entries>()
+    for (const entry of book.entries.filter(item => item.status === "open")) {
+      const key = `${entry.identity.route}\n${entry.identity.state}`
+      groups.set(key, [...(groups.get(key) ?? []), entry])
+    }
+    let proposed = 0
+    let merged = 0
+    let refused = 0
+    for (const entries of groups.values()) {
+      if (entries.length < 2) continue
+      const pairs = await proposePairs(entries, config)
+      proposed += pairs.length
+      for (const [i, j] of pairs) {
+        const a = entries[i]!
+        const b = entries[j]!
+        if (!(book.entries.includes(a) && book.entries.includes(b))) continue
+        if (mayMerge(a, b)) {
+          merge(book, a, b, head, config.model)
+          merged++
+        } else refused++
+      }
+    }
+    writeLedger(file, book)
+    return cli.emit({ entries: book.entries.length, merged, proposed, refused }, () => `${proposed} pairs proposed, ${merged} merged, ${refused} refused by the identity rule; ${book.entries.length} entries`)
+  }
+  if (sub === "ground") {
+    const { modelConfig } = await import("../walk/model.ts")
+    const { ground } = await import("../ledger/ground.ts")
+    const config = modelConfig()
+    const limit = Number(cli.flag("limit") ?? 1000)
+    const rank = (severity: string) => ["high", "medium", "low"].indexOf(severity)
+    const todo = book.entries.filter(entry => entry.status === "open" && !entry.grounding).sort((a, b) => rank(a.severity) - rank(b.severity)).slice(0, limit)
+    const verdicts: Record<string, number> = {}
+    for (const entry of todo) {
+      entry.grounding = await ground(entry, context.codeRoot, config)
+      entry.groundedBy = entry.grounding.verdict === "real" ? "yes" : entry.grounding.verdict === "partly" ? "partly" : entry.grounding.verdict === "not a fault" ? "not a fault" : "not checked"
+      entry.history.push({ at: new Date().toISOString(), event: `grounded: ${entry.grounding.verdict} (${entry.grounding.where ?? "no source"}) by ${entry.grounding.by}`, head })
+      verdicts[entry.grounding.verdict] = (verdicts[entry.grounding.verdict] ?? 0) + 1
+      writeLedger(file, book)
+      process.stderr.write(`${entry.id}: ${entry.grounding.verdict} ${entry.grounding.where ?? ""}\n`)
+    }
+    return cli.emit({ grounded: todo.length, verdicts }, () => `${todo.length} grounded: ${JSON.stringify(verdicts)}`)
+  }
   if (sub === "report") {
     const report = ledgerReport(book)
     return cli.emit({ entries: book.entries, report }, () => report)
   }
-  cli.fail("usage", `Unknown ledger command: ${sub ?? "(none)"}`, "Use: ledger add | verify | report")
+  cli.fail("usage", `Unknown ledger command: ${sub ?? "(none)"}`, "Use: ledger add | merge | ground | verify | report")
 }

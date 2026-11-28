@@ -34,6 +34,7 @@ import { WORLD_PAGES } from "./world/worlds.ts"
 import { act, type Cli, dialWorld, down, factsOf, HANDS_EXIT, HELP, ls, see, trace, up } from "./hands/commands.ts"
 import { isRunning, readState } from "./hands/registry.ts"
 import { claimPort } from "./claims.ts"
+import { prepareProduct, productBuildDir } from "./product.ts"
 import type { Scene } from "./scene-types.ts"
 
 const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2, ...HANDS_EXIT } as const
@@ -146,6 +147,13 @@ function dialsFor(scene: Scene): Dials {
 }
 
 function codeRoot(): string {
+  // --product <worktree>: that branch's server and console, built in a private copy (product.ts).
+  if (flag("product")) {
+    const build = productBuildDir(resolve(process.env.INIT_CWD ?? process.cwd(), flag("product") as string))
+    if (!existsSync(join(build, "apps/console/.next/BUILD_ID")))
+      fail("environment", `No build of that product yet (${build})`, `Build it first: npm --prefix e2e run scenes -- product --product ${flag("product")}`)
+    return build
+  }
   // npm --prefix runs this in e2e/; a relative --code is taken from where npm was started.
   const root = resolve(process.env.INIT_CWD ?? process.cwd(), flag("code") ?? repoRoot)
   if (!existsSync(join(root, "apps/console"))) fail("usage", `No checkout at ${root}`, "Give --code an absolute path to a repository checkout")
@@ -547,8 +555,11 @@ async function walkCommand() {
       .flatMap(job =>
         job.worlds.flatMap(world => [
           { dialLabel: "", dials: DEFAULT_DIALS, job, world },
+          // `--fault-values down` samples the fault worlds (e.g. down only, no slow) to fit a time budget.
           ...job.uses.flatMap(dependency =>
-            faultValues(dependency as never).map(value => ({ dialLabel: `${dependency}=${value}`, dials: withDials(DEFAULT_DIALS, [`${dependency}=${value}`]), job, world }))
+            faultValues(dependency as never)
+              .filter(value => !flags.get("fault-values") || flags.get("fault-values")!.includes(value))
+              .map(value => ({ dialLabel: `${dependency}=${value}`, dials: withDials(DEFAULT_DIALS, [`${dependency}=${value}`]), job, world }))
           ),
         ])
       )
@@ -567,6 +578,8 @@ async function walkCommand() {
     }
     plans = [{ dialLabel: dialList.join(","), dials, job, world }]
   }
+  // `--only-jobs a,b` restricts --all to some jobs (a fault-world sample).
+  if (flags.get("only-jobs")) plans = plans.filter(plan => !plan.dialLabel || flags.get("only-jobs")!.includes(plan.job.id))
   const queue = [...plans]
   const summaries: Awaited<ReturnType<typeof runPlan>>[] = []
   const worker = async () => {
@@ -589,6 +602,18 @@ async function ledgerCmd() {
   const { ledgerCommand } = await import("./judge/commands.ts")
   const root = codeRoot()
   return ledgerCommand({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root), writeJudgeSet })
+}
+
+/** product --product <worktree> [--rebuild]: copy and build another branch for --product (product.ts). */
+function product() {
+  const path = flag("product")
+  if (!path) fail("usage", "product needs --product <path to another worktree>", "Example: product --product ../dc-design-r")
+  try {
+    const report = prepareProduct(resolve(process.env.INIT_CWD ?? process.cwd(), path), line => process.stderr.write(`${line}\n`), flags.has("rebuild"))
+    emit(report, () => `${report.build} built${report.worldSeams ? "" : " (no world seams: the catalogue cannot install, update or uninstall there)"}`)
+  } catch (error) {
+    fail("environment", (error as Error).message, "Check the product worktree and its node_modules")
+  }
 }
 
 const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
@@ -615,6 +640,7 @@ const commands: Record<string, () => unknown> = {
   ledger: ledgerCmd,
   list,
   ls: () => ls(cli),
+  product,
   see: () => see(cli),
   serve,
   shoot: runShoot,
