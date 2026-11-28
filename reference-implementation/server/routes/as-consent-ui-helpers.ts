@@ -1432,6 +1432,14 @@ ${rows}
 </div>`;
 }
 
+/** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
+export function consentAccessWords(accessMode: unknown, expiresAt?: string | null): string {
+  if (expiresAt) return `Access lasts until ${expiresAt}.`;
+  if (accessMode === "single_use") return "One-time access.";
+  if (accessMode === "continuous") return expiresAt === null ? "Access lasts until you remove it." : "Ongoing access.";
+  return "Access duration is not known yet.";
+}
+
 function renderConsentKinds(names: string[], ui: ConsentUiRenderer): string {
   return `<section class="hosted-ui-consent-kinds" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
 }
@@ -2626,7 +2634,7 @@ function renderReviewedSingleConsentHtml(
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
     review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "",
     renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui),
-    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(review.retention?.max_duration ? `Access lasts for ${review.retention.max_duration}.` : review.access_mode === "continuous" ? "Access lasts until you remove it." : "One-time access.")}</p></section>`,
+    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2801,7 +2809,7 @@ export function renderPendingGrantConsentHtml(
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
     clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "",
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui),
-    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(selection.retention?.max_duration ? `Access lasts for ${selection.retention.max_duration}.` : selection.access_mode === "continuous" ? "Access lasts until you remove it." : "One-time access.")}</p></section>`,
+    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
