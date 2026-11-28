@@ -137,4 +137,5 @@ test("the shared record row truncates names while the detail page orders text be
 		content.indexOf("rr-g-page__intro") < content.indexOf("recordFieldEntries"),
 	);
 	assert.match(content, /textPartCount > 1/);
+	assert.match(content, /intro=\{textPartCount/);
 });
