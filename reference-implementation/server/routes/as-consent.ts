@@ -36,7 +36,7 @@ import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
-import type { ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
+import type { ConsentSourceName, ConsentSourceNameLookup, ConsentUiRenderer, PendingGrant } from "./as-consent-ui-helpers.ts";
 import {
   HOSTED_DENIAL_COPY,
   renderPendingConsentNotFoundHtml,
@@ -602,7 +602,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return { deviceCode, pending };
   }
 
-  function resolveSourceNames(pending: PendingGrant): Promise<Array<string | null> | undefined> {
+  function resolveSourceNames(pending: PendingGrant): Promise<ConsentSourceName[] | undefined> {
     return ctx.resolveSourceName ? resolvePendingSourceNames(pending, ctx.resolveSourceName) : Promise.resolve(undefined);
   }
 
@@ -730,7 +730,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             ctx.ownerAuth.csrfFieldName,
             ctx.providerName,
             ctx.consentUi,
-            sourceNames
+            sourceNames,
+            req.query.technical === "1"
           )
         );
       } catch (err) {

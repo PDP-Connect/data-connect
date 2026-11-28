@@ -54,7 +54,7 @@ const CUSTOM_SUBJECT_ID = "owner_testing_custom";
 const OWNER_SUBJECT_ID = "owner_local";
 const NOW = "2026-05-31T00:00:00.000Z";
 const CSRF_HIDDEN_FIELD_PATTERN = /<input type="hidden" name="_csrf" value="([^"]+)"\s*\/>/;
-const CONSENT_REQUEST_PATTERN = /Consent request/;
+const CONSENT_REQUEST_PATTERN = /Kinds of records/;
 
 interface CloseableServer {
   close: (callback?: (err?: Error) => void) => unknown;
@@ -401,7 +401,7 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     });
     assert.equal(consent.status, 200, "consent page should render directly");
     const consentText = await consent.text();
-    assert.ok(consentText.includes("Consent request"), "renders consent body");
+    assert.ok(consentText.includes("Kinds of records"), "renders consent body");
     assert.ok(consentText.includes("Longview"), "renders client details");
 
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -1021,7 +1021,7 @@ test("owner-auth placeholder: correct password issues a session cookie and redir
     });
     assert.equal(resp.status, 200);
     const text = await resp.text();
-    assert.ok(text.includes("Consent request"));
+    assert.ok(text.includes("Kinds of records"));
     assert.ok(text.includes("Longview"));
   });
 });
