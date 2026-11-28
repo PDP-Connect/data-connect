@@ -35,6 +35,8 @@ export type RowProps = Trailing & {
    * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
    */
   href?: string | undefined;
+  /** A separate row menu already supplies the navigation affordance. */
+  showChevron?: boolean;
   /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
   external?: boolean | undefined;
   /** The list's add row ("+ Create a token"): the name in the accent colour after a plus. */
@@ -77,9 +79,9 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, mark, href, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
-  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable ? chevron : null);
+  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,

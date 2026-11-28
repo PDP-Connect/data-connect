@@ -310,7 +310,8 @@ test("the filter appears only for more than ten rows, labelled by its placeholde
 });
 
 // DIRECTION.md, Values (changed 2026-11-25) and lead decision (list-pictures 6): every row button is outlined.
-test("a row action is filled only when something needs the person, quiet otherwise", () => {
+// round-4.md: only the first attention action is filled.
+test("only the first needed row action is filled", () => {
   for (const scenario of ["mixed", "healthy", "attention"] as const) {
     const { instances } = seededViews(scenario);
     const html = renderSourcesView(instances);
@@ -322,7 +323,7 @@ test("a row action is filled only when something needs the person, quiet otherwi
     }
     const needed = instances.filter((instance) => instance.statusWords.action && instance.statusWords.needsYou).length;
     const quiet = rowButtons.filter((className) => /pdpp-btn--ghost/.test(className)).length;
-    assert.equal(rowButtons.length - quiet, needed, `${scenario}: filled row actions are exactly the needed ones`);
+    assert.equal(rowButtons.length - quiet, Math.min(needed, 1), `${scenario}: only the first needed action is filled`);
   }
 });
 
@@ -409,4 +410,9 @@ test("attention comes first, unknown counts and list schedules stay out", () => 
   assert.ok(html.indexOf("Needs you") < html.indexOf(needs.displayName));
   assert.ok(html.indexOf(needs.displayName) < html.indexOf(quiet.displayName));
   assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
+});
+
+test("round-4: the source menu is the row's only navigation affordance", () => {
+  const {instances} = seededViews("mixed");
+  assert.doesNotMatch(renderSourcesView(instances), /rr-g-row__chevron/);
 });

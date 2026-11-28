@@ -116,9 +116,10 @@ export function SourcesView({
         {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
         {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
         <ul className="rr-s-list">
-          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance) => (
+          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance, index) => (
             <SourceRow
               instance={instance}
+              primary={needsYou && index === 0}
               interactive={interactive}
               key={instance.id}
               reactivateAction={reactivateAction}
@@ -153,7 +154,9 @@ function SourceRow({
   resumeSetupAction,
   revokeAction,
   runNowAction,
+  primary = false,
 }: {
+  primary?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   reactivateAction: FormAction;
@@ -192,11 +195,12 @@ function SourceRow({
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, router, runNowAction]);
   return (
     <li className="rr-s-shared-row" data-source-row={instance.id}>
-      <Row href={instance.detailHref} name={instance.displayName}
+      <Row href={instance.detailHref} showChevron={false} name={instance.displayName}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={<SourceRowStatus instance={instance} />}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
       {instance.statusWords.needsYou ? <RowAction
+        primary={primary}
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -227,7 +231,8 @@ function SourceRow({
   );
 }
 
-function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction, resumeSetupAction }: {
+function RowAction({ primary, instance, interactive, pending, onSync, resumeAction, resumeScheduleAction, resumeSetupAction }: {
+  primary?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
@@ -241,7 +246,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (!action) return null;
   // DIRECTION.md, Values said a row's button is outlined. Changed (closing judge, round 6): a needed
   // action is the filled one and "Add a data source" goes quiet (lib/action-emphasis.ts).
-  const variant = instance.statusWords.needsYou ? "default" : "ghost";
+  const variant = primary ? "default" : "ghost";
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
       <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
