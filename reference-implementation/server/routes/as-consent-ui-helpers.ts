@@ -1432,6 +1432,17 @@ ${rows}
 </div>`;
 }
 
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer): string {
+  return `<section class="hosted-ui-consent-kinds" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
+}
+
+function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
+  const href = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
+  return technical
+    ? `<section><h2 class="pdpp-title">Technical details</h2>${children}<p><a href="${ui.escapeHtml(href)}">Back to approval</a></p></section>`
+    : `<p><a href="${ui.escapeHtml(`${href}&technical=1`)}">Technical details</a></p>`;
+}
+
 function renderConsentDetails(children: string): string {
   return `<details class="hosted-ui-details"><summary>Details</summary>${children}</details>`;
 }
@@ -2595,7 +2606,8 @@ function renderReviewedSingleConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: Array<string | null>,
+  technical = false
 ): string {
   const actions = buildSingleConsentActions({
     csrfFieldName,
@@ -2609,10 +2621,14 @@ function renderReviewedSingleConsentHtml(
   const recordCount = review.resolved_streams.length;
   const body = [
     ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read your data`,
+      title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
-    renderConsentDetails(ui.renderSurface({
+    review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "",
+    renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui),
+    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(review.retention?.max_duration ? `Access lasts for ${review.retention.max_duration}.` : review.access_mode === "continuous" ? "Access lasts until you remove it." : "One-time access.")}</p></section>`,
+    actions,
+    renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
       children: [
         renderAuthorshipBlock(
@@ -2650,8 +2666,7 @@ function renderReviewedSingleConsentHtml(
         `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(review.resolved_streams, ui)}`,
       ].join("\n"),
       surface: "human",
-    })),
-    actions,
+    }), requestUri, ui, technical),
     renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
   return ui.renderHostedDocument({
@@ -2674,7 +2689,8 @@ export function renderPendingGrantConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: Array<string | null>,
+  technical = false
 ): string {
   if (pending.batch) {
     return renderBatchConsentHtml(pending, requestUri, csrfToken, csrfFieldName, providerName, ui, sourceNames);
@@ -2688,7 +2704,8 @@ export function renderPendingGrantConsentHtml(
       csrfFieldName,
       providerName,
       ui,
-      sourceNames
+      sourceNames,
+      technical
     );
   }
 
@@ -2779,10 +2796,14 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read your data`,
+      title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
-    renderConsentDetails(ui.renderSurface({
+    clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "",
+    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui),
+    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(selection.retention?.max_duration ? `Access lasts for ${selection.retention.max_duration}.` : selection.access_mode === "continuous" ? "Access lasts until you remove it." : "One-time access.")}</p></section>`,
+    actions,
+    renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
       children: [
         codeBlock,
@@ -2795,8 +2816,7 @@ export function renderPendingGrantConsentHtml(
         .filter(Boolean)
         .join("\n"),
       surface: "human",
-    })),
-    actions,
+    }), requestUri, ui, technical),
     renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
 

@@ -730,7 +730,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             ctx.ownerAuth.csrfFieldName,
             ctx.providerName,
             ctx.consentUi,
-            sourceNames
+            sourceNames,
+            req.query.technical === "1"
           )
         );
       } catch (err) {
