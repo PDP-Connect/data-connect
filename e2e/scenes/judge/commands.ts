@@ -113,7 +113,7 @@ function jobCases(context: JudgeContext) {
       else if (entry.name === "walk.json") {
         const walk = JSON.parse(readFileSync(here, "utf8")) as WalkResult
         const sentence = findJob(walk.job)?.sentence ?? walk.job
-        const id = `job--${walk.job}--${walk.world}${walk.fault ? `+${walk.fault.dials.join(",")}` : ""}--${walk.view}--${here.split("/").slice(-2, -1)[0]}`
+        const id = `job--${walk.job}--${walk.world}${walk.fault ? `+${walk.fault.dials.join(",")}` : ""}--${walk.walker === "choice" ? "choice" : walk.view}--${here.split("/").slice(-2, -1)[0]}`
         written.push(writeCase(out, { dials: walk.fault?.dials.join(",") ?? "", id, kind: "job", world: walk.world }, { "walk.md": walkMarkdown(walk, sentence) }))
       }
     }
