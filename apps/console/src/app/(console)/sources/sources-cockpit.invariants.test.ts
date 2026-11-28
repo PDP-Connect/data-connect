@@ -16,7 +16,7 @@ const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
 test("the sources page renders one list and no selected-source panel", async () => {
   const [view, css] = await Promise.all([readFile(VIEW_FILE, "utf8"), readFile(CSS_FILE, "utf8")]);
   assert.match(view, /aria-label="Data sources"[\s\S]*<ul className="rr-s-list">/);
-  assert.match(view, /className="rr-s-row__link" href=\{instance\.detailHref\}/);
+  assert.match(view, /<Row href=\{instance\.detailHref\}/);
   assert.doesNotMatch(view, /SourcePassport|rr-s-passport|Streams on this source/);
   assert.doesNotMatch(css, /\.rr-s-(?:item|passport|detail)\b/);
 });
@@ -44,10 +44,9 @@ test("phone rows keep identity, status, and action while hiding records and sche
     /@container rr-s-list \(max-width:\s*880px\)[\s\S]*?\.rr-s-row__link\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)/
   );
   assert.match(css, /\.rr-s-menu-trigger\s*\{\s*grid-column:\s*2;\s*grid-row:\s*1;/);
-  assert.match(
-    css,
-    /\.rr-s-row__action,\s*\.rr-s-row__action-form\s*\{\s*grid-column:\s*1;\s*grid-row:\s*2;[^}]*margin-left:\s*46px/
-  );
+  // Grammar round 2 (owner): a row's button never sits alone on a second line; on a narrow list the
+  // row links to the source's page, whose state line carries the action.
+  assert.match(css, /\.rr-s-row__action,\s*\.rr-s-row__action-form\s*\{\s*display:\s*none;\s*\}/);
   assert.match(css, /\.rr-s-row__records,\s*\.rr-s-row__schedule\s*\{\s*display:\s*none/);
   // DIRECTION.md, “Data sources /sources”: status aligns beneath the data source name.
   assert.match(css, /\.rr-s-row__status\s*\{\s*margin-left:\s*46px/);
@@ -67,7 +66,7 @@ test("status tone does not add row-specific geometry or a selected-source rail",
 test("the source page keeps the moved per-kind list and its collection facts", async () => {
   const [page, facts] = await Promise.all([readFile(SOURCE_PAGE_FILE, "utf8"), readFile(STREAM_FACTS_FILE, "utf8")]);
   // detail-page-2 decision 6: the title alone; coverage facts are a plain line inside folded Details, not a chip.
-  assert.match(page, /title="What is here"/);
+  assert.match(page, /label="What is here"/);
   assert.match(page, /sourceKindLine\(source,\s*stream.name\)/);
   assert.match(await readFile(new URL("../lib/source-kind-line.ts", import.meta.url), "utf8"), /coverage_condition/);
   assert.match(facts, /data-testid="stream-coverage-fact"/);
@@ -82,7 +81,8 @@ test("duplicate sources are not collapsed out of the list", async () => {
     readFile(`${HERE}sources-view-model.ts`, "utf8"),
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
-  assert.match(view, /filteredRows\.map\([\s\S]*?<SourceRow/);
+  // message-order-3 partitions the same rows by whether they need the person.
+  assert.match(view, /filteredRows\.filter\(instance => instance.statusWords.needsYou === needsYou\)\.map\([\s\S]*?<SourceRow/);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
   assert.match(model, /return visibleSummaries\.map\(/);
 });
@@ -94,5 +94,5 @@ test("server CTA row actions keep their label without inventing a run", async ()
     view,
     /primaryVerdictAction\.kind === "refresh_now" \|\| instance\.primaryVerdictAction\.kind === "retry_gap"/
   );
-  assert.match(view, /<Link className=\{`\$\{buttonVariants\([\s\S]*?href=\{instance\.detailHref\}/);
+  assert.match(view, /<Link className=\{`\$\{buttonClass\([\s\S]*?href=\{instance\.detailHref\}/);
 });

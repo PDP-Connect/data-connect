@@ -3,8 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useState } from "react";
+import { Button } from "../components/button.tsx";
 
 type RemoveAction = (formData: FormData) => void | Promise<void>;
 
@@ -39,13 +39,13 @@ export function RemoveAccessConfirmation({
             <input key={`${name}:${value}`} name={name} type="hidden" value={value} />
           ))}
           <input name="confirm_revoke" type="hidden" value="yes" />
-          <IcButton size="sm" type="submit" variant="destructive">
+          <Button tone="danger" type="submit">
             {submitLabel}
-          </IcButton>
+          </Button>
         </form>
-        <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" onClick={onCancel} type="button">
           Cancel
-        </IcButton>
+        </Button>
       </div>
     </div>
   );
@@ -66,9 +66,9 @@ export function RemoveThisAccess({
   const [confirming, setConfirming] = useState(false);
   if (!confirming) {
     return (
-      <IcButton className="min-h-11 text-destructive" onClick={() => setConfirming(true)} size="sm" type="button" variant="ghost">
+      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
         Remove this access
-      </IcButton>
+      </Button>
     );
   }
   return (
@@ -99,9 +99,9 @@ export function RemovePackageAccess({
   const [confirming, setConfirming] = useState(false);
   if (!confirming) {
     return (
-      <IcButton className="min-h-11 text-destructive" onClick={() => setConfirming(true)} size="sm" type="button" variant="ghost">
+      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
         Remove access
-      </IcButton>
+      </Button>
     );
   }
   return (

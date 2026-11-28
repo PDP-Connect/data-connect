@@ -48,8 +48,8 @@ test("before a code exists the section offers only the button and the one-line r
   const { DesktopPairingSetting } = await loadSetting()
   const html = renderToStaticMarkup(createElement(DesktopPairingSetting))
   assert.match(html, /Connect a DataConnect app on another computer/)
-  // Round 8 (F40): the row looks like its neighbours: foreground text and the same arrow.
-  assert.match(html, /text-foreground[^>]*>Connect a DataConnect app on another computer <span aria-hidden="true">→<\/span>/)
+  // Round 8 (F40): the row looks like its neighbours. GRAMMAR.md 3: it is the same Row, with the same chevron.
+  assert.match(html, /<button class="rr-g-row"[^>]*aria-expanded="false"[^>]*>[\s\S]*?<span class="rr-g-row__name">Connect a DataConnect app on another computer<\/span>[\s\S]*?rr-g-row__chevron/)
   // Brief settings-pages, decision 1: paired computers appear under Signed-in devices.
   assert.doesNotMatch(html, /Create pairing code/)
   assert.doesNotMatch(html, /Expires in/)
@@ -96,13 +96,13 @@ test("at zero the code and link are gone and the panel says to make a new one", 
 test("the settings page shows the section whenever owner sessions are shown", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8")
   const sessions = page.indexOf("{ownerSessions.enabled ? (")
-  const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('title="Advanced"'))
+  const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('label="Advanced"'))
   assert.ok(sessions >= 0 && pairing > sessions)
   const gate = page.slice(page.lastIndexOf("{ownerSessions.enabled ? (", pairing), pairing)
   assert.match(gate, /ownerSessions\.enabled/)
   assert.match(page, /<DesktopPairingSetting \/>/)
   // Brief settings-pages, decision 1: desktop pairing stays within the Sign-in section.
-  assert.match(page, /title="Advanced"[\s\S]*?<DesktopPairingSetting/)
+  assert.match(page, /label="Advanced"[\s\S]*?<DesktopPairingSetting/)
 })
 
 test("the pairing action stays a server-only module and the setting a client module", async () => {

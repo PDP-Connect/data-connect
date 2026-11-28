@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, type ConnectorIconLike } from "@pdpp/brand-react"
+import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation"
 import { useCallback, useState, useSyncExternalStore, useTransition } from "react"
 import { ConnectorMark } from "../../components/connector-mark.tsx"
@@ -19,6 +19,7 @@ import {
   removeConnectorLocalSourceAction,
   selectConnectorLocalSourceAction,
 } from "./connector-install-actions.ts"
+import { Button } from "../../components/button.tsx";
 
 function actionError(result: { ok: boolean; message?: string }): string | null {
   return result.ok
@@ -92,24 +93,22 @@ function LocalSourceRow({
         <div className="grid gap-2 rounded-control border border-border p-3" data-testid="local-source-remove-confirmation">
           <p className="pdpp-caption">This removes the local data source from DataConnect.</p>
           <div className="flex flex-wrap items-center gap-2">
-            <IcButton disabled={isPending} onClick={() => setConfirmRemove(false)} size="sm" type="button" variant="ghost">Keep</IcButton>
-            <IcButton
+            <Button tone="outlined" disabled={isPending} onClick={() => setConfirmRemove(false)} type="button">Keep</Button>
+            <Button tone="danger"
               disabled={isPending}
               onClick={() => {
                 setConfirmRemove(false)
                 runAction(() => removeConnectorLocalSourceAction(source.source_id))
               }}
-              size="sm"
               type="button"
-              variant="destructive"
             >
               Remove
-            </IcButton>
+            </Button>
           </div>
         </div>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <IcButton
+        <Button tone="outlined"
           disabled={isPending || source.selected}
           onClick={() =>
             runAction(() =>
@@ -119,45 +118,37 @@ function LocalSourceRow({
               )
             )
           }
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Use local
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="outlined"
           disabled={isPending || !source.selected}
           onClick={() =>
             runAction(() =>
               selectConnectorLocalSourceAction(source.connector_key, null)
             )
           }
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Use registry
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="outlined"
           disabled={isPending}
           onClick={() =>
             runAction(() => reloadConnectorLocalSourceAction(source.source_id))
           }
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Reload
-        </IcButton>
-        <IcButton
+        </Button>
+        <Button tone="danger"
           disabled={isPending}
           onClick={() => setConfirmRemove(true)}
-          size="sm"
           type="button"
-          variant="destructive"
         >
           Remove
-        </IcButton>
+        </Button>
         {message ? (
           <span
             aria-live="polite"
@@ -231,15 +222,13 @@ export function LocalConnectorSourcesPanel({
             value={sourcePath}
           />
         </label>
-        <IcButton
+        <Button tone="outlined"
           disabled={isPending || !sourcePath.trim()}
           onClick={addSource}
-          size="sm"
           type="button"
-          variant="ghost"
         >
           Add local source
-        </IcButton>
+        </Button>
       </div>
       {message ? (
         <p

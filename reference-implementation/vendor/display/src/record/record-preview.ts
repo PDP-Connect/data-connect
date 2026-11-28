@@ -68,6 +68,8 @@ export interface RecordPreview {
   amount?: string | undefined;
   /** True when the amount is a credit / positive value (tints the card). */
   amountPositive?: boolean | undefined;
+  /** False for a bare amount whose schema declares no monetary unit. */
+  amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
   /** Secondary body text: message content, memo, location, description. */
@@ -155,7 +157,7 @@ function formatNeutralNumber(n: number): string {
 // must NEVER become a row's primary line (the live `Id: <uuid>` attachments wall). This
 // is value-ROLE filtering of an identifier (like the empty-collection de-noising below),
 // NOT field-name guessing of MEANING — it never promotes anything, it only drops keys.
-const IDENTIFIER_FIELD_RE = /^(id|uuid|guid)$|(^|_)(id|uuid|guid)$/i;
+const IDENTIFIER_FIELD_RE = /(id|uuid|guid)$/i;
 
 // Maximum chars for a generic value cell before truncation.
 const GENERIC_VALUE_MAX = 120;
@@ -181,7 +183,7 @@ function roleValue(
     return;
   }
   const field = fieldForRole(roles, role);
-  return field ? str(data[field], max) : undefined;
+  return field && !IDENTIFIER_FIELD_RE.test(field) ? str(data[field], max) : undefined;
 }
 
 /** Compact a single field value for a generic key/value cell. */
@@ -251,6 +253,7 @@ function buildMoneyPreview(
   }
   return {
     amount: amt?.text,
+    amountHasCurrency: Boolean(amountField && formatDeclaredAmount(data[amountField], fieldTypes?.[amountField])),
     amountPositive: amt?.positive,
     body: body && body !== title ? body : undefined,
     kind: "money",

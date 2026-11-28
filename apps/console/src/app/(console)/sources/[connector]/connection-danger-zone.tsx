@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type ReactNode } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
@@ -14,8 +14,14 @@ import {
 	revokeConnectionAction,
 } from "./actions.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Field } from "../../components/field.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
+	/** Which part to draw: the reset row (in Manage), the Remove group, or both (default). */
+	section?: "manage" | "remove" | "both";
 	activeRunId?: string | null;
 	connectionId: string | null;
 	displayName: string;
@@ -44,6 +50,7 @@ export const sourceRemovalCopy = {
 };
 
 export function ConnectionDangerZone({
+	section = "both",
 	activeRunId = null,
 	connectionId,
 	displayName,
@@ -58,50 +65,55 @@ export function ConnectionDangerZone({
   hasRecords = true,
 	initialDialog,
 }: Props) {
-	return (
-		<div
-			className="mt-6 flex flex-col gap-5"
-			data-testid="danger-zone"
-			id="danger-zone"
-		>
+	if (connectionId === null) {
+		return section === "manage" ? null : (
+			<div data-testid="danger-zone" id="danger-zone">
+				{error ? <ActionFeedback message={error} tone="error" /> : null}
+				{message ? <ActionFeedback message={message} tone="success" /> : null}
+			</div>
+		);
+	}
+	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
+	// rows in the danger colour where they erase something, each with its consequence as the second line.
+	const reset = setupFailed || inactive || !hasRecords ? null : connectorNotInstalled ? (
+		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
+	) : (
+		<ResetSourceForm
+			connectionId={connectionId}
+			displayName={displayName}
+			serviceName={serviceName}
+			credentialKind={credentialKind}
+			initialOpen={initialDialog === "reset"}
+		/>
+	);
+	const remove = (
+		<RowGroup id="danger-zone" label="Remove">
 			{error ? <ActionFeedback message={error} tone="error" /> : null}
 			{message ? <ActionFeedback message={message} tone="success" /> : null}
-			{connectionId === null ? null : (
-				<>
-					{setupFailed || inactive || !hasRecords ? null : connectorNotInstalled ? (
-						<p className="pdpp-body text-muted-foreground">Copying everything again needs {serviceName} to be installed again first.</p>
-					) : (
-						<ResetSourceForm
-							connectionId={connectionId}
-							displayName={displayName}
-              serviceName={serviceName}
-              credentialKind={credentialKind}
-							initialOpen={initialDialog === "reset"}
-						/>
-					)}
-					<div className="border-t border-border pt-4">
-						<h3 className="pdpp-eyebrow mb-4">Remove</h3>
-						<div className="flex flex-col gap-5">
-							{setupFailed || inactive ? null : (
-								<RevokeForm
-									connectionId={connectionId}
-									displayName={displayName}
-              serviceName={serviceName}
-									initialOpen={initialDialog === "disconnect"}
-								/>
-							)}
-							<DeleteForm
-                neverConnected={neverConnected}
-								activeRunId={activeRunId}
-								connectionId={connectionId}
-								displayName={displayName}
-              serviceName={serviceName}
-								initialOpen={initialDialog === "delete"}
-							/>
-						</div>
-					</div>
-				</>
+			{setupFailed || inactive ? null : (
+				<RevokeForm
+					connectionId={connectionId}
+					displayName={displayName}
+					serviceName={serviceName}
+					initialOpen={initialDialog === "disconnect"}
+				/>
 			)}
+			<DeleteForm
+				neverConnected={neverConnected}
+				activeRunId={activeRunId}
+				connectionId={connectionId}
+				displayName={displayName}
+				serviceName={serviceName}
+				initialOpen={initialDialog === "delete"}
+			/>
+		</RowGroup>
+	);
+	if (section === "manage") return reset;
+	if (section === "remove") return <div data-testid="danger-zone">{remove}</div>;
+	return (
+		<div data-testid="danger-zone">
+			{reset}
+			{remove}
 		</div>
 	);
 }
@@ -122,15 +134,9 @@ function ActionRow({
 	children?: ReactNode;
 }) {
 	return (
-		<div>
-      {!open ? <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-        <div className="min-w-0">
-          <p className="pdpp-body text-muted-foreground">{sentence}</p>
-        </div>
-        <IcButton className="shrink-0 !whitespace-normal text-left" onClick={onClick} size="sm" type="button" variant={destructive ? "destructive" : "ghost"}>{label}</IcButton>
-      </div> : null}
-      {children}
-    </div>
+		<Row expanded={open} label="action" name={label} onClick={onClick} second={open ? undefined : sentence} tone={destructive ? "danger" : undefined}>
+			{children}
+		</Row>
 	);
 }
 
@@ -150,17 +156,17 @@ function ActionQuestion({
 		<div
 			aria-describedby={`${id}-sentence`}
 			aria-labelledby={`${id}-title`}
-			className="grid w-full max-w-xl gap-3 rounded-md border border-border p-4"
+			className="rr-g-stack"
 			onKeyDown={(event) => {
 				if (event.key === "Escape") onCancel();
 			}}
 			role="alertdialog"
 			tabIndex={-1}
 		>
-			<h4 className="pdpp-body font-medium" id={`${id}-title`}>
+			<p className="rr-g-value" id={`${id}-title`}>
 				{label}?
-			</h4>
-			<p className="pdpp-caption text-muted-foreground" id={`${id}-sentence`}>
+			</p>
+			<p className="rr-g-second" id={`${id}-sentence`}>
 				{sentence}
 			</p>
 			{children}
@@ -169,9 +175,9 @@ function ActionQuestion({
 }
 
 function QuestionButtons({ children, onCancel }: { children: ReactNode; onCancel: () => void }) {
-  return <div className="flex flex-row-reverse justify-start gap-2">
+  return <div className="rr-g-buttons">
     {children}
-    <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">Cancel</IcButton>
+    <Button tone="outlined" onClick={onCancel} type="button">Cancel</Button>
   </div>;
 }
 
@@ -205,7 +211,7 @@ function ResetSourceForm({
 					sentence={sentence}
 					onCancel={() => setOpen(false)}
 				>
-					<QuestionButtons onCancel={() => setOpen(false)}><IcButton
+					<QuestionButtons onCancel={() => setOpen(false)}><Button tone="filled"
 						disabled={isPending}
 						onClick={() => {
 							setMessage(null);
@@ -222,12 +228,10 @@ function ResetSourceForm({
 								);
 							});
 						}}
-						size="sm"
 						type="button"
-						variant="ghost"
 					>
 						{isPending ? "Starting…" : label}
-					</IcButton></QuestionButtons>
+					</Button></QuestionButtons>
 				</ActionQuestion>
 			) : null}
 			{message ? (
@@ -262,9 +266,9 @@ function RevokeForm({
 					<form action={revokeConnectionAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
 						<input name="confirm_revoke" type="hidden" value="yes" />
-						<QuestionButtons onCancel={() => setOpen(false)}><IcButton size="sm" type="submit" variant="ghost">
+						<QuestionButtons onCancel={() => setOpen(false)}><Button tone="outlined" type="submit">
 							{label}
-						</IcButton></QuestionButtons>
+						</Button></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}
@@ -300,7 +304,7 @@ function DeleteForm({
 		<ActionRow label={label} sentence={sentence} open={open} destructive={!neverConnected} onClick={() => setOpen(true)}>
 			{open ? (
 				<ActionQuestion label={label} sentence={sentence} onCancel={close}>
-					<form action={deleteConnectionAction} className="grid gap-3">
+					<form action={deleteConnectionAction} className="rr-g-form">
 						<input name="connection_id" type="hidden" value={connectionId} />
 						{activeRunId ? (
 							<input name="cancel_run_id" type="hidden" value={activeRunId} />
@@ -310,28 +314,21 @@ function DeleteForm({
 							type="hidden"
 							value={confirmed ? connectionId : ""}
 						/>
-						{!neverConnected ? <label
-							className="pdpp-caption flex flex-col gap-1 text-muted-foreground"
-							htmlFor="confirm-delete-input"
-						>
-							<span>Type {displayName} to confirm.</span>
+						{!neverConnected ? <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
 							<IcInput
 								aria-label="Type the data source name to confirm deletion"
 								autoComplete="off"
-								className="w-full max-w-md"
 								id="confirm-delete-input"
 								onChange={(event) => setTyped(event.target.value)}
 								value={typed}
 							/>
-						</label> : null}
-						<QuestionButtons onCancel={close}><IcButton
+						</Field> : null}
+						<QuestionButtons onCancel={close}><Button tone="danger"
 							disabled={!confirmed}
-							size="sm"
 							type="submit"
-							variant="destructive"
 						>
 							{activeRunId ? "Stop the sync and delete" : label}
-						</IcButton></QuestionButtons>
+						</Button></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}
@@ -347,14 +344,14 @@ function ActionFeedback({
 	tone: "error" | "success";
 }) {
 	return tone === "error" ? (
-		<div className="text-sm" role="alert">
-			<p className="text-destructive">{ACTION_ERROR_COPY}</p>
+		<div className="rr-g-stack" role="alert">
+			<StateMark tone="attention">{ACTION_ERROR_COPY}</StateMark>
 			<WentWrong message={message} />
 		</div>
 	) : (
 		<p
 			aria-live="polite"
-			className="text-sm text-muted-foreground"
+			className="rr-g-second"
 			role="status"
 		>
 			{message}

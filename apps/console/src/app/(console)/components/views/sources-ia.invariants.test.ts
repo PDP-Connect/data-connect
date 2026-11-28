@@ -84,8 +84,8 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L15 revoke", /Confirm revoke/],
     ["L16 reactivate", /Reactivate resumes collection/],
     ["L17 sync link", /See this sync/],
-    // DIRECTION.md, “One data source”: stream rows keep their Explore destination on the data source page.
-    ["L18 explore records", /href=\{`\/sources\/\$\{encodeURIComponent\(connectionId\)\}\/\$\{encodeURIComponent\(stream\.name\)\}`\}/],
+    // round-4.md: kind rows link directly into filtered Explore.
+    ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],
     ["L19/L20 paging", /<ConnectorSummaryPager/],
     ["L21 saved-session retry", /Remove saved browser session/],
   ];
@@ -95,15 +95,15 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   assert.match(sourcePage, /<ConnectionIdentityLine/);
   assert.match(sourcePage, /href=\{`\/sources\/\$\{encodeURIComponent\(connectionId\)\}\/technical/);
   assert.match(page, /purgeRetryId/);
-  assert.match(page, /SourcesHeader error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
+  assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the row action follows the shared table and the menu contains only remaining actions.
 test("status actions use their existing handlers and the remaining actions use a real menu", async () => {
   const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
-  // Changed (closing judge, round 6): a needed action is filled; others stay outlined.
-  assert.match(view, /const variant = instance\.statusWords\.needsYou \? "default" : "ghost";/);
+  // round-4.md: the first needed action is filled; the rest stay outlined.
+  assert.match(view, /const variant = primary \? "default" : "ghost";/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
   assert.match(view, /action\.kind === "continue_setup" && instance\.setupFailed[\s\S]*action=\{resumeSetupAction\}/);
@@ -165,7 +165,7 @@ test("the Add page builds one list of connectable services from the catalog", as
   assert.match(page, /readAddSourceCatalog\(\)/);
   assert.match(page, /buildAddSourceList\(/);
   assert.match(page, /<AddSourceList /);
-  assert.match(page, /<AddSourceHeader \/>/);
+  assert.match(page, /<AddSourceTask>/);
   assert.match(header, /title=\{ADD_SOURCE_COPY\.heading\}/);
   assert.match(list, /name="source_q"/);
   assert.match(list, /ADD_SOURCE_COPY\.searchPlaceholder/);
@@ -249,7 +249,7 @@ test("Connect apps stays a read-access page that points setup to Sources", async
   const connect = await readFile(CONNECT_PAGE_FILE, "utf8");
   const technical = await readFile(`${HERE}../../connect/technical/page.tsx`, "utf8");
   assert.match(connect, CONNECT_PAGE_TITLE_RE);
-  assert.match(connect, /href="\/connect\/technical"/);
+  assert.match(connect, /technical="\/connect\/technical"/);
   assert.match(technical, /href=\{dashboardRoutes\.section\.addSource\}[\s\S]{0,50}Add a data source/);
   assert.doesNotMatch(connect, LIST_CONNECTOR_MANIFESTS_RE);
   assert.doesNotMatch(connect, ADD_SOURCE_TITLE_RE);

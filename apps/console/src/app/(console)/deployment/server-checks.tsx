@@ -3,10 +3,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { Row, RowGroup } from "../components/row.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   embeddingCacheRow,
@@ -18,6 +19,7 @@ import {
   type ServerInputs,
   storageBackendRow,
 } from "../components/deployment-readiness-rows.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
   if (technical) return <TechnicalServerChecks inputs={inputs} />;
@@ -30,8 +32,34 @@ function PlainServerChecks({ inputs, practice, desktop }: { inputs: ServerInputs
 }
 export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
   const [restart, setRestart] = useState(false);
-  return <><Text as="p" role="status" size="heading">{checksHeadline(rows)}</Text><Section title="Checks"><ul className="divide-y divide-border/70 border-y border-border/70">{rows.map(row => <li className="grid gap-1 py-4 sm:grid-cols-[10rem_1fr]" key={row.name}><Text>{row.status === "error" || row.status === "warn" ? <span className="text-attention" aria-label="Needs attention">! </span> : null}{row.name}</Text><div className="grid gap-1"><Text color="muted">{row.sentence}</Text>{row.action ? row.href ? <Link className={buttonVariants({ variant: "ghost" })} href={row.href}>{row.action}</Link> : row.action === "Restart DataConnect." ? <IcButton className="w-fit" variant="ghost" onClick={() => setRestart(!restart)}>How to restart DataConnect</IcButton> : <Text color="muted">{row.action}</Text> : null}</div></li>)}</ul></Section>{restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}</>;
+  return (
+    <>
+      <p className="rr-g-verdict" role="status">{checksHeadline(rows)}</p>
+      <RowGroup label="Checks">
+        {rows.map((row) => {
+          const needsYou = row.status === "error" || row.status === "warn";
+          const second = needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence;
+          // GRAMMAR.md 3: a check's fix is the row itself (a link to where it is done, or the
+          // instruction it opens), never a button on a line of its own.
+          if (row.action && row.href) return <Row href={row.href} key={row.name} label="check" name={row.name} second={second} />;
+          if (row.action === "Restart DataConnect.") {
+            return (
+              <Row expanded={restart} key={row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second}>
+                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
+              </Row>
+            );
+          }
+          return (
+            <Row key={row.name} label="check" name={row.name} second={second}>
+              {row.action ? <p className="rr-g-second">{row.action}</p> : null}
+            </Row>
+          );
+        })}
+      </RowGroup>
+    </>
+  );
 }
+
 function TechnicalServerChecks({ inputs }: { inputs: ServerInputs }) {
   const browserOrigin = useBrowserOrigin();
   const refreshProbe = useRefreshTokenProbe();
@@ -101,7 +129,7 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
       <span className={`text-[13px] ${state.tone}`}>{state.label}</span>
       {row.action ? (
         <div className="sm:col-start-2">
-          <button className={buttonVariants({ className: "min-h-11 w-fit", size: "sm", variant: "ghost" })} onClick={row.action.onClick} type="button">
+          <button className={buttonClass({ className: "w-fit", tone: "outlined" })} onClick={row.action.onClick} type="button">
             {row.action.label}
           </button>
         </div>

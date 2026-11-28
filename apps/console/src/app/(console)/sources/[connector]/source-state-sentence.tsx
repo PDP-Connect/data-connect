@@ -18,7 +18,6 @@ export function SourceStateSentenceText({
     : [sentence.text, null];
   return (
     <p
-      className="mb-6 max-w-3xl"
       data-source-id={connectionId}
       data-status-row={status.row}
       data-source-words={status.words}

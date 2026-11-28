@@ -42,16 +42,23 @@ test("large token groups show five before Show all, with a bulk removal confirma
         React.createElement(PlainTokenList, { groups, practice: true })
       )
     )
+    // GRAMMAR.md 4: a token's actions are rows, opened from the token's own row.
+    const tokenRow = dom.window.document.querySelector<HTMLButtonElement>('button[data-row="token"]')!
+    await act(async () => tokenRow.click())
     await act(async () =>
       buttons()
         .find(button => button.textContent === "Show them")!
         .click()
     )
-    assert.equal(dom.window.document.querySelectorAll("li li").length, 6)
+    assert.equal(dom.window.document.querySelectorAll("ul.rr-g-group__body > li").length, 6)
     const all = buttons().find(button => button.textContent === "Show all 73")
     assert.ok(all)
     await act(async () => all.click())
-    assert.equal(dom.window.document.querySelectorAll("li li").length, 73)
+    assert.equal(dom.window.document.querySelectorAll("ul.rr-g-group__body > li").length, 73)
+    // The removal row names its consequence; pressing it opens the named confirmation.
+    const removal = buttons().find(button => button.textContent?.startsWith("Remove all 73"))
+    assert.ok(removal)
+    await act(async () => removal.click())
     assert.ok(buttons().some(button => button.textContent === "Remove all 73"))
   } finally {
     await act(async () => root.unmount())

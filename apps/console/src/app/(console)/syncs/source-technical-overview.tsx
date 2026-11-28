@@ -27,7 +27,7 @@
  */
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { TechnicalPage } from "../components/page-kinds.tsx";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -130,8 +130,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <main className="mx-auto w-full max-w-5xl">
-            <PageHeader title="Sync history" />
+          <TechnicalPage title="Sync history">
             <p className="text-[15px] text-muted-foreground">
               This could not be loaded. <Link className="text-primary underline" href="/syncs">Try again</Link>.
             </p>
@@ -139,7 +138,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
               <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Details</summary>
               <ServerUnreachable />
             </details>
-          </main>
+          </TechnicalPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -149,8 +148,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (connectorsPage.kind === "error") {
     return (
       <RecordroomShellWithPalette>
-        <main className="mx-auto w-full max-w-5xl">
-          <PageHeader title="Sync history" />
+        <TechnicalPage title="Sync history">
           <p className="text-[15px] text-muted-foreground">
             This could not be loaded. <Link className="text-primary underline" href={SYNCS_PATH}>Try again</Link>.
           </p>
@@ -158,7 +156,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
             <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Details</summary>
             <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} message={connectorsPage.message} />
           </details>
-        </main>
+        </TechnicalPage>
       </RecordroomShellWithPalette>
     );
   }

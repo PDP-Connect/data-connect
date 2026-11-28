@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../../components/button.tsx";
 import { useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 
@@ -19,7 +19,7 @@ export function SubmitButton({ children }: { children: ReactNode }) {
   return (
     <button
       aria-busy={busy || undefined}
-      className={buttonVariants({ className: "min-h-11", size: "lg", variant: "default" })}
+      className={buttonClass({ size: "large", tone: "filled" })}
       disabled={busy}
       onClick={() => setTimeout(() => setPressed(true), 0)}
       type="submit"

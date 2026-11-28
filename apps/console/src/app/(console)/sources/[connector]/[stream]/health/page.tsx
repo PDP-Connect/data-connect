@@ -3,7 +3,9 @@
 
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { CheckPage } from "../../../../components/page-kinds.tsx";
+import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
@@ -79,8 +81,9 @@ export default async function StreamHealthPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="What arrived" />
+          <CheckPage title="What arrived">
           <ServerUnreachable />
+          </CheckPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -137,45 +140,9 @@ function StreamHealthReport({
   const { fields, summary, emittedAt, cursorField, cursorRange } = health;
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
 
-  return (
-    <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Data sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-          { href: streamPath, label: humanizeFieldLabel(streamName) },
-          { label: "What arrived" },
-        ]}
-        count={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`}
-        description={
-          <span className="inline-flex items-center gap-2">
-            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-            <span>{sourceLabel}</span>
-          </span>
-        }
-        title={`${humanizeFieldLabel(streamName)}: what arrived`}
-      />
-
-      <Section title="What the records show">
-        {health.sampled === 0 ? <p className="pdpp-caption text-muted-foreground">No records to check yet.</p> : null}
-        {health.sampled > 0 && fields.length === 0 ? (
-          <p className="pdpp-caption text-muted-foreground">No field information is available.</p>
-        ) : null}
-        {health.sampled > 0 && fields.length > 0 ? (
-          <ul className="divide-y divide-border/70 border-border/70 border-y">
-            {fields.map((field) => (
-              <li className="pdpp-body py-3" key={field.name}>
-                {field.nullCount > 0
-                  ? `${field.nullCount.toLocaleString()} checked record${field.nullCount === 1 ? " is" : "s are"} missing ${humanizeFieldLabel(field.name)}.`
-                  : `Every checked record has ${humanizeFieldLabel(field.name)}.`}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </Section>
-
-      <details className="border-border/70 border-y py-3">
-        <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
+  // GRAMMAR.md 7: how the records were checked folds at the foot, under Technical details.
+  const technical = (
+    <>
         <p className="pdpp-caption pt-3 text-muted-foreground">Here is how we checked these records.</p>
         <p className="pdpp-caption pt-3 text-muted-foreground">
           These checks use {health.sampled.toLocaleString()} of {health.totalRecords.toLocaleString()} records
@@ -299,7 +266,41 @@ function StreamHealthReport({
           </>
         )}
       </Section>
-      </details>
+    </>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      <CheckPage technicalFold={technical} verdict={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`} title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
+          { href: "/sources", label: "Data sources" },
+          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
+          { href: streamPath, label: humanizeFieldLabel(streamName) },
+          { label: "What arrived" },
+        ]} intro={
+          <span className="inline-flex items-center gap-2">
+            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
+            <span>{sourceLabel}</span>
+          </span>
+        }>
+
+      <RowGroup label="What the records show">
+        {health.sampled === 0 ? <EmptyRows note="No records to check yet." /> : null}
+        {health.sampled > 0 && fields.length === 0 ? <EmptyRows note="No field information is available." /> : null}
+        {health.sampled > 0 && fields.length > 0
+          ? fields.map((field) => (
+              <Row
+                key={field.name}
+                label="check"
+                name={humanizeFieldLabel(field.name)}
+                second={field.nullCount > 0
+                  ? `${field.nullCount.toLocaleString()} checked record${field.nullCount === 1 ? " is" : "s are"} missing ${humanizeFieldLabel(field.name)}.`
+                  : `Every checked record has ${humanizeFieldLabel(field.name)}.`}
+              />
+            ))
+          : null}
+      </RowGroup>
+
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -323,21 +324,17 @@ function StreamHealthUnavailable({
 }) {
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
+      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { label: humanizeFieldLabel(streamName) },
           { label: "What arrived" },
-        ]}
-        description={
+        ]} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
           </span>
-        }
-        title={`${humanizeFieldLabel(streamName)}: what arrived`}
-      />
+        }>
       <div className="border-border/70 border-y py-4">
         <p className="pdpp-caption text-foreground">
           What arrived is not available for {sourceLabel}.
@@ -357,6 +354,7 @@ function StreamHealthUnavailable({
           </p>
         </details>
       </div>
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }

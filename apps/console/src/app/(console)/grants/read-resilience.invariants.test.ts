@@ -13,7 +13,7 @@ test("the Apps boundary gives one plain sentence and a Try again action", async 
   const src = await readFile(ERROR_FILE, "utf8");
   // Brief decision 6: a failed state has one plain sentence and a Try again action.
   assert.match(src, /Apps could not be loaded\./);
-  assert.match(src, /<IcButton onClick=\{reset\}[^>]*>Try again<\/IcButton>/);
+  assert.match(src, /<Button tone="outlined" onClick=\{reset\}[^>]*>Try again<\/Button>/);
   assert.doesNotMatch(src, /setTimeout|retryCounter|ListLoadingSkeleton/);
 });
 

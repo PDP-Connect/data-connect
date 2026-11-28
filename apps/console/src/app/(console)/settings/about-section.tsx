@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ProductIdentity } from "@pdpp/brand-react"
-import { KV, KVRow, Text } from "@pdpp/brand-react"
-import { Section } from "@pdpp/operator-ui/components/primitives"
+import { KV, KVRow } from "@pdpp/brand-react"
 import Link from "next/link"
 import { OpenExternalLink } from "../components/open-external-link.tsx"
+import { RowGroup } from "../components/row.tsx"
 
 const PROJECT_URL = "https://github.com/PDP-Connect/data-connect"
 const DOCS_URL = "https://pdpp.dev"
@@ -20,55 +20,39 @@ const SUPPORT_URL = `${PROJECT_URL}/issues`
 
 export function AboutSection({ identity }: { identity: ProductIdentity }) {
   return (
-    <Section
-      title="About"
-    >
+    <RowGroup label="About">
       <KV>
         <KVRow k="Product">{identity.name}</KVRow>
         <KVRow k="Copyright">© 2026 The PDP-Connect Contributors</KVRow>
       </KV>
-      <nav
-        aria-label="Product resources"
-        className="mt-4 flex flex-wrap gap-x-4 gap-y-2"
-      >
+      <nav aria-label="Product resources" className="rr-g-links">
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={DOCS_URL}
         >
           Docs
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={PROJECT_URL}
         >
           Source
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={LICENSE_URL}
         >
           Apache-2.0 license
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={NOTICES_URL}
         >
           Third-party notices
         </OpenExternalLink>
         <OpenExternalLink
-          className="pdpp-caption text-foreground underline underline-offset-4"
           href={SUPPORT_URL}
         >
           Support
         </OpenExternalLink>
-        <Text
-          as={Link}
-          className="pdpp-caption text-foreground underline underline-offset-4"
-          href="/privacy"
-        >
-          Privacy
-        </Text>
+        <Link href="/privacy">Privacy</Link>
       </nav>
-    </Section>
+    </RowGroup>
   )
 }

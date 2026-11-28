@@ -1,3 +1,7 @@
+import { cookies } from "next/headers";
+import { HomeSetup } from "./components/views/home-setup.tsx";
+import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -177,9 +181,20 @@ export default async function DashboardPage({
     })(),
   );
 
+  const skipped = (await cookies()).get("dc-setup-skipped")?.value === "1";
+  const setup = !skipped && needsHomeSetup({
+    noSources: data.firstRun || data.noSources,
+    everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
+    activeToken: data.activeTokenCount > 0,
+    known: !data.dataSourceError && !data.appError && !data.summaryError,
+  });
+  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
+    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 8 });
+    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
+  }, []);
   return (
     <RecordroomShellWithPalette host={host}>
-      <StandingOverview data={data} notice={notice} />
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} />}
     </RecordroomShellWithPalette>
   );
 }

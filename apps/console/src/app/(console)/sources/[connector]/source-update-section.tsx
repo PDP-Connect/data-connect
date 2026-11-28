@@ -3,11 +3,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { updateConnectorAction } from "../add/connector-install-actions.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Button } from "../../components/button.tsx";
 
 export interface SourceUpdateModel {
   connectorKey: string;
@@ -71,7 +71,7 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
         <p className="pdpp-body mt-1 text-muted-foreground">It also updates {formatNames(model.otherSources)}.</p>
       ) : null}
       <div className="mt-3 flex flex-col items-start gap-2">
-        <IcButton
+        <Button tone="outlined"
           aria-label={`Update ${displayName}`}
           disabled={pending}
           onClick={() => {
@@ -87,12 +87,10 @@ function SourceUpdateSection({ displayName, model }: { displayName: string; mode
               router.refresh();
             });
           }}
-          size="sm"
           type="button"
-          variant="ghost"
         >
           {pending ? "Updating…" : "Update"}
-        </IcButton>
+        </Button>
         {updated ? <span className="pdpp-body text-muted-foreground">Updated. Refreshing…</span> : null}
         {error ? (
           <div className="text-sm text-destructive" role="alert">

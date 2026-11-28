@@ -455,7 +455,10 @@
 /* Lead decision (list-pictures 7), narrow list: logo and name with the menu
    at the right of the name line; status beneath; the action beneath the status,
    aligned with the text. The breakpoint follows the list's own width, so a
-   narrow window with the side menu open also gets this layout. */
+   narrow window with the side menu open also gets this layout.
+   Grammar round 2 (owner): a row's button never sits alone on a second line.
+   On a narrow list the row is a link to the source's page, whose state line
+   carries the same action; the menu stays at the right of the name line. */
 @container rr-s-list (max-width: 880px) {
   .rr-s-columns {
     display: none;
@@ -494,10 +497,25 @@
 
   .rr-s-row__action,
   .rr-s-row__action-form {
-    grid-column: 1;
-    grid-row: 2;
-    justify-self: start;
-    max-width: calc(100% - 46px);
-    margin-left: 46px;
+    display: none;
   }
+}
+
+/* The list uses the same row as Home; optional actions sit at its foot. */
+.rr-s-shared-row { position: relative; padding-right: 40px; list-style: none; border-bottom: 1px solid var(--border); }
+.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: 12px; right: 0; margin: 0; }
+.rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
+.rr-s-shared-row .rr-s-row__status-parts { display: inline; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 8px 8px 0; }
+
+/* message-order-3: attention actions trail the desktop row and fill the phone row. */
+.rr-s-needs-you { border: 1px solid var(--border); border-radius: var(--radius); padding-inline: var(--pad-block); }
+.rr-s-shared-row { display: flex; align-items: center; gap: var(--gap-tight); }
+.rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
+@media (max-width: 600px) {
+  .rr-s-shared-row { flex-wrap: wrap; padding-right: 0; padding-bottom: var(--pad-block); }
+  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; padding-right: 40px; }
+  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; max-width: none; }
+  .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
 }

@@ -7,18 +7,19 @@ import {
   deriveDeclaredFieldTypes,
   deriveFieldSchemaTypes,
   humanizeFieldLabel,
+  formatRecordFieldValue,
 } from "@pdpp/display";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
-import { RecordIdentity } from "@pdpp/operator-ui/components/record-identity";
-import { buildBlobAffordance, buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { recordFieldEntries } from "./record-fields.ts";
+import { Field } from "../../../../components/field.tsx";
+import { RowGroup } from "../../../../components/row.tsx";
+import { ThingPage, TechnicalPage } from "../../../../components/page-kinds.tsx";
+import { buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { exploreRecordTime } from "../../../../explore/explore-presentation.ts";
 import { notFound } from "next/navigation";
 import { RecordInspector } from "@/app/(console)/components/record-inspector.tsx";
-import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ServerUnreachable } from "../../../../components/server-unreachable.tsx";
-import { WarningsBanner } from "../../../../components/warnings-banner.tsx";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../../lib/owner-token.ts";
 import { pickSemanticTimestamp } from "../../../../lib/record-timestamps.ts";
 import {
@@ -48,16 +49,19 @@ import {
 } from "../../../lib/relationships.ts";
 import { manifestFieldLabels } from "../../../../lib/record-field-words.ts";
 import { sourceRecordLabel } from "../../../../lib/source-record-label.ts";
-import { recordCrumbLabel, recordTitlePreview } from "./record-title.ts";
+import { recordTitlePreview } from "./record-title.ts";
 
 export const dynamic = "force-dynamic";
 
 export default async function RecordDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ connector: string; stream: string; recordKey: string }>;
+  searchParams?: Promise<{ technical?: string }>;
 }) {
   const { connector, stream, recordKey } = await params;
+  const technical = (await searchParams)?.technical === "1";
   const routeId = decodeURIComponent(connector);
   const streamName = decodeURIComponent(stream);
   const recordId = decodeURIComponent(recordKey);
@@ -79,7 +83,6 @@ export default async function RecordDetailPage({
   // whose declared `has_one` points back at the displayed (parent) stream, for
   // reverse parent → filtered-child-list links.
   let connectorStreams: ManifestStream[] = [];
-  let connectorIcon: ConnectorManifest["icon"] = null;
   try {
     const connection = await resolveRecordsConnection(routeId);
     connectionId = connection.connection_id;
@@ -103,7 +106,6 @@ export default async function RecordDetailPage({
     recordMetadata = metadataResult;
     expandCapabilities = Array.isArray(metadataResult?.expand_capabilities) ? metadataResult.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
-    connectorIcon = connectorManifest?.icon ?? null;
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
     childManifestStream = connectorStreams.find((s) => s.name === streamName);
     const parentMetadata = await Promise.all(
@@ -123,8 +125,9 @@ export default async function RecordDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Data sources" />
+          <ThingPage title="Data sources">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -201,11 +204,9 @@ export default async function RecordDetailPage({
     detailKind,
     streamName
   );
-  const recordCrumb = recordCrumbLabel(detailPreview, streamName);
   // The reliable, server-declared image signal (declared blob field with a usable
   // fetch_url) — the SAME signal the inspector resolves; passed to the cell so the H1
   // shows the image mark from a reliable signal, never a preview sniff.
-  const detailHasImage = buildBlobAffordance(record.data, fieldCapabilities)?.state === "available";
 
   // Parent → child relations declared on THIS (parent) stream.
   const relatedLinks = buildRelatedLinks(expandCapabilities, { connectionId, parentRecordKey: record.id });
@@ -238,35 +239,7 @@ export default async function RecordDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Data sources" },
-          { href: connectorHref, label: sourceLabel },
-          { href: streamHref, label: humanizeFieldLabel(streamName) },
-          ...(recordCrumb ? [{ label: recordCrumb }] : []),
-        ]}
-        description={
-          <>
-            <span className="mr-2 inline-flex items-center gap-2">
-              <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-              <span>{sourceLabel}</span>
-            </span>
-            Updated {updatedAt}
-          </>
-        }
-        title={
-          <RecordIdentity hasImage={detailHasImage} preview={detailPreview} recordKey={recordId} showGlyph={false} variant="header" />
-        }
-      />
-
-      {record.warnings.length > 0 ? (
-        <details className="mb-6 border-border/70 border-y py-3">
-          <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
-          <div className="pt-3">
-            <WarningsBanner warnings={record.warnings} />
-          </div>
-        </details>
-      ) : null}
+      {technical ? <TechnicalPage title="Technical details" trail={[{ href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }]}>
 
       <RecordInspector
         fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}
@@ -281,6 +254,21 @@ export default async function RecordDetailPage({
         }}
         streamRecordsHref={streamHref}
       />
+      </TechnicalPage> : <ThingPage
+        title={detailPreview.title}
+        trail={[{ href: "/explore", label: "Explore" }]}
+        intro={<>{humanizeFieldLabel(streamName)} · {sourceLabel} · {updatedAt}</>}
+        technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
+      >
+        <RowGroup>
+          {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title).map(([name, value]) => (
+            <Field key={name} label={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])[name] ?? humanizeFieldLabel(name)}>
+              <p className="rr-g-record-text">{formatRecordFieldValue(value, name, undefined, deriveFieldSchemaTypes(recordMetadata)[name])?.text ?? (typeof value === "object" ? JSON.stringify(value, null, 2) : String(value))}</p>
+            </Field>
+          ))}
+        </RowGroup>
+      </ThingPage>}
+
     </RecordroomShellWithPalette>
   );
 }

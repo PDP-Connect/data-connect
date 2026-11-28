@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../components/button.tsx";
 import { useEffect, useState } from "react";
 import { createRetryCounter, nextRetryDelayMs } from "../components/read-resilient-retry.ts";
 import { DetailLoadingSkeleton } from "../components/route-loading.tsx";
@@ -94,7 +94,7 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
         This page ran into an unexpected error. Your settings are unchanged — this is a display failure, not a change.
       </p>
       <button
-        className={buttonVariants({ size: "sm", variant: "default" })}
+        className={buttonClass({ tone: "filled" })}
         onClick={() => {
           retryCounter.attempts = 0;
           setGaveUp(false);

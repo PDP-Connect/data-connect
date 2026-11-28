@@ -1,19 +1,21 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useRef, useState } from "react";
-import { Button } from "@/components/ui/button.tsx";
-import { Input } from "@/components/ui/input.tsx";
+import { Eye, Lock, Timer } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { Field } from "../components/field.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
+import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
 // sign in, who can read traffic, and what it costs or how long it lasts.
-const factIcons: Record<FactKind, string> = {
-  access: "🔒",
-  traffic: "👁",
-  deal: "⏱",
+// Line icons from the bundled set, not emoji (GRAMMAR.md 9).
+const factIcons: Record<FactKind, ReactNode> = {
+  access: <Lock aria-hidden="true" className="rr-g-icon" data-icon="lock" />,
+  traffic: <Eye aria-hidden="true" className="rr-g-icon" data-icon="eye" />,
+  deal: <Timer aria-hidden="true" className="rr-g-icon" data-icon="timer" />,
 };
 
 /** One short fact line with its icon. */
@@ -152,7 +154,7 @@ export function TurnOnCard({
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy || !complete} onClick={() => void submit()} type="button">
+        <Button tone="filled" disabled={busy || !complete} onClick={() => void submit()} type="button">
           Turn on remote access
         </Button>
       </div>
@@ -206,17 +208,16 @@ export function AllowCard({
       </ul>
       {action.consent && complete ? <ApprovalDisclosure actionDisclosure={action.disclosure} consent={action.consent} shown={[action.label, ...effectLines(action)]} /> : null}
       {field ? (
-        <label className="grid gap-2">
-          <span className="text-sm">{plain(field.label)}</span>
-          <Input
+        <Field help={field.help ?? undefined} id="turn-on-field" label={plain(field.label)}>
+          <input
             autoComplete="off"
+            id="turn-on-field"
             onChange={(event) => setValue(event.target.value)}
             placeholder={field.secret ? "Paste it here" : "Type it here"}
             type={field.secret ? "password" : "text"}
             value={value}
           />
-          {field.help ? <span className="pdpp-caption">{field.help}</span> : null}
-        </label>
+        </Field>
       ) : null}
       {complete ? null : (
         <p className="text-sm" role="status">
@@ -224,14 +225,14 @@ export function AllowCard({
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button
+        <Button tone="filled"
           disabled={busy || !complete || blocked}
           onClick={() => void allow()}
           type="button"
         >
           Allow
         </Button>
-        <Button disabled={busy} onClick={onOther} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
           Choose another way
         </Button>
       </div>
@@ -284,7 +285,7 @@ export function TurningOnChecklist({
         })}
       </ol>
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy} onClick={onCancel} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onCancel} type="button">
           Cancel
         </Button>
       </div>

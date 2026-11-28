@@ -18,11 +18,11 @@ export function RecordOrderSelect({
   const currentSearch = searchParams?.toString() ?? "";
 
   return (
-    <label className="flex items-center gap-2 text-muted-foreground text-sm">
+    <label className="rr-g-filter">
       <span>Sort</span>
       <select
         aria-label="sort records"
-        className="rounded-md border border-[var(--control-border)] bg-background px-2 py-1 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="rr-g-select"
         onChange={(event) => {
           router.replace(recordOrderHref(pathname, currentSearch, event.currentTarget.value as "asc" | "desc"), {
             scroll: false,

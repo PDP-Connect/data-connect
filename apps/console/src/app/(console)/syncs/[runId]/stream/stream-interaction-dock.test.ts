@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
 const manualCompletionLabelPattern = /let submitLabel = "Done";/;
-const submitButtonUsesLabelPattern = /<IcButton disabled=\{isPending\} size="sm" type="submit">\s*\{submitLabel\}/;
+const submitButtonUsesLabelPattern = /<Button tone="filled" disabled=\{isPending\} type="submit">\s*\{submitLabel\}/;
 const hideInstructionsPattern = /Hide instructions/;
 const showInstructionsPattern = /Show instructions/;
 const oldCompletionLabelPattern = /I'm done/;

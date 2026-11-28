@@ -17,14 +17,14 @@ const STRUCTURED_VALUE_RE = /^[[{]/;
 
 function humanText(value: string | undefined): string | undefined {
   const text = value?.replace(/\s+/g, " ").trim();
-  if (!text || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
+  if (!text || /^\(no .+\)$/.test(text) || /(?:^|[-_])(id|uuid|guid)$/i.test(text) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text) || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
     return undefined;
   }
   return text;
 }
 
 /** The feed title rule: authored title, first human text, then the human kind. */
-export function exploreRecordTitle({ preview, snippet, stream }: Pick<ExplorerFeedEntry, "preview" | "stream"> & { snippet?: string | undefined }): string {
+export function exploreRecordTitle({ preview, snippet, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {
   const title = humanText(preview?.title);
   if (title) {
     return title;
@@ -37,8 +37,8 @@ export function exploreRecordTitle({ preview, snippet, stream }: Pick<ExplorerFe
     }
   }
 
-  const text = humanText(preview?.body) ?? humanText(preview?.author) ?? preview?.fields?.map((field) => humanText(field.value)).find(Boolean);
-  return text ?? humanizeFieldLabel(stream);
+  const text = humanText(preview?.body) ?? humanText(preview?.author) ?? preview?.fields?.map((field) => field.value === field.name ? undefined : humanText(field.value)).find(Boolean);
+  return text ?? recordLabel ?? humanizeFieldLabel(stream);
 }
 
 export function exploreKindLabel(stream: string): string {
@@ -69,7 +69,7 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream"> & { snippet?: string | undefined }, now = Date.now()) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }, now = Date.now()) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.connectionDisplayName ?? "Data source",

@@ -3,9 +3,9 @@
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
-import { Button } from "@pdpp/operator-ui/ui/button";
-import { Input } from "@pdpp/operator-ui/ui/input";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../components/page-kinds.tsx";
+import { Field } from "../components/field.tsx";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
@@ -14,6 +14,7 @@ import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { type GrantSummary, type RunSummary, refSearch, type TraceSummary } from "../lib/ref-client.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
+import { Button } from "../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -142,29 +143,25 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
   }
 
   return (
-    <>
-      <PageHeader
-        breadcrumbs={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
-        count={query && data ? `${results.toLocaleString()} found` : undefined}
-        description="Search for a sync, an app, or an activity entry by ID. Search record text in Explore."
-        title="Search"
-      />
+    <ListPage
+      intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${results.toLocaleString()} found.` : ""}`}
+      title="Search"
+      trail={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
+    >
 
-      <form className="mb-6" method="get">
-        <label className="mb-1 block" htmlFor="jump-q">
-          <span className="pdpp-eyebrow text-muted-foreground">Search by ID</span>
-        </label>
-        <div className="flex min-w-0">
-          <Input
+      <form className="rr-g-form" method="get">
+        <Field id="jump-q" label="Search by ID">
+          <input
             autoFocus
-            className="flex-1 rounded-r-none border-r-0 focus-visible:z-10"
             defaultValue={query}
             id="jump-q"
             name="q"
             placeholder="Paste an ID…"
             type="search"
           />
-          <Button className="-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10" size="default" type="submit" variant="outline">
+        </Field>
+        <div className="rr-g-form__submit">
+          <Button tone="outlined" type="submit">
             Search
           </Button>
         </div>
@@ -230,7 +227,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
           />
         </div>
       ) : null}
-    </>
+    </ListPage>
   );
 }
 

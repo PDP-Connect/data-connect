@@ -1,10 +1,9 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react"
 import type { projectSetupOperation } from "pdpp-reference-implementation/reachability-projection"
-import { Button } from "@/components/ui/button.tsx"
-import { Input } from "@/components/ui/input.tsx"
+import { Field } from "../components/field.tsx"
 import { openResource } from "../../../../../../src/lib/open-resource"
 import type { requestReachability } from "./reachability-client.ts"
 import {
@@ -33,6 +32,7 @@ import {
   signInCopy,
   signInStage,
 } from "./sign-in.ts"
+import { Button } from "../components/button.tsx";
 
 type SetupView = ReturnType<typeof projectSetupOperation>
 type Request = typeof requestReachability
@@ -101,6 +101,7 @@ function SetupOperationAction({
   onApprove: (approval: Approval, input: Record<string, string>) => void
 }) {
   const [value, setValue] = useState("")
+  const fieldId = useId()
   const secret = action.kind === "provide-secret"
   // A pasted secret is held by its field alone, as in InputCard: never in state.
   const secretField = useRef<HTMLInputElement>(null)
@@ -172,10 +173,10 @@ function SetupOperationAction({
         </a>
       ) : null}
       {needsInput ? (
-        <label className="grid gap-2">
-          {label}
+        <Field id={fieldId} label={label}>
           {secret ? (
-            <Input
+            <input
+              id={fieldId}
               autoComplete="off"
               disabled={busy}
               onChange={() => setFilled(secretField.current?.value !== "")}
@@ -185,6 +186,7 @@ function SetupOperationAction({
             />
           ) : action.step?.options ? (
             <select
+              id={fieldId}
               disabled={busy}
               onChange={event => setValue(event.target.value)}
               value={value}
@@ -197,7 +199,8 @@ function SetupOperationAction({
               ))}
             </select>
           ) : (
-            <Input
+            <input
+              id={fieldId}
               autoComplete="off"
               disabled={busy}
               onChange={event => setValue(event.target.value)}
@@ -206,7 +209,7 @@ function SetupOperationAction({
               value={value}
             />
           )}
-        </label>
+        </Field>
       ) : null}
     </SetupApprovalCard>
   )
@@ -246,6 +249,7 @@ function InputCard({
   const secret = action.kind === "provide-secret"
   const secretField = useRef<HTMLInputElement>(null)
   const [typed, setTyped] = useState("")
+  const fieldId = useId()
   const [filled, setFilled] = useState(false)
   const approval = approvalFor(action)
 // The action contract says `required: false` for an input that may stay blank; a blank one is omitted.
@@ -258,10 +262,10 @@ function InputCard({
       <h3 className="pdpp-label">Needs your action</h3>
       <p role="status">{secret ? `Add your ${service} token to finish.` : `Add your ${service} details to finish.`}</p>
       {action.help ? <p>{action.help}</p> : null}
-      <label className="grid gap-2">
-        {label}
+      <Field id={fieldId} label={label}>
         {secret ? (
-          <Input
+          <input
+            id={fieldId}
             autoComplete="off"
             disabled={busy}
             onChange={() => setFilled(secretField.current?.value !== "")}
@@ -270,7 +274,7 @@ function InputCard({
             type="password"
           />
         ) : options ? (
-          <select disabled={busy} onChange={event => setTyped(event.target.value)} value={typed}>
+          <select id={fieldId} disabled={busy} onChange={event => setTyped(event.target.value)} value={typed}>
             <option value="">Choose an option</option>
             {options.map(option => (
               <option key={option.value} value={option.value}>
@@ -279,7 +283,8 @@ function InputCard({
             ))}
           </select>
         ) : (
-          <Input
+          <input
+            id={fieldId}
             autoComplete="off"
             disabled={busy}
             onChange={event => setTyped(event.target.value)}
@@ -288,7 +293,7 @@ function InputCard({
             value={typed}
           />
         )}
-      </label>
+      </Field>
       {obtain ? (
         <a className="text-primary underline underline-offset-4" href={obtain.href} rel="noreferrer" target="_blank">
           {secret ? "Get a token" : "Where to get it"}
@@ -297,7 +302,7 @@ function InputCard({
       {action.consent ? <WhatThisDoes actionDisclosure={action.disclosure} consents={[action.consent]} shown={[action.label]} /> : null}
       {approval ? null : <p role="status">We couldn't load this service's details. Try again.</p>}
       <div className="flex flex-wrap gap-3">
-        <Button
+        <Button tone="filled"
           type="button"
           disabled={busy || !approval || (!optional && (secret ? !filled : typed.trim() === ""))}
           onClick={() => {
@@ -581,6 +586,7 @@ export function ProviderSetup({
   // True from the click until the chain stops. Set synchronously, so a second click cannot start a second chain.
   const chainRunning = useRef(false)
   const [account, setAccount] = useState("")
+  const fieldId = useId()
   const [tailnet, setTailnet] = useState("")
   const [dnsUrl, setDnsUrl] = useState<string | null>(null)
   useEffect(() => {
@@ -678,7 +684,7 @@ export function ProviderSetup({
   const action = view?.nextAction
   const holdsResources = view?.resources.some(resource => resource.removal !== "confirmed") ?? false
   const cancelButton = view && (view.state !== "cancelled" || holdsResources) ? (
-    <Button variant="outline" type="button" disabled={busy || disabled}
+    <Button tone="outlined" type="button" disabled={busy || disabled}
       onClick={() => void change(() => send<SetupView>(`${path}/cancel`, { providerId }), false, "turn-off")}>
       {reservation.cleanup || !isCurrentWay() || view.state === "complete" ? "Undo setup" : "Cancel setup"}
     </Button>
@@ -710,14 +716,12 @@ export function ProviderSetup({
         {cancelButton}
         {chainAsksFields(action) ? (
           <>
-            <label className="grid gap-2">
-              Email address
-              <Input autoComplete="off" disabled={busy} onChange={event => setAccount(event.target.value)} placeholder="name@example.com" type="email" value={account} />
-            </label>
-            <label className="grid gap-2">
-              Your Tailscale address
-              <Input autoComplete="off" disabled={busy} onChange={event => setTailnet(event.target.value)} placeholder="Name shown in Tailscale" type="text" value={tailnet} />
-            </label>
+            <Field id={`${fieldId}-account`} label="Email address">
+              <input id={`${fieldId}-account`} autoComplete="off" disabled={busy} onChange={event => setAccount(event.target.value)} placeholder="name@example.com" type="email" value={account} />
+            </Field>
+            <Field id={`${fieldId}-tailnet`} label="Your Tailscale address">
+              <input id={`${fieldId}-tailnet`} autoComplete="off" disabled={busy} onChange={event => setTailnet(event.target.value)} placeholder="Name shown in Tailscale" type="text" value={tailnet} />
+            </Field>
             <p>
               Find this address on the DNS page of your Tailscale admin console.{" "}
               <a href={dnsUrl ?? TAILNET_NAME_HELP_URL} rel="noreferrer" target="_blank">
@@ -729,7 +733,7 @@ export function ProviderSetup({
         {computer ? <p>{`Tailscale found this computer: ${computer.label}.`}</p> : null}
         <WhatThisDoes consents={shown} />
         <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={busy || disabled} onClick={() => void runChain(view)}>
+          <Button tone="filled" type="button" disabled={busy || disabled} onClick={() => void runChain(view)}>
             {computer ? `Use this computer (${computer.host})` : `Sign in to ${service}`}
           </Button>
         </div>
@@ -749,10 +753,10 @@ export function ProviderSetup({
         {error ? <ErrorNotice error={error} /> : null}
         {cancelButton}
         <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={busy} onClick={() => void openAdmin(adminCopy.href)}>
+          <Button tone="filled" type="button" disabled={busy} onClick={() => void openAdmin(adminCopy.href)}>
             Open Tailscale admin
           </Button>
-          <Button variant="outline" type="button" disabled={busy} onClick={() => void checkAgain()}>
+          <Button tone="outlined" type="button" disabled={busy} onClick={() => void checkAgain()}>
             Check again
           </Button>
         </div>
@@ -788,7 +792,7 @@ export function ProviderSetup({
         {stage === "sign-in" ? <WhatThisDoes consents={shown} /> : null}
         <div className="flex flex-wrap gap-3">
           {copy.button ? (
-            <Button
+            <Button tone="filled"
               type="button"
               disabled={busy || disabled}
               onClick={() => void (stage === "sign-in" ? runChain(view) : tryAgain(view))}
@@ -797,7 +801,7 @@ export function ProviderSetup({
             </Button>
           ) : null}
           {stage === "sign-in" ? (
-            <Button variant="outline" type="button" disabled={busy} onClick={() => void copySignIn(view)}>
+            <Button tone="outlined" type="button" disabled={busy} onClick={() => void copySignIn(view)}>
               Copy sign-in link
             </Button>
           ) : null}
@@ -887,12 +891,11 @@ export function ProviderSetup({
         {onResume &&
         view?.scope.draftId &&
         !["cancelled", "denied", "expired"].includes(view.state) ? (
-          <Button type="button" disabled={busy || disabled} onClick={onResume}>
+          <Button tone="filled" type="button" disabled={busy || disabled} onClick={onResume}>
             Resume setup
           </Button>
         ) : null}
-        <Button
-          variant="outline"
+        <Button tone="outlined"
           type="button"
           disabled={busy}
           onClick={() => void change(() => send<SetupView>(readPath), false, "check")}
@@ -900,7 +903,7 @@ export function ProviderSetup({
           Check setup status
         </Button>
         {missing ? (
-          <Button
+          <Button tone="filled"
             type="button"
             disabled={busy || disabled}
             onClick={() =>
@@ -916,8 +919,7 @@ export function ProviderSetup({
           </Button>
         ) : null}
         {view && view.state !== "cancelled" ? (
-          <Button
-            variant="outline"
+          <Button tone="outlined"
             type="button"
             disabled={busy || disabled}
             onClick={() => void change(() => {

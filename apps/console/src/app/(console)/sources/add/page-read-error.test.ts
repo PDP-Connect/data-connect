@@ -20,7 +20,7 @@ test("Add Source renders a fixed deterministic read failure before it reaches Ne
   assert.match(src, /isDeterministicSourcesReadError\(err\)/);
   assert.match(src, /<AddSourceLoadFailed \/>/);
   assert.doesNotMatch(src, /err\.message/);
-  assert.match(src, /<AddSourceHeader \/>/);
+  assert.match(src, /<AddSourceTask>/);
   assert.ok(
     src.indexOf("isDeterministicSourcesReadError(err)") < src.indexOf("throw err;"),
     "the known 4xx path must render before the error boundary can redact it"
@@ -48,6 +48,6 @@ test("Add Source marks existing accounts from the shared exact reader, even when
 test("Add Source's error boundary keeps the shell and the page header around the failed state", async () => {
   const src = await readFile(`${HERE}error.tsx`, "utf8");
   assert.match(src, /<RecordroomShellWithPalette>/);
-  assert.match(src, /<AddSourceHeader \/>/);
+  assert.match(src, /<AddSourceTask>/);
   assert.match(src, /ADD_SOURCE_COPY\.loadFailed/);
 });

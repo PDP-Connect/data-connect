@@ -1,6 +1,9 @@
 import { readPersonOffset } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
+import { ListPage } from "../components/page-kinds.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 
 /**
  * Sources — the paged data sources list.
@@ -27,7 +30,7 @@ import { readPersonOffset } from "../history/server-day.ts";
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
@@ -61,6 +64,7 @@ import {
   toSourcesView,
 } from "./sources-view-model.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "./updates-ready-model.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 const SOURCES_PATH = "/sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
@@ -117,7 +121,7 @@ export default async function RecordsIndexPage({
     const updatesReadyDemo = isUpdatesReadyDemoScenario(demoParam) ? buildUpdatesReadyDemo(demoParam) : undefined;
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesHeader notice={`Seeded demo · ${scenario} · fictional data`} />
+        <SourcesPage notice={`Seeded demo · ${scenario} · fictional data`}>
         {/* interactive=false: the demo never reaches a live server, so the
             mutating Sync/Revoke controls are read-only here. */}
         <SourcesView
@@ -131,6 +135,7 @@ export default async function RecordsIndexPage({
           runNowAction={runConnectorNowAction}
           updatesReadyDemo={updatesReadyDemo}
         />
+        </SourcesPage>
       </RecordroomShellWithPalette>
     );
   }
@@ -150,8 +155,9 @@ export default async function RecordsIndexPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette host={host}>
-          <SourcesHeader />
+          <SourcesPage>
           <ServerUnreachable />
+          </SourcesPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -161,8 +167,9 @@ export default async function RecordsIndexPage({
   if (page.kind === "error") {
     return (
       <RecordroomShellWithPalette host={host}>
-        <SourcesHeader error={params.error} message={params.message} purgeRetryId={params.purge_retry} />
+        <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
         <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} message={page.message} />
+        </SourcesPage>
       </RecordroomShellWithPalette>
     );
   }
@@ -180,7 +187,7 @@ export default async function RecordsIndexPage({
 
   return (
     <RecordroomShellWithPalette host={host}>
-      <SourcesHeader error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"} />
+      <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
       <SourcesView
         instances={instances}
         interactive={true}
@@ -202,56 +209,55 @@ export default async function RecordsIndexPage({
         nextCursor={page.nextCursor}
       />
       <RecordsPagePoller running={runningCount > 0} />
+      </SourcesPage>
     </RecordroomShellWithPalette>
   );
 }
 
-function SourcesHeader({
+function SourcesPage({
   quietAdd = false,
   error,
   message,
   notice,
   purgeRetryId,
+  children,
 }: {
   quietAdd?: boolean;
   error?: string;
   message?: string;
   notice?: string;
   purgeRetryId?: string;
+  children?: ReactNode;
 }) {
+  // GRAMMAR.md 1: a ListPage; its one head button is the add. Notices are the body's first lines.
   return (
-    <header className="rr-s-header" data-pdpp-reference-revision={REFERENCE_REVISION}>
-      <div className="rr-s-header__title-row">
-        <Text as="h1" className="rr-s-header__title" size="title" weight="semi">Data sources</Text>
-        <Link className={buttonVariants({ size: "sm", variant: quietAdd ? "ghost" : "default" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>
-      </div>
-      {notice ? (
-        // Lead decision (list-pictures 5): the demo line matches Home's, 13px in the second text colour.
-        <Text as="p" className="rr-s-header__demo text-[13px] text-muted-foreground">
-          {notice}
-        </Text>
-      ) : null}
-      {error ? (
-        <div className="rr-s-toast rr-s-header__notice" data-tone="error" role="status">
-          {error}
-        </div>
-      ) : null}
-      {error && purgeRetryId ? (
-        // The connection is already revoked or deleted; only its saved browser
-        // session is left. The retry runs the same purge again.
-        <form action={purgeBrowserProfileAction} className="rr-s-header__purge" data-testid="sources-purge-retry">
-          <input name="connection_id" type="hidden" value={purgeRetryId} />
-          <IcButton size="sm" type="submit" variant="destructive">
-            Remove saved browser session
-          </IcButton>
-        </form>
-      ) : null}
-      {message && !error ? (
-        <div className="rr-s-toast rr-s-header__notice" data-tone="ok" role="status">
-          <SyncStartedNotice message={message} />
-        </div>
-      ) : null}
-    </header>
+    <div className="rr-g-contents" data-pdpp-reference-revision={REFERENCE_REVISION}>
+      <ListPage
+        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>}
+        intro={notice}
+        title="Data sources"
+      >
+        {error ? (
+          <p role="status"><StateMark tone="attention">{error}</StateMark></p>
+        ) : null}
+        {error && purgeRetryId ? (
+          // The connection is already revoked or deleted; only its saved browser
+          // session is left. The retry runs the same purge again.
+          <form action={purgeBrowserProfileAction} data-testid="sources-purge-retry">
+            <input name="connection_id" type="hidden" value={purgeRetryId} />
+            <Button tone="danger" type="submit">
+              Remove saved browser session
+            </Button>
+          </form>
+        ) : null}
+        {message && !error ? (
+          <p role="status">
+            <SyncStartedNotice message={message} />
+          </p>
+        ) : null}
+        {children}
+      </ListPage>
+    </div>
   );
 }
 

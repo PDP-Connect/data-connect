@@ -128,7 +128,8 @@ test("every plain setup page practice state renders without folds, raw paths, co
         practice: true,
       })
     )
-    if (state === "real") assert.equal(doc.querySelectorAll("li").length, 14)
+    // Each collector is one Row (GRAMMAR.md 3).
+    if (state === "real") assert.equal(doc.querySelectorAll('[data-row="collector"]').length, 14)
   }
   const { WebhookList } =
     await import("../event-subscriptions/webhook-view.tsx")

@@ -454,9 +454,9 @@ test("choosing managed Cloudflare reserves its sign-in step and shows an empty t
       });
       const card = container.querySelector("section[aria-label='Details for Cloudflare']");
       assert.ok(card, `no token card: ${container.textContent}`);
-      const field = card.querySelector<HTMLInputElement>("label input[type='password']");
+      const field = card.querySelector<HTMLInputElement>(".rr-g-field input[type='password']");
       assert.ok(field, "the card asks for the token in a hidden field");
-      assert.match(field.closest("label")!.textContent!, /Scoped Cloudflare API token/);
+      assert.match(card.querySelector(`label[for="${field.id}"]`)!.textContent!, /Scoped Cloudflare API token/);
       assert.equal(field.value, "");
       const save = [...card.querySelectorAll("button")].find((node) => node.textContent === "Save token");
       assert.equal(save?.disabled, true, "nothing can be sent while the field is empty");

@@ -187,9 +187,10 @@ test("all 24 status rows keep the shared state choice and their actions", async 
   }
 });
 
+// round-4.md: kind rows now open filtered Explore.
 test("record kinds use human names, known counts, and dates", async () => {
   const dom = await renderDemo("atlas");
-  const row = dom.window.document.querySelector('a[href$="/messages"]');
+  const row = dom.window.document.querySelector('a[href$="stream=messages"]');
   assert.match(row?.textContent ?? "", /Messages/);
   assert.match(row?.textContent ?? "", /428/);
   assert.match(row?.textContent ?? "", /newest/);
@@ -297,8 +298,8 @@ test("the main device steps keep exactly the technical page's resolved commands"
 
 test("unknown counts are omitted while known zero remains a fact", async () => {
   const document = (await renderDemo("unknown-count")).window.document;
-  assert.doesNotMatch(document.querySelector('a[href$="/messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
-  assert.match(document.querySelector('a[href$="/sessions"]')?.textContent ?? "", NONE_YET);
+  assert.doesNotMatch(document.querySelector('a[href$="stream=messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
+  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
   assert.match(document.body.textContent ?? "", /SessionsNone yet/);
 });
 
@@ -354,16 +355,16 @@ test("management questions show their sentence once with compact confirmation co
     const document = (await renderDemo(state)).window.document;
     const panel = document.querySelector('[role="alertdialog"]');
     assert.ok(panel);
-    assert.match(panel.className, /max-w-xl/);
+    assert.match(panel.className, /rr-g-stack/);
     const sentence = panel.querySelector('[id$="-sentence"]')?.textContent;
     assert.ok(sentence);
     assert.equal((document.body.textContent ?? "").split(sentence).length, 2, state);
     const buttons = [...panel.querySelectorAll("button")];
     assert.equal(buttons.at(-1)?.textContent, "Cancel");
     assert.equal(buttons.at(-1)?.parentElement, buttons[0]?.parentElement);
-    assert.match(buttons[0]?.parentElement?.className ?? "", /flex-row-reverse/);
-    if (state === "dialog-delete") assert.equal(buttons[0]?.getAttribute("data-variant"), "destructive");
-    if (state === "dialog-disconnect") assert.equal(buttons[0]?.getAttribute("data-variant"), "ghost");
+    assert.match(buttons[0]?.parentElement?.className ?? "", /rr-g-buttons/);
+    if (state === "dialog-delete") assert.equal(buttons[0]?.getAttribute("data-tone"), "danger");
+    if (state === "dialog-disconnect") assert.equal(buttons[0]?.getAttribute("data-tone"), "outlined");
   }
 });
 
@@ -374,7 +375,8 @@ test("settings show one explanation per choice, a narrow number, and only useful
   assert.equal((settings.textContent ?? "").split("Increase this to copy older messages.").length, 2);
   assert.match(settings.textContent ?? "", /Last changed/);
   assert.ok(![...settings.querySelectorAll("button")].some((node) => node.textContent === "Cancel"));
-  assert.match(settings.querySelector('input[type="number"]')?.className ?? "", /!w-28/);
+  // The Field shape draws a number narrow (grammar.css, --field-number-width).
+  assert.ok(settings.querySelector('.rr-g-field input[type="number"]'));
   const pending = (await renderDemo("settings-question")).window.document.querySelector("#configuration");
   assert.match(pending?.textContent ?? "", /ChatGPT asked to change this/);
   assert.ok([...pending?.querySelectorAll("button") ?? []].some((node) => node.textContent === "Don't change"));
@@ -422,7 +424,7 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.match(document.body.textContent ?? "", /1 record/);
   assert.doesNotMatch(document.body.textContent ?? "", /1 records|0 records/);
   assert.match(document.body.textContent ?? "", /SessionsNone yet/);
-  assert.match(document.querySelector('a[href$="/sessions"]')?.textContent ?? "", NONE_YET);
+  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
   assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
 });
@@ -443,7 +445,8 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again").length, 2);
+  // The header's button and the Manage row (its name, with its sentence as the second line).
+  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 2);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);
@@ -464,7 +467,7 @@ test("raw gap evidence stays intact under What went wrong on the technical page"
 test("positive kinds never carry the whole-kind failure sentence", async () => {
   for (const state of ["atlas", "partly-some-lost"]) {
     const dom = await renderDemo(state);
-    const row = dom.window.document.querySelector('a[href$="/messages"]');
+    const row = dom.window.document.querySelector('a[href$="stream=messages"]');
     assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
     if (state === "partly-some-lost") assert.match(row?.textContent ?? "", /Some are not copied/);
   }
@@ -474,7 +477,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
-  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /variant-default/);
+  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /^pdpp-btn$/);
   const device = (await renderDemo("status-10-local-device")).window.document;
   assert.equal([...device.querySelectorAll("a")].filter((node) => node.textContent === "View this device").length, 1);
   assert.equal((visibleOutsideDetails(await renderDemo("status-19")).match(/Rename/g) ?? []).length, 1);
@@ -567,7 +570,8 @@ test("every required recovery action on the source page is filled; optional ones
     const document = (await renderDemo(`status-${row}`)).window.document;
     const control = [...document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].find((node) => node.textContent?.trim() === status.action?.label);
     if (!control) { wrong.push(`row ${row} ${status.action.label} not in header`); continue; }
-    const filled = /variant-default/.test(control.className) || control.getAttribute("data-variant") === "default";
+    // The grammar's Button: filled is the plain .pdpp-btn (a link drawn by buttonClass) or data-tone="filled".
+    const filled = control.getAttribute("data-tone") === "filled" || /^pdpp-btn$/.test(control.className);
     if (filled !== status.action.filled) wrong.push(`row ${row} ${status.action.label} filled=${filled} expected=${status.action.filled}`);
   }
   assert.deepEqual(wrong, []);
@@ -603,7 +607,7 @@ test("while a sync runs, Recent syncs lists it first and the page offers Stop", 
   const document = (await renderDemo("status-11")).window.document;
   const section = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Recent syncs");
   assert.ok(section, "Recent syncs is listed");
-  assert.match(section.querySelector("li")?.textContent ?? "", /In progress/);
+  assert.match(section.querySelector(".rr-g-row")?.textContent ?? "", /In progress/);
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Stop"), "Stop is offered");
 });
 

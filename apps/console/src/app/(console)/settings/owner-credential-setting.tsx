@@ -6,6 +6,8 @@
 import { Diagnostics } from "./diagnostics.tsx"
 import { useState } from "react"
 import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
+import { Button } from "../components/button.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 
 /**
  * Reveals the owner's own auto-generated login password
@@ -67,42 +69,38 @@ export function OwnerCredentialSetting({
   }
 
   return (
-    <div className="grid gap-3">
-      <p className="pdpp-caption text-muted-foreground">
+    <div className="rr-g-stack">
+      <p className="rr-g-second">
         Make sure no one else can see your screen before revealing the password.
       </p>
 
       {error ? (
         <>
-        <p
-          className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          role="alert"
-        >
-          Could not show the password. Try again.
+        <p role="alert">
+          <StateMark tone="attention">Could not show the password. Try again.</StateMark>
         </p>
         <Diagnostics><pre>{error}</pre></Diagnostics></>
       ) : null}
 
       {password ? (
-        <div className="grid gap-2">
+        <div className="rr-g-stack">
           {linuxPolkitUnverified ? (
-            <p className="pdpp-caption text-muted-foreground" role="status">
+            <p className="rr-g-second" role="status">
               This build shows the password without asking you to unlock this computer.
             </p>
           ) : null}
-          <pre className="select-all break-all rounded-md border border-border/70 bg-muted/10 px-3 py-2 text-[15px] text-foreground">
+          <pre className="rr-g-code select-all">
             {password}
           </pre>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <div className="rr-g-buttons">
+            <Button tone="outlined"
               onClick={copyPassword}
               type="button"
             >
               {copyState === "copied" ? "Copied" : "Copy to clipboard"}
-            </button>
+            </Button>
             {copyState === "failed" ? (
-              <span className="pdpp-caption text-muted-foreground">
+              <span className="rr-g-second">
                 Could not copy automatically. Select the text above and copy it manually.
               </span>
             ) : null}
@@ -110,14 +108,13 @@ export function OwnerCredentialSetting({
         </div>
       ) : null}
 
-      <button
-        className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      <Button tone="outlined"
         disabled={busy}
         onClick={runReveal}
         type="button"
       >
         {busy ? "Revealing…" : password ? "Reveal again" : "Show password"}
-      </button>
+      </Button>
     </div>
   )
 }

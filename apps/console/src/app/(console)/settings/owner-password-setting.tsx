@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation"
-import { Button } from "@/components/ui/button.tsx"
 import { useRef, useState } from "react"
 import { requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts"
 import {
@@ -13,6 +12,8 @@ import {
 } from "./owner-password-actions.ts"
 import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
+import { Button } from "../components/button.tsx";
+import { Field } from "../components/field.tsx";
 
 /**
  * The one "Owner password" section. `source` comes from the RI
@@ -112,26 +113,26 @@ export function OwnerPasswordSetting({
   }
 
   if (source === "env") {
-    return <p className="text-sm text-muted-foreground">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
+    return <p className="rr-g-second">This password is set where DataConnect was installed. Change it there, then restart DataConnect.</p>
   }
 
   if (source === "desktop" && !canReveal) {
-    return <p className="text-sm text-muted-foreground">Change or show the password in the DataConnect app on the computer that runs it.</p>
+    return <p className="rr-g-second">Change or show the password in the DataConnect app on the computer that runs it.</p>
   }
 
   if (source === "desktop") {
     return (
-      <div className="grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
+      <div className="rr-g-stack">
+        <p className="rr-g-second">
           {passwordSet ? "You chose this password." : "DataConnect made a password for you. You need it only to sign in from another device."}
         </p>
         {canReveal ? <OwnerCredentialSetting practice={practice} /> : null}
         {message ? (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="rr-g-second" role="status">
             {message}
           </p>
         ) : null}
-        <Button
+        <Button tone="filled"
           disabled={busy}
           onClick={() => void requestDesktopChange()}
           type="button"
@@ -143,61 +144,53 @@ export function OwnerPasswordSetting({
   }
 
   return (
-    <form
-      className="grid max-w-xl gap-3"
-      onSubmit={event => void submit(event)}
-    >
-      <p className="text-sm text-muted-foreground">
+    <form className="rr-g-form" onSubmit={event => void submit(event)}>
+      <p className="rr-g-second">
         Use at least 15 characters. Your current browser stays signed in; other
         sessions are ended.
       </p>
       {message ? (
-        <p className="text-sm text-muted-foreground" role="status">
+        <p className="rr-g-second" role="status">
           {message}
         </p>
       ) : null}
-      <label className="grid gap-1 text-sm">
-        Current password
+      <Field id="owner-current-password" label="Current password">
         <input
           autoComplete="current-password"
-          className="rounded-md border border-border bg-background px-3 py-2"
+          id="owner-current-password"
           onChange={event => setCurrentPassword(event.target.value)}
           required
           type="password"
           value={currentPassword}
         />
-      </label>
-      <label className="grid gap-1 text-sm">
-        New password
+      </Field>
+      <Field id="owner-new-password" label="New password">
         <input
           autoComplete="new-password"
-          className="rounded-md border border-border bg-background px-3 py-2"
+          id="owner-new-password"
           minLength={15}
           onChange={event => setNewPassword(event.target.value)}
           required
           type="password"
           value={newPassword}
         />
-      </label>
-      <label className="grid gap-1 text-sm">
-        Confirm new password
+      </Field>
+      <Field id="owner-confirm-password" label="Confirm new password">
         <input
           autoComplete="new-password"
-          className="rounded-md border border-border bg-background px-3 py-2"
+          id="owner-confirm-password"
           minLength={15}
           onChange={event => setConfirmation(event.target.value)}
           required
           type="password"
           value={confirmation}
         />
-      </label>
-      <Button
-        className="justify-self-start"
-        disabled={busy}
-        type="submit"
-      >
-        {busy ? "Changing…" : "Change password"}
-      </Button>
+      </Field>
+      <div className="rr-g-form__submit">
+        <Button tone="filled" disabled={busy} type="submit">
+          {busy ? "Changing…" : "Change password"}
+        </Button>
+      </div>
     </form>
   )
 }

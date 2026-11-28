@@ -428,7 +428,8 @@ test("active local-device drain renders calm background upload progress, not rec
   assert.match(src, BACKGROUND_DRAIN_USES_HOST_LABELS);
   assert.match(src, BACKGROUND_DRAIN_RENDERED_IN_SUMMARY);
   // Brief decision 5: recovery progress and diagnostics stay inside folded Details.
-  assert.ok(page.indexOf("<SourceStateSentenceText") < page.indexOf('<TechnicalDetailsLink'));
+  // GRAMMAR.md 1: the page kind draws the Technical details foot after the page's content.
+  assert.ok(page.indexOf("<SourceStateSentenceText") < page.lastIndexOf("</ThingPage>"));
   assert.ok(page.includes("hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps"));
   assert.match(page, /showRecoverySummary=\{false\}/);
 });

@@ -15,6 +15,7 @@
  *   - No hardcoded hex/rgb; all color via CSS custom properties / data-surface.
  */
 
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
 import {
   Band,
@@ -343,11 +344,7 @@ export default async function TraceDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <nav aria-label="Breadcrumb" className="mb-3 text-primary"><Link href="/audit">Activity</Link></nav>
-      <header className="mb-5">
-        <h1 className="pdpp-heading text-foreground">Technical details for this activity</h1>
-        <p>{title}</p>
-      </header>
+      <TechnicalPage intro={title} title="Technical details for this activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
       <Sheet className="mb-6">
         <SheetBody>
           <KV>
@@ -546,6 +543,7 @@ export default async function TraceDetailPage({
       </ProtocolSurface>
         </div>
       </details>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

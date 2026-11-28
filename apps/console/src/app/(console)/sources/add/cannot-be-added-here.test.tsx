@@ -28,8 +28,8 @@ test("with no known reason the page says it cannot be added once, then the step"
 });
 
 test("the trail of a Connect page ends with the page itself", async () => {
-  const { ConnectHeader } = await import("./connect-parts.tsx");
-  const html = renderToStaticMarkup(React.createElement(ConnectHeader, { connectorKey: "steam", icon: null, name: "Steam" }));
+  const { ConnectTask } = await import("./connect-parts.tsx");
+  const html = renderToStaticMarkup(React.createElement(ConnectTask, { connectorKey: "steam", icon: null, name: "Steam" }));
   const trail = html.match(/<nav[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? "";
   assert.match(trail, /Add a data source<\/a>/);
   assert.match(trail, /Connect Steam<\/span>/);

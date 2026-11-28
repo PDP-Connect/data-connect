@@ -2,12 +2,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { IcTimestamp } from "@pdpp/brand-react";
 import Link from "next/link";
-import { Button } from "@pdpp/operator-ui/ui/button";
 import { useState } from "react";
 import type { PendingApproval } from "../lib/ref-client.ts";
 import { appSourceName } from "./app-access.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 /** Queue row only. It can route to review or deny; grant issuance is absent. */
 export function PendingApprovalRow({
@@ -45,7 +45,7 @@ export function PendingApprovalRow({
       </div>
       <div className="flex flex-wrap items-start gap-2">
         <Link
-          className={buttonVariants()}
+          className={buttonClass({ tone: "filled" })}
           href={reviewHref || `/grants/approvals/${encodeURIComponent(approval.approval_id)}`}
         >
           Review
@@ -67,17 +67,17 @@ export function PendingApprovalRow({
                 <input name="kind" type="hidden" value={approval.kind} />
                 <input name="approval_id" type="hidden" value={approval.approval_id} />
                 <input name="deny_confirmation" type="hidden" value="yes" />
-                <IcButton size="sm" type="submit" variant="destructive">
+                <Button tone="danger" type="submit">
                   Don't allow
-                </IcButton>
-                <IcButton onClick={() => setConfirming(false)} size="sm" type="button" variant="ghost">
+                </Button>
+                <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
                   Cancel
-                </IcButton>
+                </Button>
               </form>
             </div>
           </div>
         ) : (
-          <Button onClick={() => setConfirming(true)} size="sm" type="button" variant="link">
+          <Button tone="link" onClick={() => setConfirming(true)} type="button">
             Don't allow
           </Button>
         )}

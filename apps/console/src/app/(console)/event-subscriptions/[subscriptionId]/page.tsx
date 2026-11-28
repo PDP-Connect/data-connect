@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { PageHeader } from "@pdpp/operator-ui/components/primitives"
-import Link from "next/link"
+import { ThingPage } from "../../components/page-kinds.tsx"
 import { notFound } from "next/navigation"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import {
@@ -34,17 +33,16 @@ export default async function WebhookPage({
   )
   return (
     <RecordroomShellWithPalette>
-      <main className="mx-auto grid w-full max-w-5xl gap-6">
-        <PageHeader title="Webhook" />
-        <Link className="underline" href="/event-subscriptions">
-          All webhooks
-        </Link>
+      <ThingPage
+        title="Webhook"
+        trail={[{ href: "/settings", label: "Settings" }, { href: "/event-subscriptions", label: "All webhooks" }]}
+      >
         <WebhookDetail
           row={subscription}
           name={name}
           error={query.disable_error}
         />
-      </main>
+      </ThingPage>
     </RecordroomShellWithPalette>
   )
 }

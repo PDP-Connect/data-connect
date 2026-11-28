@@ -1,8 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
+import { Field } from "../../components/field.tsx";
+import { RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import { Button } from "../../components/button.tsx";
 
 // One field within a group's single form. Only `label` is ever rendered — the
 // field's underlying logical key travels as part of the input `name` so the
@@ -14,22 +18,19 @@ import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 // the DOM for the owner (or anyone reading a page source dump) to see.
 function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number] }) {
   return (
-    <label className="grid min-w-0 gap-1" htmlFor={`field-${field.logical_key}`}>
-      <span className="flex min-h-11 flex-wrap items-baseline gap-x-2 text-[13px] font-medium text-foreground">
-        {field.label}
-        <span className={field.configured ? "text-muted-foreground" : "text-attention"}>
-          {field.configured ? "Configured" : "Missing"}
-        </span>
-      </span>
+    <Field
+      help={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+      id={`field-${field.logical_key}`}
+      label={field.label}
+    >
       <IcInput
         autoComplete="off"
-        className="min-h-11 w-full"
         id={`field-${field.logical_key}`}
         name={`field_${field.logical_key}`}
         placeholder={field.configured ? "Leave blank to keep the current value" : "Enter value"}
         type={field.secret ? "password" : "text"}
       />
-    </label>
+    </Field>
   );
 }
 
@@ -60,25 +61,18 @@ export function GroupForm({
 }) {
   const allConfigured = group.fields.every((field) => field.configured);
   return (
-    <section className="min-w-0 border-t border-border/70">
-      <div className="py-3">
-        <h2 className="text-[15px] font-medium text-foreground">{group.provider_identity_label}</h2>
-      </div>
-      <form action={action} className="grid gap-3">
+    <RowGroup label={group.provider_identity_label}>
+      <form action={action} className="rr-g-form">
         <input name="identity_group" type="hidden" value={group.identity_group} />
-        <div className="grid divide-y divide-border/70">
-          {group.fields.map((field) => (
-            <div className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(16rem,1.2fr)] sm:items-center" key={field.logical_key}>
-              <FieldInput field={field} />
-            </div>
-          ))}
-        </div>
-        <div className="py-2">
-          <IcButton size="sm" type="submit" variant="ghost">
+        {group.fields.map((field) => (
+          <FieldInput field={field} key={field.logical_key} />
+        ))}
+        <div className="rr-g-form__submit">
+          <Button tone="outlined" type="submit">
             {allConfigured ? "Update" : "Save"}
-          </IcButton>
+          </Button>
         </div>
       </form>
-    </section>
+    </RowGroup>
   );
 }

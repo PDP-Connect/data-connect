@@ -116,7 +116,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
   }));
   assert.match(html, /An update for Claude Code workstation is ready\./);
   assert.match(html, /It also updates Claude Code personal and Claude Code work\./);
-  assert.match(html, /<button[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*aria-label="Update Claude Code workstation"[^>]*>Update<\/button>/);
+  assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
 test("a failed update read falls back to the plain version line", async () => {

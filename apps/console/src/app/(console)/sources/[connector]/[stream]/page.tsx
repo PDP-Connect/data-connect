@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcTimestamp } from "@pdpp/brand-react";
+import { buttonClass } from "../../../components/button.tsx";
+import { EmptyRows } from "../../../components/row.tsx";
+import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
   classifyRecordKind,
@@ -14,7 +16,8 @@ import {
   parseTimestampValue,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "./stream-page-count.ts";
-import { DataList, PageHeader, Pager, Section } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../../components/page-kinds.tsx";
 import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
@@ -211,8 +214,9 @@ export default async function StreamPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Data sources" />
+          <ThingPage title="Data sources">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -223,14 +227,11 @@ export default async function StreamPage({
       // honest state instead of crashing to the segment error boundary.
       return (
         <RecordroomShellWithPalette>
-          <PageHeader
-            breadcrumbs={[
+          <ThingPage title={humanizeFieldLabel(streamName)} trail={[
               { href: "/sources", label: "Data sources" },
               { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
               { label: humanizeFieldLabel(streamName) },
-            ]}
-            title={humanizeFieldLabel(streamName)}
-          />
+            ]}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
               This kind of record is not available for {sourceLabel}.
@@ -243,6 +244,7 @@ export default async function StreamPage({
               to see what it has now.
             </p>
           </div>
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -291,20 +293,31 @@ export default async function StreamPage({
 
   const partialReadMessage = partialReadSentence(page.warnings);
 
+  // GRAMMAR.md 7: how the records were collected is for checking, not acting: it folds at the foot.
+  const evidence = (
+    <>
+      <WarningsBanner warnings={page.warnings} />
+      <StreamEvidenceSection
+        filtered={filtered}
+        filters={exactFilters}
+        hasMore={page.has_more}
+        latestSourceRun={latestSourceRun}
+        pageNumber={trail.length + 1}
+        shown={page.data.length}
+        streamCollectionFacts={streamCollectionFacts}
+        syncsHref={`/syncs?connection_id=${encodeURIComponent(connectionId)}`}
+        totalHeld={streamRecordTotal}
+      />
+    </>
+  );
+
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        actions={
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={`${streamPath}/health`}>
-            What arrived →
-          </Link>
-        }
-        breadcrumbs={[
+      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { label: humanizeFieldLabel(streamName) },
-        ]}
-        description={
+        ]} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>
@@ -314,23 +327,21 @@ export default async function StreamPage({
               · <span className="text-foreground">{sourceLabel}</span>
             </span>
           </span>
-        }
-        title={humanizeFieldLabel(streamName)}
-      />
+        } technicalFold={evidence}>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        {pageCount ? <p className="pdpp-caption text-muted-foreground">{pageCount}</p> : <span />}
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="rr-g-filters">
+        {pageCount ? <p className="rr-g-second">{pageCount}</p> : null}
+        <div className="rr-g-buttons">
           {tableView ? (
             <Link
-              className={buttonVariants({ className: "min-h-11", size: "sm", variant: "ghost" })}
+              className={buttonClass({ tone: "outlined" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order })}
             >
               Show as rows
             </Link>
           ) : (
             <Link
-              className={buttonVariants({ className: "min-h-11", size: "sm", variant: "ghost" })}
+              className={buttonClass({ tone: "outlined" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order, view: "table" })}
             >
               Show as table
@@ -348,27 +359,9 @@ export default async function StreamPage({
         </div>
       </div>
 
-      <details className="mb-6 border-border/70 border-y py-3">
-        <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
-        <div className="pt-3">
-          <WarningsBanner warnings={page.warnings} />
-          <StreamEvidenceSection
-            filtered={filtered}
-            filters={exactFilters}
-            hasMore={page.has_more}
-            latestSourceRun={latestSourceRun}
-            pageNumber={trail.length + 1}
-            shown={page.data.length}
-            streamCollectionFacts={streamCollectionFacts}
-            syncsHref={`/syncs?connection_id=${encodeURIComponent(connectionId)}`}
-            totalHeld={streamRecordTotal}
-          />
-        </div>
-      </details>
-
-      {partialReadMessage ? <p className="pdpp-caption mb-3 text-muted-foreground">{partialReadMessage}</p> : null}
+      {partialReadMessage ? <p className="rr-g-second">{partialReadMessage}</p> : null}
       {page.data.length === 0 ? (
-        <p className="pdpp-caption text-muted-foreground italic">No records.</p>
+        <EmptyRows note="No records." />
       ) : (
         <ul className="divide-y divide-border/70 border-border/70 border-y">
           {page.data.map((r) => {
@@ -459,6 +452,7 @@ export default async function StreamPage({
       )}
 
       <Pager next={nextHref} prev={prevHref} />
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }

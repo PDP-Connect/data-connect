@@ -8,7 +8,7 @@ import { cannotAddWhy, connectHeading, fileCopy, keyCopy, signInCopy } from "./c
 import {
   AccountNameField,
   CannotBeAddedHere,
-  ConnectHeader,
+  ConnectTask,
   type ExistingAccount,
   ExistingAccountsNote,
   NewServiceNote,
@@ -70,14 +70,13 @@ export function SignInConnectBody({
   }
   const accounts = repairMode ? [] : service.accounts;
   return (
-    <>
-      <ConnectHeader
+    <ConnectTask
         connectorKey={service.connectorKey}
         description={signInCopy.lead(name)}
         icon={service.icon}
         name={name}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
-      />
+    >
       <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The sign-in could not start. Try again." /> : null}
         <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
@@ -104,7 +103,7 @@ export function SignInConnectBody({
           ) : null}
         </form>
       </div>
-    </>
+    </ConnectTask>
   );
 }
 
@@ -140,8 +139,7 @@ export function KeyConnectBody({
   const reconnecting = mode !== "new";
   const accounts = connectionId ? [] : service.accounts;
   return (
-    <>
-      <ConnectHeader
+    <ConnectTask
         connectorKey={service.connectorKey}
         description={
           // Storage not ready: only the heading and the blocked text (design "Key services").
@@ -167,7 +165,7 @@ export function KeyConnectBody({
         icon={service.icon}
         name={name}
         title={reconnecting ? `Reconnect ${name}` : connectHeading(name)}
-      />
+    >
       <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The key could not be saved. Try again." /> : null}
         {storageReady ? (
@@ -211,7 +209,7 @@ export function KeyConnectBody({
           </div>
         )}
       </div>
-    </>
+    </ConnectTask>
   );
 }
 
@@ -229,14 +227,13 @@ export function FileConnectBody({
 }) {
   const { name } = service;
   return (
-    <>
-      <ConnectHeader
+    <ConnectTask
         connectorKey={service.connectorKey}
         description={fileCopy.lead(name)}
         icon={service.icon}
         name={name}
         title={title}
-      />
+    >
       <div className="grid max-w-2xl gap-6 py-4">
         <section aria-labelledby="export-step" className="grid gap-2">
           <h2 className="pdpp-title text-foreground" id="export-step">1. {fileCopy.exportStep}</h2>
@@ -270,6 +267,6 @@ export function FileConnectBody({
           {form}
         </section>
       </div>
-    </>
+    </ConnectTask>
   );
 }

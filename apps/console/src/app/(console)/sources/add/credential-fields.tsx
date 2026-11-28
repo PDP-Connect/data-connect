@@ -7,6 +7,7 @@ import { fieldLabelWords, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react";
 import { signInCopy } from "./connect-copy.ts";
+import { Field } from "../../components/field.tsx";
 
 /** One field the service names, as the server describes it. */
 export interface CredentialFieldSpec {
@@ -37,24 +38,30 @@ export function CredentialFields({
   required: boolean;
 }) {
   return (
-    <div className="grid gap-3" data-testid="credential-fields">
+    <div className="rr-g-form" data-testid="credential-fields">
       {fields.map((field) => {
         const help = field.helpText ? splitHelpText(field.helpText) : null;
         return (
-          <div className="grid gap-1" key={field.name}>
-            <label className="grid gap-1" htmlFor={`${idPrefix}-${field.name}`}>
-              <span className="pdpp-eyebrow">{fieldLabelWords(field.label, field.name)}</span>
-              {help ? (
-                <span className="pdpp-caption text-muted-foreground" id={`${idPrefix}-${field.name}-help`}>
-                  {help.short}
-                </span>
-              ) : null}
-            </label>
+          <Field
+            help={help ? (
+              <>
+                <span id={`${idPrefix}-${field.name}-help`}>{help.short}</span>
+                {help.more ? (
+                  <details>
+                    <summary className="rr-g-inline">More help</summary>
+                    <span className="rr-g-second">{help.more}</span>
+                  </details>
+                ) : null}
+              </>
+            ) : undefined}
+            id={`${idPrefix}-${field.name}`}
+            key={field.name}
+            label={fieldLabelWords(field.label, field.name)}
+          >
             <IcInput
               aria-describedby={[help ? `${idPrefix}-${field.name}-help` : null, errorId ?? null].filter(Boolean).join(" ") || undefined}
               aria-invalid={errorId ? true : undefined}
               autoComplete={field.autocomplete ?? (field.secret ? "off" : undefined)}
-              className="min-h-11"
               defaultValue={field.secret ? undefined : field.defaultValue}
               id={`${idPrefix}-${field.name}`}
               name={field.name}
@@ -62,13 +69,7 @@ export function CredentialFields({
               required={required && field.required}
               type={field.type}
             />
-            {help?.more ? (
-              <details className="pdpp-caption text-muted-foreground">
-                <summary className="inline-flex min-h-11 cursor-pointer items-center underline decoration-dotted underline-offset-4">More help</summary>
-                <p className="mt-1 break-words">{help.more}</p>
-              </details>
-            ) : null}
-          </div>
+          </Field>
         );
       })}
     </div>
@@ -95,23 +96,22 @@ export function OptionalSignIn({
 }) {
   const [saving, setSaving] = useState(initiallySaving);
   return (
-    <div className="grid gap-3" data-testid="optional-sign-in">
-      <label className="flex min-h-11 items-center gap-2" htmlFor="save-sign-in">
+    <div className="rr-g-form" data-testid="optional-sign-in">
+      <label className="rr-g-check" htmlFor="save-sign-in">
         <input
           checked={saving}
-          className="size-4 rounded border-border accent-primary"
           id="save-sign-in"
           name={checkboxName}
           onChange={(event) => setSaving(event.currentTarget.checked)}
           type="checkbox"
           value="1"
         />
-        <span className="pdpp-caption text-foreground">{signInCopy.saveSignIn}</span>
+        <span>{signInCopy.saveSignIn}</span>
       </label>
       {saving ? (
         <>
           <CredentialFields errorId={errorId} fields={fields} idPrefix="sign-in" required={false} />
-          <p className="pdpp-caption text-muted-foreground">{signInCopy.storage(name)}</p>
+          <p className="rr-g-second">{signInCopy.storage(name)}</p>
         </>
       ) : null}
     </div>

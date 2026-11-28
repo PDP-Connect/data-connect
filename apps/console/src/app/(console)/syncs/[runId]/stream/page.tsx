@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../../../components/button.tsx";
 import type { Viewport } from "next";
 import { notFound, redirect } from "next/navigation";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
@@ -163,7 +163,7 @@ export default async function RunInteractionStreamPage({
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
               <a
-                className={buttonVariants({ size: "sm", variant: "default" })}
+                className={buttonClass({ tone: "filled" })}
                 href={`/syncs/${encodeURIComponent(runId)}/stream`}
               >
                 Try again

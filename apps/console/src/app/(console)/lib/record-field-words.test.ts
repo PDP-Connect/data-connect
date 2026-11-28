@@ -29,3 +29,8 @@ test("fieldLabels from the manifest win over the fallback", () => {
   const html = renderToStaticMarkup(createElement(RecordBody, { data: { appid: 401 }, fieldLabels: { appid: "Game number" }, stream: "owned_games" }));
   assert.match(html, />Game number</);
 });
+
+
+test("a schema description supplies an authored unit without guessing one", () => {
+  assert.deepEqual(manifestFieldLabels({ schema: { properties: { duration: { description: "Time played in minutes" }, other: { type: "number" } } } }), { duration: "Time played in minutes" });
+});

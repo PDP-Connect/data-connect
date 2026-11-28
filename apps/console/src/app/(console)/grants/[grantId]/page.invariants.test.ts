@@ -19,10 +19,13 @@ test("the app page asks before removing all registrations or one source", () => 
 });
 test("the per-row Remove control on an app's page is 44px tall on a coarse pointer", () => {
   const source = read("./app-page.tsx");
-  const at = source.indexOf("Remove {name}");
+  // GRAMMAR.md 3 (round 2): the row's button says "Remove"; its name is for a screen reader.
+  const at = source.indexOf("aria-label={`Remove ${name}`}");
   assert.ok(at > 0);
-  const button = source.slice(source.lastIndexOf("<Button", at), at);
-  assert.match(button, /pointer-coarse:min-h-11/);
+  // GRAMMAR.md 5 (round 2): it is the row's one outlined Button, drawn 36px; the coarse-pointer
+  // rule in globals.css gives every button a 44px press area (touch-targets.test.ts).
+  const button = source.slice(source.lastIndexOf("<", at), source.indexOf(">", at));
+  assert.match(button, /<Button tone="outlined"/);
 });
 // Round 8 B2: a source the owner just removed leaves "What it can read" at once; the rule is deriveAppReadingView (app-access.test.ts).
 test("the app page lists the rows deriveAppReadingView returns, not its own filter", () => {

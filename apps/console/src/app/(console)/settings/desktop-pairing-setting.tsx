@@ -3,11 +3,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Button } from "@/components/ui/button.tsx"
+import { CopyField } from "../components/copy-field.tsx"
+import { Row } from "../components/row.tsx"
+import { StateMark } from "../components/state-mark.tsx"
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useState } from "react"
 import { createDesktopPairingAction } from "./desktop-pairing-actions.ts"
 import { countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
+import { Button } from "../components/button.tsx";
 
 interface IssuedPairing {
   code: string
@@ -35,92 +38,22 @@ export function DesktopPairingDisplay({
   serverFingerprint: string
   serverOrigin: string
 }) {
-  const [copyMessage, setCopyMessage] = useState<string | null>(null)
   const expired = remainingSeconds <= 0
 
-  async function copy(value: string, what: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopyMessage(`${what} copied.`)
-    } catch {
-      setCopyMessage(
-        `Could not copy. Select the ${what.toLowerCase()} and copy it by hand.`
-      )
-    }
-  }
-
   return (
-    <div className="grid gap-3">
-      <p
-        className={
-          expired
-            ? "text-sm text-destructive"
-            : "pdpp-caption text-muted-foreground"
-        }
-        role="status"
-      >
-        {countdownLabel(remainingSeconds)}
+    <div className="rr-g-stack">
+      <p role="status">
+        {expired ? <StateMark tone="attention">{countdownLabel(remainingSeconds)}</StateMark> : <StateMark>{countdownLabel(remainingSeconds)}</StateMark>}
       </p>
       {expired ? null : (
         <>
-          <div className="flex max-w-xl flex-wrap items-center gap-2">
-            <input
-              aria-label="Server address"
-              className="min-h-11 min-w-0 flex-1 rounded-[6px] border border-border bg-background px-3 text-[13px]"
-              onFocus={event => event.currentTarget.select()}
-              readOnly
-              value={serverOrigin}
-            />
-            <Button
-              aria-label="Copy server address"
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              onClick={() => void copy(serverOrigin, "Address")}
-              type="button"
-            >
-              Copy
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="w-fit rounded-md border border-border/70 bg-muted px-3 py-2 text-lg tracking-widest text-foreground">
-              {code}
-            </p>
-            <Button
-              aria-label="Copy pairing code"
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              onClick={() => void copy(code, "Code")}
-              type="button"
-            >
-              Copy
-            </Button>
-          </div>
-          <div className="flex max-w-xl flex-wrap items-center gap-2">
-            <input
-              aria-label="Pairing link"
-              className="min-h-11 min-w-0 flex-1 rounded-[6px] border border-border bg-background px-3 text-[13px]"
-              onFocus={event => event.currentTarget.select()}
-              readOnly
-              value={link}
-            />
-            <Button
-              aria-label="Copy pairing link"
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-              onClick={() => void copy(link, "Link")}
-              type="button"
-            >
-              Copy
-            </Button>
-          </div>
-          {copyMessage ? (
-            <p className="pdpp-caption text-muted-foreground" role="status">
-              {copyMessage}
-            </p>
-          ) : null}
-          <div>
-            <p className="pdpp-caption text-muted-foreground">
-              Server ID <span className="text-foreground">{serverFingerprint}</span>. The desktop app shows the same ID when it connects.
-            </p>
-          </div>
-          <p className="text-sm text-foreground">
+          <CopyField label="Server address" value={serverOrigin} />
+          <CopyField label="Pairing code" value={code} />
+          <CopyField label="Pairing link" value={link} />
+          <p className="rr-g-second">
+            Server ID <span className="rr-g-value">{serverFingerprint}</span>. The desktop app shows the same ID when it connects.
+          </p>
+          <p>
             In the DataConnect desktop app choose Connect to a server, then
             paste the link (or the address and the code).
           </p>
@@ -191,44 +124,38 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
   }
 
   return (
-    <div className="grid gap-4">
-      <Button aria-expanded={expanded} className="h-auto min-h-11 w-full min-w-0 justify-between whitespace-normal px-0 text-left text-foreground" onClick={() => setExpanded(!expanded)} type="button" variant="ghost">Connect a DataConnect app on another computer <span aria-hidden="true">→</span></Button>
-      {expanded ? <>
-      <p>Use DataConnect’s app on another computer with this data.</p>
-      {error ? (
-        <>
-        <p
-          className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive"
-          role="alert"
-        >
-          Could not make a connection code. Try again.
-        </p>
-        <Diagnostics><pre>{error}</pre></Diagnostics></>
+    <Row expanded={expanded} label="pairing" name="Connect a DataConnect app on another computer" onClick={() => setExpanded(!expanded)}>
+      {expanded ? (
+        <div className="rr-g-stack">
+          <p>Use DataConnect’s app on another computer with this data.</p>
+          {error ? (
+            <>
+              <p role="alert">
+                <StateMark tone="attention">Could not make a connection code. Try again.</StateMark>
+              </p>
+              <Diagnostics><pre>{error}</pre></Diagnostics>
+            </>
+          ) : null}
+          <div>
+            <Button tone="outlined" disabled={busy} onClick={() => void create()} type="button">
+              {busy ? "Creating…" : "Create pairing code"}
+            </Button>
+          </div>
+          {pairing ? (
+            <DesktopPairingDisplay
+              code={pairing.code}
+              link={pairing.link}
+              remainingSeconds={remaining}
+              serverFingerprint={pairing.serverFingerprint}
+              serverOrigin={pairing.serverOrigin}
+            />
+          ) : null}
+          <p className="rr-g-second">
+            A code works once and expires in 10 minutes. Paired computers appear
+            under Where you’re signed in and can be signed out there.
+          </p>
+        </div>
       ) : null}
-      <div>
-        <Button
-          className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-          disabled={busy}
-          onClick={() => void create()}
-          type="button"
-        >
-          {busy ? "Creating…" : "Create pairing code"}
-        </Button>
-      </div>
-      {pairing ? (
-        <DesktopPairingDisplay
-          code={pairing.code}
-          link={pairing.link}
-          remainingSeconds={remaining}
-          serverFingerprint={pairing.serverFingerprint}
-          serverOrigin={pairing.serverOrigin}
-        />
-      ) : null}
-      <p className="pdpp-caption text-muted-foreground">
-        A code works once and expires in 10 minutes. Paired computers appear
-        under Where you’re signed in and can be signed out there.
-      </p>
-      </> : null}
-    </div>
+    </Row>
   )
 }

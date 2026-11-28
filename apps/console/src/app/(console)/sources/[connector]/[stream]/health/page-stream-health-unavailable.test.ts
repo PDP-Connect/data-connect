@@ -58,10 +58,10 @@ const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const HEALTH_TITLE_RE = /what arrived/;
 const TECHNICAL_SECTIONS_FOLDED_RE =
-  /<details[\s\S]*?<Section title="Summary">[\s\S]*?<Section title="Freshness">[\s\S]*?<\/details>/;
+  /const technical = \([\s\S]*?<Section title="Summary">[\s\S]*?<Section title="Freshness">[\s\S]*?technicalFold=\{technical\}/;
 const BANNED_MAIN_WORDS_RE = /\b(?:manifest|cursor|sample|has_many|run|connector|grant|trace|projection)\b/i;
 const MISSING_FIELD_SENTENCE_RE = /checked record\$\{field\.nullCount === 1 \? " is" : "s are"\} missing/;
-const ZERO_SAMPLE_GUARD_RE = /health\.sampled === 0 \? <p[^>]*>No records to check yet\.<\/p>[\s\S]*?health\.sampled > 0 && fields\.length > 0/;
+const ZERO_SAMPLE_GUARD_RE = /health\.sampled === 0 \? <EmptyRows note="No records to check yet\." \/>[\s\S]*?health\.sampled > 0 && fields\.length > 0/;
 const EVERY_FIELD_SENTENCE_RE = /Every checked record has/;
 const PLAIN_DETAILS_LEAD_IN_RE = /Here is how we checked these records\./;
 
@@ -97,7 +97,8 @@ test("the health page humanizes the kind name and keeps technical checks inside 
   assert.match(src, HEALTH_TITLE_RE);
   assert.match(src, TECHNICAL_SECTIONS_FOLDED_RE);
 
-  const mainChecks = src.slice(src.indexOf('<Section title="What the records show">'), src.indexOf("<details"));
+  const start = src.indexOf('<RowGroup label="What the records show">');
+  const mainChecks = src.slice(start, src.indexOf("</RowGroup>", start));
   assert.doesNotMatch(mainChecks, BANNED_MAIN_WORDS_RE);
   assert.match(mainChecks, MISSING_FIELD_SENTENCE_RE);
   assert.match(mainChecks, EVERY_FIELD_SENTENCE_RE);

@@ -1,30 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants as primaryButtonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../button.tsx";
 import { Text } from "@pdpp/brand-react";
 import "@pdpp/brand-react/components.css";
-import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
+import { NewRecords } from "./new-records.tsx";
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { Row, RowGroup } from "../row.tsx";
+import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
+import { ListPage } from "../page-kinds.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { actionEmphasis } from "../../lib/action-emphasis.ts";
 import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
-
-// One primary button for the same action everywhere: Apps uses the same maker.
-const FILLED_BUTTON = primaryButtonVariants({
-  className: "h-[30px] rounded-[6px] px-2.5 text-[13px]",
-  variant: "default",
-});
-
-// Lead decision (home-pictures 3) was: every button in the needs-you box is outlined.
-// Changed (closing judge, round 6): the needed action is the page's one filled button and
-// "Connect an app" goes quiet while something needs the person (lib/action-emphasis.ts). DIRECTION.md, Values: buttons use the stronger line.
-const OUTLINED_BUTTON = cn(
-  buttonVariants({ size: "default", variant: "outline" }),
-  "h-[30px] rounded-[6px] border-border-strong px-2.5 text-[13px] dark:border-border-strong"
-);
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
 const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
@@ -43,13 +32,6 @@ function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: stri
   );
 }
 
-function DemoNotice({ notice }: { notice?: string }) {
-  return notice ? (
-    <Text as="p" className="mb-3 text-[13px] text-muted-foreground">
-      {notice}
-    </Text>
-  ) : null;
-}
 
 function PageWarning({ href }: { href: string }) {
   return (
@@ -63,46 +45,6 @@ function PageWarning({ href }: { href: string }) {
       </Link>
       .
     </Text>
-  );
-}
-
-function PageHeading({
-  data,
-  notice,
-  showSubtitle = true,
-}: {
-  data: HomeData;
-  notice?: string;
-  showSubtitle?: boolean;
-}) {
-  // Lead decision (home-pictures 8): the title starts where the /sources title
-  // starts; the demo notice sits under the title there too.
-  return (
-    <header className="mb-8">
-      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      <Text
-        as="h1"
-        className="font-semibold text-[23px] text-foreground leading-tight tracking-[-0.022em] min-[860px]:text-[26px]"
-      >
-        {data.title}
-      </Text>
-      {showSubtitle && data.subtitle ? (
-        <Text as="p" className="mt-2 text-[13px] text-muted-foreground tabular-nums">
-          {data.subtitle}
-        </Text>
-      ) : null}
-      {notice ? (
-        <Text as="p" className="mt-3 text-[13px] text-muted-foreground">
-          {notice}
-        </Text>
-      ) : null}
-      {data.noSources ? (
-        <Link className={`${FILLED_BUTTON} mt-4`} href={data.addSourceHref}>
-          Add a data source
-        </Link>
-      ) : null}
-      {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-    </header>
   );
 }
 
@@ -176,7 +118,7 @@ function NeedRow({ need }: { need: HomeNeedRow }) {
       </div>
       {need.actionLabel ? (
         <Link
-          className={`${FILLED_BUTTON} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
+          className={`${buttonClass({ tone: "filled" })} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
           href={need.actionHref}
         >
           {need.actionLabel}
@@ -225,51 +167,14 @@ function NeedsBlock({ data }: { data: HomeData }) {
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  return (
-    <Link
-      className="flex min-w-0 items-center justify-between gap-3 border-border/70 border-b py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      href={source.href}
-    >
-      <span className="flex min-w-0 items-center gap-3">
-        <LogoTile iconId={source.source.connector_id} name={source.name} />
-        <span className="min-w-0">
-          <Text as="span" className="block truncate font-medium text-[15px] text-foreground">
-            {source.name}
-          </Text>
-          <span
-            className="block text-[13px] leading-5 min-[560px]:hidden"
-            data-source-id={source.source.connection_id}
-            data-status-row={source.status.row}
-          >
-            <SourceStatusText status={source.status} />
-          </span>
-        </span>
-      </span>
-      <span
-        className="hidden min-[560px]:inline"
-        data-source-id={source.source.connection_id}
-        data-status-row={source.status.row}
-      >
-        <SourceStatusText className="whitespace-nowrap" status={source.status} />
-      </span>
-    </Link>
-  );
+  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+    second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
+    time={sourceRecordCountLabel(source.source)} />;
 }
 
 function DataSourcesBlock({ data }: { data: HomeData }) {
   return (
-    <section aria-labelledby="home-sources-heading">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <Text as="h2" className={SECTION_LABEL} id="home-sources-heading">
-          Data sources
-        </Text>
-        <Link
-          className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          href={data.addSourceHref}
-        >
-          Add a data source
-        </Link>
-      </div>
+    <RowGroup label="Data sources" action={<Link href={data.addSourceHref}>Add a data source</Link>}>
 
       {data.dataSourceError ? <ReadFailure href={data.reloadHref} /> : null}
       {!data.dataSourceError && data.dataSources.length > 0 ? (
@@ -306,57 +211,23 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
           </Link>
         </div>
       ) : null}
-    </section>
+    </RowGroup>
   );
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return (
-    <Link
-      className="block border-border/70 border-b py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      href={app.href}
-    >
-      <Text as="span" className="text-[15px]">
-        {app.name}
-      </Text>
-      <Text as="span" className={SECOND_LINE}>
-        {" "}
-        · {app.lastRead ? <>Last read {app.lastRead}</> : "Has not read anything yet"}
-      </Text>
-    </Link>
-  );
+  return <Row href={app.href} name={app.name} second={`${app.reads} · ${app.lastRead ? `Last read ${app.lastRead}` : "Has not read anything yet"}`} />;
 }
 
 function AppsBlock({ data }: { data: HomeData }) {
   return (
-    <section aria-labelledby="home-apps-heading">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <Text as="h2" className={SECTION_LABEL} id="home-apps-heading">
-          {data.appError || data.appsEmpty ? "Apps" : `${data.apps.length} ${data.apps.length === 1 ? "app" : "apps"} can read your data`}
-        </Text>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {data.allAppsLink ? (
-            <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href={data.allAppsHref}
-            >
-              All apps
-            </Link>
-          ) : null}
-          {data.allTokensLink ? (
-            <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href={data.tokensHref}
-            >
-              All access tokens
-            </Link>
-          ) : null}
-          <Link className={actionEmphasis(data.needsVisible).optional === "quiet" ? OUTLINED_BUTTON : FILLED_BUTTON} href={data.appsHref}>
-            Connect an app
-          </Link>
-        </div>
-      </div>
-
+    <RowGroup label="Apps that can read your data" action={
+      <>
+        {data.allAppsLink ? <Link href={data.allAppsHref}>All apps</Link> : null}{" "}
+        {data.allTokensLink ? <Link href={data.tokensHref}>All access tokens</Link> : null}{" "}
+        <Link href={data.appsHref}>Connect an app</Link>
+      </>
+    }>
       {data.apps.slice(0, 3).map((app) => (
         <AppRow app={app} key={app.id} />
       ))}
@@ -381,57 +252,32 @@ function AppsBlock({ data }: { data: HomeData }) {
         </Text>
       ) : null}
       {data.appError ? <ReadFailure href={data.reloadHref} /> : null}
-    </section>
+    </RowGroup>
   );
 }
 
-function FirstRun({ data, notice }: { data: HomeData; notice?: string }) {
+export function StandingOverview({ data, notice, records = [], recordsFailed = false }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean }) {
+
+
   return (
-    <div className="mx-auto max-w-2xl pb-8">
-      <DemoNotice notice={notice} />
+    <ListPage
+      action={data.noSources ? <Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link> : undefined}
+      summary={[data.title, data.subtitle].filter(Boolean).join(" · ")}
+      title="Today"
+    >
+      {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      {data.offeredSources.length > 0 ? (
-        <div aria-hidden="true" className="mb-7 flex items-center gap-3">
-          {data.offeredSources.map((entry) => (
-            <LogoTile iconId={entry.iconId} key={entry.iconId} name={entry.name} size="large" />
-          ))}
-        </div>
-      ) : null}
-      <Text
-        as="h1"
-        className="font-semibold text-[23px] text-foreground leading-tight tracking-[-0.022em] min-[860px]:text-[26px]"
-      >
-        {data.title}
-      </Text>
-      <Text as="p" className="mt-3 max-w-xl text-[16px] text-foreground leading-6">
-        DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose
-        which apps and assistants may read it.
-      </Text>
-      <Link className={`${FILLED_BUTTON} mt-6`} href={data.addSourceHref}>
-        Add a data source
-      </Link>
       {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-    </div>
-  );
-}
-
-export function StandingOverview({ data, notice }: { data: HomeData; notice?: string }) {
-  if (data.firstRun) {
-    return <FirstRun data={data} notice={notice} />;
-  }
-
-  return (
-    <div className="mx-auto max-w-6xl pb-8">
-      <PageHeading data={data} notice={notice} />
-      <div className="grid gap-10 min-[860px]:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
+          <NewRecords entries={records} failed={recordsFailed} />
           <DataSourcesBlock data={data} />
         </div>
         <div className="min-w-0">
           <AppsBlock data={data} />
         </div>
       </div>
-    </div>
+    </ListPage>
   );
 }

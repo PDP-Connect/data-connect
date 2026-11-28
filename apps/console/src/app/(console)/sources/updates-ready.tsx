@@ -3,12 +3,13 @@
 
 "use client";
 
-import { IcButton, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useState, useTransition } from "react";
 import { runUpdatesSequentially } from "./updates-ready-action.ts";
 import { formatUpdateResult, type UpdatesReadyModel } from "./updates-ready-model.ts";
+import { Button } from "../components/button.tsx";
 
 export function UpdatesReadySlot({
   demoModel,
@@ -82,9 +83,9 @@ function UpdatesReady({
       ) : null}
       <div className="rr-s-updates-ready__action">
         {/* Lead decision (list-pictures 6): the page's only filled button is "Add a data source". */}
-        <IcButton disabled={!interactive || pending} onClick={updateAll} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" disabled={!interactive || pending} onClick={updateAll} type="button">
           {pending ? "Updating…" : model.buttonLabel}
-        </IcButton>
+        </Button>
         {result ? (
           <span aria-live="polite" className={result.failed ? "text-destructive" : "text-muted-foreground"} role={result.failed ? "alert" : "status"}>
             {result.text}

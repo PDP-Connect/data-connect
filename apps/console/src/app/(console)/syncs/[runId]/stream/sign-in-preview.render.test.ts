@@ -146,9 +146,11 @@ test("finished pages keep the shared heading wrapper, button gaps and missing-ro
     assert.ok(header.querySelector("h1"));
     assert.doesNotMatch(header.textContent ?? "", /Step /);
     if (state === "connected-missing-some") {
-      const missingRow = Array.from(dom.window.document.querySelectorAll('[aria-label="What arrived and what did not"] li')).find(item => /Not copied/.test(item.textContent ?? ""));
+      // The missing kind is a Row in the "What arrived and what did not" group (grammar.css draws its indent).
+      const group = Array.from(dom.window.document.querySelectorAll(".rr-g-group")).find(node => /What arrived and what did not/.test(node.querySelector(".rr-g-group__label")?.textContent ?? ""));
+      assert.ok(group);
+      const missingRow = Array.from(group.querySelectorAll(".rr-g-row")).find(item => /Not copied/.test(item.textContent ?? ""));
       assert.ok(missingRow);
-      assert.ok(missingRow.classList.contains("px-3"));
       assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Didn't come(?! at)/);
       assert.match(missingRow.textContent ?? "", /Nothing is scheduled for Northwind, so it will not try again by itself/);
     } else {
@@ -156,8 +158,7 @@ test("finished pages keep the shared heading wrapper, button gaps and missing-ro
       assert.ok(start);
       const buttons = start.parentElement;
       assert.ok(buttons);
-      assert.ok(buttons.classList.contains("gap-2"));
-      assert.ok(buttons.classList.contains("flex-wrap"));
+      assert.ok(buttons.classList.contains("rr-g-buttons"));
     }
   }
   await render(null);

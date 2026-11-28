@@ -39,6 +39,9 @@
  */
 "use client";
 
+import { RecordRow } from "../components/record-row.tsx";
+import { StateMark } from "../components/state-mark.tsx";
+import { Search } from "lucide-react";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import {
@@ -879,7 +882,7 @@ function QueryInput(props: QueryInputProps) {
     <div className="rr-x-queryinput">
       <div className="rr-x-searchrow__input">
         <span aria-hidden className="rr-x-queryinput__icon">
-          🔍
+          <Search className="rr-g-icon" data-icon="search" />
         </span>
         <IcInput
           aria-activedescendant={
@@ -905,14 +908,7 @@ function QueryInput(props: QueryInputProps) {
           type="text"
           value={props.draft}
         />
-        <button
-          aria-label="Show filter chips"
-          className="rr-x-queryinput__chevron"
-          onClick={() => setMenuOpen((v) => !v)}
-          type="button"
-        >
-          ⌄
-        </button>
+
       </div>
 
       {/* Inline "Jump to record" affordance — command-palette style, NOT a 2nd box. */}
@@ -1063,6 +1059,7 @@ function FeedStatusLine({
   exactTotal: number | null;
   visibleCount: number;
 }) {
+  if (!exactCountIsCurrent || exactTotal === null) return null;
   return (
     <p className="rr-x-pulse__note">
       {exploreCountLine({ exactTotal: exactCountIsCurrent ? exactTotal : null, pageCount: visibleCount })}
@@ -1426,36 +1423,8 @@ function FeedControls({
         </div>
       </div>
 
-      <ActiveFilterChips chips={chips} onClearAll={onClearAll} />
-      <details className="rr-x-technical-details rr-x-explore-details">
-        <summary>Details</summary>
-        <div className="rr-x-explore-details__body">
-          {showTimeSort ? (
-            <div className="rr-x-sort">
-              <span className="rr-x-sort__label">Order</span>
-              <button aria-pressed={order === "newest"} className={order === "newest" ? "is-on" : ""} onClick={() => onSetOrder("newest")} type="button">Newest</button>
-              <button aria-pressed={order === "oldest"} className={order === "oldest" ? "is-on" : ""} onClick={() => onSetOrder("oldest")} type="button">Oldest</button>
-            </div>
-          ) : null}
-          <div className="rr-x-options__group">
-            <span className="rr-x-options__label">Search details</span>
-            <div className="rr-x-help__body">
-              <code>con:</code> <code>-con:</code> <code>stream:</code> <code>-stream:</code> <code>role:</code>{" "}
-              <code>has:image</code> <code>has:link</code> <code>is:folded</code> <code>before:2026-06-11</code>{" "}
-              <code>after:2026-06-10</code> — combine freely; a leading <code>-</code> excludes (everything except).
-            </div>
-          </div>
-          {fullListHref ? (
-            <div className="rr-x-options__group">
-              <span className="rr-x-options__label">For this kind</span>
-              <Link className="rr-link" href={fullListHref}>Open the full list →</Link>
-              {fullListScopeNote ? <span className="rr-x-scope-note">{fullListScopeNote}</span> : null}
-            </div>
-          ) : null}
-          <CopyViewLinkButton href={currentViewHref} />
-          {warnings.length > 0 ? <WarningList warnings={warnings} /> : null}
-        </div>
-      </details>
+      {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
+
     </div>
   );
 }
@@ -1798,64 +1767,7 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { title, source: sourceName, kind, time } = exploreRecordRow(entry, useExploreNow());
-  const detailHref = buildRecordDetailHref(recordsBasePath, entry);
-  const rowClassName = `rr-x-row${selected ? " is-selected" : ""}`;
-  const content = (
-    <>
-      <span aria-hidden="true" className="rr-x-record-logo">
-        <ConnectorMark connectorId={entry.connectorId} icon={connectorIcons[entry.connectorId]} name={sourceName} />
-      </span>
-      <span className="rr-x-row__body">
-        <span className="rr-x-row__title">{title}</span>
-        <span className="rr-x-row__meta">{kind} · {sourceName}</span>
-      </span>
-      <span className="rr-x-row__time">{time}</span>
-    </>
-  );
-
-  return (
-    <>
-      <Link
-        aria-current={selected ? "page" : undefined}
-        aria-label={`Open ${title} · ${kind} · ${sourceName}`}
-        className={`${rowClassName} rr-x-row--mobile`}
-        data-feed-row
-        href={detailHref}
-      >
-        {content}
-        <LinkPending />
-      </Link>
-      <button
-        aria-label={`Open ${title} · ${kind} · ${sourceName}`}
-        aria-pressed={selected}
-        className={`${rowClassName} rr-x-row--desktop`}
-        data-feed-row
-        data-selected={selected ? "true" : undefined}
-        onClick={onSelect}
-        onKeyDown={(event) => {
-          const { action, preventDefault } = resolveRowKeyAction(event);
-          if (preventDefault) {
-            event.preventDefault();
-          }
-          if (action === "move-down") {
-            onArrow(1);
-          } else if (action === "move-up") {
-            onArrow(-1);
-          } else if (action === "peek") {
-            onSelect();
-          } else if (action === "open-full") {
-            onOpenFull();
-          } else if (action === "clear") {
-            onClearSelection();
-          }
-        }}
-        type="button"
-      >
-        {content}
-      </button>
-    </>
-  );
+  return <RecordRow entry={entry} now={useExploreNow()} />;
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -3460,7 +3372,7 @@ export function ExploreCanvas({
           {data.connectionsPageError ? (
             <div className="rr-s-toast" data-tone="error" role="alert">
               <p>{EXPLORE_FAILED_MESSAGE}</p>
-              <details><summary>Details</summary><p>{data.connectionsPageError}</p></details>
+              <StateMark tone="attention">{data.connectionsPageError}</StateMark>
               <a href={connectionsFacetRestartHref(explorePath)}>Restart list</a>
             </div>
           ) : (
@@ -3521,10 +3433,8 @@ export function ExploreCanvas({
           control, never a dim/disable on the interactive content. */}
       <div aria-busy={feedAriaBusy(isPending)} className="rr-x-main">
         {/* The rail's "Explore" span (rr-x-views__name) is a view-selector label,
-            not a page title — it never renders as an h1 and the page had none,
-            failing the single-h1 a11y bar. This is the page's real, visible
-            title, not a visually-hidden duplicate. */}
-        <h1 className="rr-x-h1">Explore</h1>
+            not a page title — it never renders as an h1. The page's real, visible
+            title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <FeedStatusLine exactCountIsCurrent={exactCountIsCurrent} exactTotal={exactTotal} visibleCount={visibleFeed.length} />
         )}

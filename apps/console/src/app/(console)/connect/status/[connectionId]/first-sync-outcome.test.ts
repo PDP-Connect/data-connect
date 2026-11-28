@@ -166,7 +166,7 @@ test("worked: heading, one logo, the arrived list, the schedule, and two buttons
   assert.match(text, /Orders 1,204 records/);
   assert.match(text, /DataConnect checks Amazon every hour\./);
   assert.match(html, /href="\/sources\/conn_1\/orders"/);
-  assert.equal((html.match(/class="[^"]*min-h-11/g) ?? []).length, 2, "exactly the two buttons");
+  assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 2, "exactly the two buttons");
   assert.doesNotMatch(text, /Back to Data sources/);
   assert.match(text, /See your Amazon data/);
   assert.match(text, /Add another data source/);
@@ -185,7 +185,7 @@ test("paused: Resume posts the connection id to the resume action, beside one li
   const html = renderToStaticMarkup(createElement(FirstSyncBody, bodyProps(firstSyncOutcome(status({ setup_state: "paused" }), "Amazon", withOrders))));
   assert.match(html, /Amazon is paused\./);
   assert.match(html, /<form[\s\S]*name="connection_id"[^>]*value="conn_1"[\s\S]*>Resume</);
-  assert.equal((html.match(/class="[^"]*min-h-11/g) ?? []).length, 2, "Resume and one link");
+  assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 2, "Resume and one link");
   assert.doesNotMatch(visibleText(html), /Back to Data sources/);
 });
 
@@ -314,7 +314,7 @@ test("the trail on a source's own page ends with that source, not 'Add a data so
   const { FirstSyncBody } = await bodyModule;
   const html = renderToStaticMarkup(createElement(FirstSyncBody, { ...bodyProps(firstSyncOutcome(status(), "Amazon", withOrders)), name: "Amazon" }));
   const nav = html.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.match(visibleText(nav), /Home\s*\/\s*Data sources\s*\/\s*Amazon/);
+  assert.match(visibleText(nav), /Data sources\s*\/\s*Amazon/);
   assert.doesNotMatch(nav, /Add a data source/);
   assert.match(nav, /href="\/sources\/amazon\?connection_id=conn_1"/);
 });

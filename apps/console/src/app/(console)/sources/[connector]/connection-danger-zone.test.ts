@@ -94,7 +94,8 @@ test("the danger zone is rendered on the resolved connection detail page", async
 
 test("a connector with no addressable connection renders disabled guidance, not destructive forms", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /connectionId === null \? null/);
+  // With no addressable connection only a result can show; no row and no form is drawn.
+  assert.match(src, /if \(connectionId === null\) \{\s*return section === "manage" \? null : \(/);
 });
 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
@@ -141,7 +142,8 @@ test("delete requires reproducing the connection id before the destructive submi
 
 test("lifecycle actions use their group title without a bordered red box", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, />Remove<\/h3>/);
+  // GRAMMAR.md 4: Remove is its own group, labelled, last.
+  assert.match(src, /<RowGroup id="danger-zone" label="Remove">/);
   assert.doesNotMatch(src, /<details|<summary/);
 });
 

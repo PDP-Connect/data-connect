@@ -6,7 +6,6 @@
 // may show codes and flags; nothing outside it may.
 import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
 import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from "react";
-import { Button } from "@/components/ui/button.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { formatLocalTime } from "./plain-text.ts";
 import { type ButtonKind, recoveryFor } from "./failure-recovery.ts";
@@ -19,6 +18,7 @@ import {
   publicError,
   ReachabilityFailure,
 } from "./reachability-errors.ts";
+import { Button } from "../components/button.tsx";
 
 export { ReachabilityFailure };
 
@@ -89,7 +89,7 @@ function CopyButton({ label, text }: { label: string; text: string }) {
   const failure = outcome ? copyFailureLine(outcome) : null;
   return (
     <>
-      <Button onClick={() => void copyText(text).then(setOutcome)} type="button" variant="outline">
+      <Button tone="outlined" onClick={() => void copyText(text).then(setOutcome)} type="button">
         {outcome === "copied" ? "Copied" : label}
       </Button>
       {failure ? (
@@ -141,7 +141,7 @@ function StatePathsFix({ recover }: { recover: Recover }) {
   return (
     <div className="grid gap-2">
       {fixable ? (
-        <Button disabled={busy} onClick={() => void fix()} type="button">
+        <Button tone="filled" disabled={busy} onClick={() => void fix()} type="button">
           Fix permissions
         </Button>
       ) : null}
@@ -152,7 +152,7 @@ function StatePathsFix({ recover }: { recover: Recover }) {
           <div className="flex flex-wrap gap-3">
             <CopyButton label="Copy command" text={report.command} />
             {fixable ? null : (
-              <Button onClick={recover.onRefresh} type="button" variant="outline">
+              <Button tone="outlined" onClick={recover.onRefresh} type="button">
                 Try again
               </Button>
             )}
@@ -160,7 +160,7 @@ function StatePathsFix({ recover }: { recover: Recover }) {
         </> : <div className="grid gap-2">
           <p className="pdpp-caption">Change the folder permissions where DataConnect is installed, then try again.</p>
           <TechnicalDetailsLink href="/settings/technical" />
-          {!fixable ? <Button onClick={recover.onRefresh} type="button" variant="outline">Try again</Button> : null}
+          {!fixable ? <Button tone="outlined" onClick={recover.onRefresh} type="button">Try again</Button> : null}
         </div>
       ) : null}
       {failed ? <p className="pdpp-caption">{failed}</p> : null}
@@ -185,16 +185,19 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
   const failure = sentenceEnd < 0 ? error.message : error.message.slice(0, sentenceEnd + 1);
   const nextStep = sentenceEnd < 0 ? null : error.message.slice(sentenceEnd + 2);
   return (
-    <div className="grid gap-2" data-status={recovery.status} role="alert">
-      <p className="text-sm">{failure}</p>
-      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="text-sm text-muted-foreground">{nextStep}</p> : null}
+    <div className="rr-g-stack" data-status={recovery.status} role="alert">
+      <p className="rr-g-verdict">{failure}</p>
+      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="rr-g-second">{nextStep}</p> : null}
       {recover && recovery.buttons.some((button) => button.kind === "fix-permissions") ? <StatePathsFix recover={recover} /> : null}
-      {nextAction && recover ? (
-        <Button onClick={handlerFor(nextAction.kind, recover)!} type="button">
-          {nextAction.label}
-        </Button>
-      ) : null}
-      <CopyButton label="Copy details for support" text={text} />
+      {/* Buttons are the width of their labels (GRAMMAR.md 5). */}
+      <div className="rr-g-buttons">
+        {nextAction && recover ? (
+          <Button tone="filled" onClick={handlerFor(nextAction.kind, recover)!} type="button">
+            {nextAction.label}
+          </Button>
+        ) : null}
+        <CopyButton label="Copy details for support" text={text} />
+      </div>
     </div>
   );
 }

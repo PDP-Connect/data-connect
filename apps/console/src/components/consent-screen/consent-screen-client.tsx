@@ -31,8 +31,10 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { buttonVariants, IcButton, IcInput } from "@pdpp/brand-react";
-import { Button } from "@pdpp/operator-ui/ui/button";
+import { IcInput } from "@pdpp/brand-react";
+import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
@@ -46,6 +48,7 @@ import type {
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
 import { clientPublishedLinks, sourceAccountLabel } from "./consent-screen-model.ts";
+import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 
 interface SelectionState {
   [sourceId: string]: {
@@ -181,34 +184,44 @@ function computeCounts(sources: readonly ConsentSourceModel[], selection: Select
   return { selectedSourceCount, selectedStreamCount, totalStreamCount };
 }
 
-function ConsentHeader({ client }: { client: ConsentScreenModel["client"] }) {
+/** The app's mark: its approved logo, or a monogram tile. */
+function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
+  // A logo shows only when the AS approved it; otherwise the monogram tile, never a broken image for an
+  // unverified client or a logo fetch the AS could not approve.
+  return client.logo ? (
+    <img alt="" className={styles.clientLogo} src={client.logo} />
+  ) : (
+    <ConnectorMark connectorId={client.name.toLowerCase()} name={client.name} />
+  );
+}
+
+/** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
+function WhoIsAsking({ client, purpose, retention }: { client: ConsentScreenModel["client"]; purpose?: string; retention?: string }) {
   const verified = client.trust === "domain";
   return (
-    <header className={styles.consentHeader}>
-      {/* `client.logo` is an AS-cached, same-origin URL — never the client's
-          declared remote URI. The monogram remains the safe fallback for an
-          unverified client or a logo fetch the AS could not approve. */}
-      {client.logo ? (
-        <img alt="" className={styles.clientLogo} src={client.logo} />
-      ) : (
-        <ConnectorMark connectorId={client.name.toLowerCase()} name={client.name} />
-      )}
-      <div className={styles.consentHeaderContent}>
-        <div className={styles.consentHeaderTitle}>
-          <h1 className={`pdpp-display ${styles.headline}`}>{client.name} wants to read your data</h1>
-        </div>
-        <div className={styles.trustLine}>
-          <span>{client.returnTo}</span>
-          {verified ? null : <span>not verified</span>}
-        </div>
-        {verified ? <p className="pdpp-caption">The name is what the app calls itself.</p> : (
-          <p className="pdpp-body text-attention">
+    <RowGroup label="Who is asking">
+      <Row
+        mark={<ClientMark client={client} />}
+        name={client.name}
+        second={client.returnTo || !verified ? (
+          <>
+            {client.returnTo ? <span>{client.returnTo}</span> : null}
+            {client.returnTo && !verified ? " · " : null}
+            {verified ? null : <span>not verified</span>}
+          </>
+        ) : undefined}
+      />
+      {verified ? <p className="rr-g-second">The name is what the app calls itself.</p> : (
+        <p>
+          <StateMark tone="attention">
             DataConnect could not confirm who runs this app. Allow it only if you started this from{" "}
             {client.returnTo || "the app"} yourself.
-          </p>
-        )}
-      </div>
-    </header>
+          </StateMark>
+        </p>
+      )}
+      {purpose ? <p>It says it will: {purpose}</p> : null}
+      {retention ? <p>It says it keeps what it reads: {retention}</p> : null}
+    </RowGroup>
   );
 }
 
@@ -253,12 +266,10 @@ function StreamRow({
         <span className="pdpp-body">{stream.label}</span>
         <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>
         {selected ? (
-          <Button
+          <Button tone="link"
             aria-expanded={limiting}
             onClick={() => setLimiting((value) => !value)}
-            size="sm"
             type="button"
-            variant="link"
           >
             Limit what it sees
           </Button>
@@ -473,20 +484,25 @@ export function ConsentUnavailable({
   return (
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
-      <h1 className="pdpp-display">
-        {kind === "expired"
-          ? "This request has run out."
-          : kind === "answered"
-            ? "You already answered this request."
-            : "This request couldn’t be loaded."}
-      </h1>
-      {kind === "expired" ? <p>Go back to the app and connect again.</p> : null}
-      {kind === "answered" ? <a href="/grants">See your apps</a> : null}
-      {kind === "error" && (
-        <IcButton onClick={retry} type="button" variant="ghost">
-          Try again
-        </IcButton>
-      )}
+      <TaskPage
+        intro={kind === "expired" ? "Go back to the app and connect again." : undefined}
+        submit={
+          kind === "answered" ? (
+            <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
+          ) : kind === "error" ? (
+            <Button tone="outlined" onClick={retry} type="button">
+              Try again
+            </Button>
+          ) : undefined
+        }
+        title={
+          kind === "expired"
+            ? "This request has run out."
+            : kind === "answered"
+              ? "You already answered this request."
+              : "This request couldn’t be loaded."
+        }
+      />
     </main>
   );
 }
@@ -721,39 +737,90 @@ export function ConsentScreen({
     return <ConsentFinished allowed={completed === "accept"} appName={model.client.name} />;
   }
 
+  const decision = (
+    <aside aria-label="Your choice" className="rr-g-stack">
+      {model.sources.length > 0 ? (
+        <p aria-live="polite">
+          {counts.selectedStreamCount === 0 ? (
+            "Tick at least one data source."
+          ) : (
+            <>
+              {model.client.name} will be able to read {counts.selectedSourceCount} data source
+              {counts.selectedSourceCount === 1 ? "" : "s"}{" "}
+              {noEndDate ? "until you remove it" : `until ${humanDate(expiry)}`}.
+            </>
+          )}
+        </p>
+      ) : null}
+      {submitError && (
+        <p role="alert">
+          <StateMark tone="attention">{submitError}</StateMark>
+        </p>
+      )}
+      {/* GRAMMAR.md 7: Allow (filled, large) and Don't allow (outlined, large), side by side, last. */}
+      <div className="rr-g-buttons">
+        {model.sources.length > 0 ? (
+          <Button tone="filled" size="large" disabled={busy || nothingChosen} onClick={() => submit("accept")} type="button">
+            {busy ? "Working…" : "Allow"}
+          </Button>
+        ) : null}
+        <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+          Don&apos;t allow
+        </Button>
+      </div>
+      {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
+      {model.client.returnTo ? <p className="rr-g-second">You’ll go back to {model.client.returnTo}.</p> : null}
+      {policyLinks.length > 0 ? (
+        <div className="rr-g-links">
+          {policyLinks.map((link) => (
+            <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
+              {model.client.name}'s {plainCopy(link.label).toLowerCase()}
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </aside>
+  );
+  const duration = (
+    <RowGroup label="How long">
+      <GrantExpiryControls
+        activeChipDays={activeChipDays}
+        expiry={expiry}
+        noEndDate={noEndDate}
+        options={model.grantExpiry.options}
+        setActiveChipDays={setActiveChipDays}
+        setExpiry={setExpiry}
+        setNoEndDate={setNoEndDate}
+      />
+      <p className="rr-g-second">{endsText()}</p>
+    </RowGroup>
+  );
+
   return (
     <div className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
       <DataConnectMark host={dataConnectHost} />
-      <ConsentHeader client={model.client} />
-      {model.purpose.description ? (
-        <p className="pdpp-body">It says it will: {plainCopy(model.purpose.description)}</p>
-      ) : null}
-      {model.retention && !model.retention.includes("did not say how long") ? (
-        <p className="pdpp-body">It says it keeps what it reads: {plainCopy(model.retention)}</p>
-      ) : null}
-      <div className={styles.grid}>
-        <div className={styles.body}>
-          {model.sources.length > 6 ? (
-            <section key="duration">
-              <h2 className="pdpp-title">How long</h2>
-              <GrantExpiryControls
-                activeChipDays={activeChipDays}
-                expiry={expiry}
-                noEndDate={noEndDate}
-                options={model.grantExpiry.options}
-                setActiveChipDays={setActiveChipDays}
-                setExpiry={setExpiry}
-                setNoEndDate={setNoEndDate}
-              />
-              <p className="pdpp-caption">{endsText()}</p>
-            </section>
-          ) : null}
-          <section aria-labelledby={model.sources.length ? "records-heading" : undefined} className={styles.recordsSection}>
-            {model.sources.length ? <><h2 className="pdpp-title" id="records-heading">Choose what it can read</h2><p className={`pdpp-caption ${styles.recordsHint}`}>Anything you leave unticked stays private.</p></> : null}
+      <TaskPage
+        mark={<ClientMark client={model.client} />}
+        stickySubmit
+        submit={decision}
+        technicalFold={<pre>{JSON.stringify(model, null, 2)}</pre>}
+        title={`${model.client.name} wants to read your data`}
+      >
+        <WhoIsAsking
+          client={model.client}
+          purpose={model.purpose.description ? plainCopy(model.purpose.description) : undefined}
+          retention={model.retention && !model.retention.includes("did not say how long") ? plainCopy(model.retention) : undefined}
+        />
+        {model.sources.length > 6 ? duration : null}
+        <RowGroup
+          label={model.sources.length ? "Choose what it can read" : undefined}
+          note={model.sources.length ? "Anything you leave unticked stays private." : undefined}
+        >
+          <section aria-labelledby={undefined} className={styles.recordsSection}>
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
                 <p>You have no data sources yet, so there is nothing to share.</p>
-                <a className={buttonVariants()} href="/sources/add">
+                <a className={buttonClass({ tone: "filled" })} href="/sources/add">
                   Add a data source
                 </a>
               </div>
@@ -851,85 +918,9 @@ export function ConsentScreen({
               </>
             )}
           </section>
-          {model.sources.length > 0 && model.sources.length <= 6 ? (
-            <section key="duration">
-              <h2 className="pdpp-title">How long</h2>
-              <GrantExpiryControls
-                activeChipDays={activeChipDays}
-                expiry={expiry}
-                noEndDate={noEndDate}
-                options={model.grantExpiry.options}
-                setActiveChipDays={setActiveChipDays}
-                setExpiry={setExpiry}
-                setNoEndDate={setNoEndDate}
-              />
-              <p className="pdpp-caption">{endsText()}</p>
-            </section>
-          ) : null}
-        </div>
-
-        <aside aria-label="Your choice" className={styles.rail}>
-          <div className={styles.decisionDock}>
-            {model.sources.length > 0 ? (
-              <p aria-live="polite" className={styles.decisionSummary}>
-                {counts.selectedStreamCount === 0 ? (
-                  "Tick at least one data source."
-                ) : (
-                  <>
-                    {model.client.name} will be able to read {counts.selectedSourceCount} data source
-                    {counts.selectedSourceCount === 1 ? "" : "s"}{" "}
-                    {noEndDate ? "until you remove it" : `until ${humanDate(expiry)}`}.
-                  </>
-                )}
-              </p>
-            ) : null}
-            {submitError && (
-              <p className={styles.submitError} role="alert">
-                {submitError}
-              </p>
-            )}
-            <div className={styles.railActions}>
-              {model.sources.length > 0 ? (
-                <>
-                  <IcButton
-                    className={styles.decisionButton}
-                    disabled={busy || nothingChosen}
-                    onClick={() => submit("accept")}
-                    type="button"
-                    variant="default"
-                  >
-                    {busy ? "Working…" : "Allow"}
-                  </IcButton>
-                </>
-              ) : null}
-              <IcButton
-                className={styles.decisionButton}
-                disabled={busy}
-                onClick={() => submit("reject")}
-                type="button"
-                variant="ghost"
-              >
-                Don&apos;t allow
-              </IcButton>
-            </div>
-          </div>
-          {model.sources.length ? <p className="pdpp-caption">You can remove this at any time in DataConnect, under Apps.</p> : null}
-          {model.client.returnTo ? <p className="pdpp-caption">You’ll go back to {model.client.returnTo}.</p> : null}
-          <div className={styles.policyLinks}>
-            {policyLinks.length > 0
-              ? policyLinks.map((link) => (
-                  <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
-                    {model.client.name}'s {plainCopy(link.label).toLowerCase()}
-                  </a>
-                ))
-              : null}
-          </div>
-        </aside>
-      </div>
-      <details className={styles.requestDetails}>
-        <summary>Technical details</summary>
-        <pre className="overflow-x-auto">{JSON.stringify(model, null, 2)}</pre>
-      </details>
+        </RowGroup>
+        {model.sources.length > 0 && model.sources.length <= 6 ? duration : null}
+      </TaskPage>
     </div>
   );
 }
@@ -984,10 +975,10 @@ export function ConsentFinished({ appName, allowed }: { appName: string; allowed
   return (
     <main className={styles.page}>
       <DataConnectMark />
-      <h1 className="pdpp-display">
-        {allowed ? `Done. ${appName} can now read what you chose.` : `${appName} was not given access.`}
-      </h1>
-      <p>{allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}</p>
+      <TaskPage
+        intro={allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        title={allowed ? `Done. ${appName} can now read what you chose.` : `${appName} was not given access.`}
+      />
     </main>
   );
 }

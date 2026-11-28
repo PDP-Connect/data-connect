@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
 import Link from "next/link";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { CheckPage } from "../components/page-kinds.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { extractReadinessInputs } from "../components/deployment-readiness-rows.ts";
@@ -31,7 +31,7 @@ interface DeploymentPageParams {
 export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
-  if (practice) return <RecordroomShellWithPalette><main className="mx-auto grid w-full max-w-5xl gap-6"><PageHeader breadcrumbs={settingsTrail("Server")} title="Server" /><ServerChecks inputs={practice.inputs} practice={practice} /><nav aria-label="Server settings" className="grid gap-3"><Link className="underline" href="/deployment/tokens">Tokens for scripts and tools</Link><Link className="underline" href="/deployment/provider-apps">Sign-in apps for data sources</Link></nav><TechnicalDetailsLink href="/deployment/technical" /></main></RecordroomShellWithPalette>;
+  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/deployment/technical" title="Server" trail={settingsTrail("Server")}><ServerChecks inputs={practice.inputs} practice={practice} /><ServerSettingsRows /></CheckPage></RecordroomShellWithPalette>;
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
   let loadError = "Server checks could not be loaded";
@@ -49,29 +49,31 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <main className="mx-auto grid max-w-5xl gap-4"><PageHeader breadcrumbs={settingsTrail("Server")} title="Server" /><p>This could not be loaded. <Link href="/deployment">Try again</Link>.</p><SupportCopy details={loadError} /></main>
+        <CheckPage title="Server" trail={settingsTrail("Server")}><p>This could not be loaded. <Link href="/deployment">Try again</Link>.</p><SupportCopy details={loadError} /></CheckPage>
       </RecordroomShellWithPalette>
     );
   }
 
   return (
     <RecordroomShellWithPalette>
-      <main className="mx-auto grid w-full max-w-5xl gap-6">
-        <PageHeader breadcrumbs={settingsTrail("Server")} title="Server" />
+      <CheckPage technical="/deployment/technical" title="Server" trail={settingsTrail("Server")}>
         {params.error ? <div role="status"><p>This could not be completed. Try again from Technical details.</p><SupportCopy details={params.error} /></div> : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
         <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
-        <nav aria-label="Server settings" className="grid border-y border-border/70 sm:grid-cols-2">
-          <Link className="flex min-h-11 items-center border-b border-border/70 py-3 text-[15px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:border-b-0 sm:border-r sm:pr-4" href="/deployment/provider-apps">
-            Sign-in apps for data sources
-          </Link>
-          <Link className="flex min-h-11 items-center py-3 text-[15px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:pl-4" href="/deployment/tokens">
-            Tokens for scripts and tools
-          </Link>
-        </nav>
-        <TechnicalDetailsLink href="/deployment/technical" />
-
-      </main>
+        <ServerSettingsRows />
+      </CheckPage>
     </RecordroomShellWithPalette>
+  );
+}
+
+/** The two pages Server leads to, as rows. */
+function ServerSettingsRows() {
+  return (
+    <nav aria-label="Server settings">
+      <RowGroup>
+        <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
+        <Row href="/deployment/tokens" name="Tokens for scripts and tools" />
+      </RowGroup>
+    </nav>
   );
 }

@@ -5,7 +5,8 @@ import { useEffect, useState } from "react";
 import { requestReachability } from "./reachability-client.ts";
 import { remoteAccessRowNeedsAttention, remoteAccessRowWords } from "./remote-access-summary.ts";
 import { buildSettingsPractice } from "./settings-practice.ts";
-import { SettingsRow } from "./settings-row.tsx";
+import { Row } from "../components/row.tsx";
+import { StateMark } from "../components/state-mark.tsx";
 
 // One line for Remote access, read once from the same route the card reads.
 export function RemoteAccessRow({ practiceName }: { practiceName?: string }) {
@@ -20,5 +21,5 @@ export function RemoteAccessRow({ practiceName }: { practiceName?: string }) {
     );
     return () => { active = false; };
   }, [practiceName]);
-  return <SettingsRow attention={attention} href="/settings/remote-access" state={state} title="Remote access" />;
+  return <Row href="/settings/remote-access" name="Remote access" second={attention ? <StateMark tone="attention">{state}</StateMark> : state} />;
 }

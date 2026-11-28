@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "../../../components/button.tsx";
 import {
   buttonVariants,
   IcTimestamp,
 } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
-import { Callout, PageHeader } from "@pdpp/operator-ui/components/primitives"
+import { Callout } from "@pdpp/operator-ui/components/primitives"
+import { TechnicalPage } from "../../../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import {
@@ -78,7 +80,7 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
           </p>
         </div>
         <Link
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href="/deployment"
         >
           Review deployment metadata
@@ -353,23 +355,14 @@ export default async function DeploymentTokensPage({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        actions={
-          <Link
-            className={buttonVariants({ size: "sm", variant: "ghost" })}
-            href="/deployment"
-          >
-            Server
-          </Link>
-        }
-        breadcrumbs={[
+      <TechnicalPage
+        intro="For scripts and tools that read your data without signing in."
+        title="Tokens for scripts and tools"
+        trail={[
           { href: "/deployment", label: "Server" },
           { label: "Tokens for scripts and tools" },
         ]}
-        description="For scripts and tools that read your data without signing in."
-        title="Tokens for scripts and tools"
-      />
-
+      >
       {error ? (
         <div className="mb-4">
           <p className="text-[13px] text-destructive">
@@ -418,6 +411,7 @@ export default async function DeploymentTokensPage({
           ) : null}
         </div>
       </details>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   )
 }

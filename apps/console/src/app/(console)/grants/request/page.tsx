@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -21,6 +21,7 @@ import {
   saveGrantRequestDraftAction,
   stageGrantRequestAction,
 } from "./actions.ts";
+import { Button, buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -36,10 +37,10 @@ type Examples = NonNullable<Awaited<ReturnType<typeof buildGrantRequestExamples>
 function HeaderActions({ ownerLoginUrl }: { ownerLoginUrl: string }) {
   return (
     <>
-      <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href="/grants#pending-approvals">
+      <Link className={buttonClass({ tone: "outlined" })} href="/grants#pending-approvals">
         Pending approvals
       </Link>
-      <a className={buttonVariants({ size: "sm", variant: "ghost" })} href={ownerLoginUrl}>
+      <a className={buttonClass({ tone: "outlined" })} href={ownerLoginUrl}>
         Owner access
       </a>
     </>
@@ -202,15 +203,15 @@ function DraftFormActions() {
   return (
     /* P1: mobile — wrap actions, left-align on narrow screens */
     <div className="flex flex-wrap items-center gap-2 border-border/70 border-t pt-3 sm:justify-end">
-      <IcButton formAction={saveGrantRequestDraftAction} size="sm" type="submit" variant="ghost">
+      <Button tone="outlined" formAction={saveGrantRequestDraftAction} type="submit">
         Save draft
-      </IcButton>
-      <IcButton formAction={registerGrantRequestClientAction} size="sm" type="submit" variant="ghost">
+      </Button>
+      <Button tone="outlined" formAction={registerGrantRequestClientAction} type="submit">
         <span>Register app</span><span className="ml-2 text-[11px] text-muted-foreground">POST /oauth/register</span>
-      </IcButton>
-      <IcButton formAction={stageGrantRequestAction} size="sm" type="submit">
+      </Button>
+      <Button tone="filled" formAction={stageGrantRequestAction} type="submit">
         <span>Ask for access</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /oauth/par</span>
-      </IcButton>
+      </Button>
     </div>
   );
 }
@@ -306,9 +307,9 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
-            <IcButton formAction={approveGrantRequestAction} size="sm" type="submit">
+            <Button tone="filled" formAction={approveGrantRequestAction} type="submit">
               <span>Allow</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /consent/approve</span>
-            </IcButton>
+            </Button>
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
@@ -317,9 +318,9 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
-            <IcButton formAction={denyGrantRequestAction} size="sm" type="submit" variant="ghost">
+            <Button tone="outlined" formAction={denyGrantRequestAction} type="submit">
               <span>Don't allow</span><span className="ml-2 text-[11px] text-muted-foreground">POST /consent/deny</span>
-            </IcButton>
+            </Button>
           </form>
         </details>
         <Link

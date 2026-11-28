@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import type {
   projectInventory,
@@ -8,8 +9,7 @@ import type {
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button.tsx";
-import { Input } from "@/components/ui/input.tsx";
+import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { EarlierSetupCard } from "./earlier-setup-card.tsx";
@@ -58,6 +58,7 @@ import {
   wayUnusable,
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
+import { Button } from "../components/button.tsx";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -140,10 +141,17 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   migrateReservations = migrateLegacySetupReservations,
+  frame,
 }: {
   request?: typeof requestReachability;
   appVersion?: string;
   technical?: boolean;
+  /**
+   * The page's head. Given, the setting draws the page kind its state calls for (GRAMMAR, round 2):
+   * a Task while remote access is set up or on, a Check when something is wrong (an error, a
+   * background service that does not answer, a host that cannot run it).
+   */
+  frame?: { title: string; trail: readonly Crumb[] };
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   migrateReservations?: typeof migrateLegacySetupReservations;
@@ -1103,7 +1111,7 @@ export function RemoteAccessSetting({
   const possiblyLive = Boolean(journalWarning) || state.lifecycle?.cleanup === "unconfirmed";
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
-  return (
+  const content = (
     <DiagnosticsContext.Provider value={{ appVersion, technical }}>
     {/* The page's Section already names this card; no second heading here. */}
     <section aria-label="Remote access" className="grid gap-4" ref={sectionRef}>
@@ -1116,7 +1124,7 @@ export function RemoteAccessSetting({
               : "Turning off remote access will make this address stop working."}
           </p>
           <div className="flex flex-wrap gap-3">
-            <Button
+            <Button tone="filled"
               onClick={() => {
                 const { route, again, farAway } = confirmStop;
                 setConfirmStop(null);
@@ -1126,7 +1134,7 @@ export function RemoteAccessSetting({
             >
               {confirmStop.again ? "Turn off and on" : "Turn off"}
             </Button>
-            <Button onClick={() => setConfirmStop(null)} type="button" variant="outline">
+            <Button tone="outlined" onClick={() => setConfirmStop(null)} type="button">
               Cancel
             </Button>
           </div>
@@ -1136,7 +1144,7 @@ export function RemoteAccessSetting({
         <div aria-label="Turn on remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
           <p className="text-sm">Turning on remote access may interrupt this page while DataConnect updates the address.</p>
           <div className="flex flex-wrap gap-3">
-            <Button
+            <Button tone="filled"
               disabled={busy}
               onClick={() => {
                 const review = confirmTurnOn;
@@ -1147,7 +1155,7 @@ export function RemoteAccessSetting({
             >
               Continue turning on
             </Button>
-            <Button disabled={busy} onClick={() => setConfirmTurnOn(null)} type="button" variant="outline">
+            <Button tone="outlined" disabled={busy} onClick={() => setConfirmTurnOn(null)} type="button">
               Cancel
             </Button>
           </div>
@@ -1164,7 +1172,7 @@ export function RemoteAccessSetting({
                 : "We couldn't confirm that remote access turned off. It may still be on. If this page stops loading, that does not show it is off: check again from this computer."}
           </p>
           <div className="flex flex-wrap gap-3">
-            <Button disabled={checkingStop} onClick={() => void checkStop()} type="button" variant="outline">
+            <Button tone="outlined" disabled={checkingStop} onClick={() => void checkStop()} type="button">
               Check again
             </Button>
           </div>
@@ -1177,7 +1185,7 @@ export function RemoteAccessSetting({
             DataConnect made a password for you. To turn on remote access, choose your own password first.
           </p>
           <div className="flex flex-wrap gap-3">
-            <Button disabled={busy || stale} onClick={() => void setPassword()} type="button">
+            <Button tone="filled" disabled={busy || stale} onClick={() => void setPassword()} type="button">
               Choose a password
             </Button>
           </div>
@@ -1222,7 +1230,7 @@ export function RemoteAccessSetting({
       ) : null)}
       {journalWarning ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
       {state.recovery?.actions.includes("check") ? (
-        <Button disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
+        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
       ) : null}
       {idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
@@ -1249,7 +1257,7 @@ export function RemoteAccessSetting({
               <section aria-label="Turn on" className="grid gap-3 border-y border-border/70 py-3">
                 <p className="text-sm" role="status">{SERVICE_DETAILS}</p>
                 <div className="flex flex-wrap gap-3">
-                  <Button disabled={busy} onClick={refresh} type="button">
+                  <Button tone="filled" disabled={busy} onClick={refresh} type="button">
                     Try again
                   </Button>
                 </div>
@@ -1328,7 +1336,7 @@ export function RemoteAccessSetting({
           {cancel === null && operation.failureCode ? <p className="text-sm">{publicError(operation.failureCode).message}</p> : null}
           {cancel === null && operation.recovery ? <p className="text-sm">{publicError(operation.recovery.reason).message}</p> : null}
           <div className="flex flex-wrap gap-3">
-            <Button
+            <Button tone="filled"
               disabled={busy || (cancel === null && operation.recovery !== null && !operation.recovery.available)}
               onClick={() => void stopOperation(operation)}
               type="button"
@@ -1336,7 +1344,7 @@ export function RemoteAccessSetting({
               {operation.stage === "unknown-possibly-live" && cancel === null ? "Turn off" : "Check and turn off"}
             </Button>
             {cancel === null && operation.recovery?.available ? (
-              <Button disabled={busy} onClick={() => void retryOperation(operation)} type="button" variant="outline">
+              <Button tone="outlined" disabled={busy} onClick={() => void retryOperation(operation)} type="button">
                 Try again
               </Button>
             ) : null}
@@ -1354,7 +1362,7 @@ export function RemoteAccessSetting({
           <h3 className="text-[13px] font-medium">Remote access did not turn on</h3>
           {operation.failureCode ? <p className="text-sm text-destructive" role="status">{publicError(operation.failureCode).message}</p> : null}
           <div className="flex flex-wrap gap-3">
-            <Button disabled={busy} onClick={startOver} type="button">
+            <Button tone="filled" disabled={busy} onClick={startOver} type="button">
               Try again
             </Button>
           </div>
@@ -1474,12 +1482,12 @@ export function RemoteAccessSetting({
             {extras}
             {route.cleanup.state !== "confirmed" || attention ? <div className="flex flex-wrap gap-3">
               {needsOwner && route.cleanup.state !== "unconfirmed" ? (
-                <Button disabled={busy} onClick={() => requestStop(route, true)} type="button">
+                <Button tone="filled" disabled={busy} onClick={() => requestStop(route, true)} type="button">
                   {unsupportedRefresh ? "Turn off and on" : "Turn on again"}
                 </Button>
               ) : null}
               {state.lifecycle?.phase === "review" && !unsupportedRefresh && !attention ? (
-                <Button
+                <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>
                     void edit(async () => {
@@ -1491,13 +1499,12 @@ export function RemoteAccessSetting({
                     })
                   }
                   type="button"
-                  variant="outline"
                 >
                   Review changes
                 </Button>
               ) : null}
               {!state.lifecycle?.stopRequested && !unsupportedRefresh && !attention ? (
-                <Button
+                <Button tone="outlined"
                   disabled={busy}
                   onClick={() =>
                     void checkIt(async () => {
@@ -1507,12 +1514,11 @@ export function RemoteAccessSetting({
                     })
                   }
                   type="button"
-                  variant="outline"
                 >
                   Check again
                 </Button>
               ) : null}
-              <Button disabled={busy} onClick={() => requestStop(route, false)} type="button" variant="outline">
+              <Button tone="outlined" disabled={busy} onClick={() => requestStop(route, false)} type="button">
                 {attention === "cleanup-unconfirmed" ? "Turn off" : route.cleanup.state === "unconfirmed" ? "Try again" : "Turn off"}
               </Button>
             </div> : null}
@@ -1543,32 +1549,29 @@ export function RemoteAccessSetting({
               Target: {host.value.target.known ? host.value.target.value : `Unknown: ${host.value.target.reason}`}
             </p>
             <div className="grid gap-2">
-              <label className="grid gap-1 text-sm" htmlFor="remote-access-port">
-                Port
-                <Input
-                  className="w-32"
+              <Field id="remote-access-port" label="Port">
+                <input
                   id="remote-access-port"
                   inputMode="numeric"
                   onChange={(event) => setPort(event.target.value)}
                   placeholder={host.value.port.known ? String(host.value.port.value ?? "Unpinned") : "Unknown"}
                   value={port}
                 />
-              </label>
+              </Field>
               <div className="flex flex-wrap gap-3">
                 {confirmPortSave ? (
                   <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
                     <p className="text-sm">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
                     <div className="flex flex-wrap gap-3">
-                      <Button disabled={busy} onClick={() => void savePort()} type="button">Save port</Button>
-                      <Button disabled={busy} onClick={() => setConfirmPortSave(false)} type="button" variant="outline">Cancel</Button>
+                      <Button tone="filled" disabled={busy} onClick={() => void savePort()} type="button">Save port</Button>
+                      <Button tone="outlined" disabled={busy} onClick={() => setConfirmPortSave(false)} type="button">Cancel</Button>
                     </div>
                   </div>
                 ) : (
-                  <Button
+                  <Button tone="outlined"
                     disabled={mutationBlocked}
                     onClick={() => setConfirmPortSave(true)}
                     type="button"
-                    variant="outline"
                   >
                     Save port
                   </Button>
@@ -1602,5 +1605,12 @@ export function RemoteAccessSetting({
       </Diagnostics> : null}
     </section>
     </DiagnosticsContext.Provider>
+  );
+  if (!frame) return content;
+  const somethingWrong = Boolean(error) || stale || hostReasonShown;
+  return somethingWrong ? (
+    <CheckPage id="remote-access" title={frame.title} trail={frame.trail}>{content}</CheckPage>
+  ) : (
+    <TaskPage id="remote-access" title={frame.title} trail={frame.trail}>{content}</TaskPage>
   );
 }

@@ -1,11 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
+import { Fragment } from "react";
+import { Check } from "lucide-react";
 import { appSourceName } from "../../app-access.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
+import { buttonClass } from "../../../components/button.tsx";
+import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import type {
   ApprovalReview as ApprovalReviewData,
   ApprovalReviewJson,
@@ -15,6 +21,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { Button } from "../../../components/button.tsx";
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
   if (value === null || value === undefined) {
@@ -61,6 +68,15 @@ function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArti
     evidence.push(`resource authority ${authority}`);
   }
   return evidence.join("; ");
+}
+
+/** The app's client id is an https address (a client metadata document DataConnect fetched and matched). */
+function confirmedClient(clientId: string): boolean {
+  try {
+    return new URL(clientId).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 function DisplayLink({ label, value }: { label: string; value: string | null | undefined }) {
@@ -161,7 +177,7 @@ function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleCon
           <dd>{artifact.ai_training_consented === null ? "Not applicable" : String(artifact.ai_training_consented)}</dd>
           <dt className="text-muted-foreground">Retention</dt>
           <dd>{jsonLabel(artifact.retention as ApprovalReviewJson | null)}</dd>
-          <dt className="text-muted-foreground">Request expiry</dt>
+          <dt className="text-muted-foreground">Access ends</dt>
           <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
         </dl>
       </section>
@@ -193,7 +209,7 @@ function BatchArtifactFacts({ artifact, connectorIcons }: { artifact: BatchConse
           <dd>{artifact.approved_source_indexes.join(", ") || "None"}</dd>
           <dt className="text-muted-foreground">Source narrowing</dt>
           <dd>{jsonLabel(artifact.source_narrowing as ApprovalReviewJson)}</dd>
-          <dt className="text-muted-foreground">Request expiry</dt>
+          <dt className="text-muted-foreground">Access ends</dt>
           <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
         </dl>
       </section>
@@ -280,22 +296,41 @@ export function ApprovalReview({
       : [appSourceName(artifact.source) ?? ""].filter(Boolean)
     : [];
   const what = sourceNames.length ? sourceNames.join(", ") : "your data";
+  const sources = artifact
+    ? artifact.version === "reference.batch-approval-review.v1"
+      ? artifact.sources.map((source) => ({ key: String(source.index), source: source.source, streams: source.resolved_streams }))
+      : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
+    : [];
+  const site = safeHref(artifact?.client.client_display?.uri);
+  // What the request itself carries, in the words the app's own page uses after approval
+  // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
+  // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
+  // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
+  const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
+  const askingLine = [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
+  const howLong = artifact
+    ? artifact.expires_at
+      ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>
+      : "Access lasts until you remove it."
+    : null;
   let decisionControl = (
-    <div className="mt-3 grid gap-3">
-      <Link className="inline-flex min-h-11 w-fit items-center rounded-[6px] bg-foreground px-3 text-[13px] font-medium text-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={`${reviewHref}?confirm=1`}>Allow</Link>
-      <p className="text-[13px] text-muted-foreground">If you don't allow it, {appName} will not get access to your data.</p>
-      <form action={denyAction}>
-        <input name="approval_id" type="hidden" value={detail.approval_id} />
-        <input name="kind" type="hidden" value={detail.kind} />
-        <input name="deny_confirmation" type="hidden" value="yes" />
-        <IcButton size="sm" type="submit" variant="ghost">Don't allow</IcButton>
-      </form>
+    <div className="rr-g-stack">
+      <p className="rr-g-second">If you don't allow it, {appName} will not get access to your data.</p>
+      <div className="rr-g-buttons">
+        <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>Allow</Link>
+        <form action={denyAction}>
+          <input name="approval_id" type="hidden" value={detail.approval_id} />
+          <input name="kind" type="hidden" value={detail.kind} />
+          <input name="deny_confirmation" type="hidden" value="yes" />
+          <Button tone="outlined" size="large" type="submit">Don't allow</Button>
+        </form>
+      </div>
     </div>
   );
   if (confirm) {
     decisionControl = (
-      <form action={approveAction} className="mt-3 grid gap-3 rounded-md border border-border-strong p-4">
-        <p className="text-[13px] text-foreground">
+      <form action={approveAction} className="rr-g-stack">
+        <p>
           {detail.kind === "consent" ? `${appName} will be able to read ${what}. It keeps what it has already read if you remove access later.` : `${appName} will be able to control this device.`}
         </p>
         <input name="approval_confirmation" type="hidden" value="approve" />
@@ -307,11 +342,11 @@ export function ApprovalReview({
             <input name="approval_review_revision" type="hidden" value={detail.approval_review_revision} />
           </>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          <IcButton aria-label={`Allow ${appName}`} size="sm" type="submit">
+        <div className="rr-g-buttons">
+          <Button tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit">
             Allow
-          </IcButton>
-          <a className="pdpp-caption self-center underline-offset-2 hover:underline" href={reviewHref}>
+          </Button>
+          <a className={buttonClass({ size: "large" })} href={reviewHref}>
             Back
           </a>
         </div>
@@ -320,41 +355,50 @@ export function ApprovalReview({
   }
   if (detail.kind === "consent" && isBatch) {
     decisionControl = (
-      <p className="pdpp-body mt-3 rounded-md border border-border p-4">
+      <p>
           Open this request in the hosted approval page to choose which data sources to share.
       </p>
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
-      <header className="mb-6 border-border/80 border-b pb-5">
-        <h1 className="pdpp-heading mt-1">
-          {detail.kind === "consent" ? `${appName} wants to read ${what}` : `${appName} wants control of this device`}
-        </h1>
-      </header>
+    <TaskPage
+      submit={decisionControl}
+      technicalFold={artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} /><ExactArtifactJson artifact={artifact} /></> : undefined}
+      title={detail.kind === "consent" ? `${appName} wants to read ${what}` : `${appName} wants control of this device`}
+    >
       {error ? (
-        <p
-          className="mb-5 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive"
-          role="alert"
-        >
-          This request could not be updated. Review it again before trying.
+        <p role="alert">
+          <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
         </p>
       ) : null}
-      <details className="mb-6 border-y border-border py-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
-        {artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} /><ExactArtifactJson artifact={artifact} /></> : (
-          <section aria-labelledby="owner-device-warning" className="mb-8">
-            <h2 className="pdpp-title" id="owner-device-warning">Owner device control</h2>
-            <p className="pdpp-body mt-3">This request authorizes control of the owner's device. There is no data access to review.</p>
-            <p className="pdpp-body mt-2">Request expires at {detail.kind === "owner_device" ? <IcTimestamp value={detail.expires_at} /> : null}.</p>
-          </section>
-        )}
-      </details>
-      <section aria-labelledby="decision">
-        <h2 className="pdpp-title" id="decision">Choose</h2>
-        {decisionControl}
-      </section>
-    </div>
+      {artifact ? (
+        <div>
+          <RowGroup label="Who is asking">
+            <Row name={appName} second={askingLine || undefined} />
+            {verified === false ? <p><StateMark tone="attention" className="rr-g-state--sentence">DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</StateMark></p> : null}
+          </RowGroup>
+          <RowGroup label="Kinds of records">
+            {sources.map(({ key, source, streams }) => (
+              <Fragment key={key}>
+                <Row
+                  mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
+                  name={appSourceName(source) ?? "Data source not available"}
+                />
+                {streams.map(stream => <Row key={stream.name} mark={<Check aria-hidden="true" className="rr-g-icon" />} name={humanizeFieldLabel(stream.name)} />)}
+              </Fragment>
+            ))}
+          </RowGroup>
+          <RowGroup label="For how long">
+            <p>{howLong}</p>
+          </RowGroup>
+        </div>
+      ) : (
+        <RowGroup label="Owner device control">
+          <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          <p>Request expires at {detail.kind === "owner_device" ? <IcTimestamp value={detail.expires_at} /> : null}.</p>
+        </RowGroup>
+      )}
+    </TaskPage>
   );
 }

@@ -3,9 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "./button.tsx";
 import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import type { WebPushConfig, WebPushSubscriptionSummary } from "../lib/ref-client.ts";
+import { Button } from "./button.tsx";
 
 type SwState = "registered" | "absent" | "unknown" | "unsupported";
 
@@ -844,21 +845,21 @@ export function WebPushSettings({
       {!config.enabled ? <p>Notifications are not available on this install yet.</p> : blocked ? <>
         <p>This browser is blocking notifications from DataConnect.</p>
         <p className="text-sm text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
-        <IcButton variant="ghost" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</IcButton>
+        <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unsupported ? <>
         <p>This browser can’t receive notifications.</p>
         {insecure ? <p>Notifications need a secure address. <a className="underline" href="/settings/remote-access">Turn on remote access</a> to get one.</p> : <p>Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.</p>}
       </> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
         <p>On for this browser.</p>
-        <div className="flex gap-2"><IcButton disabled={busy || Boolean(practice)} onClick={sendTest} variant="ghost">Send a test</IcButton><IcButton disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)} variant="ghost">Turn off</IcButton></div>
+        <div className="flex gap-2"><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
-        <IcButton className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</IcButton>
+        <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>}
-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><IcButton variant="ghost" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</IcButton></li>)}</ul></div> : null}
-      {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><IcButton disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</IcButton><IcButton variant="ghost" onClick={() => setConfirmingEndpoint(null)}>Cancel</IcButton></div></div> : null}
+      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
+      {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
-      {status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</IcButton></div>}
+      {status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
   }
 
@@ -874,7 +875,7 @@ export function WebPushSettings({
 
       {!unavailable && !checking && !enabled ? (
         <button
-          className={`${buttonVariants({ size: "sm", variant: "default" })} min-h-11 w-fit`}
+          className={`${buttonClass({ tone: "filled" })} w-fit`}
           disabled={busy}
           onClick={enable}
           type="button"
@@ -895,12 +896,12 @@ export function WebPushSettings({
                   <div aria-label={`Turn off notifications for ${label}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
                     <p className="text-[13px] text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
                     <div className="flex flex-wrap gap-2">
-                      <button className="min-h-11 px-3 text-[13px] text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</button>
-                      <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirmingEndpoint(null)} type="button">Cancel</button>
+                      <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</Button>
+                      <Button tone="outlined" onClick={() => setConfirmingEndpoint(null)} type="button">Cancel</Button>
                     </div>
                   </div>
                 ) : (
-                  <button className="min-h-11 w-fit px-3 text-[13px] text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => setConfirmingEndpoint(subscription.endpoint)} type="button">Turn off</button>
+                  <Button tone="danger" disabled={busy} onClick={() => setConfirmingEndpoint(subscription.endpoint)} type="button">Turn off</Button>
                 )}
               </li>
             );
@@ -1014,26 +1015,25 @@ function WebPushSetupDetails({
             <div aria-label="Remove this browser's old subscription" className="grid gap-2" role="alertdialog">
               <p className="text-[13px] text-muted-foreground">Remove this browser&apos;s old subscription?</p>
               <div className="flex gap-2">
-                <button className="min-h-11 px-3 text-[13px] text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => onDisable(endpoint)} type="button">Remove subscription</button>
-                <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onCancelRemoval} type="button">Cancel</button>
+                <Button tone="danger" disabled={busy} onClick={() => onDisable(endpoint)} type="button">Remove subscription</Button>
+                <Button tone="outlined" onClick={onCancelRemoval} type="button">Cancel</Button>
               </div>
             </div>
           ) : (
-            <button className="min-h-11 w-fit px-1 text-[13px] text-muted-foreground underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={onRemoveOldSubscription} type="button">
+            <Button tone="link" disabled={busy} onClick={onRemoveOldSubscription} type="button">
               Remove this browser&apos;s old subscription
-            </button>
+            </Button>
           )}
         </div>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <Button tone="outlined"
           disabled={busy || !endpoint || Boolean(unavailable)}
           onClick={onTest}
           type="button"
         >
           Send test notification
-        </button>
+        </Button>
       </div>
       <ol className="mt-4 grid gap-2 md:grid-cols-4">
         {setupSteps.map((step) => (

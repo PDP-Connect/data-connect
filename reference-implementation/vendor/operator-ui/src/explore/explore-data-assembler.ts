@@ -9,6 +9,7 @@ import {
   EMPTY_DECLARED_FIELD_ROLES,
   type FieldRole,
   formatConnectionDisplayName,
+  humanizeFieldLabel,
   parseFieldRole,
 } from "@pdpp/display";
 import { validateListEnvelope } from "@pdpp/list-envelope";
@@ -196,7 +197,7 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
   };
 }
 
-function connectorSummaryDisplayName(summary: RefConnectorIdentitySummary): string {
+function connectorSummaryDisplayName(summary: TimelineSource): string {
   return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
 }
 
@@ -751,9 +752,11 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  * Map one ExploreTimelineRecord from the real /_ref/explore/records endpoint
  * into an ExplorerFeedEntry using manifest metadata for kind/preview hints.
  */
+type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
-  filteredSummaries: readonly RefConnectorIdentitySummary[],
+  filteredSummaries: readonly TimelineSource[],
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
@@ -820,6 +823,8 @@ function timelineRecordToEntry(
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
     preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
+      ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
     stream: rec.stream,
   };
@@ -2301,6 +2306,7 @@ async function dispatchFeed(args: {
 }
 
 interface ManifestMetadata {
+  recordLabels: Map<string, string>;
   /**
    * Declared presentation ROLES (field name → role: which card SLOT a field
    * fills), keyed by connector::stream. The manifest-side parallel of
@@ -2559,6 +2565,7 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 
 async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<ManifestMetadata> {
   const maps = {
+    recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
@@ -2568,11 +2575,27 @@ async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<M
   };
   for (const manifest of await dataSource.listConnectorManifests()) {
     const connectorKey = manifestConnectorKey(manifest);
+    const summary = (manifest as {mobile?: {pageshim?: {summary?: {stream?: string; singular?: string}}}}).mobile?.pageshim?.summary;
+    if (summary?.stream && summary.singular?.trim()) {
+      maps.recordLabels.set(searchTimestampMetadataKey(connectorKey, summary.stream), humanizeFieldLabel(summary.singular));
+    }
     for (const stream of (manifest.streams ?? []) as ManifestStream[]) {
       indexManifestStream(connectorKey, stream, maps);
     }
   }
   return maps;
+}
+
+/** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
+export async function presentTimelineRecords(
+  records: ExploreTimelinePage["data"],
+  sources: readonly TimelineSource[],
+  dataSource: DashboardDataSource,
+): Promise<ExplorerFeedEntry[]> {
+  const meta = await buildManifestMetadata(dataSource);
+  return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => ({...entry,
+      recordLabel: meta.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))}));
 }
 
 function resolvePeekConnection(
@@ -3110,6 +3133,25 @@ export async function assembleExplorerData(
     buildPeek(params.peek, summaryByConnectionId(summaries), dataSource, rsBaseUrl),
   ]);
   const { feed: feedResult, lens } = feedDispatch;
+  // Search snapshots carry excerpts, not bodies. Read only this bounded page's
+  // attributed records so their names use the same declared roles as the feed.
+  if (feedResult.fromSearch) {
+    for (let start = 0; start < feedResult.entries.length; start += 8) {
+      await Promise.all(feedResult.entries.slice(start, start + 8).map(async (entry) => {
+        if (!entry.connectionId) return;
+        try {
+          const connection = summaries.find(summary => summary.connection_id === entry.connectionId);
+          const record = await dataSource.getRecord(entry.connectorId, entry.stream, entry.recordId, { connectorInstanceId: connection?.connector_instance_id ?? entry.connectionId });
+          const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
+          const data = recordData(record.data);
+          const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
+          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+        } catch {
+          // A missing body leaves the honest kind and matched excerpt available.
+        }
+      }));
+    }
+  }
 
   // Over-time chart bucket INPUTS — computed synchronously (the same `chartIsVisible`
   // + `chartTargets` gate the inline load used), but the 3.6s bucket aggregate is NO
@@ -3197,7 +3239,8 @@ export async function assembleExplorerData(
     descriptor: feedResult.descriptor,
     excludeConnectionIds,
     excludeStreams,
-    feed: feedResult.entries,
+    feed: feedResult.entries.map(entry => ({...entry,
+      recordLabel: manifestMetadata.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))})),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,
     lens,

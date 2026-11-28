@@ -147,6 +147,8 @@ test("package table offers Update only when a newer version exists, and it calls
   const { PackageTable } = await components;
   updateCalls = 0;
   await mounted(createElement(PackageTable, { rows: [{ ...row, updateTo: "2.0.0" }] }), async (container) => {
+    // GRAMMAR.md 3: with both Update and Uninstall, the package's row opens its two actions.
+    await act(async () => container.querySelector<HTMLButtonElement>('button[data-row="package"]')!.click());
     await act(async () => button(container, "Update").click());
     assert.equal(updateCalls, 1);
   });

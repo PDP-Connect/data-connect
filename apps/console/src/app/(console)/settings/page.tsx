@@ -1,18 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { TechnicalDetailsLink } from "../components/technical-details-link.tsx";
-import { Text } from "@pdpp/brand-react"
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives"
 import type { Metadata } from "next"
+import { ListPage } from "../components/page-kinds.tsx"
+import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
-import { OpenExternalLink } from "../components/open-external-link.tsx"
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
-import { SettingsRow } from "./settings-row.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
 import { AboutSection } from "./about-section.tsx"
 import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
@@ -47,43 +44,35 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
 
   return (
     <RecordroomShellWithPalette>
-      <div className="mx-auto grid min-w-0 w-full max-w-5xl grid-cols-1 gap-6">
-        <PageHeader title="Settings" />
-        <Section title="Access and alerts">
-          {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <SettingsRow href="/settings/remote-access" title="Remote access" />}
-          <SettingsRow href="/settings/sign-in" title="Password and sign-in" state={signInWords} />
-          <SettingsRow href="/deployment/tokens" title="Tokens for scripts and tools" state={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
+      <ListPage technical="/settings/technical" title="Settings">
+        <RowGroup label="Access and alerts">
+          {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
+          <Row href="/settings/sign-in" name="Password and sign-in" second={signInWords} />
+          <Row href="/deployment/tokens" name="Tokens for scripts and tools" second={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
           <NotificationsRow practice={!!practice} />
-        </Section>
-        <Section title="Updates">
-          <Text as="p">DataConnect {identity.version}</Text>
-          <OpenExternalLink href="https://github.com/PDP-Connect/data-connect/releases" className="inline-flex min-h-11 items-center underline">See the latest version</OpenExternalLink>
-          <SettingsRow href="/settings/packages" title="Data source updates" state={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
-        </Section>
-        <Section title="Advanced" description="For scripts, other devices, and people who run DataConnect on a server.">
-          {ownerSessions.enabled ? (
-            <div className="grid gap-3 py-3">
-              {practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />}
-            </div>
-          ) : null}
-          <SettingsRow href="/device-exporters" title="Collectors on your devices" state={summary.collectors === null ? "Could not check" : `${summary.collectors} sending`} />
-          <SettingsRow href="/event-subscriptions" title="Webhooks" state={summary.webhooks === null ? "Could not check" : String(summary.webhooks)} />
-          <SettingsRow href="/deployment" title="Server" state="Checks that DataConnect itself is working" />
-          <SettingsRow href="/deployment/provider-apps" title="Sign-in apps for data sources" />
-          <div id="developer-mode"><DeveloperModeSetting /></div>
-        </Section>
+        </RowGroup>
+        <RowGroup label="Updates">
+          <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+          <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
+        </RowGroup>
+        <RowGroup label="Advanced" note="For scripts, other devices, and people who run DataConnect on a server.">
+          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : `${summary.collectors} sending`} />
+          <Row href="/event-subscriptions" name="Webhooks" second={summary.webhooks === null ? "Could not check" : String(summary.webhooks)} />
+          <Row href="/deployment" name="Server" second="Checks that DataConnect itself is working" />
+          <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
+          <DeveloperModeSetting />
+        </RowGroup>
         {managedDesktopHost && hasLocalRevealProof ? (
-          <Section description="Control how DataConnect starts on the computer that runs it." title="This computer">
+          <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
-            <div className="grid gap-3 py-5">
-              <Text as="h3">Recovery code</Text>
+            <Row name="Recovery code">
               {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} />}
-            </div>
-          </Section>
+            </Row>
+          </RowGroup>
         ) : null}
         <AboutSection identity={identity} />
-        <TechnicalDetailsLink href="/settings/technical" />
-      </div>
+      </ListPage>
     </RecordroomShellWithPalette>
   )
 }

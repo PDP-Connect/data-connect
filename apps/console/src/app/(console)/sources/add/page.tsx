@@ -4,7 +4,8 @@
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { readAddSourceCatalog } from "./add-source-catalog-read.ts";
-import { AddSourceHeader } from "./add-source-header.tsx";
+import { AddSourceTask } from "./add-source-header.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
 import { isDeterministicSourcesReadError } from "../read-error-classification.ts";
 import { ADD_SOURCE_COPY, buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList, AddSourceLoadFailed } from "./add-source-list.tsx";
@@ -29,8 +30,9 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (
         <RecordroomShellWithPalette>
-          <AddSourceHeader />
-          <AddSourceLoadFailed />
+          <AddSourceTask>
+            <AddSourceLoadFailed />
+          </AddSourceTask>
         </RecordroomShellWithPalette>
       );
     }
@@ -40,9 +42,10 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
   const setupError = setupErrorCopy(typeof params.error === "string" ? params.error : undefined);
   return (
     <RecordroomShellWithPalette>
-      <AddSourceHeader />
-      {setupError ? <p className="pdpp-caption py-2 text-muted-foreground" role="alert">{setupError}</p> : null}
-      <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} />
+      <AddSourceTask>
+        {setupError ? <p role="alert"><StateMark tone="attention">{setupError}</StateMark></p> : null}
+        <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} />
+      </AddSourceTask>
     </RecordroomShellWithPalette>
   );
 }

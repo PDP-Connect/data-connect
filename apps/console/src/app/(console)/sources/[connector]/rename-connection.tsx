@@ -3,13 +3,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome 2.5.5 cannot resolve this pnpm package export; tsc and pnpm Node resolution validate it.
-import { Pencil } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { type RenameConnectionResult, renameConnectionAction } from "./actions.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Field } from "../../components/field.tsx";
+import { Row } from "../../components/row.tsx";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /**
@@ -88,68 +90,54 @@ export function RenameConnection({ connectionId, currentLabel, typeName }: Props
     return null;
   }
 
-  if (!editing) {
-    return (
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-        <p className="pdpp-body">Change the name shown in DataConnect.</p>
-        <div className="shrink-0">
-        <IcButton
-          aria-label="Rename"
-          className="relative before:absolute before:inset-[-10px] before:content-['']"
-          onClick={() => setEditing(true)}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <Pencil aria-hidden className="size-4" />
-          Rename
-        </IcButton>
-        {toast ? <Toast message={toast.message} tone={toast.tone} /> : null}
-        </div>
-      </div>
-    );
-  }
-
+  // GRAMMAR.md 4: Rename is a row ("Rename" / "The name shown in DataConnect"); pressing it opens the
+  // one field under it.
   return (
-    <div className="flex flex-col items-end gap-1">
-      <form
-        className="flex items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <IcInput
-          aria-label="Data source name"
-          className="w-56"
-          disabled={isPending}
-          maxLength={200}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              cancel();
-            }
+    <Row expanded={editing} label="rename" name="Rename" onClick={() => (editing ? cancel() : setEditing(true))} second="Change the name shown in DataConnect." testId="rename-connection">
+      {editing ? (
+        <form
+          className="rr-g-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
           }}
-          placeholder={`e.g. ${typeName} · personal`}
-          ref={inputRef}
-          value={value}
-        />
-        <IcButton disabled={isPending || !value.trim()} size="sm" type="submit" variant="ghost">
-          {isPending ? "Saving…" : "Save"}
-        </IcButton>
-        <IcButton disabled={isPending} onClick={cancel} size="sm" type="button" variant="ghost">
-          Cancel
-        </IcButton>
-      </form>
+        >
+          <Field id="rename-connection-input" label="Data source name">
+            <IcInput
+              aria-label="Data source name"
+              disabled={isPending}
+              id="rename-connection-input"
+              maxLength={200}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  cancel();
+                }
+              }}
+              placeholder={`e.g. ${typeName} · personal`}
+              ref={inputRef}
+              value={value}
+            />
+          </Field>
+          <div className="rr-g-form__submit">
+            <Button tone="filled" disabled={isPending || !value.trim()} type="submit">
+              {isPending ? "Saving…" : "Save"}
+            </Button>
+            <Button tone="outlined" disabled={isPending} onClick={cancel} type="button">
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : null}
       {toast ? <Toast message={toast.message} tone={toast.tone} /> : null}
-    </div>
+    </Row>
   );
 }
 
 function Toast({ message, tone }: { message: string; tone: "info" | "error" }) {
   return (
     <div
-      className={tone === "error" ? "pdpp-caption text-destructive" : "pdpp-caption text-muted-foreground"}
+      className="rr-g-second"
       role={tone === "error" ? "alert" : "status"}
     >
       {tone === "error" ? (

@@ -3,7 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
+import { Button } from "../../components/button.tsx";
+import { Row } from "../../components/row.tsx";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
@@ -53,10 +54,6 @@ interface SyncToast {
 }
 
 // operator-ui's "outline" weight maps to Ink Carbon's "ghost".
-type IcButtonVariant = "default" | "destructive" | "ghost";
-function toIcVariant(v: "default" | "destructive" | "outline"): IcButtonVariant {
-  return v === "outline" ? "ghost" : v;
-}
 
 function syncRunHref(runId: string | undefined): string | null {
   const normalizedRunId = runId?.trim();
@@ -74,7 +71,11 @@ export function SyncNowButton({
   runningLabel = "Syncing…",
   title,
   variant = "default",
-}: Props) {
+  row,
+}: Props & {
+  /** Draw the trigger as a Manage row (GRAMMAR.md 4): the label as the name, `second` as its line. */
+  row?: { second?: string } | undefined;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<SyncToast | null>(null);
@@ -187,17 +188,20 @@ export function SyncNowButton({
   // screen a long server message ran off the left edge and painted over the
   // content beneath it (it reserved no space).
   return (
-    <div className="inline-flex min-w-0 max-w-full flex-col items-start gap-1">
-      <IcButton
-        aria-label={`${buttonLabel} for ${displayName}`}
-        disabled={busy}
-        onClick={handleClick}
-        size="sm"
-        title={title}
-        variant={toIcVariant(variant)}
-      >
-        {buttonLabel}
-      </IcButton>
+    <div className={row ? "rr-g-stack" : "inline-flex min-w-0 max-w-full flex-col items-start gap-1"}>
+      {row ? (
+        <Row disabled={busy} label="sync-now" name={buttonLabel} onClick={handleClick} second={row.second} />
+      ) : (
+        <Button
+          aria-label={`${buttonLabel} for ${displayName}`}
+          disabled={busy}
+          onClick={handleClick}
+          title={title}
+          tone={variant === "default" ? "filled" : variant === "destructive" ? "danger" : "outlined"}
+        >
+          {buttonLabel}
+        </Button>
+      )}
       {notInstalledKey ? (
         <div className="w-[18rem] min-w-0 max-w-full">
           <ConnectorInstallPrompt

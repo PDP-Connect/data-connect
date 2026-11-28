@@ -97,15 +97,16 @@ test("the record page humanizes the kind breadcrumb and uses the kind name when 
   assert.match(src, HUMAN_KIND_RE);
   // Round 3 item 2: all console surfaces use the shared connection-name rule.
   assert.match(src, SHARED_CONNECTION_NAME_RE);
-  assert.match(src, SOURCE_LABEL_BREADCRUMB_RE);
+  // message-order-2.md: the source is on the same second line as its record row.
+  assert.ok(src.includes(" · {sourceLabel} · {updatedAt}"));
   // DIRECTION.md, “What must stay true” #4: keep the existing detail address and align its title with the kind row.
   assert.match(src, KIND_TITLE_FALLBACK_RE);
-  assert.match(src, OMITS_REDUNDANT_KIND_CRUMB_RE);
+  assert.ok(src.includes("title={detailPreview.title}"));
   // Round 4 items 2 and 3: no kind glyph before the record title; one relative Updated time.
-  assert.match(src, HIDDEN_KIND_GLYPH_RE);
+  assert.ok(!src.includes("<RecordIdentity"));
   assert.match(src, HIDDEN_SOURCE_TIME_FIELD_RE);
   // Round 4 item 4: number grouping reads the JSON-Schema type, so the inspector needs it.
   assert.match(src, SCHEMA_TYPES_TO_INSPECTOR_RE);
   assert.match(src, SOURCE_TIME_FALLBACK_RE);
-  assert.match(src, UPDATED_TIME_RE);
+  assert.ok(src.includes("{updatedAt}"));
 });

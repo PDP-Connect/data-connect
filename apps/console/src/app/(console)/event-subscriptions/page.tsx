@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SupportCopy } from "../components/support-copy.tsx";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives"
+import { buttonClass } from "../components/button.tsx";
+import { ListPage } from "../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"
 import { appNamesByClientId } from "../grants/app-access.ts"
@@ -85,23 +86,22 @@ export default async function WebhooksPage({
   }
   return (
     <RecordroomShellWithPalette>
-      <main className="mx-auto grid w-full max-w-5xl gap-6">
-        <PageHeader
-          breadcrumbs={settingsTrail("Webhooks")}
-          title="Webhooks"
-          description="An app can ask to be told when your data changes. It gives DataConnect an address to send a short message to."
-        />
+      <ListPage
+        intro="An app can ask to be told when your data changes. It gives DataConnect an address to send a short message to."
+        title="Webhooks"
+        trail={settingsTrail("Webhooks")}
+      >
         {rows.length > 5 || params.status ? <form
           action="/event-subscriptions"
           method="get"
-          className="flex flex-wrap items-center gap-2"
+          className="rr-g-buttons"
         >
           <label htmlFor="webhook-status">Status</label>
           <select
             id="webhook-status"
             name="status"
             defaultValue={params.status || ""}
-            className="min-h-11 rounded-md border border-border bg-background px-3"
+            className="rr-g-select"
           >
             <option value="">All</option>
             <option value="active">Working</option>
@@ -111,7 +111,7 @@ export default async function WebhooksPage({
             <option value="disabled">Stopped</option>
             <option value="disabled_failure">The last message did not arrive</option>
           </select>
-          <button type="submit" className="min-h-11 px-3 underline">
+          <button type="submit" className={buttonClass()}>
             Apply
           </button>
         </form> : null}
@@ -126,7 +126,7 @@ export default async function WebhooksPage({
         ) : (
           <WebhookList rows={rows} names={names} practice={Boolean(practice)} peek={peek} detailError={params.disable_error} />
         )}
-      </main>
+      </ListPage>
     </RecordroomShellWithPalette>
   )
 }

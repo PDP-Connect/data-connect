@@ -14,7 +14,8 @@
 
 import { IcTimestamp } from "@pdpp/brand-react";
 import { EmptyState } from "@pdpp/operator-ui/components/empty-state";
-import { DataList, PageHeader, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -38,8 +39,9 @@ export default async function GrantPackagesIndex() {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Grant packages" />
+          <ListPage title="Grant packages">
           <ServerUnreachable />
+          </ListPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -49,10 +51,7 @@ export default async function GrantPackagesIndex() {
   const items = result.data;
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        description="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle."
-        title="Grant packages"
-      />
+      <ListPage title="Grant packages" intro="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle.">
       <Section title={`Packages (${items.length})`}>
         {items.length === 0 ? (
           <EmptyState
@@ -69,6 +68,7 @@ export default async function GrantPackagesIndex() {
           </DataList>
         )}
       </Section>
+      </ListPage>
     </RecordroomShellWithPalette>
   );
 }

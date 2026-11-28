@@ -117,8 +117,8 @@ test("a secret input shows a border and a placeholder, and the save sends the ac
   const { act, container, sent, close } = await mount(action("provide-secret", { secretLabel: "Scoped API token" }))
   try {
     const input = container.querySelector<HTMLInputElement>('input[type="password"]')!
-    assert.match(input.className, /\bborder\b/)
-    assert.match(input.className, /\bborder-border\b/)
+    // The Field shape draws the border of the control inside it (grammar.css .rr-g-field).
+    assert.ok(input.closest(".rr-g-field"), "the secret input sits in a Field")
     assert.notEqual(input.getAttribute("placeholder"), null)
     assert.notEqual(input.getAttribute("placeholder"), "")
     assert.equal(visibleText(container).includes(DIGEST), false, "no digest in the default view")

@@ -16,7 +16,8 @@ test("the sign-in page places one Password row under Password and sign-in", asyn
   const passwordSetting = await readFile(`${HERE}owner-password-setting.tsx`, "utf8")
   assert.match(page, /export default async function SignInPage/)
   // Brief settings-pages, decision 1: Owner password is a row under Sign-in.
-  assert.equal(page.match(/<h3[^>]*>Password<\/h3>/g)?.length, 1)
+  // GRAMMAR.md 3: the row group's label is the heading.
+  assert.equal(page.match(/<RowGroup[^>]*label="Password"/g)?.length, 1)
   assert.match(page, /title="Password and sign-in"[\s\S]*?id="owner-password"/)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
   assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting practice=\{practice\} \/> : null/)
@@ -80,7 +81,7 @@ test("the reveal client forwards the cookie value as the proof for RI verificati
 test("the reveal warning is about screen visibility", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
   const warningMatch = setting.match(
-    /<p className="pdpp-caption text-muted-foreground">\s*([\s\S]*?)\s*<\/p>/
+    /<p className="rr-g-second">\s*([\s\S]*?)\s*<\/p>/
   )
   assert.ok(warningMatch, "expected a rendered warning paragraph")
   const warningText = warningMatch?.[1] ?? ""

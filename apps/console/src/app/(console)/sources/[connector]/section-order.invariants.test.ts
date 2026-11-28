@@ -13,6 +13,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -37,10 +38,11 @@ async function renderOrder(): Promise<SectionOffsets> {
     collected: src.indexOf("<AcquisitionCoverageSection"),
     configuration: src.indexOf("<ConnectionConfiguration"),
     dangerZone: src.indexOf("<ConnectionDangerZone"),
-    details: src.indexOf('<TechnicalDetailsLink'),
+    // GRAMMAR.md 1: ThingPage draws the Technical details foot after its content, where the page closes.
+    details: src.lastIndexOf("</ThingPage>"),
     diagnostics: src.indexOf("<ConnectionDiagnostics"),
     runs: src.indexOf("<RecentRunsSection"),
-    whatIsHere: src.indexOf('title="What is here"'),
+    whatIsHere: src.indexOf('label="What is here"'),
   };
 }
 
@@ -58,18 +60,24 @@ test("What is here and Latest syncs lead; collected evidence stays inside folded
 test("the header shows the account line and a 48px source mark", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md §One data source: the logo, title, and account line lead the page.
-  assert.match(src, /description=\{undefined\}/);
+  assert.match(src, /<ThingPage\s+count=/);
+  assert.doesNotMatch(src, /intro=/);
   // DIRECTION.md §What must stay true: raw IDs stay inside folded Details.
   assert.match(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name/);
   assert.doesNotMatch(src, /const accountLabel = source\.display_name \?\? source\.local_binding_name \?\? source\.device_id/);
-  // DIRECTION.md §One data source: the source logo is 48px.
-  assert.match(src, /\[&_\.pdpp-connector-icon\]:size-12/);
+  // DIRECTION.md §One data source: the source logo leads the head. GRAMMAR.md 2: a Thing's mark is 40px.
+  assert.match(src, /mark=\{<ConnectorMark connectorId=\{connectorId\}/);
+  const tokens = readFileSync(`${HERE}../../../../styles/grammar-tokens.css`, "utf8");
+  assert.match(tokens, /--thing-mark: var\(--scale-40\);/);
+  assert.match(tokens, /--scale-40: 40px;/);
 });
 
 test("a disconnected source has setup in the header and Manage", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md §One data source: the two disconnected-source links share one setup destination.
-  assert.equal((src.match(/>Set up again<\/Link>/g) ?? []).length, 2);
+  // The header's button and the Manage row (GRAMMAR.md 4).
+  assert.equal((src.match(/>Set up again<\/Link>/g) ?? []).length, 1);
+  assert.match(src, /<Row href=\{addSourceHrefForConnector\(connectorId\)\} label="set-up-again" name=\{<>Set up again<\/>\}/);
   // DIRECTION.md §One data source: keep one “Set up again” action, not the duplicate reconnect label.
   assert.doesNotMatch(src, />Reconnect source</);
 });

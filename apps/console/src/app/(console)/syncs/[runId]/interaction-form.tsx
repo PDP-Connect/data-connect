@@ -3,10 +3,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useState, useTransition } from "react";
 import { type RunInteractionActionState, submitRunInteractionAction } from "./actions.ts";
+import { Field } from "../../components/field.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import { Button } from "../../components/button.tsx";
 
 interface InteractionField {
   autocomplete?: string | null;
@@ -87,21 +90,17 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
       aria-label="Answer this request"
       id={kind === "credentials" ? "sign-in-details" : undefined}
       autoComplete="off"
-      className="mt-3 flex flex-col gap-3"
+      className="rr-g-form"
       onSubmit={handleSubmit}
     >
-      {kind === "credentials" && serviceName && heading ? <h2 className="pdpp-heading">{serviceName} needs your sign-in details</h2> : null}
-      <p className="pdpp-caption text-muted-foreground">{message}</p>
+      {kind === "credentials" && serviceName && heading ? <h2 className="rr-g-group__label">{serviceName} needs your sign-in details</h2> : null}
+      <p className="rr-g-second">{message}</p>
       {showFields ? (
-        <div className="grid gap-2">
+        <>
           {effectiveFields.map((field) => {
             const fieldId = `interaction-${interactionId}-${field.name}`;
             return (
-              <label className="flex flex-col gap-1" htmlFor={fieldId} key={field.name}>
-                <span className="pdpp-caption text-muted-foreground">
-                  {field.label || field.name}
-                  {field.required ? <span aria-hidden="true"> *</span> : null}
-                </span>
+              <Field id={fieldId} key={field.name} label={<>{field.label || field.name}{field.required ? <span aria-hidden="true"> *</span> : null}</>}>
                 <IcInput
                   autoComplete={field.autocomplete ?? "off"}
                   id={fieldId}
@@ -110,39 +109,39 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
                   spellCheck={false}
                   type={field.format}
                 />
-              </label>
+              </Field>
             );
           })}
-        </div>
+        </>
       ) : null}
-      <p className="pdpp-caption text-muted-foreground">
+      <p className="rr-g-second">
         {kind === "credentials" ? `DataConnect passes these to ${serviceName ?? "the service"} for this sign-in only. It does not keep them.` : "Your answer is used only for this sync. DataConnect does not save it with the data source."}
       </p>
       {state.error ? (
-        <p className="pdpp-caption text-destructive" role="alert">
-          {state.error}
+        <p role="alert">
+          <StateMark tone="attention">{state.error}</StateMark>
         </p>
       ) : null}
       {confirmingCancel ? (
-        <fieldset className="flex min-w-0 flex-col gap-2 rounded-md border border-border p-3">
-          <legend className="pdpp-caption text-foreground">Cancel this request? DataConnect stops waiting for your answer.</legend>
-          <div className="flex flex-wrap gap-2">
-            <IcButton disabled={isPending} onClick={confirmCancel} size="sm" type="button" variant="destructive">
+        <fieldset className="rr-g-stack">
+          <legend>Cancel this request? DataConnect stops waiting for your answer.</legend>
+          <div className="rr-g-buttons">
+            <Button tone="danger" disabled={isPending} onClick={confirmCancel} type="button">
               Yes, cancel interaction
-            </IcButton>
-            <IcButton disabled={isPending} onClick={() => setConfirmingCancel(false)} size="sm" type="button" variant="ghost">
+            </Button>
+            <Button tone="outlined" disabled={isPending} onClick={() => setConfirmingCancel(false)} type="button">
               Keep answering
-            </IcButton>
+            </Button>
           </div>
         </fieldset>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <IcButton disabled={isPending} size="sm" type="submit">
+        <div className="rr-g-form__submit">
+          <Button tone="filled" disabled={isPending} type="submit">
             {isPending ? "Submitting…" : effectiveSubmitLabel}
-          </IcButton>
-          {kind !== "credentials" ? <IcButton disabled={isPending} onClick={handleCancel} size="sm" type="button" variant="ghost">
+          </Button>
+          {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
             Cancel interaction
-          </IcButton> : null}
+          </Button> : null}
         </div>
       )}
     </form>

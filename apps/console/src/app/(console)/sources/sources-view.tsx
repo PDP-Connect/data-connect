@@ -3,8 +3,10 @@
 
 "use client";
 
+import { Row, RowGroup } from "../components/row.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
@@ -110,13 +112,14 @@ export function SourcesView({
           </div>
         ) : null}
 
-        <div className="rr-s-columns" aria-hidden="true">
-          <span>Data source</span><span>Status</span><span className="rr-s-columns__records">Records</span><span>Schedule</span><span /><span />
-        </div>
+
+        {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
+        {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
         <ul className="rr-s-list">
-          {filteredRows.map((instance) => (
+          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance, index) => (
             <SourceRow
               instance={instance}
+              primary={needsYou && index === 0}
               interactive={interactive}
               key={instance.id}
               reactivateAction={reactivateAction}
@@ -127,16 +130,16 @@ export function SourcesView({
               runNowAction={runNowAction}
             />
           ))}
-          {filteredRows.length === 0 ? (
+          {!needsYou && filteredRows.length === 0 ? (
             <li className="rr-s-no-results">
               {query ? "No data sources match that filter." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
             </li>
           ) : null}
-        </ul>
+        </ul></RowGroup> : null}</div>)}
 
-      <FoldedGroup open={onlyDisconnected} instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Their records stay available. Set up again to start collecting again." />
-      <FoldedGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
-      <FoldedGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
+      <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
+      <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
+      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Their records stay available. Set up again to start collecting again." />
       </section>
     </>
   );
@@ -151,7 +154,9 @@ function SourceRow({
   resumeSetupAction,
   revokeAction,
   runNowAction,
+  primary = false,
 }: {
+  primary?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   reactivateAction: FormAction;
@@ -189,22 +194,13 @@ function SourceRow({
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, router, runNowAction]);
   return (
-    <li className="rr-s-row" data-source-row={instance.id}>
-      <Link aria-label={`Open ${instance.displayName}`} className="rr-s-row__link" href={instance.detailHref}>
-        <span className="rr-s-row__source">
-          <span className="rr-s-row__logo">
-            <ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />
-          </span>
-          <span className="rr-s-row__identity">
-            <Text as="span" className="rr-s-row__name" size="small" weight="medium">{instance.displayName}</Text>
-            {instance.listKind ? <Text as="span" className="rr-s-row__kind" color="muted" size="small">{instance.listKind}</Text> : null}
-          </span>
-        </span>
-        <SourceRowStatus instance={instance} />
-        <span className="rr-s-row__records">{instance.recordsLabel}</span>
-        <span className="rr-s-row__schedule">{instance.scheduleLabel}</span>
-      </Link>
-      <RowAction
+    <li className="rr-s-shared-row" data-source-row={instance.id}>
+      <Row href={instance.detailHref} showChevron={false} name={instance.displayName}
+        mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
+        second={<SourceRowStatus instance={instance} />}
+        time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
+      {instance.statusWords.needsYou ? <RowAction
+        primary={primary}
         instance={instance}
         interactive={interactive}
         pending={pending}
@@ -212,13 +208,16 @@ function SourceRow({
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
         resumeSetupAction={resumeSetupAction}
-      />
+      /> : null}
       <SourceRowMenu
         instance={instance}
         interactive={interactive}
         pending={pending}
         onSync={() => startSync()}
         onReprocess={() => startSync(true)}
+        resumeAction={resumeAction}
+        resumeScheduleAction={resumeScheduleAction}
+        resumeSetupAction={resumeSetupAction}
         reactivateAction={reactivateAction}
         revokeAction={revokeAction}
       />
@@ -232,7 +231,8 @@ function SourceRow({
   );
 }
 
-function RowAction({ instance, interactive, pending, onSync, resumeAction, resumeScheduleAction, resumeSetupAction }: {
+function RowAction({ primary, instance, interactive, pending, onSync, resumeAction, resumeScheduleAction, resumeSetupAction }: {
+  primary?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
@@ -246,19 +246,19 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (!action) return null;
   // DIRECTION.md, Values said a row's button is outlined. Changed (closing judge, round 6): a needed
   // action is the filled one and "Add a data source" goes quiet (lib/action-emphasis.ts).
-  const variant = instance.statusWords.needsYou ? "default" : "ghost";
+  const variant = primary ? "default" : "ghost";
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
-      <IcButton className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} size="sm" type="button" variant={variant}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
         {pending ? "Starting…" : action.label}
-      </IcButton>
+      </Button>
     );
   }
   if (action.kind === "resume" && instance.connectionId) {
     return (
       <form action={resumeAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
@@ -267,7 +267,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
       <form action={resumeScheduleAction} className="rr-s-row__action-form">
         <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
@@ -275,16 +275,16 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
     return (
       <form action={resumeSetupAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
   if (action.kind === "server_cta" && instance.codeEntryHref) {
-    return <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
+    return <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );
@@ -292,24 +292,27 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (action.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap")) {
     return (
-      <IcButton className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} size="sm" type="button" variant={variant}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
         {pending ? "Starting…" : action.label}
-      </IcButton>
+      </Button>
     );
   }
   return (
-    <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={instance.detailHref}>
+    <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.detailHref}>
       {action.label}
     </Link>
   );
 }
 
-function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, reactivateAction, revokeAction }: {
+function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, resumeSetupAction, reactivateAction, revokeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
   onSync: () => void;
   onReprocess: () => void;
+  resumeAction: FormAction;
+  resumeScheduleAction: FormAction;
+  resumeSetupAction: FormAction;
   reactivateAction: FormAction;
   revokeAction: FormAction;
 }) {
@@ -324,6 +327,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
+              {!instance.statusWords.needsYou ? <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} /> : null}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -363,8 +367,8 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction
       <p>Revoke stops future collection for this data source and signs out its saved browser session. Already-collected records, app access, and activity history stay.</p>
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop future collection for this data source; keep its records.</label>
       <div className="rr-s-confirm__actions">
-        <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">Keep</IcButton>
-        <IcButton disabled={!confirmed} size="sm" type="submit" variant="destructive">Confirm revoke</IcButton>
+        <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
+        <Button disabled={!confirmed} type="submit" tone="danger">Confirm revoke</Button>
       </div>
     </form>
   );
@@ -390,16 +394,15 @@ function ReactivateCeremony({
       <input name="connection_id" type="hidden" value={connectionId} />
       <p>Reactivate resumes collection for this data source. Your {records} preserved; nothing is erased. Collection resumes on the next scheduled sync.{signInNote}</p>
       <div className="rr-s-confirm__actions">
-        <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">Cancel</IcButton>
-        <IcButton size="sm" type="submit">Reactivate</IcButton>
+        <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
+        <Button type="submit">Reactivate</Button>
       </div>
     </form>
   );
 }
 
-function FoldedGroup({ instances, interactive, open = false, reactivateAction, resumeAction, resumeScheduleAction, resumeSetupAction, revokeAction, runNowAction, label, note }: {
+function SourceGroup({ instances, interactive, reactivateAction, resumeAction, resumeScheduleAction, resumeSetupAction, revokeAction, runNowAction, label, note }: {
   instances: SourceInstanceView[];
-  open?: boolean;
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
@@ -412,8 +415,7 @@ function FoldedGroup({ instances, interactive, open = false, reactivateAction, r
 }) {
   if (instances.length === 0) return null;
   return (
-    <details className="rr-s-folded" open={open}>
-      <summary>{label} · {instances.length.toLocaleString()}</summary>
+    <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`}>
       <Text as="p" className="rr-s-folded__note" color="muted">{note}</Text>
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
@@ -430,7 +432,7 @@ function FoldedGroup({ instances, interactive, open = false, reactivateAction, r
           />
         ))}
       </ul>
-    </details>
+    </RowGroup>
   );
 }
 

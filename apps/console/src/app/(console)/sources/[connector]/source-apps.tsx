@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { personDate } from "../../history/day-cut.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
-import { Section } from "@pdpp/operator-ui/components/primitives";
-import Link from "next/link";
+import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import type { AppAccess } from "../../grants/app-access.ts";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
@@ -24,29 +23,23 @@ export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAcces
     return sources.length ? [{ app, since: sources.map((row) => row.first_issued_at).sort()[0] }] : [];
   });
   return (
-    <Section title="Apps that can read this">
+    <RowGroup label="Apps that can read this">
       {allowed.length ? (
-        <ul className="divide-y divide-border">
-          {allowed.map(({ app, since }) => (
-            <li className="py-3" key={app.hrefId}>
-              <Link href={`/grants/${encodeURIComponent(app.hrefId)}`}>{app.name}</Link>
-              <span className="ml-3 text-[13px] text-muted-foreground">
-                {app.place && app.place !== "no address given" && app.place !== app.name ? app.place : ""}
-                {since
-                  ? ` · since ${personDate(since,offset)}`
-                  : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
+        allowed.map(({ app, since }) => (
+          <Row
+            href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            key={app.hrefId}
+            label="app"
+            name={app.name}
+            second={[
+              app.place && app.place !== "no address given" && app.place !== app.name ? app.place : "",
+              since ? `since ${personDate(since,offset)}` : "",
+            ].filter(Boolean).join(" · ") || undefined}
+          />
+        ))
       ) : (
-        <>
-          <p>No app can read this yet.</p>
-          <Link className="underline underline-offset-4 hover:text-foreground" href="/connect">
-            Connect an app
-          </Link>
-        </>
+        <EmptyRows add={{ href: "/connect", label: "Connect an app" }} note="No app can read this yet." />
       )}
-    </Section>
+    </RowGroup>
   );
 }

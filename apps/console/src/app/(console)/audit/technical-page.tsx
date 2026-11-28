@@ -21,26 +21,8 @@
  * ref-client. All filter params and cursor pagination are preserved verbatim.
  */
 
-import {
-  buttonVariants,
-  Body,
-  Caption,
-  Endorse,
-  IcButton,
-  IcInput,
-  IcSelect,
-  Sheet,
-  SheetBody,
-  SheetHead,
-  SheetTitle,
-  Table,
-  TableCell,
-  TableHeader,
-  TableHeaderRow,
-  TableRow,
-  Tag,
-  TypedSm,
-} from "@pdpp/brand-react";
+import { TechnicalPage } from "../components/page-kinds.tsx";
+import { Body, Caption, Endorse, IcInput, IcSelect, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -57,6 +39,7 @@ import {
 import { traceEndorseStatus } from "./trace-endorse-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "./trace-entry-title.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -130,8 +113,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TracesHeader />
-          <ServerUnreachable />
+          <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
+            <ServerUnreachable />
+          </TechnicalPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -144,7 +128,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <TracesHeader />
+      <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
 
       <TraceFilterBand hasFilters={hasFilters} params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
@@ -162,31 +146,13 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
         <TracePeekSlot envelope={peekEnvelope} isPeeking={isPeeking} params={params} traceId={peekTraceId} />
       </div>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function TracesHeader() {
-  return (
-    <header style={{ marginBottom: 24, maxWidth: 640 }}>
-      <h1 className="pdpp-heading text-foreground" style={{ margin: "0 0 4px" }}>
-        Activity
-      </h1>
-      <p
-        style={{
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 16,
-          margin: 0,
-        }}
-      >
-        What apps read and when.
-      </p>
-    </header>
-  );
-}
 
 function ActiveFilterChips({ params }: { params: Params }) {
   return (
@@ -244,11 +210,11 @@ function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: b
       <FilterPopover label={params.provider_id ? "Data source set" : "Data source"}>
         <IcInput aria-label="Filter by data source" defaultValue={params.provider_id ?? ""} name="provider_id" placeholder="Data source" />
       </FilterPopover>
-      <IcButton size="sm" type="submit" variant="ghost">
+      <Button tone="outlined" type="submit">
         Apply
-      </IcButton>
+      </Button>
       {hasFilters ? (
-        <a className={buttonVariants({ size: "sm", variant: "ghost" })} href="/audit/technical">
+        <a className={buttonClass({ tone: "outlined" })} href="/audit/technical">
           Reset
         </a>
       ) : null}
@@ -452,13 +418,13 @@ function TracePagination({ result, params }: { result: ListResponse<TraceSummary
       }}
     >
       {params.cursor ? (
-        <a className={buttonVariants({ size: "sm", variant: "ghost" })} href={listHref(params, { cursor: undefined })}>
+        <a className={buttonClass({ tone: "outlined" })} href={listHref(params, { cursor: undefined })}>
           ← First page
         </a>
       ) : null}
       {result.has_more && result.next_cursor ? (
         <a
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href={listHref(params, { cursor: result.next_cursor })}
         >
           Next →
@@ -551,7 +517,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <div style={{ minWidth: 0 }}>
             <SheetTitle as="h2">Activity</SheetTitle>
           </div>
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={closeHref} scroll={false}>
+          <Link className={buttonClass({ tone: "outlined" })} href={closeHref} scroll={false}>
             ✕
           </Link>
         </div>
@@ -563,7 +529,7 @@ function TracesPeekPanel({ traceId, envelope, listParams }: PeekPanelProps) {
           <FactRow label="When" value={firstEvent ? relativeTime(firstEvent.occurred_at) : "Time not available"} />
         </dl>
         <div className="mt-4">
-          <Link className={buttonVariants({ size: "sm" })} href={detailHref}>
+          <Link className={buttonClass({ tone: "filled" })} href={detailHref}>
             Full entry →
           </Link>
         </div>

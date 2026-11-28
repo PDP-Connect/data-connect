@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "./components/button.tsx";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "./components/recordroom-shell-with-palette.tsx";
 
@@ -17,7 +17,7 @@ export default function ConsoleNotFound() {
     <RecordroomShellWithPalette>
       <div className="flex max-w-xl flex-col items-start gap-4 py-16">
         <h1 className="pdpp-heading text-foreground">This page does not exist.</h1>
-        <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href="/">
+        <Link className={buttonClass({ tone: "outlined" })} href="/">
           Go to Home
         </Link>
       </div>

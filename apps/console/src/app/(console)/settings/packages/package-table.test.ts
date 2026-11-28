@@ -47,7 +47,9 @@ test("Update shows only when a newer version exists; Uninstall only when no data
 // Design banned list 2: package, version, update, uninstall (and version numbers) are allowed on this page only.
 test("the packages table uses only the allowed words, no badges, and no fold", async () => {
   const { PackageTable } = await tableModule;
-  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
+  // GRAMMAR.md 3: a row has one trailing button, so each action is checked on a row that has only it.
+  const single = rows.flatMap((row) => row.updateTo && row.canUninstall ? [{ ...row, canUninstall: false }, { ...row, connectorKey: `${row.connectorKey}-2`, updateTo: null }] : [row]);
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: single }));
   assert.deepEqual(bannedCopyProblems(html, { allowWords: ["package", "version number"] }), []);
   assert.match(html, />Update</);
   assert.match(html, />Uninstall</);
@@ -68,9 +70,9 @@ test("the table uses the same update and uninstall actions as before, and Settin
 // Design "Data source packages": the link sits in a section about data sources near the top of Settings.
 test("Settings carries the one-line link in a Data sources section above Remote access", async () => {
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
-  const section = settings.indexOf('<Section title="Updates">');
-  const link = settings.indexOf('title="Data source updates"');
+  const section = settings.indexOf('<RowGroup label="Updates">');
+  const link = settings.indexOf('name="Data source updates"');
   assert.ok(section > 0 && link > section, "the link is inside the Data sources section");
-  assert.ok(settings.indexOf('title="Remote access"') < link, "Updates follows Remote access");
+  assert.ok(settings.indexOf('name="Remote access"') < link, "Updates follows Remote access");
   assert.equal((settings.match(/href="\/settings\/packages"/g) ?? []).length, 1);
 });

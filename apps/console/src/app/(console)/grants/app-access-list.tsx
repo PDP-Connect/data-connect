@@ -2,8 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { appAccessLines, appPlaceLine } from "./app-access-words.ts";
-import { IcButton } from "@pdpp/brand-react";
-import Link from "next/link";
+import { Row } from "../components/row.tsx";
 import { personDate } from "../history/day-cut.ts";
 import { useState } from "react";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
@@ -35,39 +34,25 @@ export function AppAccessList({
   const visible = stopped && !showAll ? filtered.slice(0, 5) : filtered;
   return (
     <>
-      <ul className="divide-y divide-border border-border border-y">
-        {visible.map((app) => (
-          <li key={app.hrefId}>
-            <Link
-              className="block py-4"
-              href={`/grants/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
-            >
-              <span className="block font-medium text-[15px]">{app.name}</span>
-              {appPlaceLine(app) ? <span className="block text-[13px] text-muted-foreground">{appPlaceLine(app)}</span> : null}
-              {stopped ? (
-                <span className="block text-[13px] text-muted-foreground">
-                  {app.stoppedReason === "expired" ? "Ended" : "Removed"}
-                  {app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt)}` : ""}
-                </span>
-              ) : (
-                <>
-                  <span className="block text-[13px] text-muted-foreground">
-                    Can read {sourcePhrase(appAccessLines(app))}
-                  </span>
-                  <span className="block text-[13px] text-muted-foreground">
-                    {app.lastRead ? `Last read ${formatAppLastRead(app.lastRead)}` : "Has not read anything yet"}
-                    {app.expiresAt ? ` · ${accessEnd(app.expiresAt, Date.now(), app.offset)}` : ""}
-                  </span>
-                </>
-              )}
-            </Link>
-          </li>
-        ))}
-      </ul>
+      {visible.map((app) => (
+        <Row
+          href={`/grants/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
+          key={app.hrefId}
+          label="app"
+          name={app.name}
+          second={[
+            appPlaceLine(app),
+            ...(stopped
+              ? [`${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt)}` : ""}`]
+              : [
+                  `Can read ${sourcePhrase(appAccessLines(app))}`,
+                  `${app.lastRead ? `Last read ${formatAppLastRead(app.lastRead)}` : "Has not read anything yet"}${app.expiresAt ? ` · ${accessEnd(app.expiresAt, Date.now(), app.offset)}` : ""}`,
+                ]),
+          ].filter(Boolean).join(" · ")}
+        />
+      ))}
       {stopped && filtered.length > 5 && !showAll ? (
-        <IcButton onClick={() => setShowAll(true)} variant="ghost">
-          Show all {filtered.length}
-        </IcButton>
+        <Row name={`Show all ${filtered.length}`} onClick={() => setShowAll(true)} />
       ) : null}
     </>
   );

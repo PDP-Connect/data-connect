@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Callout, PageHeader, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { buttonClass } from "../../components/button.tsx";
+import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import Link from "next/link";
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -128,7 +129,7 @@ export default async function RunDetailPage({
               Check server settings if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
-              <Link className={buttonVariants({ className: "min-h-11", size: "sm", variant: "outline" })} href={`/syncs/${encodeURIComponent(runId)}`}>
+              <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(runId)}`}>
                 Try again
               </Link>
               <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
@@ -244,27 +245,16 @@ export default async function RunDetailPage({
   return (
     <RecordroomShellWithPalette>
       <RunDetailPoller enabled={active} />
-      <PageHeader
-        breadcrumbs={[
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={[
           { href: dashboardRoutes.section.runs, label: "Sync history" },
           ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []),
           { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` },
           { label: "Technical details" },
-        ]}
-        description={
+        ]} intro={
           <>
             {stateSentence} Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>
-        }
-        title={
-          <span className="inline-flex items-center gap-2">
-            {connectorId ? (
-              <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} />
-            ) : null}
-            <span>Technical details for this sync</span>
-          </span>
-        }
-      />
+        }>
       <CurrentAssistanceSection
         serviceName={connectorName}
         returnHref={query.return_to === "status" && runStatus?.connector_instance_id ? `/connect/status/${encodeURIComponent(runStatus.connector_instance_id)}?run_id=${encodeURIComponent(runId)}` : `/syncs/${encodeURIComponent(runId)}/stream`}
@@ -324,6 +314,7 @@ export default async function RunDetailPage({
           </Section>
         </div>
       </div>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -384,7 +375,7 @@ function CurrentAssistanceSection({
     >
       {requiresBrowserSurfaceAssistance(currentAssistance) ? (
         <Link
-          className={buttonVariants({ className: "min-h-11", size: "sm", variant: "outline" })}
+          className={buttonClass({ tone: "outlined" })}
           href={`/syncs/${encodeURIComponent(runId)}/stream`}
         >
           Open the browser

@@ -22,3 +22,9 @@ export function sourceRecordCount(source: Pick<RefConnectorSummary, "total_recor
   const count = conflicting ? Math.max(canonical ?? 0, held) : canonical;
   return { count, conflicting, state: count === null ? source.total_records_state : count === 0 ? "known_zero" as const : "known" as const };
 }
+
+/** A row's count always carries its unit; absent evidence leaves the figure empty. */
+export function sourceRecordCountLabel(source: Parameters<typeof sourceRecordCount>[0]): string | undefined {
+  const { count } = sourceRecordCount(source);
+  return count === null ? undefined : `${count.toLocaleString("en-US")} ${count === 1 ? "record" : "records"}`;
+}

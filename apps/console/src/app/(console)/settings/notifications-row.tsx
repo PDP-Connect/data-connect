@@ -2,7 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
-import { SettingsRow } from "./settings-row.tsx";
+import { Row } from "../components/row.tsx";
 export function NotificationsRow({ practice = false }: { practice?: boolean }) {
   const [state, setState] = useState("Checking this browser…");
   useEffect(() => {
@@ -18,5 +18,5 @@ export function NotificationsRow({ practice = false }: { practice?: boolean }) {
     }).catch(() => { if (active) setState("Could not check this browser"); });
     return () => { active = false; };
   }, [practice]);
-  return <SettingsRow href="/notifications" state={state} title="Notifications" />;
+  return <Row href="/notifications" name="Notifications" second={state} />;
 }

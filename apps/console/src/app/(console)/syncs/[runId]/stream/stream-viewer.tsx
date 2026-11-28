@@ -73,17 +73,7 @@ import {
   parseStreamErrorMessage,
   parseUrlChangedMessage,
 } from "@opendatalabs/remote-surface/protocol";
-import {
-  buttonVariants,
-  IcButton,
-  IcDialog,
-  IcDialogBackdrop,
-  IcDialogDescription,
-  IcDialogPopup,
-  IcDialogPortal,
-  IcDialogTitle,
-  IcInput,
-} from "@pdpp/brand-react";
+import { IcDialog, IcDialogBackdrop, IcDialogDescription, IcDialogPopup, IcDialogPortal, IcDialogTitle, IcInput } from "@pdpp/brand-react";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -156,6 +146,7 @@ import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
 import { STREAMING_UNAVAILABLE_TAG } from "./streaming-protocol.ts";
 
 import { flowPreview } from "../../../connect/flow-preview.ts";
+import { Button, buttonClass } from "../../../components/button.tsx";
 
 interface StreamSurfaceProps {
   previewState?: string;
@@ -1671,17 +1662,16 @@ export function OrientationCard({
           {message}
         </p>
       )}
-      <IcButton
+      <Button tone="filled" size="large"
         aria-busy={isMinting || undefined}
         aria-describedby={troubleMessage ? "stream-trouble-note" : undefined}
         className="h-12 w-full"
         disabled={isMinting}
         onClick={onAction}
-        size="lg"
         type="button"
       >
         {label}
-      </IcButton>
+      </Button>
     </section>
   );
 }
@@ -5312,15 +5302,13 @@ function ClipboardSheet({
                 Move text between this device and the streamed browser with an explicit tap.
               </IcDialogDescription>
             </div>
-            <IcButton
+            <Button tone="outlined"
               aria-label="Close clipboard"
               onClick={() => onOpenChange(false)}
-              size="sm"
               type="button"
-              variant="ghost"
             >
               ×
-            </IcButton>
+            </Button>
           </div>
           <div className="flex flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 pb-4">
             <section className="grid gap-3">
@@ -5329,27 +5317,23 @@ function ClipboardSheet({
                 <p className="pdpp-caption text-muted-foreground">{localStatus}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <IcButton
+                <Button tone="outlined"
                   disabled={!(canPasteLocalToRemote && policy.canReadLocalClipboard)}
                   onClick={pasteFromDevice}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Paste from device
-                </IcButton>
-                <IcButton disabled={!canSendLocalText} onClick={sendToBrowser} size="sm" type="button">
+                </Button>
+                <Button tone="filled" disabled={!canSendLocalText} onClick={sendToBrowser} type="button">
                   Send to browser
-                </IcButton>
+                </Button>
                 {remoteInputSensitive ? (
-                  <IcButton
+                  <Button tone="outlined"
                     onClick={() => setRevealLocalText((shown) => !shown)}
-                    size="sm"
                     type="button"
-                    variant="ghost"
                   >
                     {revealLocalText ? "Hide text" : "Show text"}
-                  </IcButton>
+                  </Button>
                 ) : null}
               </div>
               <textarea
@@ -5385,32 +5369,27 @@ function ClipboardSheet({
                 <p className="pdpp-caption text-muted-foreground">{copyStatus}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <IcButton
+                <Button tone="outlined"
                   disabled={!canRequestRemoteCopy}
                   onClick={requestBrowserCopy}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Copy browser selection
-                </IcButton>
-                <IcButton
+                </Button>
+                <Button tone="filled"
                   disabled={!(remoteClipboard && policy.canWriteLocalClipboard)}
                   onClick={copyToDevice}
-                  size="sm"
                   type="button"
                 >
                   Copy to device
-                </IcButton>
-                <IcButton
+                </Button>
+                <Button tone="outlined"
                   disabled={!remoteClipboard}
                   onClick={onClearRemoteClipboard}
-                  size="sm"
                   type="button"
-                  variant="ghost"
                 >
                   Clear
-                </IcButton>
+                </Button>
               </div>
               <textarea
                 aria-label="Text copied from browser"
@@ -5787,12 +5766,12 @@ function CloseConfirmBubble({
           DataConnect can't copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
         </p>
         <div className="flex flex-wrap gap-2">
-          <IcButton onClick={onConfirm} size="sm" type="button" variant="destructive">
+          <Button tone="danger" onClick={onConfirm} type="button">
             Stop
-          </IcButton>
-          <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">
+          </Button>
+          <Button tone="outlined" onClick={onCancel} type="button">
             Keep going
-          </IcButton>
+          </Button>
         </div>
       </div>
     </div>
@@ -5884,30 +5863,26 @@ function StreamInteractionDock({
 
   const position = atTop ? "top" : "bottom";
   const moveButton = (
-    <IcButton
+    <Button tone="outlined"
       className="shrink-0"
       onClick={() => setAtTop(!atTop)}
-      size="sm"
       type="button"
-      variant="ghost"
     >
       {atTop ? "Move to bottom" : "Move to top"}
-    </IcButton>
+    </Button>
   );
 
   if (collapsed) {
     return (
       <div className="pdpp-stream-toast-zone" data-collapsed="true" data-pdpp-stream-ui data-position={position} data-slot="interaction">
         <div className="pdpp-stream-toast-bubble flex items-center gap-1 p-1">
-          <IcButton
+          <Button tone="outlined"
             aria-expanded="false"
             onClick={() => setCollapsed(false)}
-            size="sm"
             type="button"
-            variant="ghost"
           >
             Show instructions
-          </IcButton>
+          </Button>
           {moveButton}
         </div>
       </div>
@@ -5924,17 +5899,15 @@ function StreamInteractionDock({
       >
         <div className="flex items-start justify-between gap-3">
           <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
-          <IcButton
+          <Button tone="outlined"
             aria-expanded="true"
             aria-label="Hide instructions"
             className="shrink-0"
             onClick={() => setCollapsed(true)}
-            size="sm"
             type="button"
-            variant="ghost"
           >
             Hide instructions
-          </IcButton>
+          </Button>
         </div>
         {browserLost ? null : <p className="pdpp-caption text-muted-foreground">{interactionStepLabel(interactionKind, message)}</p>}
         {browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
@@ -5954,13 +5927,13 @@ function StreamInteractionDock({
           </p>
         ) : null}
         {browserLost ? null : <div className="flex flex-wrap gap-2">
-          <IcButton disabled={isPending} size="sm" type="submit">
+          <Button tone="filled" disabled={isPending} type="submit">
             {submitLabel}
-          </IcButton>
+          </Button>
           {interactionKind === "otp" ? (
-            <IcButton disabled={isPending} onClick={() => submitInteraction()} size="sm" type="button" variant="ghost">
+            <Button tone="outlined" disabled={isPending} onClick={() => submitInteraction()} type="button">
               I typed it into {connectorName} already
-            </IcButton>
+            </Button>
           ) : null}
         </div>}
       </form>
@@ -5980,9 +5953,9 @@ function TroubleToast({ message, onRetry }: { message: string | null; onRetry?: 
         <p className="pdpp-caption">{plainBrowserTrouble(message)}</p>
         <p className="pdpp-caption text-muted-foreground">{LOST_BROWSER_MEANS}</p>
         {onRetry ? (
-          <IcButton onClick={onRetry} size="sm" type="button">
+          <Button tone="filled" onClick={onRetry} type="button">
             Try again
-          </IcButton>
+          </Button>
         ) : null}
       </div>
     </div>
@@ -6023,7 +5996,7 @@ export function ResolvedSurface({ connector, statusHref = "/sources", preview = 
     if (preview) return;
     return scheduleSignInContinuation(statusHref, (href) => router.replace(href));
   }, [preview, router, statusHref]);
-  return <SignInFrame connector={connector} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><IcButton onClick={() => router.replace(statusHref)} size="sm" type="button">Continue</IcButton></SignInFrame>;
+  return <SignInFrame connector={connector} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
 }
 
 // ─── Unsupported interaction kind (credentials / OTP) ────────────────────────
@@ -6035,5 +6008,5 @@ export function ResolvedSurface({ connector, statusHref = "/sources", preview = 
  * worse — keep one explicit escape to the run timeline.
  */
 function UnsupportedSurface({ connector, interactionMessage, runHref }: { connector: ConnectorContext | null; interactionMessage: string; runHref: string }) {
-  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><p className="text-muted-foreground">{interactionMessage}</p><Link className={buttonVariants({ size: "sm", variant: "default" })} href={runHref}>Continue</Link></SignInFrame>;
+  return <SignInFrame connector={connector} title={`${connector?.displayName ?? "The data source"} needs your sign-in details`}><p className="text-muted-foreground">{interactionMessage}</p><Link className={buttonClass({ tone: "filled" })} href={runHref}>Continue</Link></SignInFrame>;
 }

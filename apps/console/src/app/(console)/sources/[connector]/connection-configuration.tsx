@@ -4,7 +4,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
+import { Field } from "../../components/field.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
+import { EmptyRows } from "../../components/row.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
@@ -34,6 +37,7 @@ import {
   unchangedCount,
   validateDraft,
 } from "./connection-config-view-model.ts";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /** Live config read: active revision, schema, and the base a propose echoes. */
@@ -226,9 +230,9 @@ function ConfigEditor({
             Your edits are still here. Review them against the latest settings before saving.
           </span>
           <div>
-            <IcButton onClick={reviewAgainstLatest} size="sm" type="button" variant="ghost">
+            <Button tone="outlined" onClick={reviewAgainstLatest} type="button">
               Review against latest
-            </IcButton>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -307,9 +311,9 @@ function CurrentSettings({
       ))}
       {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source's own defaults.</p> : null}
       <div>
-        <IcButton onClick={onEdit} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" onClick={onEdit} type="button">
           Change settings
-        </IcButton>
+        </Button>
       </div>
     </div>
   );
@@ -355,12 +359,12 @@ function DraftEditor({
         </fieldset>
       ))}
       <div className="flex flex-wrap gap-2">
-        <IcButton disabled={reviewDisabled} onClick={onReview} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" disabled={reviewDisabled} onClick={onReview} type="button">
           Save
-        </IcButton>
-        {edited ? <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">
+        </Button>
+        {edited ? <Button tone="outlined" onClick={onCancel} type="button">
           Cancel
-        </IcButton> : null}
+        </Button> : null}
       </div>
     </div>
   );
@@ -389,21 +393,20 @@ function OptionControl({
 
   const controlId = `config-${option.option_key}`;
   return (
-    <div className="flex flex-col gap-1">
-      {option.type === "boolean" ? (
-        <label className="pdpp-body flex items-center gap-2 text-foreground" htmlFor={controlId}>
+    option.type === "boolean" ? (
+      <div className="rr-g-stack">
+        <label className="rr-g-check" htmlFor={controlId}>
           <input checked={value === true} id={controlId} onChange={(e) => onChange(e.target.checked)} type="checkbox" />
           <span>{label}</span>
         </label>
-      ) : (
-        <label className="pdpp-body flex flex-col gap-1 text-foreground" htmlFor={controlId}>
-          <span>{label}</span>
-          <ValueControl controlId={controlId} onChange={onChange} option={option} value={value} />
-        </label>
-      )}
-      <p className="pdpp-body text-muted-foreground">{optionExplanation(option)}</p>
-      {error ? <p className="pdpp-body text-destructive">{error}</p> : null}
-    </div>
+        <p className="rr-g-second">{optionExplanation(option)}</p>
+        {error ? <p><StateMark tone="attention">{error}</StateMark></p> : null}
+      </div>
+    ) : (
+      <Field help={<>{optionExplanation(option)}{error ? <><br /><StateMark tone="attention">{error}</StateMark></> : null}</>} id={controlId} label={label}>
+        <ValueControl controlId={controlId} onChange={onChange} option={option} value={value} />
+      </Field>
+    )
   );
 }
 
@@ -441,7 +444,6 @@ function ValueControl(props: ControlProps) {
 function IntegerControl({ controlId, onChange, option, value }: ControlProps) {
   return (
     <IcInput
-      className="!w-28"
       id={controlId}
       max={option.maximum ?? undefined}
       min={option.minimum ?? undefined}
@@ -455,7 +457,7 @@ function IntegerControl({ controlId, onChange, option, value }: ControlProps) {
 function ChoiceControl({ controlId, onChange, option, value }: ControlProps) {
   return (
     <select
-      className="w-full max-w-md rounded-md border border-border bg-background px-2 py-1"
+      className="rr-g-select"
       id={controlId}
       onChange={(e) => onChange(e.target.value)}
       value={String(value)}
@@ -472,9 +474,9 @@ function ChoiceControl({ controlId, onChange, option, value }: ControlProps) {
 function MultiChoiceControl({ onChange, option, value }: ControlProps) {
   const selected = Array.isArray(value) ? (value as readonly string[]) : [];
   return (
-    <span className="flex flex-wrap gap-3">
+    <span className="rr-g-buttons">
       {(option.enum ?? []).map((choice) => (
-        <label className="flex items-center gap-1.5" key={choice}>
+        <label className="rr-g-check" key={choice}>
           <input
             checked={selected.includes(choice)}
             onChange={(e) =>
@@ -492,7 +494,6 @@ function MultiChoiceControl({ onChange, option, value }: ControlProps) {
 function TextControl({ controlId, onChange, option, value }: ControlProps) {
   return (
     <IcInput
-      className="w-full max-w-md"
       id={controlId}
       onChange={(e) => onChange(option.type === "string_array" ? splitCommaSeparated(e.target.value) : e.target.value)}
       value={Array.isArray(value) ? (value as readonly string[]).join(", ") : String(value)}
@@ -560,25 +561,22 @@ function ReviewChanges({
 
       <p className="pdpp-body text-muted-foreground">{commit.expectedStatus === "active" ? "These settings take effect when you save." : "This change needs your confirmation before it takes effect."}</p>
 
-      <label className="pdpp-body flex flex-col gap-1 text-foreground" htmlFor="config-reason">
-        <span>Why are you changing this?</span>
+      <Field help={reasonMessage ? <StateMark tone="attention">{reasonMessage}</StateMark> : undefined} id="config-reason" label="Why are you changing this?">
         <IcInput
-          className="w-full max-w-md"
           id="config-reason"
           onChange={(e) => setReason(e.target.value)}
           placeholder="e.g. Include the project launch period"
           value={reason}
         />
-      </label>
-      {reasonMessage ? <p className="pdpp-body text-destructive">{reasonMessage}</p> : null}
+      </Field>
 
-      <div className="flex flex-wrap gap-2">
-        <IcButton onClick={onBack} size="sm" type="button" variant="ghost">
+      <div className="rr-g-form__submit">
+        <Button tone="outlined" onClick={onBack} type="button">
           Back to edit
-        </IcButton>
-        <IcButton disabled={isPending} onClick={onCommit} size="sm" type="button" variant="ghost">
+        </Button>
+        <Button tone="outlined" disabled={isPending} onClick={onCommit} type="button">
           {isPending ? "Saving…" : "Save"}
-        </IcButton>
+        </Button>
       </div>
     </div>
   );
@@ -630,10 +628,10 @@ function PendingProposal({
           })}
       </dl>
       <div className="flex gap-2">
-        <IcButton disabled={isPending} onClick={() => onConfirm(revision.revision)} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" disabled={isPending} onClick={() => onConfirm(revision.revision)} type="button">
           {isPending ? "Confirming…" : "Confirm"}
-        </IcButton>
-        <IcButton disabled={isPending} onClick={onDecline} size="sm" type="button" variant="ghost">Don't change</IcButton>
+        </Button>
+        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don't change</Button>
       </div>
     </div>
   );
@@ -654,7 +652,7 @@ function HistoryBlock({
     [revisions, schema, activeRevision]
   );
   if (entries.length === 0) {
-    return <p className="pdpp-body text-muted-foreground">No configuration changes have been recorded yet.</p>;
+    return <EmptyRows note="No configuration changes have been recorded yet." />;
   }
   return (
     <div className="flex flex-col gap-2">

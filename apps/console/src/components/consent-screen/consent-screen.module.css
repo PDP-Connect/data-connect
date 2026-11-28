@@ -3,13 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* The hosted consent page has no console shell, so it pads itself with the shell's own page margin
+   (GRAMMAR.md 1); the TaskPage inside owns the head, the width and the spacing. */
 .page {
-  width: min(100%, 760px);
+  width: 100%;
   margin: 0 auto;
-  padding: 2.5rem 1.5rem 2rem;
+  padding: 28px var(--page-margin, 16px) 56px;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: var(--group-gap, 32px);
   color: var(--foreground);
 }
 .unavailable {
@@ -416,15 +418,18 @@
   align-items: center;
   gap: 0.5rem;
 }
+/* Filter chips: one height (GRAMMAR.md 5). */
 .chip {
-  padding: 0.375rem 0.625rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  min-height: var(--chip, 32px);
+  padding: 0 12px;
+  border: 1px solid var(--control-border, var(--border));
+  border-radius: 999px;
   background: transparent;
   color: var(--foreground);
   cursor: pointer;
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--text-second, 13px);
+  font-weight: 500;
 }
 .chip[aria-pressed="true"] {
   border-color: var(--primary);
@@ -494,8 +499,7 @@
 
 @media (max-width: 899px) {
   .page {
-    padding: 1.5rem 1rem calc(14rem + env(safe-area-inset-bottom));
-    gap: 1.25rem;
+    padding: 20px var(--page-margin, 16px) calc(24px + env(safe-area-inset-bottom));
   }
   .headline {
     font-size: 1.4375rem;

@@ -135,6 +135,8 @@
   /* ─── Layout ─────────────────────────────────────────────────── */
   --spacing-sidebar: 232px;
 
+  /* The grammar's sizes (page, row, button, field) are in grammar-tokens.css. */
+
   /* ─── Legacy aliases (explorer/labs compatibility) ──────────── */
   --primary-wash: var(--primary-tint);
   --human-wash: var(--human-tint);

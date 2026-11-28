@@ -3,10 +3,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { accountCopy, acceptedFilesLine, fileCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
+import { Button } from "../../../components/button.tsx";
+import { Field } from "../../../components/field.tsx";
 
 interface ManualUploadSetupForForm {
   accepted_file_extensions: string[];
@@ -676,12 +677,12 @@ export function ManualUploadForm({
   }
 
   return (
-    <form className="grid max-w-2xl gap-4" onSubmit={handleSubmit}>
+    <form className="rr-g-form" onSubmit={handleSubmit}>
       <input name="connector_id" type="hidden" value={setup.connector_id} />
       {targetConnectionId ? <input name="connection_id" type="hidden" value={targetConnectionId} /> : null}
       {choosesTarget && firstExisting ? (
-        <fieldset className="grid gap-2">
-          <label className="flex min-h-11 items-center gap-2 text-sm">
+        <fieldset className="rr-g-stack">
+          <label className="rr-g-check">
             <input
               checked={addToExisting}
               name="source_target"
@@ -694,7 +695,7 @@ export function ManualUploadForm({
           {addToExisting && existingSources.length > 1 ? (
             <select
               aria-label={fileCopy.addTo(name)}
-              className="flex h-11 w-full rounded-md border border-[var(--control-border)] bg-transparent px-3 py-1 text-sm shadow-sm"
+              className="rr-g-select"
               name="existing_connection_id"
             >
               {existingSources.map((source) => (
@@ -707,7 +708,7 @@ export function ManualUploadForm({
           {addToExisting && existingSources.length === 1 ? (
             <input name="existing_connection_id" type="hidden" value={firstExisting.connection_id} />
           ) : null}
-          <label className="flex min-h-11 items-center gap-2 text-sm">
+          <label className="rr-g-check">
             <input
               checked={!addToExisting}
               name="source_target"
@@ -720,47 +721,44 @@ export function ManualUploadForm({
         </fieldset>
       ) : null}
       {choosesTarget && !addToExisting ? (
-        <label className="grid gap-1" htmlFor="manual-upload-display-name">
-          <span className="pdpp-eyebrow">{accountCopy.nameLabel}</span>
+        <Field id="manual-upload-display-name" label={accountCopy.nameLabel}>
           <input
-            className="flex h-11 w-full rounded-md border border-[var(--control-border)] bg-transparent px-3 py-1 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             id="manual-upload-display-name"
             maxLength={200}
             name="display_name"
             placeholder={accountCopy.namePlaceholder(name)}
             type="text"
           />
-        </label>
+        </Field>
       ) : null}
-      <label className="grid gap-1" htmlFor="manual-upload-file">
-        <span className="sr-only">{fileCopy.chooseStep}</span>
+      <Field
+        help={<span data-testid="accepted-files">{acceptedFilesLine(setup.accepted_file_extensions, setup.accepted_file_names, setup.max_file_bytes)}</span>}
+        id="manual-upload-file"
+        label={<span className="sr-only">{fileCopy.chooseStep}</span>}
+      >
         <input
           accept={acceptAttribute || undefined}
-          className="flex min-h-11 w-full rounded-md border border-[var(--control-border)] bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:font-medium file:text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           id="manual-upload-file"
           multiple
           name="import_file"
           required
           type="file"
         />
-        <span className="pdpp-caption text-muted-foreground" data-testid="accepted-files">
-          {acceptedFilesLine(setup.accepted_file_extensions, setup.accepted_file_names, setup.max_file_bytes)}
-        </span>
-      </label>
+      </Field>
       {state.ok === false && state.message ? (
         <StartFailed message={state.message} sentence="The file could not be imported. Try again." />
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
       {note}
-      <div className="flex flex-wrap gap-2">
-        <IcButton className="min-h-11" disabled={pending} name="intent" type="submit" value="import">
+      <div className="rr-g-form__submit">
+        <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
           {pending ? "Importing…" : fileCopy.button}
-        </IcButton>
+        </Button>
         {hasValidator ? (
-          <IcButton className="min-h-11" disabled={pending} name="intent" type="submit" value="preview" variant="ghost">
+          <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
             {pending ? "Checking…" : fileCopy.checkFirst}
-          </IcButton>
+          </Button>
         ) : null}
       </div>
     </form>

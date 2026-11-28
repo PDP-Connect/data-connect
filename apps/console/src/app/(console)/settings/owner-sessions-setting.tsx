@@ -13,6 +13,7 @@ import {
   revokeOwnerSessionAction,
 } from "./owner-sessions-actions.ts";
 import type { OwnerBearerView, OwnerSessionView } from "./owner-sessions-data.ts";
+import { Button } from "../components/button.tsx";
 
 interface OwnerSessionsSettingProps {
   bearersOnly?: boolean;
@@ -67,24 +68,22 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
           <h3 className="text-[13px] font-medium text-muted-foreground">Devices and browsers</h3>
           <div className="flex flex-wrap gap-2">
             {otherSessionCount > 0 ? (
-              <button
-                className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              <Button tone="outlined"
                 disabled={busy}
                 onClick={() => setConfirmingAction("others")}
                 type="button"
               >
                 Sign out other devices
-              </button>
+              </Button>
             ) : null}
             {sessions.length > 0 ? (
-              <button
-                className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              <Button tone="outlined"
                 disabled={busy}
                 onClick={() => setConfirmingAction("all")}
                 type="button"
               >
                 Sign out all devices
-              </button>
+              </Button>
             ) : null}
           </div>
         </div>
@@ -96,12 +95,12 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
                 : "Sign out all devices, including this one? You will need to sign in again."}
             </p>
             <div className="flex flex-wrap gap-2">
-              <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void runAction(confirmingAction === "others" ? revokeOtherOwnerSessionsAction : revokeAllOwnerSessionsAction)} type="button">
+              <Button tone="danger" disabled={busy} onClick={() => void runAction(confirmingAction === "others" ? revokeOtherOwnerSessionsAction : revokeAllOwnerSessionsAction)} type="button">
                 Confirm sign out
-              </button>
-              <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirmingAction(null)} type="button">
+              </Button>
+              <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -121,20 +120,20 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
                 <p>Started {formatTimestamp(session.createdAt)} · IP address: {session.ipAddress ?? "Unavailable"}</p>
               </details>
             </div>
-            <button
-              className="min-h-11 self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            <Button tone="outlined"
+              className="self-start"
               disabled={busy}
               onClick={() => setConfirmingAction(`session:${session.id}`)}
               type="button"
             >
               Sign out
-            </button>
+            </Button>
             {confirmingAction === `session:${session.id}` ? (
               <div aria-labelledby={`session-confirmation-${session.id}`} className="col-span-full grid gap-2 border-t border-border/70 pt-3" role="alertdialog">
                 <p className="text-[13px] text-foreground" id={`session-confirmation-${session.id}`}>Sign out this device? It will need to sign in again.</p>
                 <div className="flex flex-wrap gap-2">
-                  <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void runAction(() => revokeOwnerSessionAction(session.id))} type="button">Confirm sign out</button>
-                  <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirmingAction(null)} type="button">Cancel</button>
+                  <Button tone="danger" disabled={busy} onClick={() => void runAction(() => revokeOwnerSessionAction(session.id))} type="button">Confirm sign out</Button>
+                  <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">Cancel</Button>
                 </div>
               </div>
             ) : null}
@@ -154,20 +153,20 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
                 Expires {bearer.expiresAt ? formatTimestamp(bearer.expiresAt) : "Never"}
               </p>
             </div>
-            <button
-              className="min-h-11 self-start rounded-[6px] border border-border px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            <Button tone="danger"
+              className="self-start"
               disabled={busy}
               onClick={() => setConfirmingAction(`bearer:${bearer.id}`)}
               type="button"
             >
               Revoke access token
-            </button>
+            </Button>
             {confirmingAction === `bearer:${bearer.id}` ? (
               <div aria-labelledby={`bearer-confirmation-${bearer.id}`} className="col-span-full grid gap-2 border-t border-border/70 pt-3" role="alertdialog">
                 <p className="text-[13px] text-foreground" id={`bearer-confirmation-${bearer.id}`}>Revoke this access token? It will stop working.</p>
                 <div className="flex flex-wrap gap-2">
-                  <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" disabled={busy} onClick={() => void runAction(() => revokeOwnerBearerAction(bearer.id))} type="button">Confirm revoke</button>
-                  <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirmingAction(null)} type="button">Cancel</button>
+                  <Button tone="danger" disabled={busy} onClick={() => void runAction(() => revokeOwnerBearerAction(bearer.id))} type="button">Confirm revoke</Button>
+                  <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">Cancel</Button>
                 </div>
               </div>
             ) : null}

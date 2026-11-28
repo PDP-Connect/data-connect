@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}page.tsx`;
 const OVERVIEW_FILE = `${HERE}components/views/standing-overview.tsx`;
+const SETUP_FILE = `${HERE}components/views/home-setup.tsx`;
 const MODEL_FILE = `${HERE}components/views/standing-view-model.ts`;
 const LOADING_FILE = `${HERE}loading.tsx`;
 
@@ -30,7 +31,7 @@ const FIRST_RUN_COPY = new RegExp(
 );
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
-const NEED_ACTION_LINK = /className=\{`\$\{FILLED_BUTTON\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
+const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: "filled" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
 const NEEDS_BOX_STRONG_LINE = /home-needs-heading[\s\S]*rounded-md border border-border-strong/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
@@ -75,13 +76,13 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
 });
 
 test("first run uses bundled marks and copy that does not guess the installation host", async () => {
-  const overview = await readFile(OVERVIEW_FILE, "utf8");
+  const overview = await readFile(SETUP_FILE, "utf8");
 
-  // DIRECTION.md, Home § First run: the setup sentence uses the safe computer-you-choose wording.
+  // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
   assert.match(overview, FIRST_RUN_COPY);
-  // DIRECTION.md, Home § First run: the visible logo row uses only services this install's catalog offers.
+  // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
-  // DIRECTION.md, Home § First run: the only setup button opens source setup.
+  // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.
   assert.match(overview, /Add a data source[\s\S]*href=\{data\.addSourceHref\}/);
 });
 
@@ -102,7 +103,7 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
 });
 
 test("the first-run Home title sits where the loading screen's title bar sits", async () => {
-  const overview = await readFile(OVERVIEW_FILE, "utf8");
-  const firstRun = overview.slice(overview.indexOf("function FirstRun"));
-  assert.match(firstRun.slice(0, 200), /className="mx-auto max-w-2xl pb-8"/, "no extra top padding: the loading screen has none");
+  // First-answer brief B: HomeSetup replaces the FirstRun view, keeping the shared TaskPage head.
+  const setup = await readFile(SETUP_FILE, "utf8");
+  assert.match(setup, /<TaskPage\b/, "the first visit is a TaskPage");
 });

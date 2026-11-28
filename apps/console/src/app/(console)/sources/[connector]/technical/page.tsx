@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
-import Link from "next/link";
+import { TechnicalPage } from "../../../components/page-kinds.tsx";
+import { Row, RowGroup } from "../../../components/row.tsx";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
 import {
 	loadConnectorPageModel,
@@ -11,7 +11,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function TechnicalPage({
+export default async function SourceTechnicalRoute({
 	params,
 	searchParams,
 }: {
@@ -29,19 +29,21 @@ export default async function TechnicalPage({
 			: await loadConnectorPageModel(decodeURIComponent(connector));
 	return (
 		<RecordroomShellWithPalette>
-			<PageHeader breadcrumbs={[{ href: "/sources", label: "Data sources" }, { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" }]} title={`Technical details for ${model.displayName}`} />
-			<p className="mb-4 text-muted-foreground">
-				Ids, logs and measurements for whoever is helping you with a problem.
-			</p>
-			<p className="mb-6 text-sm text-muted-foreground">
-				<Link href="/sources/technical/history">Data sources technical overview</Link>
-			</p>
-			<SourceTechnicalDetails
-				model={model}
-				now={new Date().toISOString()}
-				dangerError={sp.error}
-				dangerMessage={sp.message}
-			/>
+			<TechnicalPage
+				intro="Ids, logs and measurements for whoever is helping you with a problem."
+				title={`Technical details for ${model.displayName}`}
+				trail={[{ href: "/sources", label: "Data sources" }, { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" }]}
+			>
+				<RowGroup>
+					<Row href="/sources/technical/history" name="Data sources technical overview" />
+				</RowGroup>
+				<SourceTechnicalDetails
+					model={model}
+					now={new Date().toISOString()}
+					dangerError={sp.error}
+					dangerMessage={sp.message}
+				/>
+			</TechnicalPage>
 		</RecordroomShellWithPalette>
 	);
 }

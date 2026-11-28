@@ -1149,11 +1149,13 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     assert.match(text(), /For Tunnel service:/);
     const factLines = [...card.querySelectorAll("ul > li")].map((node) => node.textContent ?? "");
     assert.equal(factLines.length, 3, `exactly one line per kind: ${factLines.join("|")}`);
-    assert.match(factLines[0] ?? "", /🔒/);
+    // GRAMMAR.md 9: each line's icon is a line icon from the bundled set, not an emoji.
+    const icon = (index: number, name: string) => assert.ok(card.querySelectorAll("ul > li")[index]?.querySelector(`[data-icon="${name}"]`), `${name} icon on line ${index}`);
+    icon(0, "lock");
     assert.match(factLines[0] ?? "", /must sign in with your password\. Apps also need your permission\./);
-    assert.match(factLines[1] ?? "", /👁/);
+    icon(1, "eye");
     assert.match(factLines[1] ?? "", /Tunnel service can see what passes through\./);
-    assert.match(factLines[2] ?? "", /⏱/);
+    icon(2, "timer");
     assert.match(factLines[2] ?? "", /Free\. The address changes each time and turns off by itself\./);
     // The trial's own review heading and paragraph moved into the closed Details below the button.
     const details = card.querySelector("[data-disclosure]");

@@ -1,5 +1,7 @@
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
-import { TechnicalDetailsLink } from "../../components/technical-details-link.tsx";
+import { Button, buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel, isOwnerRecordKind } from "../../lib/source-record-label.ts";
@@ -9,7 +11,6 @@ import { buildAppPractice } from "../../grants/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton } from "@pdpp/brand-react";
 import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
@@ -23,7 +24,9 @@ import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { DataList, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../components/page-kinds.tsx";
+import { Row, RowGroup } from "../../components/row.tsx";
 import { buildBreakdownLabel } from "@pdpp/operator-ui/lib/source-storage";
 import { formatTotalRecordsLabel } from "../../lib/total-records-label.ts";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
@@ -178,6 +181,7 @@ function manualUploadHrefForConnection(
 }
 
 export interface ConnectorPageModel {
+  newestRecords?: ExplorerFeedEntry[];
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -461,8 +465,9 @@ export default async function ConnectorPage({
       if (err instanceof ReferenceServerUnreachableError) {
         return (
           <RecordroomShellWithPalette>
-            <PageHeader title="Sources" />
-            <ServerUnreachable />
+            <ThingPage title="Sources">
+              <ServerUnreachable />
+            </ThingPage>
           </RecordroomShellWithPalette>
         );
       }
@@ -474,6 +479,20 @@ export default async function ConnectorPage({
   // its stall watchdog against real time. This page is `force-dynamic`, so the
   // instant is fresh on every request.
   const now = new Date().toISOString();
+  if (!practiceModel) {
+    try {
+      // Defer the shared assembler until the real route loads; renderer tests
+      // and practice models keep their own data boundary.
+      const [{ assembleExplorerData }, { liveDashboardDataSource }] = await Promise.all([
+        import("@pdpp/operator-ui/explore/explore-data-assembler"),
+        import("../../lib/data-source.ts"),
+      ]);
+      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
+      model.newestRecords = records.feed.slice(0, 3);
+    } catch {
+      model.newestRecords = undefined;
+    }
+  }
   const updates = practiceModel
     ? undefined
     : buildSourceUpdateModel(
@@ -847,6 +866,7 @@ function ConnectorPageView({
   const recordTotal = sourceRecordCount(source);
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
+  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = scheduleActiveRunId ?? recentRuns.find(isRunningSync)?.run_id ?? null;
   const headerActions = (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
@@ -872,41 +892,39 @@ function ConnectorPageView({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[{ href: "/sources", label: "Data sources" }]}
+      <ThingPage
         count={neverConnected ? undefined : visibleTotal}
-        description={undefined}
-        title={
-          <span>
-            <span className="mr-2 inline-block align-middle [&_.pdpp-connector-icon]:size-12">
-              <ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />
-            </span>
-            {displayName}
-          </span>
+        mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
+        state={
+          <>
+            <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
+            {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+          </>
         }
-      />
-
+        technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
+        title={displayName}
+        trail={[{ href: "/sources", label: "Data sources" }]}
+      >
       {!neverConnected ? otherAccounts : null}
-      <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-      {headerActions || (running && runningRunId) ? <div className="mb-6 flex flex-wrap items-center gap-3" data-testid="source-actions">{headerActions}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived && !neverConnected && !/synced|syncing|imported|last updated|last successful sync/i.test(stateSentence.text) && sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at) ? <p className="pdpp-body mb-6 text-muted-foreground">Last updated {sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at)}.</p> : null}
+      {!archived && !neverConnected && !/synced|syncing|imported|last updated|last successful sync/i.test(stateSentence.text) && sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at) ? <p className="rr-g-second">Last updated {sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at)}.</p> : null}
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
-      {!neverConnected ? <Section action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} title="What is here">
+      {!neverConnected ? <RowGroup action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} label="What is here">
         <SourceRecords model={model} />
-        {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="pdpp-body mt-3 text-muted-foreground">{UNMEASURED_CAVEAT}</p> : null}
-        {manualUploadHref ? <div className="mt-3 flex flex-wrap gap-3">
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
+        {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="rr-g-second">{UNMEASURED_CAVEAT}</p> : null}
+        {manualUploadHref ? <div className="rr-g-buttons">
+          <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
-      </Section> : null}
+      </RowGroup> : null}
+      {!neverConnected && model.newestRecords?.length ? <RowGroup label="Newest records">{model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />)}</RowGroup> : null}
       {!neverConnected ? apps : null}
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
-      {!archived && !neverConnected ? <RecentRunsSection recentRuns={[...recentRuns.filter(isRunningSync), ...recentRuns.filter((run) => !isRunningSync(run))]} /> : null}
+
+      {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}
@@ -916,13 +934,16 @@ function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/syncs" /> : null}
+            {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={connectionLabelSeed}
               typeName={formatConnectorKeyForDisplay(connectorId)}
             /> : null}
-            {revoked && !neverConnected ? <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between"><p className="pdpp-body">Starts a new connection to {serviceName}.</p><Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link></div> : null}
-            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} variant="outline" /> ) : null}
+            {revoked && !neverConnected ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
+            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} /> : null}
             <CredentialRepairLinks
               revoked={revoked}
@@ -935,6 +956,7 @@ function ConnectorPageView({
             />
             {!neverConnected && !revoked ? addAnotherAccountAction : null}
             <ConnectionDangerZone
+              section="manage"
               connectorNotInstalled={connectorNotInstalled}
               hasRecords={recordTotal.count !== 0}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -950,14 +972,30 @@ function ConnectorPageView({
               neverConnected={neverConnected}
             />
           </SourceManage>
+          {<ConnectionDangerZone
+            section="remove"
+            connectorNotInstalled={connectorNotInstalled}
+            hasRecords={recordTotal.count !== 0}
+            activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
+            connectionId={connectorInstanceId ?? connectionId}
+            displayName={displayName}
+            serviceName={serviceName}
+            credentialKind={manifestCredentialKind(manifest)}
+            initialDialog={model.initialDialog}
+            error={dangerError}
+            message={dangerMessage ? "Done." : undefined}
+            setupFailed={setupFailed}
+            inactive={revoked || archived || oneTime}
+            neverConnected={neverConnected}
+          />}
 
-      <div className="mb-8"><TechnicalDetailsLink href={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`} /></div>
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }
 
 function SourceManage({ neverConnected, children }: { neverConnected: boolean; children: ReactNode }) {
-  return neverConnected ? children : <Section title="Manage">{children}</Section>;
+  return neverConnected ? children : <RowGroup label="Manage">{children}</RowGroup>;
 }
 
 function SourceRecords({ model }: { model: ConnectorPageModel }) {
@@ -967,14 +1005,12 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const technicalKinds = uniqueStreams.length - streams.length;
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
   return <>
-    <DataList>{streams.map((stream) => {
+    {streams.map((stream) => {
       const kind = sourceKindLine(source,stream.name);
       const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
-      return <li key={stream.name}><Link className="flex flex-col gap-1 px-3 py-3 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:gap-4" href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(stream.name)}`}>
-        <span className="flex min-w-0 flex-col gap-1"><span className="pdpp-body text-foreground">{label(stream.name)}</span><span className="pdpp-caption text-muted-foreground">{kind.line}{newest ? ` · newest ${newest}` : ""}</span></span>
-      </Link></li>;
-    })}</DataList>
-    {technicalKinds > 0 ? <p className="pdpp-body mt-3 text-muted-foreground"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
+      return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
+    })}
+    {technicalKinds > 0 ? <p className="rr-g-second"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
   </>;
 }
 
@@ -1247,19 +1283,19 @@ function ConnectorPrimaryHeaderAction({
     );
   }
   if (statusAction?.kind === "set_up_again") {
-    return <Link className={buttonVariants({ size: "sm", variant: "default" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
+    return <Link className={buttonClass({ tone: "filled" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
   }
   if (statusAction?.kind === "resume") {
     return <ResumeConnectionButton connectionId={connectionId} filled={statusAction.filled} label={statusAction.label} />;
   }
   if (statusAction?.kind === "repair_sign_in") {
-    return <Link className={buttonVariants({ size: "sm", variant: statusAction.filled ? "default" : "ghost" })} href={browserSessionRepairHref ?? storedCredentialUpdateHref ?? credentialUpdateHref ?? addSourceHrefForConnector(connectorId)}>{statusAction.label}</Link>;
+    return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={browserSessionRepairHref ?? storedCredentialUpdateHref ?? credentialUpdateHref ?? addSourceHrefForConnector(connectorId)}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "repair_credential" && credentialUpdateHref) {
-    return <Link className={buttonVariants({ size: "sm", variant: statusAction.filled ? "default" : "ghost" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
+    return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "continue_setup") {
-    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><IcButton size="sm" type="submit" variant={statusAction.filled ? "default" : "ghost"}>{statusAction.label}</IcButton></form>;
+    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><Button type="submit" tone={statusAction.filled ? "filled" : "outlined"}>{statusAction.label}</Button></form>;
   }
   if (statusAction?.kind === "install") {
     return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
@@ -1295,7 +1331,7 @@ function ConnectorPrimaryHeaderAction({
 }
 
 function ResumeConnectionButton({ connectionId, filled, label }: { connectionId: string | null; filled: boolean; label: string }) {
-  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><IcButton size="sm" type="submit" variant={filled ? "default" : "ghost"}>{label}</IcButton></form>;
+  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><Button type="submit" tone={filled ? "filled" : "outlined"}>{label}</Button></form>;
 }
 
 function reauthActionPresentation({
@@ -1389,7 +1425,7 @@ function RenderedVerdictHeaderAction({
     });
     return (
       <Link
-        className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+        className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
         href={repair.href}
         title={repair.title}
@@ -1446,7 +1482,7 @@ function RenderedVerdictHeaderAction({
         </span>
       ) : (
         <Link
-          className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+          className={buttonClass({ tone: filled ? "filled" : "outlined" })}
           data-action-stale-target="true"
           data-testid="detail-action-rendered-verdict"
           href={browserSessionRepairHref}
@@ -1458,7 +1494,7 @@ function RenderedVerdictHeaderAction({
     }
     return (
       <Link
-        className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+        className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
         href={`/syncs/${encodeURIComponent(action.target.run_id)}`}
       >
@@ -1474,9 +1510,9 @@ function RenderedVerdictHeaderAction({
       <form action={resumeConnectorScheduleAction}>
         <input name="connector_id" type="hidden" value={connectorId} />
         {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <IcButton data-testid="detail-action-reattach-schedule" size="sm" type="submit" variant={filled ? "default" : "ghost"}>
+        <Button data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"}>
           {label ?? action.cta}
-        </IcButton>
+        </Button>
       </form>
     );
   }
@@ -1507,16 +1543,16 @@ function AcquisitionCoverageSection({
     return null;
   }
   return (
-    <Section
-      description="Recent imports and device transfers, including repeated files, older exports, and missing media."
-      title="What was collected"
+    <RowGroup
+      label="What was collected"
+      note="Recent imports and device transfers, including repeated files, older exports, and missing media."
     >
       <DataList ariaLabel="Collected batches">
         {batches.map((batch, index) => (
           <AcquisitionBatchRow batch={batch} connectionId={connectionId} key={batch.batch_id} latest={index === 0} />
         ))}
       </DataList>
-    </Section>
+    </RowGroup>
   );
 }
 
@@ -1556,7 +1592,7 @@ function AcquisitionBatchRow({
           ) : null}
         </div>
         <Link
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href={`/connect/status/${encodeURIComponent(connectionId)}`}
         >
           Open receipt
@@ -1648,34 +1684,18 @@ function acquisitionMediaCoverageLabel(mediaCoverage: unknown): string | null {
 function RecentRunsSection({ recentRuns }: { recentRuns: RunSummary[] }) {
   if (recentRuns.length === 0) return null;
   return (
-    <Section
-      action={
-        <div className="flex gap-3">
-          <Link className="text-primary hover:underline" href="/syncs">All sync history</Link>
-        </div>
-      }
-      title="Recent syncs"
-    >
-              <DataList>
-          {recentRuns.slice(0, 3).map((r) => (
-            <li key={r.run_id}>
-              <Link
-                className="flex flex-col gap-1 px-3 py-3 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                href={`/syncs/${encodeURIComponent(r.run_id)}`}
-              >
-                <span className="pdpp-caption flex items-center gap-2">
-                  <span>{syncOutcome(r)}</span>
-                  {syncOutcome(r) === "Failed" && syncFailureSentence(r.failure_reason) ? <span>{syncFailureSentence(r.failure_reason)}</span> : null}
-                </span>
-                <span className="pdpp-caption inline-flex flex-wrap items-baseline gap-x-1 text-muted-foreground tabular-nums">
-                  <span>{sourceTimeLabel(r.first_at) ?? "Time unavailable"}</span>
-
-                </span>
-              </Link>
-            </li>
-          ))}
-        </DataList>
-    </Section>
+    <RowGroup action={<Link className="text-primary hover:underline" href="/syncs">All sync history</Link>} label="Recent syncs">
+      {recentRuns.slice(0, 3).map((r) => (
+        <Row
+          href={`/syncs/${encodeURIComponent(r.run_id)}`}
+          key={r.run_id}
+          label="sync"
+          name={syncOutcome(r)}
+          second={syncOutcome(r) === "Failed" ? syncFailureSentence(r.failure_reason) ?? undefined : undefined}
+          time={sourceTimeLabel(r.first_at) ?? "Time unavailable"}
+        />
+      ))}
+    </RowGroup>
   );
 }
 
@@ -1807,16 +1827,12 @@ function ConnectionIdentityLine({
  * pause with revoke, so the owner can tell the two apart before acting.
  */
 function PauseConnectionSection({ connectionId }: { connectionId: string | null }) {
+  // GRAMMAR.md 4: an action on a Thing is a row; this one submits its form.
   return (
-    <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-      <p className="pdpp-body text-muted-foreground">Stops checking for now. Your records are kept.</p>
-      <form className="shrink-0" action={pauseConnectionAction}>
-        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <IcButton data-testid="detail-action-pause-connection" size="sm" type="submit" variant="ghost">
-          Pause syncing
-        </IcButton>
-      </form>
-    </div>
+    <form action={pauseConnectionAction}>
+      {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
+      <Row label="pause" name="Pause syncing" second="Stops checking for now. Your records are kept." submit testId="detail-action-pause-connection" />
+    </form>
   );
 }
 
@@ -1895,8 +1911,8 @@ function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner
   );
 }
 
-export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInstalled = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true }: {
-  notInstalled?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
+export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInstalled = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false }: {
+  asLink?: boolean; notInstalled?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
 }) {
   const text = disconnected ? "Not checked while disconnected." : notInstalled ? `Not checked until ${displayName} is installed again.` : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt) !== null;
@@ -1905,11 +1921,15 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInsta
   const deviceName = device?.device_display_name ?? device?.local_binding_name;
   const heard = sourceTimeLabel(device?.last_heartbeat_at);
   if (!text && !next && !(device && deviceName && heard)) return null;
-  return <Section title="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>
+  if (asLink) return <>
+    <Row name="Schedule" href="/schedules" second={<span data-testid="source-schedule-summary">{text}{next ? ` Next check ${next}.` : ""}{device && deviceName && heard ? ` It runs on ${deviceName}, last heard from ${heard}.` : ""}</span>} />
+    {device && deviceName && heard && showDeviceLink ? <Row name="View this device" href={`/device-exporters#${encodeURIComponent(device.device_id)}`} /> : null}
+  </>;
+  return <RowGroup label="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>
     {text ? <p className="pdpp-body text-muted-foreground" data-testid="source-schedule-summary">{text}</p> : null}
     {next ? <p className="text-sm text-muted-foreground">Next check {next}.</p> : null}
     {device && deviceName && heard ? <p className="text-sm text-muted-foreground">It runs on {deviceName}, last heard from {heard}. {showDeviceLink ? <Link className="underline underline-offset-4 hover:text-foreground" href={`/device-exporters#${encodeURIComponent(device.device_id)}`}>View this device</Link> : null}</p> : null}
-  </Section>;
+  </RowGroup>;
 }
 
 function CredentialRepairLinks({
@@ -1934,9 +1954,6 @@ function CredentialRepairLinks({
 }) {
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
-    <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-      <p className="pdpp-body text-muted-foreground">Replace the saved {noun}. Your records are kept.</p>
-      <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={storedCredentialUpdateHref}>{label}</Link>
-    </div>
+    <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. Your records are kept.`} />
   ) : null;
 }

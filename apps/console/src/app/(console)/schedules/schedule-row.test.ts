@@ -76,10 +76,10 @@ test("schedule editor warnings use plain data source and sync wording", async ()
 test("schedule deletion asks before calling the existing delete action", async () => {
   const src = await readFile(ROW_FILE, "utf8");
   // DIRECTION.md, What must stay true #5: destructive actions have a confirmation step.
-  assert.match(src, /onClick=\{\(\) => setConfirmingDelete\(true\)\}[^>]*>Delete<\/IcButton>/);
+  assert.match(src, /onClick=\{\(\) => setConfirmingDelete\(true\)\}[^>]*>Delete<\/Button>/);
   assert.match(src, /role="alertdialog"/);
   assert.match(src, /Delete the schedule for \{displayName\}\? Automatic syncs will stop; your records will stay\./);
-  assert.match(src, /onClick=\{handleDelete\}[^>]*>Delete schedule<\/IcButton>/);
+  assert.match(src, /onClick=\{handleDelete\}[^>]*>Delete schedule<\/Button>/);
 });
 
 test("Cancel on the delete confirmation sends nothing; only Delete schedule calls the delete action", async () => {

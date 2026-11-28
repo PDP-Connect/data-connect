@@ -1,10 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
-import { DataList, PageHeader, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
@@ -18,6 +19,7 @@ import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
 import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
+import { Button } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -79,9 +81,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
       if (err instanceof ReferenceServerUnreachableError) {
         return (
           <RecordroomShellWithPalette>
-            <PageHeader title="Technical details for apps" />
-            <p className="text-muted-foreground">Ids, records and logs for whoever is helping you with a problem.</p>
-            <ServerUnreachable />
+            <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+                        <ServerUnreachable />
+            </TechnicalPage>
           </RecordroomShellWithPalette>
         );
       }
@@ -106,9 +108,8 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   ];
   return (
     <RecordroomShellWithPalette>
-      <PageHeader title="Technical details for apps" />
-      <p className="text-muted-foreground">Ids, records and logs for whoever is helping you with a problem.</p>
-      <div className="mt-5 border-t border-border pt-3">
+      <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+            <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
           <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/packages">
             Packages
@@ -151,9 +152,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="All data sources"
             />
           </label>
-          <IcButton type="submit" variant="ghost">
+          <Button tone="outlined" type="submit">
             Filter
-          </IcButton>
+          </Button>
         </form>
         <form
           action="/grants/technical"
@@ -191,9 +192,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="Any state"
             />
           </label>
-          <IcButton size="sm" type="submit" variant="ghost">
+          <Button tone="outlined" type="submit">
             Filter
-          </IcButton>
+          </Button>
           {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
             <Link
               className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 py-2 text-[13px] text-muted-foreground"
@@ -282,6 +283,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           </div>
         ) : null}
       </div>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

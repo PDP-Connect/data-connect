@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { gettingReadyCopy } from "./connect-copy.ts";
@@ -11,6 +10,7 @@ import { installConnectorAction } from "./connector-install-actions.ts";
 import { type GettingReadyOutcome, getServiceReady } from "./getting-ready.ts";
 import { serviceReadinessAction } from "./service-ready-actions.ts";
 import { WentWrong } from "./connect-parts.tsx";
+import { Button } from "../../components/button.tsx";
 
 export type GettingReadyView =
   | { readonly kind: "waiting" }
@@ -31,9 +31,9 @@ export function GettingReadyBody({
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
         <p className="text-foreground">{gettingReadyCopy.failed(name)}</p>
         <div>
-          <IcButton onClick={onRetry} size="sm" type="button" variant="default">
+          <Button tone="filled" onClick={onRetry} type="button">
             {gettingReadyCopy.retry}
-          </IcButton>
+          </Button>
         </div>
         <WentWrong message={view.detail} />
       </div>

@@ -144,10 +144,13 @@ async function setup() {
   const container = dom.window.document.querySelector("#root")!
   const root = createRoot(container)
   const button = (label: string) => [...container.querySelectorAll("button")].find(node => node.textContent === label)
-  const field = (label: string) =>
-    [...container.querySelectorAll("label")].find(node => node.textContent?.startsWith(label))?.querySelector("input,select") as
+  // A Field's label names its control by id (htmlFor); an older label wraps it.
+  const field = (label: string) => {
+    const node = [...container.querySelectorAll("label")].find(node => node.textContent?.startsWith(label)) as HTMLLabelElement | undefined
+    return (node?.querySelector("input,select") ?? (node?.htmlFor ? container.ownerDocument.getElementById(node.htmlFor) : null) ?? undefined) as
       | HTMLInputElement
       | undefined
+  }
   // RAISE rule 4: type into the plain field labels and use each field's own document.
   const type = async (input: HTMLInputElement, value: string) => {
     const inputWindow = input.ownerDocument.defaultView!

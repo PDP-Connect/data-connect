@@ -1,8 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
-import Link from "next/link";
+import { Row } from "../../components/row.tsx";
 import { findCatalogEntry, readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
 import { addSourceHref, isConnectableEntry } from "../add/add-source-list-model.ts";
 import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "../connector-updates-read.ts";
@@ -24,11 +23,6 @@ export async function AddAnotherAccount({
     return null;
   }
   return (
-    <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-      <p className="pdpp-body text-muted-foreground">Connect a second {entry.displayName} account. This one stays as it is.</p>
-      <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={addSourceHref(entry.connectorKey)}>
-        Add another {entry.displayName} account
-      </Link>
-    </div>
+    <Row href={addSourceHref(entry.connectorKey)} label="add-account" name={`Add another ${entry.displayName} account`} second="This one stays as it is." />
   );
 }

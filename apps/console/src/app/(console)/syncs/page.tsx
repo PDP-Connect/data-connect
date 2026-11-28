@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { historyDayCount } from "../history/day-cut.ts";
@@ -18,6 +18,6 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (params.peek) redirect(`/syncs/${encodeURIComponent(params.peek)}`);
   let model: Awaited<ReturnType<typeof loadSyncHistory>>;
   try { model = await loadSyncHistory(params); }
-  catch { return <RecordroomShellWithPalette><PageHeader title="Sync history" /><p>This could not be loaded. <Link href="/syncs">Try again</Link>.</p></RecordroomShellWithPalette>; }
+  catch { return <RecordroomShellWithPalette><ListPage title="Sync history"><p>This could not be loaded. <Link href="/syncs">Try again</Link>.</p></ListPage></RecordroomShellWithPalette>; }
   return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
 }
