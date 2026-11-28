@@ -21,8 +21,9 @@ const EVIDENCE_NAMES = ["screen.txt", "facts.json", "shot.txt", "picture.png", "
 export function evidenceFiles(entry: LedgerEntry): string[] {
   const files = new Set<string>()
   for (const raw of entry.evidence) {
-    const path = raw.replace(/ \(identical to .*\)$/, "")
-    if (!existsSync(path)) continue
+    // A judge may write prose after the path ("…/facts.json: sources[3] is …"): take the path itself.
+    const path = [raw.replace(/ \(identical to .*\)$/, ""), /(\/[^\s:]+\.(?:json|txt|md|png))/.exec(raw)?.[1] ?? ""].find(candidate => candidate && existsSync(candidate))
+    if (!path) continue
     const dir = statSync(path).isDirectory() ? path : dirname(path)
     if (!statSync(path).isDirectory()) files.add(path)
     for (const name of EVIDENCE_NAMES) if (existsSync(join(dir, name))) files.add(join(dir, name))

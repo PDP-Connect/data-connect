@@ -300,9 +300,17 @@ export function pageChecks(phone: boolean): PageFacts {
   for (const el of labelledButtons.concat(all.filter(el => el.matches("[role=tab], .pdpp-chip, [data-slot='badge']")))) {
     const range = document.createRange()
     range.selectNodeContents(el)
-    const tops = families([...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => r.top))
+    // A new line starts below the previous one's bottom; a small box beside the words (a key hint) is the same line.
+    let lines = 0
+    let lineBottom = Number.NEGATIVE_INFINITY
+    for (const r of [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).sort((a, b) => a.top - b.top)) {
+      if (r.top >= lineBottom - 2) {
+        lines++
+        lineBottom = r.bottom
+      } else lineBottom = Math.max(lineBottom, r.bottom)
+    }
     const cs = getComputedStyle(el)
-    if (tops.length > 1) add("control-text-wraps", "medium", "G5", el, `the words wrap onto ${tops.length} lines inside the control: "${text(el).slice(0, 60)}"`)
+    if (lines > 1) add("control-text-wraps", "medium", "G5", el, `the words wrap onto ${lines} lines inside the control: "${text(el).slice(0, 60)}"`)
     else if (el.scrollWidth > el.clientWidth + 2 && /hidden|clip/.test(cs.overflowX)) add("control-text-clipped", "high", "G5", el, `the words are cut off inside the control: "${text(el).slice(0, 60)}"`)
   }
   // One row-height family per list: wrapping only makes a row taller, so a row shorter than its list's usual row is another family.

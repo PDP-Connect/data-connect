@@ -28,7 +28,7 @@ export const MAX_PAIRS = 10
 const PERSON = "A person who uses DataConnect, a personal data app, on a phone. Not an engineer. They know only what the page shows."
 
 /** Pages for ids, raw answers and logs: technical words belong there. */
-const TECHNICAL = /\/technical(\/|$)|^\/audit\/|^\/deployment\/technical/
+const TECHNICAL = /\/technical(\/|$)|^\/audit\/|^\/deployment\/technical|^\/design-system/
 
 const SHELL = /^(DataConnect|Open navigation|Close|Menu|Search or jump to.*)$/i
 const STOP = new Set(["your", "this", "that", "with", "from", "data", "dataconnect", "have", "more", "about", "what", "which"])

@@ -13,8 +13,10 @@ import { dirname, join } from "node:path"
 import type { NewFinding } from "../ledger/ledger.ts"
 import type { ShotRecord } from "../shoot.ts"
 
-/** Pages for ids, raw answers and logs (the same rule as the Jev battery's). */
-const TECHNICAL = /\/technical(\/|$)|^\/audit\//
+/** Pages for ids, raw answers and logs (the same rule as the Jev battery's), and the developer showcase. */
+const TECHNICAL = /\/technical(\/|$)|^\/audit\/|^\/design-system/
+/** Developer pages no owner is sent to: nothing on them is an owner's fault. */
+const DEVELOPER = /^\/(design-system|stream-playground)(\/|$)/
 
 export function mechanicalFindings(manifestPath: string, options: { readonly skip: readonly string[] }): NewFinding[] {
   const runDir = dirname(manifestPath)
@@ -25,6 +27,7 @@ export function mechanicalFindings(manifestPath: string, options: { readonly ski
     const dials = variant ? variant.split("~")[0]!.replace("-", "=") : ""
     // A technical page is where ids, raw answers and code belong (GRAMMAR.md section 7).
     const technical = TECHNICAL.test(shot.page.split("?")[0] ?? shot.page)
+    if (DEVELOPER.test(shot.page.split("?")[0] ?? shot.page)) continue
     for (const check of shot.checks) {
       if (options.skip.includes(check.rule)) continue
       if (technical && (check.rule === "raw-code" || (check.rule === "cut-off" && check.detail.startsWith("scrolls sideways")))) continue
