@@ -14,10 +14,10 @@ than today (keep the real service, replace only its network call)?
 
 | # | Dependency | Made in | Seam | Stand-in | Dial (values) | Explains |
 |---|---|---|---|---|---|---|
-| 1 | **Connector registry** (ghcr.io: signed catalogue, artifact downloads, latest manifest) | `createConnectorInstallService` in `startServer`; the network calls are in the pinned installer core (`@opendatalabs/data-connectors-tools/installer-core`) | **Added:** `startServer({ worldSeams: { connectorRegistry } })` (`server/world-seams.ts`), refused unless `PDPP_SCENE_WORLD=1`. It fills the service's existing test seams `catalogLoader` and `installArtifact`, and a new `fetchCatalogManifest` | `world/registry.ts`: the 69 shipped manifests at the versions the world publishes; writes the verified on-disk layout. **The real install service runs** (catalogue checks, rollback floor, kept copy, locks, staging, activation, manifest registration, uninstall) | `catalogue` = `ok`, `down`, `slow` (15 s, past the 12 s fallback wait), `refuses` (tampered catalogue), `denied` (HTTP 403), `install-fails` (catalogue answers, download does not) | K14, K15, K18 (registered manifests come from installs) |
+| 1 | **Connector registry** (ghcr.io: signed catalogue, artifact downloads, latest manifest) | `createConnectorInstallService` in `startServer`; the network calls are in the pinned installer core (`@opendatalabs/data-connectors-tools/installer-core`) | **Added:** `startServer({ worldSeams: { connectorRegistry } })` (`server/world-seams.ts`), refused unless `PDPP_SCENE_WORLD=1`. It fills the service's existing test seams `catalogLoader` and `installArtifact`, and a new `fetchCatalogManifest` | `world/registry.ts`: the 69 shipped manifests at the versions the world publishes; writes the on-disk layout the core would leave after verifying. **The real install service runs** (catalogue checks, rollback floor, kept copy, locks, staging, activation, manifest registration, uninstall). **The core's signature, digest and provenance verification does not run** (see below) | `catalogue` = `ok`, `down`, `slow` (15 s, past the 12 s fallback wait), `refuses` (tampered catalogue), `denied` (HTTP 403), `install-fails` (catalogue answers, download does not) | K14, K15, K18 (registered manifests come from installs) |
 | 2 | **Connector programs** (a child process per run; inside it, the provider's site) | the controller; `resolveActiveInstallFirstConnectorPath` runs an installed connector's own entrypoint first | `connectorPathResolver` (existing) for uninstalled connectors; the installed entrypoint for installed ones | `scene-connector.mjs` replays the scene's scripted protocol messages. **Now one level lower for installed connectors:** the world's artifact entrypoint is the scene connector, so the run takes the product's installed-artifact path | per run, by the scene's `Script` (a failed `DONE`, a held run, an interaction) | none of K14-K20 |
 | 3 | **Provider check of a typed sign-in** (GitHub `/user`, Gmail IMAP) | `buildStaticSecretCredentialProber` | `staticSecretCredentialProber` (existing); lower: its `createLiveCredentialProbeTransport` | **Moved one level lower:** the product's own `probeCredential` runs; `world/provider.ts` replaces only the transport | `provider` = `ok`, `rejects` (HTTP 401 / IMAP auth failure), `down` | none |
-| 4 | **Remote browser** (browser surface allocator, CDP stream) | `PDPP_NEKO_*` env, `browserSurfaceAllocator` and friends in `ServerOpts`; the connector registers a CDP address per run | the CDP address (existing) | `fake-cdp.ts` (WebSocket CDP, still pictures). Already at the network edge | `browser` = `ok`, `down` (every connection dropped). The surface manager's HTTP check (`PDPP_NEKO_CDP_HTTP_URL`) has no stand-in | none |
+| 4 | **Remote browser** (browser surface allocator, CDP stream) | `PDPP_NEKO_*` env, `browserSurfaceAllocator` and friends in `ServerOpts`; the connector registers a CDP address per run | the CDP address (existing) | `fake-cdp.ts` (WebSocket CDP, still pictures). Already at the network edge | `browser` = `ok`, `down` (new connections dropped and open ones ended: a browser lost mid sign-in). The surface manager's HTTP check (`PDPP_NEKO_CDP_HTTP_URL`) has no stand-in | none |
 | 5 | **Shared sign-in apps** (OAuth providers: authorization, token, user-info endpoints) | `buildGenericProviderAuthExchanger` -> per-connector adapters from the connector package | `providerAuthExchanger` (existing; whole exchanger). No seam lower than that without editing the adapter loader | none | `signInApp` = `absent` | K18 in part: the Sign-in apps page reads registered manifests (row 1), not this |
 | 6 | **Search by meaning**: model download (Hugging Face through Transformers.js) and the local transformer child process | `resolveSemanticBackendFromEnv` in `startServer` | env `PDPP_SEMANTIC_EMBEDDING_BACKEND`, `PDPP_EMBEDDING_DOWNLOAD_ALLOWED`, `PDPP_EMBEDDING_CACHE_DIR` (existing) | the product's stub backend (`ok`); for `model-missing` the **real local backend** with an empty cache and downloads refused | `search` = `ok`, `off`, `model-missing` (boot) | K16 |
 | 7 | **Storage and search index** (SQLite, FTS and vector index, disk headroom) | `PDPP_DB_PATH`, `PDPP_DATA_DIR`; index state from `computeIndexState`, headroom from `statfs` | env (existing). No seam for disk size | real, in the world's scratch directory | `disk` = `real` | K16 (the index state is derived from row 6) |
@@ -38,14 +38,21 @@ navigation, not a fetch.
 
 ## Decisions on level
 
-- **Registry (row 1): one level lower, done.** Before, a fixture replaced the whole install service
-  and refused install, update and uninstall. Now the real service runs and only three registry calls
-  are answered. The proof that the stand-in fails like the real registry is that the server's own
+- **Registry (row 1): one level lower, done, and it replaces verification, not only transport.**
+  Before, a fixture replaced the whole install service and refused install, update and uninstall. Now
+  the real service runs (catalogue entry checks, rollback floor, kept copy, locks, staging, on-disk
+  checks, activation, registration, uninstall) and the three registry calls are answered by the world.
+  Those three calls are where the pinned installer core checks signatures, digests, the catalogue's
+  layer and schema, the signed source declaration, versions and archive contents: in a world **none of
+  that verification runs**. States no world reaches yet: **a release that fails verification** (bad
+  signature, digest or size mismatch, invalid catalogue shape, missing or mismatched source
+  declaration, wrong version, unsafe archive) and a catalogue rollback the core itself would refuse.
+  The world's artifacts carry no signed source-declaration sidecar, so registration treats every
+  world install as legacy-shaped (`sourceDeclarationVerified` false): an identity move a verified
+  declaration would permit is refused in a world. Reaching these needs locally signed artifacts and a
+  stand-in below the core (its transport), not above it. The proof that the stand-in fails like the real registry is that the server's own
   `isRegistryUnreachable` classifies each dial as the real errors are classified
   (`e2e/scenes/world.test.ts`), and the page text shows the owner's exact K14 words.
-  Known differences from the real artifact: no `source-declaration.json` sidecar (the record is
-  legacy-shaped, so a manifest's source declaration is not marked verified); no signature
-  check (the core does that, and the stand-in returns only what the core returns after it).
 - **Connector runs (row 2): one level lower for installed connectors.** The installed artifact's
   entrypoint is the scene connector, so a run of an installed connector goes through the product's
   installed-artifact path.

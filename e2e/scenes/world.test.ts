@@ -129,3 +129,28 @@ test("registry stand-in: the real install service installs, updates, and fails p
     rmSync(dir, { force: true, recursive: true })
   }
 })
+
+test("browser=down ends a connection that is already open (a browser lost mid sign-in)", async () => {
+  const { startFakeCdp } = await import("./fake-cdp.ts")
+  const { WebSocket } = await import("ws")
+  const { takePorts, releasePorts } = await import("./stack.ts")
+  const dir = scratch()
+  const [port] = await takePorts(1)
+  const fake = await startFakeCdp(port!, dir)
+  try {
+    const socket = new WebSocket(fake.wsUrl)
+    await new Promise((done, fail) => {
+      socket.once("open", done)
+      socket.once("error", fail)
+    })
+    const closed = new Promise(done => socket.once("close", done))
+    writeDials(dir, withDials(DEFAULT_DIALS, ["browser=down"]))
+    const result = await Promise.race([closed.then(() => "closed"), new Promise(done => setTimeout(() => done("still open"), 3000))])
+    assert.equal(result, "closed")
+    assert.ok(readCalls(dir).some(call => call.dependency === "browser" && call.operation === "drop-open"))
+  } finally {
+    await new Promise(done => fake.server.close(() => done(null)))
+    releasePorts([port!])
+    rmSync(dir, { force: true, recursive: true })
+  }
+})

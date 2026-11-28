@@ -47,8 +47,11 @@ from a real instance stays outside the repository).
 
 - **Catalogue.** Every world's registry publishes the shipped manifests in
   `reference-implementation/test/fixtures/shipped-manifests/connectors`. The server's own install
-  service runs; `world/registry.ts` answers only its three registry calls. Install, update and
-  uninstall really happen, and a `catalog` step installs through the owner install route.
+  service runs; `world/registry.ts` answers its three registry calls. Install, update and
+  uninstall really happen, and a `catalog` step installs through the owner install route. Those
+  three calls are also where the installer core verifies signatures, digests and provenance, so in a
+  world that verification does not run: a release that fails verification is a state no world
+  reaches yet, and world installs register as legacy-shaped (no verified source declaration).
 - **Dials** (`world/dials.ts`): `catalogue`, `provider`, `browser` are live (read on each call);
   `search` and `password` are boot dials (the server's environment). A scene sets `dials`; `--dial`
   overrides; a `{ dial: "name=value" }` step turns one mid-scene. The steps run with live dials `ok`
@@ -56,10 +59,12 @@ from a real instance stays outside the repository).
   is `<world dir>/dials.json`.
 - **Call log**: `<world dir>/calls.jsonl`, one line per stand-in call (dependency, operation, caller if
   known, dial, answer).
-- **Facts** (`world/facts.ts`): sources, connectors and versions, last runs, apps and grants, tokens,
-  devices, password keeper, sign-in apps, storage and search state, dials, dependency calls. Read from
-  the server's database and owner API, the dials and the manifests; never from console code
-  (`world-facts.test.ts` proves the import graph).
+- **Facts** (`world/facts.ts`): observations only. Raw values (installed and catalogue versions and
+  digests, connection rows by status, active runs, last runs, grants, token and session rows against
+  the scene clock, the server's own answers for password, sign-in apps and storage), never the
+  product's rules re-derived; a failed read is `{ unknown }`. Reading facts changes nothing (no token
+  minted, no registry call; `world-facts-live.test.ts`) and imports no console code
+  (`world-facts.test.ts`). Facts are for judges: a walker doing a job is never given them.
 
 Exit codes: 0 ok; 1 findings or uncovered states; 2 usage; 3 environment (build, ports 18700-18749,
 Chromium); 4 a scene failed against the server (a validator rejected it, its `expect` text is

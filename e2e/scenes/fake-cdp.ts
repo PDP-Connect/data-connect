@@ -77,9 +77,19 @@ export async function startFakeCdp(port: number, worldDir?: string): Promise<Fak
       if (message.method === "Page.screencastFrameAck") setTimeout(frame, 1500)
     })
   })
+  // browser=down also ends the connections already open: the browser is lost mid sign-in.
+  const watch = worldDir
+    ? setInterval(() => {
+        if (sockets.clients.size === 0 || readDials(worldDir).browser !== "down") return
+        logCall(worldDir, { answer: "connection dropped", caller: null, dependency: "browser", dial: "down", operation: "drop-open" })
+        for (const client of sockets.clients) client.terminate()
+      }, 500)
+    : null
+  watch?.unref()
   await new Promise<void>(done => server.listen(port, "127.0.0.1", done))
   const close = server.close.bind(server)
   server.close = ((callback?: (error?: Error) => void) => {
+    if (watch) clearInterval(watch)
     for (const client of sockets.clients) client.terminate()
     return close(callback)
   }) as Server["close"]

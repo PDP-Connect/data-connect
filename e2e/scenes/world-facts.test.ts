@@ -56,6 +56,6 @@ test("facts reach no console code", () => {
   const result = walk(join(here, "world/facts.ts"))
   assert.equal(result.intoConsole, null, `facts import console code by: ${result.intoConsole?.join(" -> ")}`)
   // It does read the server's database and the world's own modules.
-  assert.ok([...result.files].some(file => file.endsWith("world/owner-api.ts")))
+  assert.ok([...result.files].some(file => file.endsWith("world/registry.ts")))
   assert.ok(result.files.size >= 5)
 })

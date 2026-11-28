@@ -2,48 +2,78 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Facts: what is so in a world, for a judge to hold a page against. Read from the
- * server (its database, read-only, and its owner API), the world's dials and
- * registry, and the shipped manifests. Never from the console code under
- * judgment: this module and everything it imports stay out of apps/console
- * (proved by facts.test.ts). What the console decided from the same answers is
- * a separate record (`consoleDecided` in a shot), not a fact.
+ * Facts: what is so in a world, for a judge to hold a page against. Observations
+ * only:
+ *
+ * - Read from the server's own state (its database, read-only; the catalogue it last
+ *   verified and kept on disk) and from owner GET routes the console also reads, with
+ *   the owner session the world already holds. Reading facts never makes a request
+ *   that changes the world: no token is minted, no registry call is made.
+ * - Raw values, not the product's rules re-derived here. Where the server itself
+ *   answers a question through its API, the answer is reported under a `server…`
+ *   name. Rules a judge needs (is an update offered, may this be uninstalled) are the
+ *   judge's to reason about from the raw values.
+ * - A read that fails is `{ unknown: <error> }`, never an empty list or a zero.
+ * - Times are compared with the scene clock, as the server compares them.
+ *
+ * Never from the console code under judgment: this module and everything it
+ * imports stay out of apps/console (world-facts.test.ts). What the console decided
+ * is a separate record (`consoleDecided` in a shot).
  */
 
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { APIRequestContext } from "playwright"
 import { readCalls } from "./call-log.ts"
 import { type Dials, readDials } from "./dials.ts"
 import { connectorKind, type ConnectorKind, needsSharedSignInApp } from "./kinds.ts"
-import { mintOwnerToken, ownerApi } from "./owner-api.ts"
 import { type Manifest, publishedVersions, readRegistry, readShippedManifests, registryKey } from "./registry.ts"
 
 export interface WorldHandle {
   readonly asUrl: string
-  readonly rsUrl: string
   readonly dbPath: string
   readonly dataDir: string
   readonly worldDir: string
   readonly codeRoot: string
+  readonly clockFile: string
+}
+
+/** A value, or why it could not be read. */
+export type Known<T> = T | { readonly unknown: string }
+
+const unknown = (error: unknown): { unknown: string } => ({ unknown: error instanceof Error ? error.message : String(error) })
+
+function fail<T>(value: Known<T>): value is Extract<Known<T>, { readonly unknown: string }> {
+  return typeof value === "object" && value !== null && "unknown" in value
+}
+
+function known<T>(read: () => T): Known<T> {
+  try {
+    return read()
+  } catch (error) {
+    return unknown(error)
+  }
 }
 
 export interface ConnectorFacts {
   readonly connector: string
   readonly name: string
+  /** Computed from manifest fields by world/kinds.ts (the tool's taxonomy, not a server answer). */
   readonly kind: ConnectorKind
-  readonly published: { readonly latest: string; readonly versions: readonly string[] }
-  /** The active install's version; null when not installed. */
-  readonly installed: string | null
-  readonly updateAvailable: boolean
-  /** Sources (connections, revoked ones excluded) that use this connector. */
-  readonly sourcesUsing: number
-  /** Uninstall is allowed by the server only when no source uses it. */
-  readonly uninstallAllowedByServer: boolean
-  /** The server runs its own pinned profile for this connector (a local-collector pin), whatever is installed. */
-  readonly pinnedOnServer: boolean
-  readonly needsSharedSignInApp: boolean
+  readonly manifestDeclaresSharedSignInApp: boolean
+  /** What the world's registry publishes (a world input). */
+  readonly registryPublishes: { readonly versions: readonly string[]; readonly latest: string }
+  /** The server's active install record. */
+  readonly installed: Known<{ readonly version: string | null; readonly digest: string } | null>
+  /** The latest entry of the catalogue the server last verified and kept (`connector-catalog-snapshot.json`). */
+  readonly serverCatalogueLatest: Known<{ readonly version: string | null; readonly digest: string } | null>
+  /** Every connection row that uses this connector, counted by status (revoked rows included). */
+  readonly connectionRowsByStatus: Known<Readonly<Record<string, number>>>
+  /** Rows in the controller's active-runs table for this connector. */
+  readonly activeRuns: Known<number>
+  /** The server keeps its own pinned local-collector profile for this connector (a pin file exists). */
+  readonly serverPinFileExists: boolean
 }
 
 export interface SourceFacts {
@@ -52,45 +82,52 @@ export interface SourceFacts {
   readonly name: string | null
   readonly status: string
   readonly kind: ConnectorKind | null
-  readonly installedVersion: string | null
-  readonly latestVersion: string | null
-  readonly lastRun: { readonly status: string; readonly reason: string | null; readonly message: string | null; readonly startedAt: string | null; readonly endedAt: string | null; readonly records: number | null } | null
-  readonly runs: number
-  readonly schedule: { readonly enabled: boolean; readonly intervalSeconds: number } | null
-  readonly needsSharedSignInApp: boolean
+  readonly lastRun: Known<{
+    readonly status: string
+    readonly reason: string | null
+    readonly message: string | null
+    readonly startedAt: string | null
+    readonly endedAt: string | null
+    readonly records: number | null
+  } | null>
+  readonly runs: Known<number>
+  readonly schedule: Known<{ readonly enabled: boolean; readonly intervalSeconds: number } | null>
+  readonly manifestDeclaresSharedSignInApp: boolean
 }
 
 export interface WorldFacts {
-  readonly at: string
+  readonly sceneTime: string
   readonly dials: Dials
-  readonly catalogue: {
-    readonly answer: "fresh" | "kept-copy" | "unavailable"
-    readonly fetchedAt: string | null
-    readonly error: string | null
-    readonly entries: number
-  }
-  readonly connectors: readonly ConnectorFacts[]
-  readonly sources: readonly SourceFacts[]
-  readonly apps: readonly { readonly client: string; readonly name: string | null; readonly grants: readonly { readonly id: string; readonly status: string; readonly sources: readonly string[]; readonly streams: readonly string[] }[] }[]
-  readonly tokens: { readonly active: number; readonly revoked: number }
+  readonly serverCatalogue: Known<{ readonly lastVerifiedAt: string; readonly generatedAt: string | null; readonly entries: number } | null>
+  readonly connectors: Known<readonly ConnectorFacts[]>
+  readonly sources: Known<readonly SourceFacts[]>
+  readonly apps: Known<readonly { readonly client: string; readonly name: string | null; readonly grants: readonly { readonly id: string; readonly status: string; readonly sources: readonly string[]; readonly streams: readonly string[] }[] }[]>
+  /** Token rows: `unrevokedUnexpired` compares `expires_at` with the scene clock. */
+  readonly tokens: Known<{ readonly rows: number; readonly revoked: number; readonly expired: number; readonly unrevokedUnexpired: number }>
   readonly devices: {
-    readonly ownerSessions: readonly { readonly label: string | null; readonly userAgent: string | null; readonly active: boolean }[]
-    readonly collectors: readonly { readonly name: string | null; readonly status: string }[]
-    readonly pushSubscriptions: number
+    readonly ownerSessions: Known<readonly { readonly label: string | null; readonly userAgent: string | null; readonly revoked: boolean; readonly expiredAtSceneTime: boolean }[]>
+    readonly collectors: Known<readonly { readonly name: string | null; readonly status: string }[]>
+    readonly pushSubscriptionsNotRevoked: Known<number>
   }
-  readonly password: { readonly source: string | null; readonly chosenByOwner: boolean; readonly serverAnswer: unknown }
+  readonly password: {
+    /** `GET /owner/password`, as the console reads it. */
+    readonly serverAnswer: Known<unknown>
+    /** The desktop's "owner chose this password" marker file exists. */
+    readonly ownerChoseMarkerExists: boolean
+  }
   readonly signInApps: {
-    /** Groups the server lists for the Sign-in apps page. */
-    readonly serverGroups: readonly { readonly group: string; readonly configured: boolean }[]
-    /** Sources whose connector's manifest says it uses a shared sign-in app. */
-    readonly sourcesNeedingOne: readonly string[]
+    /** `GET /_ref/provider-app-config`: the groups the server lists, with each field's `configured` as it says. */
+    readonly serverGroups: Known<readonly { readonly group: string; readonly fields: readonly { readonly key: string; readonly configured: unknown }[] }[]>
+    /** Sources whose connector's manifest declares a shared sign-in app (world/kinds.ts reading). */
+    readonly sourcesWhoseManifestDeclaresOne: Known<readonly string[]>
   }
   readonly storage: {
-    readonly searchIndex: { readonly state: string | null; readonly kind: string | null; readonly backfillRows: number }
-    readonly searchByMeaning: { readonly backend: string | null; readonly available: boolean | null; readonly modelOnDisk: boolean | null; readonly warmStatus: string | null }
-    readonly warnings: readonly string[]
+    /** `GET /_ref/deployment` `semantic` and `warnings`, as the server answers. */
+    readonly serverSemantic: Known<unknown>
+    readonly serverWarnings: Known<readonly string[]>
+    readonly semanticBackfillRows: Known<number>
   }
-  /** Calls to each dependency so far, and the last answer. */
+  /** Calls to each dependency so far, and the last answer (the world's call log). */
   readonly dependencyCalls: Readonly<Record<string, { readonly calls: number; readonly last: string }>>
 }
 
@@ -108,182 +145,206 @@ const parse = (text: unknown): any => {
   }
 }
 
-/** AS routes the console reads with the owner's session cookie. */
-async function asGet(request: APIRequestContext, url: string): Promise<{ status: number; body: any }> {
+/** An owner GET the console makes with the session cookie. Throws on a failed answer. */
+async function ownerGet(request: APIRequestContext, url: string): Promise<Record<string, any>> {
   const response = await request.get(url, { headers: { Accept: "application/json" } })
   const text = await response.text()
-  return { body: parse(text) ?? text, status: response.status() }
+  if (!response.ok()) throw new Error(`GET ${new URL(url).pathname} answered ${response.status()}: ${text.slice(0, 300)}`)
+  const body = parse(text)
+  if (body === null) throw new Error(`GET ${new URL(url).pathname} did not answer JSON`)
+  return body
+}
+
+const asyncKnown = async <T>(read: () => Promise<T>): Promise<Known<T>> => read().catch(unknown)
+
+/** Seconds or an ISO time, as the server stores expiry; null when it never expires. */
+function expiryMs(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null
+  if (typeof value === "number" || /^\d+$/.test(String(value))) return Number(value) * (Number(value) > 1e12 ? 1 : 1000)
+  const parsed = Date.parse(String(value).includes("T") ? String(value) : `${String(value).replace(" ", "T")}Z`)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
 /**
- * The facts of a running world. `request` carries the owner's session cookie (the
- * seed's signed-in browser context); `connections` names sources by their scene alias.
+ * The facts of a running world. `request` carries the owner session the world already
+ * holds; `connections` names sources by their scene alias.
  */
 export async function worldFacts(world: WorldHandle, request: APIRequestContext, connections: Record<string, string> = {}): Promise<WorldFacts> {
   const dials = readDials(world.worldDir)
+  const offset = known(() => Number(JSON.parse(readFileSync(world.clockFile, "utf8")).offsetMs) || 0)
+  const now = Date.now() + (typeof offset === "number" ? offset : 0)
   const manifests = readShippedManifests(world.codeRoot)
   const byKey = new Map<string, [string, Manifest]>([...manifests].map(([name, manifest]) => [registryKey(manifest), [name, manifest]]))
   const registry = readRegistry(world.worldDir)
   const pinned = pinnedConnectors(world.codeRoot)
-  const api = ownerApi(world.rsUrl, await mintOwnerToken(request, world.asUrl))
   const db = new DatabaseSync(world.dbPath, { readOnly: true })
   try {
-    const all = <T>(sql: string, ...args: (string | number)[]) => {
-      try {
-        return db.prepare(sql).all(...args) as T[]
-      } catch {
-        return [] as T[]
-      }
-    }
+    const rows = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).all(...args) as T[]
 
-    // The catalogue as the server answers it now (the call itself obeys the dial).
-    const catalog = await (async () => {
-      try {
-        const body = (await api.get("/v1/owner/connector-install/catalog")) as { data: unknown[]; fresh: boolean; fetched_at?: string }
-        return { answer: body.fresh ? "fresh" : "kept-copy", entries: body.data.length, error: null, fetchedAt: body.fetched_at ?? null } as const
-      } catch (error) {
-        return { answer: "unavailable", entries: 0, error: (error as Error).message, fetchedAt: null } as const
-      }
-    })()
-
-    const installs = new Map(
-      all<{ connector_id: string; record_json: string }>("SELECT connector_id, record_json FROM connector_installs").map(row => [row.connector_id, parse(row.record_json)?.version ?? null])
+    const snapshotFile = join(world.dataDir, "connector-catalog-snapshot.json")
+    const snapshot = known(() => {
+      if (!existsSync(snapshotFile)) return null
+      const body = JSON.parse(readFileSync(snapshotFile, "utf8"))
+      return { entries: body.entries as any[], fetchedAt: String(body.fetched_at), generatedAt: (body.generated_at as string | undefined) ?? null }
+    })
+    const installs = known(
+      () => new Map(rows<{ connector_id: string; record_json: string }>("SELECT connector_id, record_json FROM connector_installs").map(row => [row.connector_id, parse(row.record_json)]))
     )
-    const instances = all<{ connector_instance_id: string; connector_id: string; display_name: string | null; status: string }>(
-      "SELECT connector_instance_id, connector_id, display_name, status FROM connector_instances ORDER BY rowid"
+    const instances = known(() =>
+      rows<{ connector_instance_id: string; connector_id: string; display_name: string | null; status: string }>(
+        "SELECT connector_instance_id, connector_id, display_name, status FROM connector_instances ORDER BY rowid"
+      )
     )
-    const live = instances.filter(row => row.status !== "revoked")
-    const latestOf = (key: string) => {
-      const found = byKey.get(key)
-      if (!found) return null
-      const versions = publishedVersions(registry, found[0], found[1])
-      return versions[versions.length - 1] ?? null
-    }
+    const activeRuns = known(() => rows<{ connector_id: string }>("SELECT connector_id FROM controller_active_runs"))
 
-    const connectors: ConnectorFacts[] = [...byKey]
-      .filter(([key]) => installs.has(key) || live.some(row => row.connector_id === key))
-      .map(([key, [name, manifest]]) => {
-        const versions = publishedVersions(registry, name, manifest)
-        const installed = installs.get(key) ?? null
-        const sourcesUsing = live.filter(row => row.connector_id === key).length
-        return {
-          connector: key,
-          installed,
-          kind: connectorKind(manifest),
-          name: String(manifest.display_name ?? key),
-          needsSharedSignInApp: needsSharedSignInApp(manifest),
-          pinnedOnServer: pinned.has(key),
-          published: { latest: versions[versions.length - 1]!, versions },
-          sourcesUsing,
-          uninstallAllowedByServer: installed !== null && sourcesUsing === 0,
-          updateAvailable: installed !== null && installed !== versions[versions.length - 1],
-        }
-      })
+    const connectorKeys = new Set<string>([
+      ...(fail(installs) ? [] : installs.keys()),
+      ...(fail(instances) ? [] : instances.map(row => row.connector_id)),
+    ])
+    const connectors: Known<ConnectorFacts[]> =
+      fail(installs) && fail(instances)
+        ? installs
+        : [...byKey]
+            .filter(([key]) => connectorKeys.has(key))
+            .map(([key, [name, manifest]]) => {
+              const versions = publishedVersions(registry, name, manifest)
+              const versionOf = (entry: any) => (entry ? { digest: String(entry.digest), version: (entry.version as string | undefined) ?? null } : null)
+              return {
+                activeRuns: fail(activeRuns) ? activeRuns : activeRuns.filter(row => row.connector_id === key).length,
+                connectionRowsByStatus: fail(instances)
+                  ? instances
+                  : instances.filter(row => row.connector_id === key).reduce<Record<string, number>>((counts, row) => ({ ...counts, [row.status]: (counts[row.status] ?? 0) + 1 }), {}),
+                connector: key,
+                installed: fail(installs) ? installs : versionOf(installs.get(key)),
+                kind: connectorKind(manifest),
+                manifestDeclaresSharedSignInApp: needsSharedSignInApp(manifest),
+                name: String(manifest.display_name ?? key),
+                registryPublishes: { latest: versions[versions.length - 1]!, versions },
+                serverCatalogueLatest: fail(snapshot) ? snapshot : versionOf(snapshot?.entries.find(entry => entry.connector_id === key && entry.latest === true)),
+                serverPinFileExists: pinned.has(key),
+              }
+            })
 
     const alias = new Map(Object.entries(connections).map(([as, id]) => [id, as]))
-    const sources: SourceFacts[] = instances.map(row => {
-      const runs = all<any>(
-        "SELECT status, terminal_reason, failure_reason, connector_error_json, started_at, completed_at, records_emitted FROM run_history WHERE connector_instance_id = ? ORDER BY id DESC",
-        row.connector_instance_id
-      )
-      const last = runs[0]
-      const schedule = all<any>("SELECT enabled, interval_seconds FROM connector_schedules WHERE connector_instance_id = ?", row.connector_instance_id)[0]
-      const manifest = byKey.get(row.connector_id)?.[1]
+    const sources: Known<SourceFacts[]> = fail(instances)
+      ? instances
+      : instances.map(row => {
+          const manifest = byKey.get(row.connector_id)?.[1]
+          const runs = known(() =>
+            rows<any>(
+              "SELECT status, terminal_reason, failure_reason, connector_error_json, started_at, completed_at, records_emitted FROM run_history WHERE connector_instance_id = ? ORDER BY id DESC",
+              row.connector_instance_id
+            )
+          )
+          const lastOf = (last: any) =>
+            last
+              ? {
+                  endedAt: (last.completed_at as string | null) ?? null,
+                  message: (parse(last.connector_error_json)?.message as string | undefined) ?? null,
+                  reason: (last.terminal_reason as string | null) ?? (last.failure_reason as string | null) ?? null,
+                  records: (last.records_emitted as number | null) ?? null,
+                  startedAt: (last.started_at as string | null) ?? null,
+                  status: String(last.status),
+                }
+              : null
+          return {
+            connector: row.connector_id,
+            id: alias.has(row.connector_instance_id) ? `${alias.get(row.connector_instance_id)}:${row.connector_instance_id}` : row.connector_instance_id,
+            kind: manifest ? connectorKind(manifest) : null,
+            lastRun: fail(runs) ? runs : lastOf(runs[0]),
+            manifestDeclaresSharedSignInApp: manifest ? needsSharedSignInApp(manifest) : false,
+            name: row.display_name,
+            runs: fail(runs) ? runs : runs.length,
+            schedule: known(() => {
+              const schedule = rows<any>("SELECT enabled, interval_seconds FROM connector_schedules WHERE connector_instance_id = ?", row.connector_instance_id)[0]
+              return schedule ? { enabled: schedule.enabled === 1, intervalSeconds: schedule.interval_seconds } : null
+            }),
+            status: row.status,
+          }
+        })
+
+    const apps = known(() => {
+      const clients = new Map(rows<any>("SELECT client_id, metadata_json FROM oauth_clients").map(row => [row.client_id, parse(row.metadata_json)?.client_name ?? null]))
+      const byClient = new Map<string, { id: string; status: string; sources: string[]; streams: string[] }[]>()
+      for (const row of rows<any>("SELECT grant_id, client_id, status, grant_json FROM grants ORDER BY issued_at")) {
+        const grant = parse(row.grant_json) ?? {}
+        const details: any[] = grant.authorization_details ?? grant.details ?? []
+        const list = byClient.get(row.client_id) ?? []
+        list.push({
+          id: row.grant_id,
+          sources: details.map(detail => String(detail?.source?.id ?? "")).filter(Boolean),
+          status: row.status,
+          streams: details.flatMap(detail => (detail?.streams ?? []).map((stream: any) => String(stream?.name ?? stream))),
+        })
+        byClient.set(row.client_id, list)
+      }
+      return [...byClient].map(([client, grants]) => ({ client, grants, name: clients.get(client) ?? null }))
+    })
+
+    const tokens = known(() => {
+      const list = rows<{ revoked: number; expires_at: unknown }>("SELECT revoked, expires_at FROM tokens")
+      const expired = (row: { expires_at: unknown }) => {
+        const at = expiryMs(row.expires_at)
+        return at !== null && at <= now
+      }
       return {
-        connector: row.connector_id,
-        id: alias.has(row.connector_instance_id) ? `${alias.get(row.connector_instance_id)}:${row.connector_instance_id}` : row.connector_instance_id,
-        installedVersion: installs.get(row.connector_id) ?? null,
-        kind: manifest ? connectorKind(manifest) : null,
-        lastRun: last
-          ? {
-              endedAt: last.completed_at ?? null,
-              message: parse(last.connector_error_json)?.message ?? null,
-              reason: last.terminal_reason ?? last.failure_reason ?? null,
-              records: last.records_emitted ?? null,
-              startedAt: last.started_at ?? null,
-              status: last.status,
-            }
-          : null,
-        latestVersion: latestOf(row.connector_id),
-        name: row.display_name,
-        needsSharedSignInApp: manifest ? needsSharedSignInApp(manifest) : false,
-        runs: runs.length,
-        schedule: schedule ? { enabled: schedule.enabled === 1, intervalSeconds: schedule.interval_seconds } : null,
-        status: row.status,
+        expired: list.filter(expired).length,
+        revoked: list.filter(row => row.revoked).length,
+        rows: list.length,
+        unrevokedUnexpired: list.filter(row => !row.revoked && !expired(row)).length,
       }
     })
 
-    const clients = new Map(all<any>("SELECT client_id, metadata_json FROM oauth_clients").map(row => [row.client_id, parse(row.metadata_json)?.client_name ?? null]))
-    const grantsByClient = new Map<string, WorldFacts["apps"][number]["grants"][number][]>()
-    for (const row of all<any>("SELECT grant_id, client_id, status, grant_json FROM grants ORDER BY issued_at")) {
-      const grant = parse(row.grant_json) ?? {}
-      const details: any[] = grant.authorization_details ?? grant.details ?? []
-      const list = grantsByClient.get(row.client_id) ?? []
-      list.push({
-        id: row.grant_id,
-        sources: details.map(detail => String(detail?.source?.id ?? "")).filter(Boolean),
-        status: row.status,
-        streams: details.flatMap(detail => (detail?.streams ?? []).map((stream: any) => String(stream?.name ?? stream))),
-      })
-      grantsByClient.set(row.client_id, list)
-    }
-    const tokenRows = all<{ revoked: number; token_kind: string }>("SELECT revoked, token_kind FROM tokens")
-
-    const password = await asGet(request, `${world.asUrl}/owner/password`)
-    // The desktop's record that the owner chose the password (reference-implementation/server/owner-password-owner-set.ts).
-    const marker = join(world.dataDir, "owner-password-owner-set.json")
-    const providerApps = await asGet(request, `${world.asUrl}/_ref/provider-app-config`)
-    const deployment = await asGet(request, `${world.asUrl}/_ref/deployment`)
-    const semantic = deployment.body?.semantic ?? {}
+    const password = await asyncKnown(() => ownerGet(request, `${world.asUrl}/owner/password`))
+    const providerApps = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/provider-app-config`))
+    const deployment = await asyncKnown(() => ownerGet(request, `${world.asUrl}/_ref/deployment`))
 
     const callSummary: Record<string, { calls: number; last: string }> = {}
     for (const call of readCalls(world.worldDir)) callSummary[call.dependency] = { calls: (callSummary[call.dependency]?.calls ?? 0) + 1, last: `${call.operation}: ${call.answer}` }
 
     return {
-      apps: [...grantsByClient].map(([client, grants]) => ({ client, grants, name: clients.get(client) ?? null })),
-      at: new Date().toISOString(),
-      catalogue: catalog,
+      apps,
       connectors,
       dependencyCalls: callSummary,
       devices: {
-        collectors: all<any>("SELECT display_name, status FROM device_exporters").map(row => ({ name: row.display_name, status: row.status })),
-        ownerSessions: all<any>("SELECT label, user_agent, revoked_at, expires_at FROM owner_sessions").map(row => ({
-          // Unix seconds, on the server's (scene) clock.
-          active: !row.revoked_at && (!row.expires_at || Number(row.expires_at) * 1000 > Date.now()),
-          label: row.label,
-          userAgent: row.user_agent,
-        })),
-        pushSubscriptions: all<any>("SELECT id FROM web_push_subscriptions WHERE revoked_at IS NULL").length,
+        collectors: known(() => rows<any>("SELECT display_name, status FROM device_exporters").map(row => ({ name: row.display_name, status: row.status }))),
+        ownerSessions: known(() =>
+          rows<any>("SELECT label, user_agent, revoked_at, expires_at FROM owner_sessions ORDER BY created_at").map(row => {
+            const at = expiryMs(row.expires_at)
+            return { expiredAtSceneTime: at !== null && at <= now, label: row.label, revoked: Boolean(row.revoked_at), userAgent: row.user_agent }
+          })
+        ),
+        pushSubscriptionsNotRevoked: known(() => rows("SELECT id FROM web_push_subscriptions WHERE revoked_at IS NULL").length),
       },
       dials,
       password: {
-        chosenByOwner: existsSync(marker),
-        serverAnswer: password.status === 200 ? password.body : { status: password.status },
-        source: password.body?.source ?? null,
+        ownerChoseMarkerExists: existsSync(join(world.dataDir, "owner-password-owner-set.json")),
+        serverAnswer: password,
       },
+      sceneTime: new Date(now).toISOString(),
+      serverCatalogue: fail(snapshot) ? snapshot : snapshot ? { entries: snapshot.entries.length, generatedAt: snapshot.generatedAt, lastVerifiedAt: snapshot.fetchedAt } : null,
       signInApps: {
-        serverGroups: (providerApps.body?.groups ?? []).map((group: any) => ({
-          configured: (group.logical_keys ?? []).every((key: any) => key.configured === true),
-          group: String(group.identity_group),
-        })),
-        sourcesNeedingOne: sources.filter(source => source.needsSharedSignInApp && source.status !== "revoked").map(source => source.id),
+        serverGroups: fail(providerApps)
+          ? providerApps
+          : Array.isArray(providerApps.groups)
+            ? providerApps.groups.map((group: any) => ({
+                fields: (Array.isArray(group.logical_keys) ? group.logical_keys : []).map((field: any) => ({ configured: field.configured, key: String(field.logical_key) })),
+                group: String(group.identity_group),
+              }))
+            : unknown(new Error("the answer has no `groups` list")),
+        sourcesWhoseManifestDeclaresOne: fail(sources) ? sources : sources.filter(source => source.manifestDeclaresSharedSignInApp).map(source => source.id),
       },
       sources,
       storage: {
-        searchByMeaning: {
-          available: semantic.backend?.available ?? null,
-          backend: semantic.backend?.kind ?? semantic.backend?.model ?? null,
-          modelOnDisk: semantic.backend?.model_cache_present ?? null,
-          warmStatus: semantic.backend?.warm_status?.status ?? semantic.backend?.warm_status ?? null,
-        },
-        searchIndex: {
-          backfillRows: all("SELECT 1 FROM semantic_search_backfill_progress").length,
-          kind: semantic.index?.kind ?? null,
-          state: semantic.index?.state ?? null,
-        },
-        warnings: (deployment.body?.warnings ?? []).map((warning: any) => String(warning.code ?? warning)),
+        semanticBackfillRows: known(() => rows("SELECT 1 FROM semantic_search_backfill_progress").length),
+        serverSemantic: fail(deployment) ? deployment : (deployment.semantic ?? unknown(new Error("the answer has no `semantic`"))),
+        serverWarnings: fail(deployment)
+          ? deployment
+          : Array.isArray(deployment.warnings)
+            ? deployment.warnings.map((warning: any) => String(warning?.code ?? warning))
+            : unknown(new Error("the answer has no `warnings` list")),
       },
-      tokens: { active: tokenRows.filter(row => !row.revoked).length, revoked: tokenRows.filter(row => row.revoked).length },
+      tokens,
     }
   } finally {
     db.close()
