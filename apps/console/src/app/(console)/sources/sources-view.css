@@ -514,8 +514,8 @@
 .rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
 .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
 @media (max-width: 600px) {
-  .rr-s-shared-row { flex-wrap: wrap; padding-bottom: var(--pad-block); }
-  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; }
-  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; }
+  .rr-s-shared-row { flex-wrap: wrap; padding-right: 0; padding-bottom: var(--pad-block); }
+  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; padding-right: 40px; }
+  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; max-width: none; }
   .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
 }
