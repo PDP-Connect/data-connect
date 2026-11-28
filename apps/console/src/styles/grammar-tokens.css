@@ -131,6 +131,7 @@
   --copy-pad: var(--scale-4);
   --copy-button: var(--scale-32);
   /* Marks and lines. */
+  --step-line-gap: var(--scale-6);
   --state-dot: var(--scale-8);
   --icon: var(--scale-16);
   --hairline: var(--scale-1);

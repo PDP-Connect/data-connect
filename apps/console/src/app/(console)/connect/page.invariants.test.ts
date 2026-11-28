@@ -14,7 +14,8 @@ test("menu names have one dated source and use the researched current menus", ()
 test("Connect uses the complete app list and warns before copying a private address", () => {
   assert.match(read("./load-connect.ts"), /loadApps/);
   const source = read("./connect-page.tsx");
-  assert.ok(source.indexOf("needsRemoteAccess(origin)") < source.indexOf('label="1. Copy'));
+  // First-answer brief B: assistant-specific address gating replaces the shared address group.
+  assert.ok(source.indexOf("assistantNeedsAddress(assistant.id, origin)") < source.indexOf('label="Server address"'));
   assert.doesNotMatch(source, /<details|AppAccessList/);
-  assert.match(source, /No app is connected yet\./);
+  assert.match(source, /Waiting for/);
 });

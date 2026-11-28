@@ -768,3 +768,17 @@ button.rr-g-chip:focus-visible {
   border: var(--hairline) solid var(--control-border);
   border-radius: var(--pill);
 }
+
+/* First-answer path: the shared Steps shape. All sizes derive from grammar tokens. */
+.rr-g-steps-path { list-style: none; padding: 0; margin: 0; }
+.rr-g-steps-path > li { display: grid; grid-template-columns: var(--row-mark) minmax(0, 1fr); gap: var(--row-gap); position: relative; padding-bottom: var(--group-gap); }
+.rr-g-steps-path > li:not(:last-child)::before { content: ""; position: absolute; left: calc(var(--row-mark) / 2); top: calc(var(--row-mark) + var(--step-line-gap)); bottom: var(--step-line-gap); width: var(--hairline); background: var(--border); }
+.rr-g-steps-path__number { width: var(--row-mark); height: var(--row-mark); border: var(--hairline) solid var(--border); border-radius: var(--pill); display: grid; place-items: center; font-size: var(--text-second); font-variant-numeric: tabular-nums; }
+.rr-g-steps-path__number svg { width: var(--text-row); height: var(--text-row); }
+.rr-g-steps-path [data-state="current"] > .rr-g-steps-path__number { background: var(--foreground); color: var(--background); }
+.rr-g-steps-path__title { font-size: var(--text-intro); font-weight: var(--weight-title); line-height: var(--row-mark); }
+.rr-g-steps-path [data-state="later"] { color: var(--muted-foreground); }
+.rr-g-record-figure { display: block; color: var(--foreground); font-size: var(--text-row); }
+.rr-g-record-day { color: var(--muted-foreground); font-size: var(--text-label); padding-block: var(--row-gap); }
+
+.rr-g-state--sentence[data-tone="attention"] { font-weight: var(--weight-plain); }

@@ -22,6 +22,8 @@
 import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
+import { Steps } from "../(console)/components/steps.tsx";
+import { RecordRow } from "../(console)/components/record-row.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
 import { CheckPage, DocumentPage, ListPage, TaskPage, TechnicalPage, ThingPage } from "../(console)/components/page-kinds.tsx";
 import { Field } from "../(console)/components/field.tsx";
@@ -255,6 +257,8 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       {/* ─── Grammar: the shapes every page is made of (GRAMMAR.md) ─── */}
       <Section title="Grammar — page kinds">
         <GrammarSpecimens />
+        <RowGroup label="Steps"><Steps steps={[{ title: "Add a data source", state: "done" }, { title: "Connect your assistant", state: "current", content: <Row name="ChatGPT" href="/connect?app=chatgpt" /> }, { title: "Ask it something", state: "later" }]} /></RowGroup>
+        <RowGroup label="Record row"><RecordRow now={Date.parse("2026-11-28T12:00:00Z")} entry={{connectorId:"steam",connectionId:"example",connectionDisplayName:"Steam",recordId:"example",stream:"owned_games",kind:"titled",displayIsSemantic:true,displayAt:"2026-11-28T11:58:00Z",emittedAt:"2026-11-28T11:58:00Z",preview:{kind:"titled",title:"Portal 2"}}} /></RowGroup>
       </Section>
 
       {/* ─── Type scale ─── */}

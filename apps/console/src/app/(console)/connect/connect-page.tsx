@@ -1,107 +1,140 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { TaskPage } from "../components/page-kinds.tsx";
-import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
-import { buttonClass } from "../components/button.tsx";
 import Link from "next/link";
+import { TaskPage } from "../components/page-kinds.tsx";
+import { Row, RowGroup } from "../components/row.tsx";
+import { Steps, type SetupStep } from "../components/steps.tsx";
+import { CopyField } from "../components/copy-field.tsx";
+import { StateMark } from "../components/state-mark.tsx";
+import { buttonClass } from "../components/button.tsx";
 import type { AppAccess } from "../grants/app-access.ts";
-import { assistantInstructions, claudeCodeCommand } from "./assistant-instructions.ts";
-import { CopyAddress } from "./copy-address.tsx";
-import { addressReach, mcpEndpoint, needsRemoteAccess } from "./remote-access.ts";
-/** The assistants that run on the internet, so they cannot use an address that only works on this network. */
-const REMOTE_ONLY_ASSISTANTS = new Set(["ChatGPT", "Claude"]);
+import type { ReactNode } from "react";
+import { claudeCodeCommand } from "./assistant-instructions.ts";
+import { AssistantRows } from "./assistant-rows.tsx";
+import { assistantNeedsAddress, selectedAssistant } from "./assistants.ts";
+import { mcpEndpoint } from "./remote-access.ts";
+import { questionsForKinds } from "./questions.ts";
+import { QuestionRow } from "./question-row.tsx";
 
-const TRAIL = [{ href: "/grants", label: "Apps" }, { label: "Connect an app" }];
-
-export function ConnectView({ origin, apps }: { origin: string; apps: AppAccess[] }) {
-  const newest = apps[0];
-  // GRAMMAR.md 6: a page blocked on one thing opens with "Before you start" and that one row.
-  if (addressReach(origin).kind === "unusable") {
+const TRAIL = [
+  { href: "/grants", label: "Apps" },
+  { href: "/connect", label: "Connect an app" },
+];
+export function ConnectView({
+  origin,
+  apps,
+  appId,
+  heldKinds = [],
+  readFailed = false,
+  remoteAccess,
+}: {
+  origin: string;
+  apps: AppAccess[];
+  appId?: string;
+  heldKinds?: string[];
+  readFailed?: boolean;
+  remoteAccess?: ReactNode;
+}) {
+  const assistant = selectedAssistant(appId);
+  if (!assistant)
     return (
-      <TaskPage title="Connect an app" trail={TRAIL}>
-        <RowGroup label="Before you start">
-          <Row href="/settings/remote-access" name="Set up remote access" second="DataConnect does not have a usable address yet." />
+      <TaskPage
+        title="Connect an app"
+        trail={TRAIL}
+        intro="Choose the assistant you use. It reads only what you allow."
+      >
+        <RowGroup label="Your assistant">
+          <AssistantRows />
+        </RowGroup>
+      </TaskPage>
+    );
+  // Names are display metadata supplied by the client, not proof of identity. Exact names only; never guess from a hostname.
+  const matching = apps.filter((app) => app.name.toLowerCase() === assistant.name.toLowerCase());
+  const connected = matching.find((app) => app.state === "reading");
+  const pending = matching.find((app) => app.state === "waiting" && app.pendingId);
+  if (connected) {
+    const questions = questionsForKinds(heldKinds);
+    return (
+      <TaskPage
+        title={`${assistant.name} is connected`}
+        trail={TRAIL}
+        intro={`It can read ${connected.sources.join(", ") || "the data you allowed"}.`}
+        submit={
+          <Link className={buttonClass({ tone: "filled", size: "large" })} href="/">
+            Done
+          </Link>
+        }
+      >
+        {questions.length ? (
+          <RowGroup label="Ask it something only your data can answer">
+            {questions.map((row) => (
+              <QuestionRow key={row.kind} question={row.question} />
+            ))}
+          </RowGroup>
+        ) : null}
+        <RowGroup label={assistant.name}>
+          <Row
+            name="What it can read"
+            second={connected.sources.join(", ")}
+            href={`/grants/${encodeURIComponent(connected.hrefId)}`}
+          />
+          {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         </RowGroup>
       </TaskPage>
     );
   }
-  const needsRemote = needsRemoteAccess(origin);
-  return (
-    <TaskPage
-      intro="Give your assistant the address below. It will then ask you, on a DataConnect page, what it may read."
-      technical="/connect/technical"
-      title="Connect an app"
-      trail={TRAIL}
-    >
-      {needsRemote ? (
-        <RowGroup
-          label="Before you start"
-          note={`ChatGPT and Claude can't reach this DataConnect yet. Its address ${addressReach(origin).phrase ?? "only works on your own network"}.`}
-        >
-          <Row href="/settings/remote-access" name="Set up remote access" second="Remote access gives this DataConnect an address on the internet that only apps you approve can use." />
-          <p className="rr-g-second">Apps on this computer, such as Claude Code, can already use the address below.</p>
-        </RowGroup>
-      ) : null}
-      <RowGroup label="1. Copy your address">
-        <CopyAddress address={mcpEndpoint(origin)} />
-      </RowGroup>
-      <RowGroup label="2. Add it to your assistant">
-        {assistantInstructions.map((assistant) => {
-          const remoteOnly = needsRemote && REMOTE_ONLY_ASSISTANTS.has(assistant.name);
-          return (
-            <Row
-              action={assistant.help ? (
-                <a aria-label={`${assistant.name}'s help`} className={buttonClass()} href={assistant.help} rel="noreferrer" target="_blank">
-                  Help
-                </a>
-              ) : undefined}
-              key={assistant.name}
-              label="assistant"
-              name={assistant.name}
-              second={remoteOnly ? (
-                <>
-                  Not available until remote access is on.{" "}
-                  <Link className="underline underline-offset-4" href="/settings/remote-access">
-                    Set up remote access
-                  </Link>
-                </>
-              ) : undefined}
-            >
-              {remoteOnly ? null : (
-                <div className="rr-g-stack">
-                  <ol className="rr-g-steps">
-                    {assistant.steps.map((step) => (
-                      <li key={step}>{step}</li>
-                    ))}
-                  </ol>
-                  {assistant.name === "Claude Code" ? <CopyAddress address={claudeCodeCommand(origin)} command /> : null}
-                </div>
-              )}
-            </Row>
-          );
-        })}
-      </RowGroup>
-      <RowGroup label="3. Say what it may read">
-        <p>Your assistant opens a DataConnect page. Tick what it may read and press Allow.</p>
-      </RowGroup>
-      <RowGroup label="Did it work?">
-        {newest ? (
-          <Row
-            href="/grants"
-            name={apps.length > 1
-              ? `${newest.name} and ${apps.length - 1} other app${apps.length === 2 ? "" : "s"} are connected.`
-              : `${newest.name} is connected. It can read ${newest.sources.join(", ")}.`}
-            second="See your apps"
-          />
-        ) : (
-          <EmptyRows note="No app is connected yet." />
-        )}
-        {newest ? (
+  const blocked = assistantNeedsAddress(assistant.id, origin);
+  const steps: SetupStep[] = [];
+  if (blocked)
+    steps.push({
+      title: `Give DataConnect an address ${assistant.name} can reach`,
+      state: "current",
+      content: (
+        <>
           <p className="rr-g-second">
-            Now ask it something only your data can answer, for example: “What did I spend on groceries last month?”
+            An address does not open your data. An app still has to ask, and you still have to allow it.
           </p>
-        ) : null}
-      </RowGroup>
+          {remoteAccess}
+          <Row name="Other ways" href="/settings/remote-access" />
+        </>
+      ),
+    });
+  steps.push({
+    title: `Add DataConnect in ${assistant.name}`,
+    state: blocked ? "later" : "current",
+    content: blocked ? undefined : (
+      <>
+        <ol className="rr-g-steps">
+          {assistant.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+        <CopyField value={mcpEndpoint(origin)} label="Server address" />
+        {assistant.id === "claude-code" ? <CopyField value={claudeCodeCommand(origin)} label="Command" /> : null}
+        {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+        {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
+      </>
+    ),
+  });
+  steps.push({
+    title: `Choose what ${assistant.name} may read`,
+    state: blocked ? "later" : "waiting",
+    content: blocked ? undefined : (
+      <>
+        {readFailed ? (
+          <StateMark tone="attention">Requests could not be checked. Trying again.</StateMark>
+        ) : pending ? (
+          <Row name="Review the request" href={`/grants/approvals/${encodeURIComponent(pending.pendingId!)}`} />
+        ) : (
+          <StateMark tone="accent">Waiting for {assistant.name} to ask</StateMark>
+        )}
+        <p className="rr-g-second">This page changes by itself when it does.</p>
+      </>
+    ),
+  });
+  return (
+    <TaskPage title={`Connect ${assistant.name}`} trail={TRAIL} technical="/connect/technical">
+      <Steps steps={steps} />
     </TaskPage>
   );
 }

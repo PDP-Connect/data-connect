@@ -864,7 +864,8 @@ test("Home labels the successful read time in sentence case", async () => {
   const src = await readFile(new URL("./standing-overview.tsx", import.meta.url), "utf8");
   // DIRECTION.md, Home § Apps that can read your data: use the same sentence-case label as Apps.
   const row = src.slice(src.indexOf("function AppRow"), src.indexOf("function AppsBlock"));
-  assert.match(row, /Last read \{app\.lastRead\}/);
+  // First-answer brief C moves app text into the shared Row second line; keep sentence case.
+  assert.match(row, /Last read \$\{app\.lastRead\}/);
 });
 
 test("apps group active grants, say what can be read, and include only matching successful recent reads", () => {

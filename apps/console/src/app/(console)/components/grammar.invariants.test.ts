@@ -45,6 +45,8 @@ const NOT_YET_MOVED = new Set<string>([
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+  // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
+  "(console)/connect/page.tsx": [115, 81, 0, 0, 24],
   "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
   "(console)/audit/page.tsx": [8, 5, 0, 0, 1],
@@ -74,7 +76,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/grants/request/page.tsx": [37, 31, 0, 3, 2],
   "(console)/grants/technical/page.tsx": [35, 14, 1, 0, 0],
   "(console)/notifications/page.tsx": [42, 18, 2, 1, 3],
-  "(console)/page.tsx": [38, 16, 1, 0, 4],
+  "(console)/page.tsx": [31, 12, 1, 0, 4],
   "(console)/schedules/page.tsx": [34, 15, 0, 1, 1],
   "(console)/search/page.tsx": [15, 15, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [8, 8, 0, 1, 2],

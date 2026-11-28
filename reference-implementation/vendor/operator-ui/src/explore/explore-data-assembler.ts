@@ -196,7 +196,7 @@ function toConnectionFacet(summary: RefConnectorIdentitySummary): ExplorerConnec
   };
 }
 
-function connectorSummaryDisplayName(summary: RefConnectorIdentitySummary): string {
+function connectorSummaryDisplayName(summary: TimelineSource): string {
   return formatConnectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
 }
 
@@ -751,9 +751,11 @@ function activitySummaryForFeed(feed: FeedLoadResult): RecordsExplorerData["acti
  * Map one ExploreTimelineRecord from the real /_ref/explore/records endpoint
  * into an ExplorerFeedEntry using manifest metadata for kind/preview hints.
  */
+type TimelineSource = Pick<RefConnectorIdentitySummary, "connection_id" | "connector_id"> & Partial<RefConnectorIdentitySummary>;
+
 function timelineRecordToEntry(
   rec: ExploreTimelinePage["data"][number],
-  filteredSummaries: readonly RefConnectorIdentitySummary[],
+  filteredSummaries: readonly TimelineSource[],
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
@@ -2573,6 +2575,17 @@ async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<M
     }
   }
   return maps;
+}
+
+/** Present a bounded timeline on other owner surfaces with Explore's exact metadata and identity rules. */
+export async function presentTimelineRecords(
+  records: ExploreTimelinePage["data"],
+  sources: readonly TimelineSource[],
+  dataSource: DashboardDataSource,
+): Promise<ExplorerFeedEntry[]> {
+  const meta = await buildManifestMetadata(dataSource);
+  return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata));
 }
 
 function resolvePeekConnection(

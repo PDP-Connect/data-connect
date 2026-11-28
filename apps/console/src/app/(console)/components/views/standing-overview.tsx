@@ -7,7 +7,11 @@ import "@pdpp/brand-react/components.css";
 import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
-import { ListPage, TaskPage } from "../page-kinds.tsx";
+import { NewRecords } from "./new-records.tsx";
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { Row, RowGroup } from "../row.tsx";
+import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { ListPage } from "../page-kinds.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { actionEmphasis } from "../../lib/action-emphasis.ts";
 import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
@@ -164,51 +168,15 @@ function NeedsBlock({ data }: { data: HomeData }) {
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  return (
-    <Link
-      className="flex min-w-0 items-center justify-between gap-3 border-border/70 border-b py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      href={source.href}
-    >
-      <span className="flex min-w-0 items-center gap-3">
-        <LogoTile iconId={source.source.connector_id} name={source.name} />
-        <span className="min-w-0">
-          <Text as="span" className="block truncate font-medium text-[15px] text-foreground">
-            {source.name}
-          </Text>
-          <span
-            className="block text-[13px] leading-5 min-[560px]:hidden"
-            data-source-id={source.source.connection_id}
-            data-status-row={source.status.row}
-          >
-            <SourceStatusText status={source.status} />
-          </span>
-        </span>
-      </span>
-      <span
-        className="hidden min-[560px]:inline"
-        data-source-id={source.source.connection_id}
-        data-status-row={source.status.row}
-      >
-        <SourceStatusText className="whitespace-nowrap" status={source.status} />
-      </span>
-    </Link>
-  );
+  const count = sourceRecordCount(source.source).count;
+  return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
+    second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
+    time={count === null ? "Unknown" : count.toLocaleString("en-US")} />;
 }
 
 function DataSourcesBlock({ data }: { data: HomeData }) {
   return (
-    <section aria-labelledby="home-sources-heading">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <Text as="h2" className={SECTION_LABEL} id="home-sources-heading">
-          Data sources
-        </Text>
-        <Link
-          className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          href={data.addSourceHref}
-        >
-          Add a data source
-        </Link>
-      </div>
+    <RowGroup label="Data sources" action={<Link href={data.addSourceHref}>Add a data source</Link>}>
 
       {data.dataSourceError ? <ReadFailure href={data.reloadHref} /> : null}
       {!data.dataSourceError && data.dataSources.length > 0 ? (
@@ -245,25 +213,12 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
           </Link>
         </div>
       ) : null}
-    </section>
+    </RowGroup>
   );
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return (
-    <Link
-      className="block border-border/70 border-b py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      href={app.href}
-    >
-      <Text as="span" className="text-[15px]">
-        {app.name}
-      </Text>
-      <Text as="span" className={SECOND_LINE}>
-        {" "}
-        · {app.lastRead ? <>Last read {app.lastRead}</> : "Has not read anything yet"}
-      </Text>
-    </Link>
-  );
+  return <Row href={app.href} name={app.name} second={`${app.reads} · ${app.lastRead ? `Last read ${app.lastRead}` : "Has not read anything yet"}`} />;
 }
 
 function AppsBlock({ data }: { data: HomeData }) {
@@ -271,7 +226,7 @@ function AppsBlock({ data }: { data: HomeData }) {
     <section aria-labelledby="home-apps-heading">
       <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <Text as="h2" className={SECTION_LABEL} id="home-apps-heading">
-          {data.appError || data.appsEmpty ? "Apps" : `${data.apps.length} ${data.apps.length === 1 ? "app" : "apps"} can read your data`}
+          Apps that can read your data
         </Text>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {data.allAppsLink ? (
@@ -324,38 +279,14 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-function FirstRun({ data, notice }: { data: HomeData; notice?: string }) {
-  // The first visit is one task: add a first data source (GRAMMAR.md 1, TaskPage).
-  return (
-    <TaskPage
-      intro="DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
-      submit={<Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link>}
-      title={data.title}
-    >
-      {notice ? <p className="rr-g-second">{notice}</p> : null}
-      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      {data.offeredSources.length > 0 ? (
-        <div aria-hidden="true" className="rr-g-buttons">
-          {data.offeredSources.map((entry) => (
-            <LogoTile iconId={entry.iconId} key={entry.iconId} name={entry.name} size="large" />
-          ))}
-        </div>
-      ) : null}
-      {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-    </TaskPage>
-  );
-}
+export function StandingOverview({ data, notice, records = [], recordsFailed = false }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean }) {
 
-export function StandingOverview({ data, notice }: { data: HomeData; notice?: string }) {
-  if (data.firstRun) {
-    return <FirstRun data={data} notice={notice} />;
-  }
 
   return (
     <ListPage
       action={data.noSources ? <Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link> : undefined}
-      summary={data.subtitle || undefined}
-      title={data.title}
+      summary={[data.title, data.subtitle].filter(Boolean).join(" · ")}
+      title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
@@ -363,6 +294,7 @@ export function StandingOverview({ data, notice }: { data: HomeData; notice?: st
       <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
+          <NewRecords entries={records} failed={recordsFailed} />
           <DataSourcesBlock data={data} />
         </div>
         <div className="min-w-0">

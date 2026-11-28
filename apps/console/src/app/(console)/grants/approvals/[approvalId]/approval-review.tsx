@@ -4,6 +4,7 @@
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
+import { Check } from "lucide-react";
 import { appSourceName } from "../../app-access.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
@@ -305,7 +306,7 @@ export function ApprovalReview({
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
   const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
-  const askingLine = [site ? new URL(site).host : "", verified === false ? "not verified" : ""].filter(Boolean).join(" · ");
+  const askingLine = [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
   const howLong = artifact
     ? artifact.expires_at
       ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>
@@ -374,7 +375,7 @@ export function ApprovalReview({
         <>
           <RowGroup label="Who is asking">
             <Row name={appName} second={askingLine || undefined} />
-            {verified === false ? <p><StateMark tone="attention">DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</StateMark></p> : null}
+            {verified === false ? <p><StateMark tone="attention" className="rr-g-state--sentence">DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</StateMark></p> : null}
           </RowGroup>
           <RowGroup label="Kinds of records">
             {sources.map(({ key, source, streams }) => (
@@ -382,8 +383,9 @@ export function ApprovalReview({
                 key={key}
                 mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
                 name={appSourceName(source) ?? "Data source not available"}
-                second={streams.map((stream) => humanizeFieldLabel(stream.name)).join(", ")}
-              />
+                >
+                {streams.map(stream => <Row key={stream.name} mark={<Check aria-hidden="true" className="rr-g-icon" />} name={humanizeFieldLabel(stream.name)} />)}
+              </Row>
             ))}
           </RowGroup>
           <RowGroup label="For how long">
