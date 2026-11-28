@@ -1152,17 +1152,21 @@ export function createConsentSourceNameLookup(
   caps: ConsentPickerCapabilities,
   ownerSubjectId: string
 ): ConsentSourceNameLookup {
-  return async ({ connectorId, connectionId, matchSourceDeclaration }) => {
+  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind }) => {
+    const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
+      const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
+      return declared?.id === connectorId && (!sourceKind || declared.kind === sourceKind);
+    };
     let displayConnectorId = connectorId;
     let manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
-    if (matchSourceDeclaration && manifest?.source_declaration?.source?.id !== connectorId) manifest = null;
+    if (matchSourceDeclaration && !declares(manifest)) manifest = null;
     if (!manifest && matchSourceDeclaration) {
       // A source declaration may use a different ID from its storage connector.
       // Match the frozen source exactly before using that connector's display text.
       try {
         const candidates = await Promise.all((await caps.listRegisteredConnectorIds()).map(async id => {
           const candidate = await caps.getConnectorManifest(id);
-          return candidate?.source_declaration?.source?.id === connectorId ? { id, manifest: candidate } : null;
+          return candidate && declares(candidate) ? { id, manifest: candidate } : null;
         }));
         const matching = candidates.filter(candidate => candidate !== null);
         const [match] = matching;
@@ -1644,6 +1648,7 @@ export type ConsentSourceName = string | { name: string | null; showAccountId: b
 
 export type ConsentSourceNameLookup = (source: {
   matchSourceDeclaration?: boolean;
+  sourceKind?: string | null;
   connectorId: string;
   connectionId: string | null;
 }) => Promise<ConsentSourceName>;
@@ -1654,7 +1659,7 @@ export async function resolvePendingSourceNames(
   resolve: ConsentSourceNameLookup
 ): Promise<ConsentSourceName[]> {
   const resolveSource = async (
-    source: { id?: string | null } | null | undefined,
+    source: { id?: string | null; kind?: string | null } | null | undefined,
     streams: Array<{ instance_ids?: string[] | null }> | null | undefined,
     matchSourceDeclaration = false
   ): Promise<ConsentSourceName> => {
@@ -1666,14 +1671,14 @@ export async function resolvePendingSourceNames(
         : []
     ))];
     try {
-      return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}) });
+      return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true, sourceKind: source?.kind ?? null } : {}) });
     } catch {
       return connectionIds.length ? { name: null, showAccountId: true } : null;
     }
   };
 
   if (pending.review?.version === "reference.batch-approval-review.v1") {
-    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams)));
+    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, true)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // Resolve display text only for the frozen identity; grant rights stay in the artifact.

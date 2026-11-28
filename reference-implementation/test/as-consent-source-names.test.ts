@@ -253,6 +253,7 @@ test("HTML consent review resolves a server name only for the frozen source and 
 			connectorId: "spotify",
 			connectionId: "cin_spotify_1",
 			matchSourceDeclaration: true,
+			sourceKind: "connector",
 		}),
 	);
 });
@@ -338,7 +339,7 @@ test("final default page visibly identifies the frozen account when its name is 
 			canonicalConnectorKey: (id: string) => id,
 			getConnectorManifest: async () => ({
 				display_name: "Spotify",
-				source_declaration: { source: { id: "spotify" } },
+				source_declaration: { source: { id: "spotify", kind: "connector" } },
 			}),
 			listActiveBindingsForGrant: async () => {
 				if (scenario === "throws") throw new Error("name store unavailable");
@@ -507,7 +508,7 @@ test("one requested account shows its id on both default steps when the connecto
 			canonicalConnectorKey: (id: string) => id,
 			getConnectorManifest: async () => ({
 				display_name: "Spotify",
-				source_declaration: { source: { id: "spotify" } },
+				source_declaration: { source: { id: "spotify", kind: "connector" } },
 			}),
 			listActiveBindingsForGrant: async () => {
 				if (scenario === "throws")
@@ -634,7 +635,7 @@ test("default frozen source label requires an exact declaration on storage hits 
 							}
 						: {
 								display_name: "Verified provider",
-								source_declaration: { source: { id: "spotify" } },
+								source_declaration: { source: { id: "spotify", kind: "connector" } },
 							},
 				listRegisteredConnectorIds: async () =>
 					hasMatch ? ["spotify", "declared-storage"] : ["spotify"],
@@ -654,5 +655,33 @@ test("default frozen source label requires an exact declaration on storage hits 
 					: /Spotify · Account cin_spotify_1/,
 			);
 		}
+	}
+});
+
+test("a manifest names a frozen source only when both id and kind match", async () => {
+	for (const declaredKind of ["connector", "provider_native"]) {
+		const caps = {
+			canonicalConnectorKey: (id: string) => id,
+			getConnectorManifest: async () => ({
+				name: "Payments connector",
+				display_name: "Payments connector",
+				source_declaration: {
+					source: { id: "https://example.test/payments", kind: declaredKind },
+				},
+			}),
+			listRegisteredConnectorIds: async () => ["payments"],
+			listActiveBindingsForOwner: async () => [],
+			projectBindingForWire: () => ({}),
+		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+		const lookup = createConsentSourceNameLookup(caps, "owner_local");
+		const named = await lookup({
+			connectorId: "https://example.test/payments",
+			connectionId: null,
+			matchSourceDeclaration: true,
+			sourceKind: "provider_native",
+		});
+		const text = typeof named === "string" ? named : (named?.name ?? null);
+		if (declaredKind === "provider_native") assert.match(String(text), /Payments connector/);
+		else assert.equal(text, null);
 	}
 });
