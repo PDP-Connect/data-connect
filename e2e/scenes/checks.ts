@@ -252,6 +252,107 @@ export function pageChecks(phone: boolean): PageFacts {
   if (trailNav && new Set(trail).size >= 2 && last && title && !title.toLowerCase().includes(last.toLowerCase()) && !last.toLowerCase().includes(title.toLowerCase()))
     add("trail-title", "medium", "W9", trailNav, `trail ends "${last}" but the title is "${title.slice(0, 60)}"`)
 
+  // The design grammar, measured on the drawn page (~/.tmp/dc-design/design/GRAMMAR.md; checks G1-G6).
+  const rectOf = (el: Element) => el.getBoundingClientRect()
+  const pageColor = backdrop(document.querySelector("main") ?? document.body)
+  /** A labelled button: the brand's `.pdpp-btn`, operator-ui's `[data-slot=button]`, or any drawn button with words. */
+  const labelledButtons = all.filter(el => (el.matches(".pdpp-btn, [data-slot='button']") || drawnButton(el)) && !el.matches("[class*='size-'], .rr-g-copy__button") && /[\p{L}\p{N}]/u.test(text(el)))
+  const filled = (el: Element) => {
+    const fill = rgba(getComputedStyle(el).backgroundColor)
+    if (fill[3] < 0.5) return false
+    // Filled means it stands out from the page by its fill, not by its edge.
+    return ratio(over(fill, pageColor), pageColor) >= 1.5
+  }
+  // Heights within a pixel are one height (sub-pixel layout).
+  const families = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b)
+    const out: number[] = []
+    for (const v of sorted) if (!out.length || v - out[out.length - 1]! > 1.5) out.push(v)
+    return out
+  }
+  const buttonHeights = families(labelledButtons.map(el => rectOf(el).height))
+  if (buttonHeights.length > 2)
+    add("two-button-heights", "medium", "G1", labelledButtons[0]!, `${buttonHeights.length} button heights on one page: ${buttonHeights.map(Math.round).join(", ")}px (at most two)`)
+  const filledButtons = labelledButtons.filter(filled)
+  const outlined = labelledButtons.filter(el => !filled(el))
+  if (filledButtons.length > 1)
+    add("one-filled-button", "medium", "G1", filledButtons[1]!, `${filledButtons.length} filled buttons: ${filledButtons.slice(0, 4).map(el => `"${text(el).slice(0, 30)}"`).join(", ")}`)
+  const smallestFilled = filledButtons.reduce<Element | null>((min, el) => (!min || rectOf(el).height < rectOf(min).height ? el : min), null)
+  const tallestOutlined = outlined.reduce<Element | null>((max, el) => (!max || rectOf(el).height > rectOf(max).height ? el : max), null)
+  if (smallestFilled && tallestOutlined && rectOf(smallestFilled).height + 1 < rectOf(tallestOutlined).height)
+    add("filled-not-smaller", "low", "G1", smallestFilled, `the filled "${text(smallestFilled).slice(0, 30)}" is ${Math.round(rectOf(smallestFilled).height)}px, the outlined "${text(tallestOutlined).slice(0, 30)}" ${Math.round(rectOf(tallestOutlined).height)}px`)
+  // Controls side by side in one line share a height.
+  const lineControls = all.filter(el => drawnButton(el) || el.matches("input:not([type=checkbox]):not([type=radio]):not([type=hidden]), select, textarea, [role=tab], [role=combobox]"))
+  const reported = new Set<Element>()
+  for (const a of lineControls) {
+    for (const b of lineControls) {
+      if (a === b || reported.has(b) || a.contains(b) || b.contains(a)) continue
+      const [ra, rb] = [rectOf(a), rectOf(b)]
+      const sameLine = Math.abs(ra.top + ra.height / 2 - (rb.top + rb.height / 2)) < 4
+      const near = rb.left >= ra.right && rb.left - ra.right < 48
+      if (sameLine && near && Math.abs(ra.height - rb.height) > 2) {
+        reported.add(b)
+        add("line-heights-differ", "medium", "G1", b, `"${text(a).slice(0, 30) || a.tagName}" is ${Math.round(ra.height)}px and "${text(b).slice(0, 30) || b.tagName}" beside it ${Math.round(rb.height)}px`)
+      }
+    }
+  }
+  // A control's words fit on one line inside it.
+  for (const el of labelledButtons.concat(all.filter(el => el.matches("[role=tab], .pdpp-chip, [data-slot='badge']")))) {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const tops = families([...range.getClientRects()].filter(r => r.width > 0 && r.height > 0).map(r => r.top))
+    const cs = getComputedStyle(el)
+    if (tops.length > 1) add("control-text-wraps", "medium", "G5", el, `the words wrap onto ${tops.length} lines inside the control: "${text(el).slice(0, 60)}"`)
+    else if (el.scrollWidth > el.clientWidth + 2 && /hidden|clip/.test(cs.overflowX)) add("control-text-clipped", "high", "G5", el, `the words are cut off inside the control: "${text(el).slice(0, 60)}"`)
+  }
+  // One row-height family per list: wrapping only makes a row taller, so a row shorter than its list's usual row is another family.
+  const rowsOf = (list: Element) => [...list.children].filter(child => visible(child) && rectOf(child).height > 0)
+  const lists = all.filter(el => el.matches("ul, ol, [role=list]") || (el.querySelector(":scope > .rr-g-row") !== null))
+  for (const list of lists) {
+    const rows = rowsOf(list)
+    if (rows.length < 3) continue
+    const heights = rows.map(row => Math.round(rectOf(row).height))
+    const counts = new Map<number, number>()
+    for (const h of heights) counts.set(h, (counts.get(h) ?? 0) + 1)
+    const usual = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]![0]
+    const short = rows.filter((_, i) => heights[i]! < usual - 4)
+    if (short.length) add("row-height-family", "low", "G2", short[0]!, `${short.length} of ${rows.length} rows are shorter than the list's usual ${usual}px row (${Math.round(rectOf(short[0]!).height)}px): "${text(short[0]!).slice(0, 50)}"`)
+  }
+  for (const row of all.filter(el => el.matches(".rr-g-row")))
+    if (rectOf(row).height < 55.5) add("row-min-height", "low", "G2", row, `row ${Math.round(rectOf(row).height)}px, under 56: "${text(row).slice(0, 50)}"`)
+  // A row whose second line holds only a button: the action belongs at the row's end.
+  for (const row of all.filter(el => el.matches("li, [role=listitem], .rr-g-row"))) {
+    const rowButtons = [...row.querySelectorAll("button, a.pdpp-btn, [data-slot='button'], [role=button]")].filter(b => visible(b) && drawnButton(b))
+    if (!rowButtons.length) continue
+    const words = [...row.querySelectorAll("*")].filter(el => visible(el) && ownText(el) && !rowButtons.some(b => b.contains(el)))
+    for (const b of rowButtons) {
+      const rb = rectOf(b)
+      const beside = words.some(el => {
+        const r = rectOf(el)
+        return r.bottom > rb.top + 2 && r.top < rb.bottom - 2
+      })
+      const above = words.some(el => rectOf(el).bottom <= rb.top + 2)
+      if (!beside && above) {
+        add("button-alone-on-line", "low", "G6", b, `the button "${text(b).slice(0, 30)}" sits alone on a line under the row's words: "${text(row).slice(0, 60)}"`)
+        break
+      }
+    }
+  }
+  // The page margin equals the token (only on pages built on the grammar's frame).
+  const frame = document.querySelector(".rr-g-page")
+  if (frame) {
+    const token = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--page-margin")) || (phone ? 16 : 32)
+    const content = document.querySelector(".rr-content")
+    const left = rectOf(frame).left - (content ? rectOf(content).left : 0)
+    if (phone ? Math.abs(left - token) > 0.5 : left + 0.5 < token) add("page-margin", "medium", "G3", frame, `page left margin ${Math.round(left)}px, the token is ${token}px`)
+  } else if (document.querySelector("main h1")) findings.push({ bar: "G3", box: [0, 0, 0, 0], detail: "the page is not built on the grammar's page frame (.rr-g-page)", rule: "no-page-kind", selector: "main", severity: "low" })
+  // Nothing that matters is folded: a fold lives only behind "Technical details" (the caller exempts technical pages).
+  for (const details of all.filter(el => el.matches("details"))) {
+    const summary = text(details.querySelector("summary") ?? details)
+    if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
+    add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
+  }
+
   const outline = [document.querySelector("header"), h1, ...document.querySelectorAll("main > *")]
     .filter((el): el is Element => Boolean(el) && visible(el as Element))
     .slice(0, 8)
@@ -270,6 +371,9 @@ export function textChecks(visibleText: string): Finding[] {
     if (codes.length) findings.push({ bar: "W4", box: [0, 0, 0, 0], detail: `code in owner text: ${codes.slice(0, 3).join(", ")} in "${line.slice(0, 100)}"`, rule: "raw-code", selector: "body", severity: "high" })
     if (/\b\w+Error:|\bat .+:\d+:\d+/.test(line))
       findings.push({ bar: "W4", box: [0, 0, 0, 0], detail: `stack or error text: "${line.slice(0, 100)}"`, rule: "raw-code", selector: "body", severity: "high" })
+    if (/^!\s/.test(line)) findings.push({ bar: "G4", box: [0, 0, 0, 0], detail: `a line starts with "!": "${line.slice(0, 100)}"`, rule: "bang-mark", selector: "body", severity: "medium" })
+    const emoji = line.match(/\p{Emoji_Presentation}|[\u{1F000}-\u{1FAFF}]|\u26A0/u)
+    if (emoji) findings.push({ bar: "G4", box: [0, 0, 0, 0], detail: `emoji ${emoji[0]} in "${line.slice(0, 100)}"`, rule: "emoji", selector: "body", severity: "low" })
   }
   return findings
 }

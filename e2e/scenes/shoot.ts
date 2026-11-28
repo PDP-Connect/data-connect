@@ -25,6 +25,9 @@ import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
 import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
 import { readCalls } from "./world/call-log.ts"
+import { formatSee } from "./hands/see.ts"
+import { chooseReveals, findReveals, hashOf, openReveal, type RevealCandidate, seeWhole, stableText } from "./reveal.ts"
+import { readFile } from "node:fs/promises"
 
 export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
@@ -45,6 +48,8 @@ export interface ShootOptions {
   readonly log: (line: string) => void
   /** The dials of each scene's world (its own, then the command line's). Default: every dependency answers. */
   readonly dialsFor?: (scene: Scene) => Dials
+  /** Open at most this many revealing controls per page (reveal.ts); 0 counts them only. */
+  readonly reveal?: number
 }
 
 export interface ShotRecord {
@@ -85,6 +90,14 @@ export interface ShotRecord {
   dials?: Dials
   /** Stand-in calls made while this page loaded, by dependency (the world's call log). */
   touched: Record<string, number>
+  /** The whole page as the hands' `see` reads it (reveal.ts `seeWhole`), a file beside the picture. */
+  see?: string
+  /** Hashes of the state's words (ids and clock times folded) and of its first-screen picture: a judge sees a state again only when one moved. */
+  hash?: { text: string; picture: string }
+  /** For a state reached by opening a control: which one. */
+  reveal?: { kind: RevealCandidate["kind"]; role: string; name: string }
+  /** On a page's base shot: the revealing controls found, opened, and left closed (and why). */
+  reveals?: { found: number; opened: string[]; skipped: { alike: number; cap: number; shell: number; stale: number } }
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
@@ -141,6 +154,21 @@ export function fillPath(path: string, seeded: Seeded): string {
 
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((f) => f)"
 
+/** The checks on a drawn page and its words. A fold is allowed on a technical page (GRAMMAR.md section 7). */
+function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
+  const technical = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
+  return [...facts.findings.filter(item => !(item.rule === "fold-outside-technical" && technical)), ...textChecks(text)]
+}
+
+/** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */
+async function describeState(page: Page, viewport: { width: number; height: number }, seeFile: string, pictureFile: string, baseUrl: string): Promise<{ hash: { text: string; picture: string } }> {
+  await page.evaluate(NAME_SHIM)
+  const whole = formatSee(await seeWhole(page, viewport), baseUrl)
+  await writeFile(seeFile, whole)
+  const picture = await readFile(pictureFile).catch(() => Buffer.from(""))
+  return { hash: { picture: hashOf(picture), text: hashOf(stableText(whole)) } }
+}
+
 async function capture(
   browser: Browser,
   owner: BrowserContext,
@@ -196,7 +224,7 @@ async function capture(
           const aria = await page.locator("body").ariaSnapshot().catch(() => "")
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
-          const checks = loading ? [] : [...facts.findings, ...textChecks(text)]
+          const checks = loading ? [] : ownerChecks(facts, text, path)
           const unexpected = unexpectedConsoleErrors(errors, scenePage.expectedConsole, text)
           if (unexpected.length && !loading)
             checks.push({ bar: "C3", box: [0, 0, 0, 0], detail: unexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
@@ -231,6 +259,64 @@ async function capture(
           }
           if (loading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
+          if (!loading) {
+            Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
+            record.see = `shots/${base}.see.txt`
+            if (options.reveal !== undefined) {
+              await page.evaluate(NAME_SHIM)
+              const chosen = chooseReveals(await page.evaluate(findReveals), { firstPage: index === 0, max: options.reveal })
+              const opened: string[] = []
+              let stale = 0
+              for (const [k, candidate] of chosen.opened.entries()) {
+                const child = await context.newPage()
+                const childErrors: string[] = []
+                child.on("console", message => {
+                  if (message.type() === "error") childErrors.push(message.text().slice(0, 300))
+                })
+                child.on("pageerror", error => childErrors.push(`pageerror: ${error.message.slice(0, 300)}`))
+                await child.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
+                await child.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
+                await delay(300)
+                const callsAt = readCalls(stack.worldDir).length
+                if (!(await openReveal(child, candidate))) {
+                  stale++
+                  await child.close()
+                  continue
+                }
+                const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
+                const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
+                const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
+                const childText = await child.innerText("body").catch(() => "")
+                await writeFile(join(shotsDir, `${childBase}.txt`), childText)
+                await writeFile(join(shotsDir, `${childBase}.aria.yml`), await child.locator("body").ariaSnapshot().catch(() => ""))
+                const childChecks = ownerChecks(childFacts, childText, path)
+                const childUnexpected = unexpectedConsoleErrors(childErrors, scenePage.expectedConsole, childText)
+                if (childUnexpected.length) childChecks.push({ bar: "C3", box: [0, 0, 0, 0], detail: childUnexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
+                const childRecord: ShotRecord = {
+                  ...record,
+                  aria: `shots/${childBase}.aria.yml`,
+                  checks: childChecks,
+                  consoleErrors: childErrors,
+                  fold: childShots.fold,
+                  fullPicture: childShots.fullPicture ? `shots/${childBase}--full.png` : `shots/${childBase}.png`,
+                  pageHeight: childShots.pageHeight,
+                  picture: `shots/${childBase}.png`,
+                  reveal: { kind: candidate.kind, name: candidate.name, role: candidate.role },
+                  reveals: undefined,
+                  see: `shots/${childBase}.see.txt`,
+                  text: `shots/${childBase}.txt`,
+                  touched: readCalls(stack.worldDir)
+                    .slice(callsAt)
+                    .reduce<Record<string, number>>((counts, call) => ({ ...counts, [call.dependency]: (counts[call.dependency] ?? 0) + 1 }), {}),
+                }
+                Object.assign(childRecord, await describeState(child, viewport, join(shotsDir, `${childBase}.see.txt`), join(shotsDir, `${childBase}.png`), stack.baseUrl))
+                records.push(childRecord)
+                opened.push(candidate.name)
+                await child.close()
+              }
+              record.reveals = { found: chosen.found, opened, skipped: { ...chosen.skipped, stale } }
+            }
+          }
           await page.close()
         }
         // Compare each loading shot with the page that followed it.

@@ -311,6 +311,7 @@ async function runShoot() {
     log: line => process.stderr.write(`${line}\n`),
     out,
     pageFilter: flag("page") ? new RegExp(flag("page") as string) : undefined,
+    reveal: flags.has("reveal") ? Number(flag("reveal") === "true" ? 8 : flag("reveal")) : undefined,
     scenes: pickScenes(),
     sizes,
     states: statesByScene(),

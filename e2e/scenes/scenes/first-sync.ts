@@ -17,6 +17,15 @@ const venmoPartial = {
   ],
 }
 
+const venmoFailedMidway = {
+  messages: [
+    venmoSecurityCheck,
+    record("profile", "u_scene_owner", { display_name: "Sam Rivera", id: "u_scene_owner", username: "sam-rivera" }),
+    record("friends", "u_scene_f1", { display_name: "Alex Chen", id: "u_scene_f1", username: "alex-chen" }),
+    failedDone("venmo_session_failed", "Venmo ended the session while transactions were being read", 2, true),
+  ],
+}
+
 /**
  * A deployed image carries no connector manifests next to the console. The server still
  * names every connection; the page must use that name and mark.
@@ -61,4 +70,7 @@ export const firstSyncScenes = [
   ),
   firstSync("first-sync-paused", "Steam: paused after the first sync", [steam("a", steamRun(2)), { on: "a", owner: "pause" }], "is paused", 7),
   firstSync("first-sync-revoked", "Steam: disconnected after the first sync", [steam("a", steamRun(2)), { on: "a", owner: "revoke" }], "was disconnected", 8),
+  // The owner's K4 state: records were staged, then the connector failed with its own code, so the
+  // staged streams were never committed. What does the owner page say about that?
+  firstSync("first-sync-failed-after-records", "Venmo: first sync failed after some records were copied", [venmo("a", venmoFailedMidway)], "Venmo", 9),
 ]

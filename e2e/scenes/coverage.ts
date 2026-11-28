@@ -40,7 +40,7 @@ export const coverage = {
     empty: ["first-sync-empty"],
     failed: ["first-sync-failed"],
     "needs-you": ["first-sync-needs-you"],
-    partial: ["first-sync-partial-after-security-check"],
+    partial: ["first-sync-partial-after-security-check", "first-sync-failed-after-records"],
     paused: ["first-sync-paused"],
     revoked: ["first-sync-revoked"],
     running: ["first-sync-running"],

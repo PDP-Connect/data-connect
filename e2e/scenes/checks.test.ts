@@ -21,7 +21,7 @@ after(() => browser.close())
 
 const CLEAN = `<header><a href="/" style="display:inline-block;padding:14px"><svg width="20" height="20"></svg>DataConnect</a></header>
 <nav aria-label="Breadcrumb"><ol><li><a href="/sources" style="display:inline-block;padding:14px">Data sources</a></li><li><span aria-current="page">Steam</span></li></ol></nav>
-<main><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></main>`
+<main class="rr-content" style="padding:0 16px"><div class="rr-g-page" data-page-kind="thing"><h1>Steam is connected.</h1><p>Your Steam data is copied.</p><a href="/x" style="display:inline-block;padding:14px 16px">See your Steam data</a></div></main>`
 
 async function rules(body: string, phone = true, width = 390) {
   const page = await browser.newPage({ viewport: { height: 844, width } })
@@ -55,6 +55,16 @@ const broken: [string, string][] = [
   ["brand-mark", `<header style="background:#111"><a href="/" style="display:inline-block;padding:14px"><svg width="24" height="24"><path d="M0 0h24v24H0z" fill="#222"/></svg>DataConnect</a></header>`],
   ["logo-link", `<header><svg width="20" height="20"></svg>DataConnect</header>`],
   ["trail-title", `<nav aria-label="Breadcrumb"><ol><li>Data sources</li><li>Venmo</li></ol></nav><h1>Steam is connected.</h1>`],
+  ["two-button-heights", `<button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">One</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Two</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:56px">Three</button>`],
+  ["one-filled-button", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Save</button><p>x</p><button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Send</button>`],
+  ["filled-not-smaller", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:32px">Sign in again</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Rename</button>`],
+  ["line-heights-differ", `<div style="display:flex;gap:8px;align-items:center"><input aria-label="Search" style="height:44px"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:30px">Go</button></div>`],
+  ["control-text-wraps", `<button style="border:1px solid #666;background:#fff;padding:0 12px;width:70px;min-height:44px">Copy details for support</button>`],
+  ["row-height-family", `<ul style="list-style:none;padding:0"><li style="height:56px">A</li><li style="height:56px">B</li><li style="height:56px">C</li><li style="height:30px">D</li></ul>`],
+  ["button-alone-on-line", `<ul style="list-style:none;padding:0"><li><p>Steam: every day at 9:00</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
+  ["page-margin", `<main class="rr-content"><div class="rr-g-page" style="margin-left:24px"><h1>Settings</h1><p>x</p></div></main>`],
+  ["fold-outside-technical", `<details><summary>What will be shared</summary><p>Your Venmo transactions</p></details>`],
+  ["no-page-kind", `<main><h1>Settings</h1><p>x</p></main>`],
 ]
 for (const [rule, body] of broken) {
   test(`${rule} fires on a page that breaks it`, async () => {
@@ -67,6 +77,25 @@ test("raw codes and stack text are found in owner text", () => {
   assert.ok(textChecks("TypeError: x at run (/app/a.js:1:2)").some(f => f.rule === "raw-code"))
   assert.equal(textChecks("Venmo asked for a new sign-in.").length, 0)
 })
+
+test("a line that starts with ! and an emoji are found in owner text", () => {
+  assert.ok(textChecks("! Storage\nThe search index needs attention.").some(f => f.rule === "bang-mark"))
+  assert.ok(textChecks("Search 🔍").some(f => f.rule === "emoji"))
+  assert.equal(textChecks("Done! Your data is copied.").filter(f => f.rule === "bang-mark" || f.rule === "emoji").length, 0)
+})
+
+const GRAMMAR_PASSING = [
+  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don't allow</button>`],
+  ["a fold behind Technical details", `<details><summary>Technical details</summary><p>ids</p></details>`],
+  ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
+  ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
+  ["a search field and its button of one height", `<div style="display:flex;gap:8px"><input aria-label="Search" style="height:44px;box-sizing:border-box"/><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Go</button></div>`],
+]
+for (const [name, body] of GRAMMAR_PASSING)
+  test(`${name} raises no grammar finding`, async () => {
+    const found = await rules(body)
+    assert.ok(![...found].some(rule => ["two-button-heights", "one-filled-button", "filled-not-smaller", "line-heights-differ", "control-text-wraps", "control-text-clipped", "row-height-family", "button-alone-on-line", "fold-outside-technical"].includes(rule)), [...found].join(","))
+  })
 
 test("a loading screen with a bar where the title goes is not 'no title'; an empty one is", () => {
   const loaded = [{ box: [0, 120, 300, 40] as [number, number, number, number], selector: "main > h1" }]
