@@ -273,6 +273,7 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     assert.ok(artifact.source);
     assert.ok(artifact.source_declaration);
 
+    const beforeDrift = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
     mutateStagedRequest(deviceCode, (request) => {
       request.client = { client_id: "MUTABLE REQUEST CLIENT", registration_mode: "pre_registered_public" };
       const requestSelection = request.selection as Record<string, unknown>;
@@ -283,6 +284,11 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
+    assert.equal(html, beforeDrift, "default approval must not change with the live request or catalog");
+    assert.match(html, /FROZEN SINGLE PURPOSE/);
+    const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+    const technicalHtml = await technical.text();
+    assert.equal(technical.status, 200, technicalHtml);
     for (const fact of [
       artifact.client.client_id,
       artifact.subject.id,
@@ -299,9 +305,10 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
       stream.time_constraint?.since,
       stream.time_constraint?.until,
     ]) {
-      assert.match(html, new RegExp(String(fact).replace(REGEXP_SPECIAL_CHARACTERS_RE, "\\$&")));
+      assert.match(technicalHtml, new RegExp(String(fact).replace(REGEXP_SPECIAL_CHARACTERS_RE, "\\$&")));
     }
     assert.doesNotMatch(html, SINGLE_DRIFT_RE);
+    assert.doesNotMatch(technicalHtml, SINGLE_DRIFT_RE);
     assert.doesNotMatch(html, SINGLE_FROZEN_FIELDS_RE);
   } finally {
     await closeServer(server);
@@ -425,6 +432,9 @@ test("client claims are frozen in final review evidence without becoming grant r
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
     assert.match(html, CONCERT_RECOMMENDATIONS_RE);
+    const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
+    assert.ok(kinds);
+    assert.doesNotMatch(kinds, CONCERT_RECOMMENDATIONS_RE, "client commitments must not become allowed record kinds");
     assert.match(html, CLIENT_CLAIM_DISCLAIMER_RE);
     assert.doesNotMatch(html, MUTABLE_CLAIM_DRIFT_RE);
 

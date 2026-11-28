@@ -15,7 +15,6 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
-import { formatConnectorNameForDisplay, humanizeFieldLabel } from "../../vendor/display/src/index.ts";
 import { createHash } from "node:crypto";
 import {
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
@@ -1155,12 +1154,7 @@ export function createConsentSourceNameLookup(
 ): ConsentSourceNameLookup {
   return async ({ connectorId, connectionId }) => {
     const manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
-    if (!manifest) {
-      // The console approval uses the declared source URL as its service identity too.
-      if (!/^https?:\/\//.test(connectorId)) return null;
-      const service = formatConnectorNameForDisplay({ connectorId });
-      return service === service.toLowerCase() ? humanizeFieldLabel(service) : service;
-    }
+    if (!manifest) return null;
 
     const connectorKey = ownerFacingConnectorKey(connectorId, caps);
     const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
@@ -1438,20 +1432,27 @@ ${rows}
 </div>`;
 }
 
-function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-surface"><h2 class="pdpp-title">Who is asking</h2><p>${ui.escapeHtml(client.displayName)}</p>${client.isUnverified ? '<p class="hosted-ui-client-trust" data-trust="unverified">Not verified.</p><p>DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</p>' : renderConsentTrustLine(client, ui)}</section>`;
+function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
+  const identity = renderAuthorshipBlock("client", "What the app says", `<p>${ui.escapeHtml(client.displayName)}</p>${claims}`, ui);
+  const trust = client.isUnverified ? '<p class="hosted-ui-client-trust" data-trust="unverified">Not verified.</p><p>DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</p>' : renderConsentTrustLine(client, ui);
+  return `<section class="hosted-ui-surface"><h2 class="pdpp-title">Who is asking</h2>${identity}${client.domainLabel ? renderAuthorshipBlock("protocol", "Website identity", `<p>${ui.escapeHtml(client.domainLabel)}</p>${trust}`, ui) : trust}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
 export function consentAccessWords(accessMode: unknown, expiresAt?: string | null): string {
   if (expiresAt) return `Access lasts until ${expiresAt}.`;
-  if ((accessMode === "single_use" || accessMode === "one_time")) return "One-time access.";
+  if (accessMode === "single_use" || accessMode === "one_time") return "One-time access.";
   if (accessMode === "continuous") return expiresAt === null ? "Access lasts until you remove it." : "Ongoing access.";
   return "Access duration is not known yet.";
 }
 
-function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(sourceName)}</span></div>` : ""}${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
+function renderContinuousAccessWarning(expiresAt: string | null | undefined, ui: ConsentUiRenderer): string {
+  const duration = expiresAt ? `Access lasts until ${expiresAt}.` : "There is no explicit expiry. Access lasts until you remove it.";
+  return `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">Ongoing access</span><span class="hosted-ui-warning-body">This app can keep reading your records. ${ui.escapeHtml(duration)}</span></div>`;
+}
+
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = ""): string {
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(sourceName)}</span></div>` : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join(""), ui)}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1644,7 +1645,8 @@ export async function resolvePendingSourceNames(
     return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
-    return [await resolveSource(pending.review.source, pending.review.resolved_streams)];
+    // The review freezes source IDs, but carries no display name. Do not re-read the live catalog.
+    return [null];
   }
   if (pending.batch) {
     return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams)));
@@ -2640,10 +2642,9 @@ function renderReviewedSingleConsentHtml(
     ui.renderPageIntro({
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
-    renderSingleConsentIdentity(clientDisplay, ui),
-    review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "",
+    renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
     renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui, sourceNames?.[0]),
-    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p></section>`,
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2666,9 +2667,7 @@ function renderReviewedSingleConsentHtml(
         renderAuthorshipBlock(
           "client",
           "Reviewed purpose",
-          [ui.renderKeyValueList(buildReviewedSelectionFacts(review)), buildClientClaimsBlock(review.client_claims, ui)]
-            .filter(Boolean)
-            .join("\n"),
+          ui.renderKeyValueList(buildReviewedSelectionFacts(review)),
           ui
         ),
         renderAuthorshipBlock(
@@ -2738,23 +2737,14 @@ export function renderPendingGrantConsentHtml(
   const requestedStreams = Array.isArray(selection.streams) ? selection.streams : [];
   const manifestStreamNames = Array.isArray(pending.manifestStreamNames) ? pending.manifestStreamNames : null;
 
-  const streamsBlock = buildStreamsBlock(requestedStreams, sourceLabel, manifestStreamNames, ui);
+  const streamsBlock = buildStreamsBlock(
+    requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ name })) : [stream]),
+    sourceLabel,
+    manifestStreamNames,
+    ui
+  );
 
   const isContinuous = selection.access_mode === "continuous";
-  const hasRetentionBound = Boolean(selection.retention?.max_duration);
-
-  let continuousBlock = "";
-  if (isContinuous) {
-    const continuousBody = hasRetentionBound
-      ? "This is long-lived access — the client may keep reading until the grant is revoked or its retention bound is reached."
-      : "This is long-lived access with no explicit expiry. The client may keep reading until you revoke the grant.";
-    continuousBlock = `
-      <div class="hosted-ui-warning" role="note">
-        <span class="hosted-ui-warning-title">Continuous access</span>
-        <span class="hosted-ui-warning-body">${ui.escapeHtml(continuousBody)}</span>
-      </div>`;
-  }
-
   // PROTOCOL: facts the owner's server enforces or verifies. The client-identity
   // origin (for CIMD clients), the source binding, the access mode, and the
   // retention bound are all server-determined — never client-asserted.
@@ -2812,20 +2802,17 @@ export function renderPendingGrantConsentHtml(
     ui.renderPageIntro({
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
-    renderSingleConsentIdentity(clientDisplay, ui),
-    selection.purpose_description ? `<p>${ui.escapeHtml(selection.purpose_description)}</p>` : "",
-    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceNames?.[0]),
-    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p></section>`,
+    renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
+    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceNames?.[0], requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : ""),
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
       children: [
         codeBlock,
         clientIdentityBlock,
-        clientClaimsBlock,
         manifestBlock,
         protocolBlock,
-        continuousBlock,
       ]
         .filter(Boolean)
         .join("\n"),

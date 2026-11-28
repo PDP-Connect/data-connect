@@ -215,20 +215,16 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	]);
 });
 
-test("HTML consent review passes resolved names after the JSON branch", async () => {
-	const seen: Array<{ connectorId: string; connectionId: string | null }> = [];
-	const app = mount(async (source) => {
-		seen.push(source);
-		return "Spotify · Personal listening";
+test("HTML consent review does not consult live source names after freezing the review", async () => {
+	let lookups = 0;
+	const app = mount(async () => {
+		lookups += 1;
+		return "Mutable catalog name";
 	});
-
 	const response = await invoke(app, "POST /consent/review", "html");
-
 	assert.equal(response.statusCode, 200);
-	assert.match(String(response.body), /Spotify · Personal listening/);
-	assert.deepEqual(seen, [
-		{ connectorId: "spotify", connectionId: "cin_spotify_1" },
-	]);
+	assert.equal(lookups, 0, "frozen review must not read live names");
+	assert.match(String(response.body), /Saved tracks/);
 });
 
 test("JSON consent review is byte-identical with or without a source-name lookup", async () => {

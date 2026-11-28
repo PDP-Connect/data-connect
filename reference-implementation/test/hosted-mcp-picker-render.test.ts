@@ -1392,11 +1392,3 @@ test("consent names leave every form, action, method, field name and posted valu
     assert.equal(JSON.stringify(pending), before, `${screen}: the pending request and its review stay untouched`);
   }
 });
-
-
-test("consent names a declared URL source when its installed manifest is unavailable", async () => {
-  const caps = makeCaps();
-  caps.getConnectorManifest = async () => null;
-  const lookup = createConsentSourceNameLookup(caps, "owner_local");
-  assert.equal(await lookup({ connectorId: "https://connectors.vana.com/steam", connectionId: null }), "Steam");
-});
