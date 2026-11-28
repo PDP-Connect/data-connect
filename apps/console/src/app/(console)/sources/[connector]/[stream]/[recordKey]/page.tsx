@@ -281,7 +281,7 @@ export default async function RecordDetailPage({
         trail={[{ href: "/explore", label: "Explore" }]}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
       >
-        {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
+        {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}
         {textPartCount ? <p className="rr-g-page__intro">{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel})} · {updatedAt}</p> : null}
         <RowGroup>
           {recordFieldEntries(record.data, fieldCapabilities, (childManifestStream as { schema?: { properties?: Record<string, unknown> } } | undefined)?.schema?.properties, detailPreview.title).map(([name, value]) => (
@@ -290,7 +290,7 @@ export default async function RecordDetailPage({
             </Field>
           ))}
         </RowGroup>
-        {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.stream} label={humanizeFieldLabel(part.stream)}>
+        {parts.filter(part => part.rows.length).map(part => <RowGroup key={part.relation ?? part.stream} label={humanizeFieldLabel(part.stream)}>
           {part.rows.map(child => {
             const metadata = partMetadata[part.stream];
             const roles = declaredRolesFromCapabilities(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => ({name, granted: field.granted !== false, role: typeof field.role === "string" ? field.role : undefined, type: field.type})));
@@ -298,7 +298,7 @@ export default async function RecordDetailPage({
           })}
           {part.allLabel ? <Row href={part.href} name={part.allLabel} /> : null}
         </RowGroup>)}
-        {parts.some(part => part.fallback) ? <RowGroup label="In this record">{parts.filter(part => part.fallback).map(part => <Row key={part.stream} href={part.href} name={humanizeFieldLabel(part.stream)} />)}</RowGroup> : null}
+        {parts.some(part => part.fallback) ? <RowGroup label="In this record">{parts.filter(part => part.fallback).map(part => <Row key={part.relation ?? part.stream} href={part.href} name={humanizeFieldLabel(part.stream)} />)}</RowGroup> : null}
       </ThingPage>}
 
     </RecordroomShellWithPalette>

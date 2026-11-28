@@ -17,8 +17,8 @@ const streams = [
 	{ name: "attachments", display: { feed_role: "part" as const } },
 ];
 const capabilities = [
-	{ name: "body", target_stream: "bodies", usable: true },
-	{ name: "files", target_stream: "attachments", usable: true },
+	{ name: "body", target_stream: "bodies", cardinality: "has_one" as const, usable: true },
+	{ name: "files", target_stream: "attachments", cardinality: "has_many" as const, usable: true },
 ];
 const body = {
 	object: "record" as const,
@@ -49,8 +49,8 @@ test("request only declared usable parts, never an ungranted expansion", () => {
 test("long declared text reads inline; attachment rows cap at five with the existing all link", () => {
 	const parts = presentRecordParts(
 		[
-			{ stream: "bodies", href: "/b" },
-			{ stream: "attachments", href: "/a" },
+			{ stream: "bodies", relation: "body", href: "/b" },
+			{ stream: "attachments", relation: "files", href: "/a" },
 		],
 		capabilities,
 		{
@@ -76,7 +76,7 @@ test("long declared text reads inline; attachment rows cap at five with the exis
 test("missing, failed or ungranted expansion falls back without disclosing text", async () => {
 	assert.equal(
 		presentRecordParts(
-			[{ stream: "bodies", href: "/b" }],
+			[{ stream: "bodies", relation: "body", href: "/b" }],
 			capabilities,
 			{},
 			metadata,
@@ -91,7 +91,7 @@ test("missing, failed or ungranted expansion falls back without disclosing text"
 	};
 	assert.deepEqual(
 		presentRecordParts(
-			[{ stream: "bodies", href: "/b" }],
+			[{ stream: "bodies", relation: "body", href: "/b" }],
 			capabilities,
 			{ body },
 			hidden,
@@ -191,4 +191,62 @@ test("a long record name fits beside its time and actually paints an ellipsis", 
 	} finally {
 		await browser.close();
 	}
+});
+
+test("cardinality keeps short singleton text inline and long collection names in rows", () => {
+	const short = { ...body, data: { text: "Hi!" } };
+	const long = { ...body, stream: "attachments", data: { text: "A".repeat(90) } };
+	const parts = presentRecordParts(
+		[
+			{ stream: "bodies", relation: "body", href: "/b" },
+			{ stream: "attachments", relation: "files", href: "/a" },
+		],
+		capabilities,
+		{ body: short, files: { data: [long], has_more: false } },
+		{ ...metadata, attachments: { ...metadata.bodies, name: "attachments" } }
+	);
+	assert.deepEqual(parts[0]?.texts, ["Hi!"]);
+	assert.deepEqual(parts[1]?.texts, []);
+	assert.deepEqual(parts[1]?.rows, [long]);
+	const undeclared = presentRecordParts(
+		[{ stream: "bodies", relation: "body", href: "/b" }],
+		[{ name: "body", target_stream: "bodies", usable: true }],
+		{ body },
+		metadata
+	);
+	assert.deepEqual(undeclared[0]?.texts, []);
+	assert.deepEqual(undeclared[0]?.rows, [body]);
+});
+
+test("each same-stream relation retains its own expansion and cardinality", () => {
+	const current = { ...body, id: "current", data: { text: "Hi!" } };
+	const archived = { ...body, id: "archived" };
+	const parts = presentRecordParts(
+		[
+			{ stream: "bodies", relation: "archive", href: "/archive" },
+			{ stream: "bodies", relation: "current", href: "/current" },
+		],
+		[
+			{ name: "archive", target_stream: "bodies", usable: false },
+			{ name: "current", target_stream: "bodies", cardinality: "has_one", usable: true },
+		],
+		{ archive: archived, current },
+		metadata
+	);
+	assert.deepEqual(parts[0]?.rows, []);
+	assert.deepEqual(parts[1]?.texts, ["Hi!"]);
+	const granted = presentRecordParts(
+		[
+			{ stream: "bodies", relation: "archive", href: "/archive" },
+			{ stream: "bodies", relation: "current", href: "/current" },
+		],
+		[
+			{ name: "archive", target_stream: "bodies", cardinality: "has_many", usable: true },
+			{ name: "current", target_stream: "bodies", cardinality: "has_one", usable: true },
+		],
+		{ archive: { data: [archived], has_more: false }, current },
+		metadata
+	);
+	assert.deepEqual(granted[0]?.rows, [archived]);
+	assert.deepEqual(granted[1]?.texts, ["Hi!"]);
 });

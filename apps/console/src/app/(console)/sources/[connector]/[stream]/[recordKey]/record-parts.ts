@@ -42,17 +42,19 @@ export async function readWithOptionalParts<T>(
 }
 
 export function presentRecordParts(
-	links: { stream: string; href: string }[],
+	links: { stream: string; relation?: string; href: string }[],
 	capabilities: ExpandCapability[],
 	expanded: StreamRecord["expanded"] = {},
 	metadata: Record<string, StreamMetadata | null> = {},
 ) {
 	return links.map((link) => {
 		const capability = capabilities.find(
-			(item) => (item.target_stream ?? item.stream) === link.stream,
+			(item) => item.name === link.relation &&
+				(item.target_stream ?? item.stream) === link.stream,
 		);
 		const value =
-			capability?.usable === true ? expanded?.[capability.name] : undefined;
+			capability?.usable === true && capability.granted !== false
+				? expanded?.[capability.name] : undefined;
 		const records = value ? ("id" in value ? [value] : value.data) : [];
 		const texts: string[] = [];
 		const rows: StreamRecord[] = [];
@@ -62,9 +64,10 @@ export function presentRecordParts(
 			).flatMap(([name, field]) => {
 				const value = record.data[name];
 				return field.granted !== false &&
+					capability?.cardinality === "has_one" &&
 					field.role === "primary-title" &&
 					typeof value === "string" &&
-					(value.length > 60 || value.includes("\n"))
+					value.trim() !== ""
 					? [value]
 					: [];
 			});
