@@ -215,16 +215,41 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	]);
 });
 
-test("HTML consent review does not consult live source names after freezing the review", async () => {
-	let lookups = 0;
-	const app = mount(async () => {
-		lookups += 1;
-		return "Mutable catalog name";
-	});
-	const response = await invoke(app, "POST /consent/review", "html");
-	assert.equal(response.statusCode, 200);
-	assert.equal(lookups, 0, "frozen review must not read live names");
-	assert.match(String(response.body), /Spotify · Account cin_spotify_1/);
+test("HTML consent review resolves a server name only for the frozen source and account", async () => {
+	const pending = structuredClone(PENDING);
+	pending.request.source_binding = {
+		id: "different-provider",
+		kind: "connector",
+	};
+	pending.request.selection = {
+		streams: [{ name: "other_records", instance_ids: ["different-account"] }],
+	};
+	const seen: Array<{ connectorId: string; connectionId: string | null }> = [];
+	const app = mount(async (source) => {
+		seen.push(source);
+		return source.connectorId === "spotify" &&
+			source.connectionId === "cin_spotify_1"
+			? "Spotify · Personal listening"
+			: "DIFFERENT SOURCE";
+	}, pending);
+	for (const route of ["GET /consent", "POST /consent/review"]) {
+		const response = await invoke(app, route, "html");
+		assert.equal(response.statusCode, 200);
+		assert.match(String(response.body), /Spotify · Personal listening/);
+		assert.ok(!String(response.body).includes("DIFFERENT SOURCE"));
+		assert.ok(String(response.body).includes('data-source-id="spotify"'));
+		assert.ok(
+			String(response.body).includes('data-account-ids="cin_spotify_1"'),
+		);
+	}
+	assert.deepEqual(
+		seen,
+		Array(2).fill({
+			connectorId: "spotify",
+			connectionId: "cin_spotify_1",
+			matchSourceDeclaration: true,
+		}),
+	);
 });
 
 test("JSON consent review is byte-identical with or without a source-name lookup", async () => {
@@ -269,4 +294,27 @@ test("reviewed source fallback preserves distinct frozen URLs with the same path
 			"default approval must preserve the complete frozen source identity",
 		);
 	}
+});
+
+test("reviewed accounts with the same display name retain distinct frozen identifiers", async () => {
+	const pending = structuredClone(PENDING);
+	assert.ok(pending.review?.version === "reference.approval-review.v1");
+	pending.review.resolved_streams[0].instance_ids = [
+		"first-account",
+		"second-account",
+	];
+	const seen: Array<string | null> = [];
+	const app = mount(async ({ connectionId }) => {
+		seen.push(connectionId);
+		return "Spotify · Listening";
+	}, pending);
+	const response = await invoke(app, "GET /consent", "html");
+	const html = String(response.body);
+	assert.match(html, /Spotify · Listening \(Account first-account\)/);
+	assert.match(html, /Spotify · Listening \(Account second-account\)/);
+	assert.deepEqual(seen, ["first-account", "second-account"]);
+	assert.match(
+		html,
+		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify · Listening/,
+	);
 });

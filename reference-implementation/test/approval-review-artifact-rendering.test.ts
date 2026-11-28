@@ -25,7 +25,7 @@ const CLIENT_CLAIM_DISCLAIMER_RE = /not enforced by your server/i;
 const CONCERT_RECOMMENDATIONS_RE = /Only use this for concert recommendations/;
 const MUTABLE_CLAIM_DRIFT_RE = /MUTABLE CLAIM DRIFT/;
 const REGEXP_SPECIAL_CHARACTERS_RE = /[.*+?^${}()|[\]\\]/g;
-const SINGLE_DRIFT_RE = /MUTABLE REQUEST|MUTABLE CATALOG DRIFT|drift\.example\.test/;
+const SINGLE_DRIFT_RE = /MUTABLE REQUEST|drift\.example\.test/;
 const SINGLE_FROZEN_FIELDS_RE = /name="subject_id"|name="ai_training_consented"/;
 
 interface TestHttpServer {
@@ -284,7 +284,7 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
-    assert.equal(html, beforeDrift, "default approval must not change with the live request or catalog");
+    assert.equal(withoutSourceDisplayName(html), withoutSourceDisplayName(beforeDrift), "only the display name of the frozen source may change with the catalog");
     assert.match(html, /FROZEN SINGLE PURPOSE/);
     const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
     const technicalHtml = await technical.text();
@@ -461,6 +461,14 @@ test("client claims are frozen in final review evidence without becoming grant r
   }
 });
 
+function withoutSourceDisplayName(html: string): string {
+  const name = html.match(/data-source-id="[^"]*" data-account-ids="[^"]*"><span>([^<]*)<\/span>/)?.[1];
+  assert.ok(name, "server-authored display name is present beside frozen identity evidence");
+  return html
+    .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2")
+    .replace(/(data-source-id="[^"]*" data-account-ids="[^"]*"><span>)[^<]*(<\/span>)/, "$1SERVER DISPLAY NAME$2");
+}
+
 async function defaultPage(asUrl: string, requestUri: string): Promise<string> {
   const response = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
   const html = await response.text();
@@ -476,7 +484,7 @@ test("final default approval distinguishes two accounts of the same provider and
     assert.ok(original);
     const secondId = "cin_approval_artifact_second";
     await store.upsert({ ...original, connectorInstanceId: secondId, displayName: "Work listening", sourceBindingKey: secondId });
-    for (const [id, label, other] of [[INSTANCE_ID, INSTANCE_ID, secondId], [secondId, secondId, INSTANCE_ID]]) {
+    for (const [id, label, other] of [[INSTANCE_ID, "Frozen approval account", "Work listening"], [secondId, "Work listening", "Frozen approval account"]]) {
       const detail = selection("Recommendations");
       const streams = detail.streams as Array<Record<string, unknown>>;
       streams[0].instance_ids = [id];
@@ -492,8 +500,12 @@ test("final default approval distinguishes two accounts of the same provider and
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       assert.ok(deviceCode);
       mutateStagedRequest(deviceCode, () => {});
-      await store.upsert({ ...original, displayName: "MUTABLE ACCOUNT" });
-      assert.equal(await defaultPage(asUrl, requestUri), html);
+      const account = await store.get(id);
+      assert.ok(account);
+      await store.upsert({ ...account, displayName: "Renamed same account" });
+      const renamed = await defaultPage(asUrl, requestUri);
+      assert.match(renamed, /Renamed same account/);
+      assert.equal(withoutSourceDisplayName(renamed), withoutSourceDisplayName(html));
     }
   } finally { await closeServer(server); }
 });
@@ -526,5 +538,28 @@ test("default initial and final approval show retention separately from read dur
       assert.ok(row?.user_code);
       assert.ok(html.includes(row.user_code));
     }
+  } finally { await closeServer(server); }
+});
+
+
+test("a changed live catalog cannot name a different source on the frozen final approval", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("Recommendations")]);
+    const reviewed = await finalizeJsonReview(asUrl, requestUri);
+    const before = await defaultPage(asUrl, requestUri);
+    for (const row of getDb().prepare("SELECT manifest FROM connectors").all<{ manifest: string }>()) {
+      const manifest = JSON.parse(row.manifest);
+      manifest.name = "DIFFERENT SOURCE";
+      manifest.display_name = "DIFFERENT SOURCE";
+      manifest.source_declaration.source.id = "https://different.example.test/source";
+      getDb().prepare("UPDATE connectors SET manifest = ? WHERE manifest = ?").run(JSON.stringify(manifest), row.manifest);
+    }
+    const after = await defaultPage(asUrl, requestUri);
+    assert.doesNotMatch(after, /DIFFERENT SOURCE|different\.example\.test/);
+    assert.ok(after.includes(`data-source-id="${SOURCE_ID}"`));
+    assert.ok(after.includes(`data-account-ids="${INSTANCE_ID}"`));
+    assert.equal(withoutSourceDisplayName(after), withoutSourceDisplayName(before));
+    assert.deepEqual((await finalizeJsonReview(asUrl, requestUri)).artifact, reviewed.artifact);
   } finally { await closeServer(server); }
 });
