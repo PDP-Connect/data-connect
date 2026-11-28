@@ -6,7 +6,6 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { CheckPage } from "../../../../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
-import { StateMark } from "../../../../components/state-mark.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
@@ -294,7 +293,7 @@ function StreamHealthReport({
                 label="check"
                 name={humanizeFieldLabel(field.name)}
                 second={field.nullCount > 0
-                  ? <StateMark tone="attention">{`${field.nullCount.toLocaleString()} checked record${field.nullCount === 1 ? " is" : "s are"} missing ${humanizeFieldLabel(field.name)}.`}</StateMark>
+                  ? `${field.nullCount.toLocaleString()} checked record${field.nullCount === 1 ? " is" : "s are"} missing ${humanizeFieldLabel(field.name)}.`
                   : `Every checked record has ${humanizeFieldLabel(field.name)}.`}
               />
             ))
