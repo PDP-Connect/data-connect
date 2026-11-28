@@ -1,0 +1,77 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One chat-completions call to an OpenAI-compatible endpoint, with tools.
+ * SCENES_MODEL_BASE_URL (ending in /v1), SCENES_MODEL_KEY, SCENES_MODEL. The key is read
+ * from the environment only and never printed or written.
+ */
+
+export interface ModelConfig {
+  readonly baseUrl: string
+  readonly key: string
+  readonly model: string
+}
+
+export class ModelError extends Error {}
+
+export function modelConfig(env: NodeJS.ProcessEnv = process.env): ModelConfig {
+  const missing = ["SCENES_MODEL_BASE_URL", "SCENES_MODEL_KEY", "SCENES_MODEL"].filter(name => !env[name])
+  if (missing.length) throw new ModelError(`Missing ${missing.join(", ")}`)
+  return { baseUrl: env.SCENES_MODEL_BASE_URL!.replace(/\/$/, ""), key: env.SCENES_MODEL_KEY!, model: env.SCENES_MODEL! }
+}
+
+export type Message =
+  | { role: "system" | "user"; content: string | readonly ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[] }
+  | { role: "assistant"; content: string | null; tool_calls?: readonly ToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string }
+
+export interface ToolCall {
+  readonly id: string
+  readonly type: "function"
+  readonly function: { readonly name: string; readonly arguments: string }
+}
+
+export interface Tool {
+  readonly type: "function"
+  readonly function: { readonly name: string; readonly description: string; readonly parameters: Record<string, unknown> }
+}
+
+export interface Reply {
+  readonly message: { content: string | null; tool_calls?: readonly ToolCall[] }
+  readonly usage: { prompt: number; completion: number }
+  /** The model the endpoint says answered. */
+  readonly answeredBy: string | null
+  readonly ms: number
+}
+
+export async function chat(config: ModelConfig, messages: readonly Message[], tools: readonly Tool[], timeoutMs = 180_000): Promise<Reply> {
+  const started = Date.now()
+  let response: Response
+  try {
+    response = await fetch(`${config.baseUrl}/chat/completions`, {
+      body: JSON.stringify({ max_tokens: 800, messages, model: config.model, temperature: 0.3, tool_choice: "required", tools }),
+      headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    throw new ModelError(`The model endpoint did not answer: ${(error as Error).message}`)
+  }
+  const text = await response.text()
+  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${text.slice(0, 300)}`)
+  let body: any
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new ModelError(`The model endpoint did not answer JSON: ${text.slice(0, 200)}`)
+  }
+  const message = body.choices?.[0]?.message
+  if (!message) throw new ModelError(`The model answered no message: ${text.slice(0, 200)}`)
+  return {
+    answeredBy: body.model ?? null,
+    message: { content: message.content ?? null, tool_calls: message.tool_calls },
+    ms: Date.now() - started,
+    usage: { completion: body.usage?.completion_tokens ?? 0, prompt: body.usage?.prompt_tokens ?? 0 },
+  }
+}

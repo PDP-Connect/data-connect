@@ -514,6 +514,69 @@ async function switcher() {
   await runSwitcher({ codeRoot: codeRoot(), log: line => process.stderr.write(`${line}\n`), port, scenes: [...scenes] })
 }
 
+/**
+ * walk --job <id> [--world <w>] [--dial k=v] [--attempts N] [--view text|picture] [--steps 25] [--minutes 15] --out <dir>
+ * walk --all [--attempts N] [--jobs 2] --out <dir>: every job in every world it applies to, healthy and
+ * with each dependency it uses down or slow.
+ */
+async function walkCommand() {
+  const root = codeRoot()
+  checkStaleOrExit(root)
+  const { modelConfig, ModelError } = await import("./walk/model.ts")
+  const { jobs, findJob } = await import("./jobs/index.ts")
+  const { runPlan, summaryTable } = await import("./walk/run.ts")
+  const { faultValues } = await import("./faults.ts")
+  let config: ReturnType<typeof modelConfig>
+  try {
+    config = modelConfig()
+  } catch (error) {
+    if (error instanceof ModelError) fail("environment", error.message, "Set SCENES_MODEL_BASE_URL, SCENES_MODEL_KEY and SCENES_MODEL (an OpenAI-compatible endpoint)")
+    throw error
+  }
+  const out = resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") ?? join(homedir(), ".tmp/dc-scenes-walks"))
+  const view = (flag("view") ?? "text") as "text" | "picture"
+  if (view !== "text" && view !== "picture") fail("usage", "--view takes text or picture", "Example: --view picture")
+  const options = { attempts: Number(flag("attempts") ?? 3), codeRoot: root, config, log: (line: string) => process.stderr.write(`${line}\n`), maxMs: Number(flag("minutes") ?? 15) * 60_000, maxSteps: Number(flag("steps") ?? 25), out, view }
+  type Plan = Parameters<typeof runPlan>[0]
+  let plans: Plan[]
+  if (flags.has("all")) {
+    plans = jobs
+      .filter(job => !job.blocked)
+      .flatMap(job =>
+        job.worlds.flatMap(world => [
+          { dialLabel: "", dials: DEFAULT_DIALS, job, world },
+          ...job.uses.flatMap(dependency =>
+            faultValues(dependency as never).map(value => ({ dialLabel: `${dependency}=${value}`, dials: withDials(DEFAULT_DIALS, [`${dependency}=${value}`]), job, world }))
+          ),
+        ])
+      )
+  } else {
+    const job = findJob(flag("job") ?? "")
+    if (!job) fail("usage", `Unknown job: ${flag("job") ?? "(none)"}`, `Jobs: ${jobs.map(item => item.id).join(", ")}`)
+    if (job.blocked) fail("usage", `Job ${job.id} is blocked: ${job.blocked}`, "Pick a job without `blocked`")
+    const world = flag("world") ?? job.worlds[0]!
+    const dialList = flags.get("dial") ?? []
+    let dials: Dials
+    try {
+      dials = withDials(DEFAULT_DIALS, dialList)
+    } catch (error) {
+      if (error instanceof DialError) fail("usage", error.message, "Example: --dial catalogue=down")
+      throw error
+    }
+    plans = [{ dialLabel: dialList.join(","), dials, job, world }]
+  }
+  const queue = [...plans]
+  const summaries: Awaited<ReturnType<typeof runPlan>>[] = []
+  const worker = async () => {
+    for (let plan = queue.shift(); plan; plan = queue.shift()) summaries.push(await runPlan(plan, options))
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Number(flag("jobs") ?? 1)) }, worker))
+  mkdirSync(out, { recursive: true })
+  writeFileSync(join(out, "walks.json"), `${JSON.stringify(summaries, null, 2)}\n`)
+  writeFileSync(join(out, "walks.md"), `${summaryTable(summaries)}\n`)
+  emit({ out, walks: summaries }, () => summaryTable(summaries))
+}
+
 const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
 
 function upWorld() {
@@ -543,6 +606,7 @@ const commands: Record<string, () => unknown> = {
   switcher,
   trace: () => trace(cli),
   up: upWorld,
+  walk: walkCommand,
 }
 if (command && flags.has("help")) {
   writeAll(1, `${HELP[command] ?? `${command}: see e2e/scenes/README.md`}\n`)

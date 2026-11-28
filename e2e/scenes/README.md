@@ -30,6 +30,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `catalogue kinds` | `npm --prefix e2e run -s scenes -- catalogue kinds` (each connector kind and its connectors) |
 | `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
 | `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
+| `walk` | `npm --prefix e2e run -s scenes -- walk --job update-one --attempts 3 --out ~/.tmp/walks` (a model does a job; see "Walks") |
 | `switcher` | `npm --prefix e2e run -s scenes -- switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
@@ -92,6 +93,21 @@ $ scenes act w1 press 4 --human
 the page changed: "Amazon | 0.2.28"; 1 line gone
 $ scenes trace w1 --out ~/.tmp/update.md && scenes down w1
 ```
+
+## Walks
+
+`scenes walk --job <id> [--world <w>] [--dial k=v] [--attempts 3] [--view text|picture] --out <dir>`
+gives a chat model (any OpenAI-compatible endpoint: `SCENES_MODEL_BASE_URL`, `SCENES_MODEL_KEY`,
+`SCENES_MODEL`; the key is never printed) the owner's sentence from `jobs/index.ts`, a short persona
+and three tools, `see`, `act` and `finish`. Each attempt starts a fresh world. The outcome is the
+job's check on facts before and after, never the model's word. Stops: passed, misled (said done,
+check failed), gave up, out of steps, out of time, error (model or tool; not a product result). In a
+fault world (`--dial catalogue=down`) the outcome is whether the owner was told what is wrong and what
+to do, for the truth judge. Each attempt writes `walk.json` (trace, first press against the job's
+valid first presses, acts against the shortest verified path, repeats, dead ends, recoveries,
+tokens, model and world time apart); each plan a `summary.json` of distributions. `walk --all`
+runs every unblocked job in each of its worlds, healthy and with each dependency it uses failing.
+`--view picture` sends the phone picture with numbered marks (the unmarked picture is kept).
 
 ## The switcher (for a phone)
 

@@ -59,6 +59,11 @@ export const HELP: Record<string, string> = {
   the page it shows. Choosing one starts it (or reuses it) and shows its address and dials as buttons;
   Open signs the phone in without showing the password.
   Example: scenes switcher --port 18749`,
+  walk: `walk --job <id> [--world <w>] [--dial name=value] [--attempts 3] [--view text|picture] [--steps 25] [--minutes 15] --out <dir>
+walk --all [--attempts 3] [--jobs 1] --out <dir>
+  A model tries a job through see, act and finish only (SCENES_MODEL_BASE_URL, SCENES_MODEL_KEY,
+  SCENES_MODEL). The outcome is decided by the job's check on facts, never by what the model says.
+  Example: scenes walk --job update-one --attempts 3 --out ~/.tmp/walks`,
   up: `up <scene|world> [--dial name=value] [--then name=value] [--size phone|desktop] [--signed-out] [--minutes 120] [--shape file]
   Start a world and return when it is ready and signed in (phone size by default). Prints its id and
   address. The owner password is never printed; passwordFile is for a person opening the address.
