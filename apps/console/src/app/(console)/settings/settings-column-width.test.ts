@@ -30,6 +30,7 @@ test("no fixed or minimum width on the Settings column", () => {
 test("the pairing toggle can wrap its long label on a phone", () => {
 	const pairing = readFileSync(new URL("./desktop-pairing-setting.tsx", import.meta.url), "utf8");
 	assert.match(pairing, /<Row expanded=\{expanded\}[^>]*name="Connect a DataConnect app on another computer"/);
-	assert.match(rule(".rr-g-row"), /grid-template-columns: minmax\(0, 1fr\) auto/);
+	assert.match(rule(".rr-g-row"), /flex-wrap: wrap;/);
+	assert.match(rule(".rr-g-row__text"), /flex: 1 1 12rem;\s*min-width: 0;/);
 	assert.match(rule(".rr-g-row__name"), /overflow-wrap: anywhere/);
 });
