@@ -68,3 +68,12 @@ test("round-4: figures require a declared monetary unit and retain tabular styli
     assert.equal(html.includes("$12.34"), currency);
   }
 });
+
+test("round-4: a manifest's singular summary noun names only its declared stream", async () => {
+  const manifest = {...manifests[2], mobile: {pageshim: {summary: {stream: "owned_games", singular: "game"}}}};
+  const entries = await presentTimelineRecords([record("steam", "owned_games", {id: "1"}), record("steam", "profile", {steamid: "1"})], [], {listConnectorManifests: async () => [manifest]} as unknown as DashboardDataSource);
+  assert.equal(exploreRecordRow(entries[0]!).title, "Game");
+  assert.equal(exploreRecordRow(entries[1]!).title, "Profile");
+  const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: 0}));
+  assert.doesNotMatch(html, /Owned games ·/);
+});

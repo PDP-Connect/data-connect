@@ -8,7 +8,7 @@ import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
 export function RecordRow({ entry, now, underDayHeading = false }: { entry: ExplorerFeedEntry; now: number; underDayHeading?: boolean }) {
   const row = exploreRecordRow(entry, now);
-  const named = row.title !== row.kind;
+  const named = row.title !== (entry.recordLabel ?? row.kind);
   return (
     <Row
       name={row.title}
