@@ -10,7 +10,7 @@ import test from "node:test";
 // GRAMMAR.md 1: the page kind owns the column now, so the track is checked where it is drawn.
 const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
 const grammar = readFileSync(new URL("../../../styles/grammar.css", import.meta.url), "utf8");
-const rule = (selector: string) => new RegExp(`${selector.replace(/[.]/g, "\\.")} \\{([^}]*)\\}`).exec(grammar)?.[1] ?? "";
+const rule = (selector: string) => new RegExp(`^${selector.replace(/[.]/g, "\\.")} \\{([^}]*)\\}`, "m").exec(grammar)?.[1] ?? "";
 
 test("the Settings column is a shrinkable single track", () => {
 	assert.match(source, /<ListPage\b/);
