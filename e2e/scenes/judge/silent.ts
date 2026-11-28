@@ -55,7 +55,8 @@ export const routeKey = (url: string) => {
   } catch {
     // Already a path.
   }
-  return (path.replace(/\/$/, "") || "/").replace(/\/(cin|run|grt|cli)_[\w-]+/g, "/[id]")
+  // Seeded ids (cin_..., run_...) and scene placeholders ({conn:a}, %7Bconn%3Aa%7D) are one page.
+  return (decodeURIComponent(path.split("?")[0]!).replace(/\/$/, "") || "/").replace(/\/((cin|run|grt|cli)_[\w-]+|\{[\w:-]+\})/g, "/[id]")
 }
 
 /** Key for controlsNeeding: dependency and page. */

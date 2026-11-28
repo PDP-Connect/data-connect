@@ -14,7 +14,7 @@ import { test } from "node:test"
 import { claim, releaseClaim } from "./claims.ts"
 import { hostAlive } from "./hands/registry.ts"
 import { collect, NOT_THE_PAGE, pathPattern, writeCase } from "./judge/cases.ts"
-import { controlsNeeding, silentCheck } from "./judge/silent.ts"
+import { controlsNeeding, routeKey, silentCheck } from "./judge/silent.ts"
 import { findJob, polarity } from "./jobs/index.ts"
 import type { Seen } from "./jobs/types.ts"
 import { addFindings, applyRecheck, type Ledger } from "./ledger/ledger.ts"
@@ -274,4 +274,10 @@ test("a judged page must be the page asked for: placeholders match one segment; 
   assert.equal(NOT_THE_PAGE.routes.test("/owner/login"), true)
   assert.equal(NOT_THE_PAGE.routes.test("/settings/sign-in"), false)
   assert.equal(NOT_THE_PAGE.words.test("page /x\n\n# This page does not exist.\n"), true)
+})
+
+test("silent-faults: a scene page with a placeholder and the seeded page it opened are one page", () => {
+  assert.equal(routeKey("/sources/{conn:a}"), "/sources/[id]")
+  assert.equal(routeKey("http://h/sources/cin_abc123?x=1"), "/sources/[id]")
+  assert.equal(routeKey("/syncs/{run:a}/stream?auto_open=1"), "/syncs/[id]/stream")
 })
