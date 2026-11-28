@@ -146,7 +146,7 @@ export function AppPage({
       {showRemoveAll ? (
         <RowGroup>
           <p className="rr-g-second">{app.name} will no longer be able to read your data. It keeps anything it already read.</p>
-          <Button tone="danger" onClick={() => removal.setQuestion("all")}>Remove access</Button>
+          <div className="rr-g-buttons"><Button tone="danger" onClick={() => removal.setQuestion("all")}>Remove access</Button></div>
             {question(
               "all",
               `Remove ${app.name}'s access?`,
