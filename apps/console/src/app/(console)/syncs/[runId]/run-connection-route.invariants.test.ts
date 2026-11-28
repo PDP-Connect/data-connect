@@ -27,7 +27,7 @@ test("all run source links share the encoded resolved connection route", async (
 
 test("the header no longer duplicates the source breadcrumb in its description", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  const headerStart = src.indexOf("<ThingPage");
+  const headerStart = src.indexOf("<TechnicalPage");
   const headerEnd = src.indexOf("<CurrentAssistanceSection", headerStart);
   const header = src.slice(headerStart, headerEnd);
   // GRAMMAR.md 2: the page kind's head takes the trail and the intro.

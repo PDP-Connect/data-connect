@@ -20,9 +20,15 @@ export default async function RemoteAccessPage({ searchParams }: { searchParams?
   const address = managed ? null : practice ? practice.publicAddress : (await loadSettingsSummary()).publicAddress
   return (
     <RecordroomShellWithPalette>
-      <TaskPage id="remote-access" title="Remote access" trail={settingsTrail("Remote access")}>
-        {!managed ? <ServerRemoteAccess address={address} /> : practice ? <RemoteAccessPractice appVersion={identity.version} name={practice.name} /> : <RemoteAccessSetting appVersion={identity.version} />}
-      </TaskPage>
+      {!managed ? (
+        <TaskPage id="remote-access" title="Remote access" trail={settingsTrail("Remote access")}>
+          <ServerRemoteAccess address={address} />
+        </TaskPage>
+      ) : practice ? (
+        <RemoteAccessPractice appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} name={practice.name} />
+      ) : (
+        <RemoteAccessSetting appVersion={identity.version} frame={{ title: "Remote access", trail: settingsTrail("Remote access") }} />
+      )}
     </RecordroomShellWithPalette>
   )
 }

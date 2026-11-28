@@ -63,7 +63,7 @@ export function reach(page: string): string[] {
 
 /** A technical page (the target of "Technical details") may fold raw answers; nothing else may. */
 export function isTechnicalFile(file: string): boolean {
-  return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file);
+  return /\/technical\//.test(file) || /technical-page\.tsx$/.test(file) || /<TechnicalPage\b/.test(readFileSync(file, "utf8"));
 }
 
 const count = (source: string, pattern: RegExp) => (source.match(pattern) ?? []).length;
@@ -118,7 +118,7 @@ export function pageCounts(page: string): PageCounts {
 
 /** Whether the page is drawn by one of the four page kinds. */
 export function usesPageKind(page: string): boolean {
-  return reach(page).some((file) => /<(?:ListPage|ThingPage|TaskPage|CheckPage)\b/.test(readFileSync(file, "utf8")));
+  return reach(page).some((file) => /<(?:ListPage|ThingPage|TaskPage|CheckPage|TechnicalPage|DocumentPage)\b/.test(readFileSync(file, "utf8")));
 }
 
 /** Every `.tsx` file under `src/app` that is not a test. */

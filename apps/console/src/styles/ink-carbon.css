@@ -140,6 +140,7 @@
   --page-margin: 32px;
   --page-width: 64rem;
   --page-width-task: 42rem;
+  --page-width-reading: 40rem;
   --head-gap: 8px;
   --group-gap: 32px;
   /* Row: [mark] name / one second line … [trailing]. */

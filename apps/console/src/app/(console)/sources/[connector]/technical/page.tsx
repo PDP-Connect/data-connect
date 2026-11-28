@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ThingPage } from "../../../components/page-kinds.tsx";
+import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../../components/row.tsx";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
 import {
@@ -11,7 +11,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function TechnicalPage({
+export default async function SourceTechnicalRoute({
 	params,
 	searchParams,
 }: {
@@ -29,7 +29,7 @@ export default async function TechnicalPage({
 			: await loadConnectorPageModel(decodeURIComponent(connector));
 	return (
 		<RecordroomShellWithPalette>
-			<ThingPage
+			<TechnicalPage
 				intro="Ids, logs and measurements for whoever is helping you with a problem."
 				title={`Technical details for ${model.displayName}`}
 				trail={[{ href: "/sources", label: "Data sources" }, { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" }]}
@@ -43,7 +43,7 @@ export default async function TechnicalPage({
 					dangerError={sp.error}
 					dangerMessage={sp.message}
 				/>
-			</ThingPage>
+			</TechnicalPage>
 		</RecordroomShellWithPalette>
 	);
 }

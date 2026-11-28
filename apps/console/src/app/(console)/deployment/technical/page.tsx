@@ -6,7 +6,7 @@ import {
   isDeploymentIndexing,
 } from "@pdpp/operator-ui/components/views/deployment-diagnostics-view"
 import { retainedBytesFromDatasetSummary } from "@pdpp/operator-ui/lib/storage-footprint"
-import { ThingPage } from "../../components/page-kinds.tsx"
+import { TechnicalPage } from "../../components/page-kinds.tsx"
 import { Row, RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { loadConnectorSummaryPage } from "../../components/connector-summary-page.tsx"
@@ -144,7 +144,7 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <ThingPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }, { label: "Technical details" }]}>
+      <TechnicalPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }, { label: "Technical details" }]}>
         <NotificationDiagnostics />
         <nav aria-label="Server settings">
           <RowGroup>
@@ -184,7 +184,7 @@ export default async function DeploymentPage({
             topRecords={topRecords}
           />
         </details>
-      </ThingPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   )
 }

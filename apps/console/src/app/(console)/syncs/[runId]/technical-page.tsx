@@ -8,7 +8,7 @@ import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import Link from "next/link";
-import { ThingPage } from "../../components/page-kinds.tsx";
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -245,7 +245,7 @@ export default async function RunDetailPage({
   return (
     <RecordroomShellWithPalette>
       <RunDetailPoller enabled={active} />
-      <ThingPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={[
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={[
           { href: dashboardRoutes.section.runs, label: "Sync history" },
           ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []),
           { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` },
@@ -314,7 +314,7 @@ export default async function RunDetailPage({
           </Section>
         </div>
       </div>
-      </ThingPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

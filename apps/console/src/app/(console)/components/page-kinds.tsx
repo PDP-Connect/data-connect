@@ -10,6 +10,9 @@
  *   ThingPage  a head with the thing's mark and name, a state line with its one action, groups of rows
  *   TaskPage   a head that says the task, the facts needed to decide, one filled button last
  *   CheckPage  a head, a one-sentence verdict, rows of what was checked
+ *   TechnicalPage  the target of "Technical details": ids, raw answers and logs in groups; the one
+ *                  kind where raw values are set in monospace and folds are allowed
+ *   DocumentPage   something to read (Privacy): the head, then prose at reading width
  *
  * Sizes come from the Grammar tokens in styles/ink-carbon.css, drawn by styles/grammar.css.
  */
@@ -19,7 +22,7 @@ import type { ReactNode } from "react";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 export type Crumb = { href?: string; label: string };
-export type PageKind = "list" | "thing" | "task" | "check";
+export type PageKind = "list" | "thing" | "task" | "check" | "technical" | "document";
 
 type FrameProps = {
   kind: PageKind;
@@ -116,4 +119,21 @@ export function TaskPage({ submit, ...rest }: Common & { submit?: ReactNode }) {
 /** Server, a failed sync, any "what went wrong". */
 export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }) {
   return <PageFrame kind="check" {...rest} state={verdict} />;
+}
+
+/**
+ * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
+ * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
+ */
+export function TechnicalPage(props: Common & { mark?: ReactNode }) {
+  return <PageFrame kind="technical" {...props} />;
+}
+
+/** A page to read, not to act on (Privacy): the head, then prose at reading width. */
+export function DocumentPage({ children, ...rest }: Common) {
+  return (
+    <PageFrame kind="document" {...rest}>
+      <div className="rr-g-prose">{children}</div>
+    </PageFrame>
+  );
 }

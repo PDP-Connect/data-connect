@@ -185,16 +185,19 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
   const failure = sentenceEnd < 0 ? error.message : error.message.slice(0, sentenceEnd + 1);
   const nextStep = sentenceEnd < 0 ? null : error.message.slice(sentenceEnd + 2);
   return (
-    <div className="grid gap-2" data-status={recovery.status} role="alert">
-      <p className="text-sm">{failure}</p>
-      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="text-sm text-muted-foreground">{nextStep}</p> : null}
+    <div className="rr-g-stack" data-status={recovery.status} role="alert">
+      <p className="rr-g-verdict">{failure}</p>
+      {!nextAction && !hasStatePathRecovery && nextStep ? <p className="rr-g-second">{nextStep}</p> : null}
       {recover && recovery.buttons.some((button) => button.kind === "fix-permissions") ? <StatePathsFix recover={recover} /> : null}
-      {nextAction && recover ? (
-        <Button onClick={handlerFor(nextAction.kind, recover)!} type="button">
-          {nextAction.label}
-        </Button>
-      ) : null}
-      <CopyButton label="Copy details for support" text={text} />
+      {/* Buttons are the width of their labels (GRAMMAR.md 5). */}
+      <div className="rr-g-buttons">
+        {nextAction && recover ? (
+          <Button onClick={handlerFor(nextAction.kind, recover)!} type="button">
+            {nextAction.label}
+          </Button>
+        ) : null}
+        <CopyButton label="Copy details for support" text={text} />
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import type {
   projectInventory,
@@ -140,10 +141,17 @@ export function RemoteAccessSetting({
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   migrateReservations = migrateLegacySetupReservations,
+  frame,
 }: {
   request?: typeof requestReachability;
   appVersion?: string;
   technical?: boolean;
+  /**
+   * The page's head. Given, the setting draws the page kind its state calls for (GRAMMAR, round 2):
+   * a Task while remote access is set up or on, a Check when something is wrong (an error, a
+   * background service that does not answer, a host that cannot run it).
+   */
+  frame?: { title: string; trail: readonly Crumb[] };
   canOpenPasswordWindow?: typeof canOpenOwnerPasswordWindowAction;
   openPasswordWindow?: typeof requestOwnerPasswordWindowAction;
   migrateReservations?: typeof migrateLegacySetupReservations;
@@ -1103,7 +1111,7 @@ export function RemoteAccessSetting({
   const possiblyLive = Boolean(journalWarning) || state.lifecycle?.cleanup === "unconfirmed";
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
-  return (
+  const content = (
     <DiagnosticsContext.Provider value={{ appVersion, technical }}>
     {/* The page's Section already names this card; no second heading here. */}
     <section aria-label="Remote access" className="grid gap-4" ref={sectionRef}>
@@ -1602,5 +1610,12 @@ export function RemoteAccessSetting({
       </Diagnostics> : null}
     </section>
     </DiagnosticsContext.Provider>
+  );
+  if (!frame) return content;
+  const somethingWrong = Boolean(error) || stale || hostReasonShown;
+  return somethingWrong ? (
+    <CheckPage id="remote-access" title={frame.title} trail={frame.trail}>{content}</CheckPage>
+  ) : (
+    <TaskPage id="remote-access" title={frame.title} trail={frame.trail}>{content}</TaskPage>
   );
 }

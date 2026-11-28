@@ -67,6 +67,15 @@ function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArti
   return evidence.join("; ");
 }
 
+/** The app's client id is an https address (a client metadata document DataConnect fetched and matched). */
+function confirmedClient(clientId: string): boolean {
+  try {
+    return new URL(clientId).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function DisplayLink({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) {
     return null;
@@ -165,7 +174,7 @@ function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleCon
           <dd>{artifact.ai_training_consented === null ? "Not applicable" : String(artifact.ai_training_consented)}</dd>
           <dt className="text-muted-foreground">Retention</dt>
           <dd>{jsonLabel(artifact.retention as ApprovalReviewJson | null)}</dd>
-          <dt className="text-muted-foreground">Request expiry</dt>
+          <dt className="text-muted-foreground">Access ends</dt>
           <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
         </dl>
       </section>
@@ -197,7 +206,7 @@ function BatchArtifactFacts({ artifact, connectorIcons }: { artifact: BatchConse
           <dd>{artifact.approved_source_indexes.join(", ") || "None"}</dd>
           <dt className="text-muted-foreground">Source narrowing</dt>
           <dd>{jsonLabel(artifact.source_narrowing as ApprovalReviewJson)}</dd>
-          <dt className="text-muted-foreground">Request expiry</dt>
+          <dt className="text-muted-foreground">Access ends</dt>
           <dd>{artifact.expires_at ? <IcTimestamp value={artifact.expires_at} /> : "No expiry in artifact"}</dd>
         </dl>
       </section>
@@ -290,6 +299,17 @@ export function ApprovalReview({
       : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
     : [];
   const site = safeHref(artifact?.client.client_display?.uri);
+  // What the request itself carries, in the words the app's own page uses after approval
+  // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
+  // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
+  // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
+  const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
+  const askingLine = [site ? new URL(site).host : "", verified === false ? "not verified" : ""].filter(Boolean).join(" · ");
+  const howLong = artifact
+    ? artifact.expires_at
+      ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>
+      : "Access lasts until you remove it."
+    : null;
   let decisionControl = (
     <div className="rr-g-stack">
       <p className="rr-g-second">If you don't allow it, {appName} will not get access to your data.</p>
@@ -352,7 +372,8 @@ export function ApprovalReview({
       {artifact ? (
         <>
           <RowGroup label="Who is asking">
-            <Row name={appName} second={site ?? undefined} />
+            <Row name={appName} second={askingLine || undefined} />
+            {verified === false ? <p><StateMark tone="attention">DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</StateMark></p> : null}
           </RowGroup>
           <RowGroup label="Kinds of records">
             {sources.map(({ key, source, streams }) => (
@@ -363,6 +384,9 @@ export function ApprovalReview({
                 second={streams.map((stream) => humanizeFieldLabel(stream.name)).join(", ")}
               />
             ))}
+          </RowGroup>
+          <RowGroup label="For how long">
+            <Row name={howLong} />
           </RowGroup>
         </>
       ) : (

@@ -1,8 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Text } from "@pdpp/brand-react"
-import { Section } from "@pdpp/operator-ui/components/primitives"
 
 // The three things most readers come for, in the page's own sentences (each also stands in its section below).
 const overview = [
@@ -13,11 +11,11 @@ const overview = [
 
 function PrivacyOverview() {
   return (
-    <div className="mb-8 grid gap-3" data-testid="privacy-overview">
+    <div className="rr-g-prose" data-testid="privacy-overview">
       {overview.map((line) => (
-        <Text as="p" className="max-w-3xl text-foreground" key={line}>
+        <p key={line}>
           {line}
-        </Text>
+        </p>
       ))}
     </div>
   )
@@ -94,40 +92,18 @@ export const visibleSections = sections
   .filter((section) => section.paragraphs.length > 0)
 
 export function PrivacyContent() {
+  // GRAMMAR.md 7: nothing that matters is folded, so every part, including what is sent out, is open.
   return (
-    <div>
+    <>
       <PrivacyOverview />
-      {visibleSections.map((section) => {
-        const body = (
-          <div className="grid gap-3">
-            {section.paragraphs.map((paragraph) => (
-              <Text
-                as="p"
-                className="max-w-3xl text-muted-foreground"
-                key={paragraph}
-              >
-                {paragraph}
-              </Text>
-            ))}
-          </div>
-        )
-        return "fold" in section ? (
-          <section className="mb-8 scroll-mt-16" id={section.id} key={section.id}>
-            <details>
-              <summary className="pdpp-heading min-h-11">{section.title}</summary>
-              <div className="mt-3">{body}</div>
-            </details>
-          </section>
-        ) : (
-          <Section
-            id={section.id}
-            key={section.id}
-            title={section.title}
-          >
-            {body}
-          </Section>
-        )
-      })}
-    </div>
+      {visibleSections.map((section) => (
+        <section className="rr-g-prose" id={section.id} key={section.id}>
+          <h2>{section.title}</h2>
+          {section.paragraphs.map((paragraph) => (
+            <p key={paragraph}>{paragraph}</p>
+          ))}
+        </section>
+      ))}
+    </>
   )
 }

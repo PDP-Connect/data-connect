@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const PAGE_CONTENT_RE = /<PrivacyContent \/>/
 const SECTION_MAP_RE = /visibleSections\.map\(\(section\) =>/
-const SECTION_RENDER_RE = /<Section\s+id=\{section\.id\}\s+key=\{section\.id\}\s+title=\{section\.title\}\s*>/
+const SECTION_RENDER_RE = /<section className="rr-g-prose" id=\{section\.id\} key=\{section\.id\}>\s*<h2>\{section\.title\}<\/h2>/
 const ABOUT_PRIVACY_LINK_RE = /<Link[\s\S]*?href="\/privacy"[\s\S]*?>\s*Privacy\s*<\/Link>/
 const PRIVACY_HREF_RE = /href="\/privacy"/g
 const QUOTED_TEXT_RE = /"([^"\n]{12,})"/g
@@ -86,10 +86,11 @@ test("the page opens with a three-line overview built from sentences the page al
   assert.match(content, /<PrivacyOverview \/>/)
 })
 
-test("the list of what is sent out folds under its visible heading", async () => {
+// GRAMMAR.md 7 (round 2): nothing that matters is folded; what is sent out stands open under its heading.
+test("the list of what is sent out stands open under its visible heading", async () => {
   const content = await readFile(`${HERE}privacy-content.tsx`, "utf8")
-  assert.match(content, /fold: true/)
-  assert.match(content, /<details[^>]*>\s*<summary[^>]*>\{section\.title\}<\/summary>/)
+  assert.doesNotMatch(content, /<details/)
+  assert.match(content, /<h2>\{section\.title\}<\/h2>/)
 })
 
 // Round 10 (F45): the overview's sentences stand once on the page, not again in a section.

@@ -11,8 +11,8 @@ const source = readFileSync(fileURLToPath(new URL("./technical-page.tsx", import
 test("the sync page puts its source title and relative start time above the request", () => {
   assert.match(source, /title="Technical details for this sync"/);
   assert.match(source, /formatRelative\(new Date\(startedAt\), Date\.now\(\)\)/);
-  assert.ok(source.indexOf("<ThingPage") < source.indexOf("<CurrentAssistanceSection"));
-  const header = source.slice(source.indexOf("<ThingPage"), source.indexOf("<CurrentAssistanceSection"));
+  assert.ok(source.indexOf("<TechnicalPage") < source.indexOf("<CurrentAssistanceSection"));
+  const header = source.slice(source.indexOf("<TechnicalPage"), source.indexOf("<CurrentAssistanceSection"));
   assert.ok(header.indexOf("{stateSentence}") < header.indexOf("Started {startedAt"));
   // DIRECTION.md, “What must stay true” #3: the title must not expose a raw ID or date.
   assert.doesNotMatch(source, /title=\{<code[^>]*>\{runId\}/);

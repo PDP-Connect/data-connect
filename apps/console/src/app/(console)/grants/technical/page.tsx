@@ -5,7 +5,7 @@ import { IcButton, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
 import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
-import { ThingPage } from "../../components/page-kinds.tsx";
+import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
@@ -80,9 +80,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
       if (err instanceof ReferenceServerUnreachableError) {
         return (
           <RecordroomShellWithPalette>
-            <ThingPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+            <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
                         <ServerUnreachable />
-            </ThingPage>
+            </TechnicalPage>
           </RecordroomShellWithPalette>
         );
       }
@@ -107,7 +107,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   ];
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+      <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
           <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/packages">
@@ -282,7 +282,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           </div>
         ) : null}
       </div>
-      </ThingPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }

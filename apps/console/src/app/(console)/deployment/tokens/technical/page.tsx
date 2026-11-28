@@ -7,7 +7,7 @@ import {
 } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
 import { Callout } from "@pdpp/operator-ui/components/primitives"
-import { ThingPage } from "../../../components/page-kinds.tsx"
+import { TechnicalPage } from "../../../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import {
@@ -354,7 +354,7 @@ export default async function DeploymentTokensPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage
+      <TechnicalPage
         intro="For scripts and tools that read your data without signing in."
         title="Tokens for scripts and tools"
         trail={[
@@ -410,7 +410,7 @@ export default async function DeploymentTokensPage({
           ) : null}
         </div>
       </details>
-      </ThingPage>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   )
 }
