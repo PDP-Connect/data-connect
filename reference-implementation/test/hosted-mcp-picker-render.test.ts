@@ -765,7 +765,8 @@ test("the approval summary uses the console's unverified website wording", () =>
     ui
   );
   // server-consent-r3 P3: use the console wording for an app without a verified domain.
-  assert.match(html, /Website not verified/);
+  // message-order-3 requires the console warning words on single consent.
+  assert.match(html, /Not verified\./);
   assert.doesNotMatch(html, /Website \(not verified\)/);
 });
 
@@ -1294,7 +1295,8 @@ test("single consent names its source and uses neutral wording when unresolved",
   const named = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, ["Spotify · Personal listening"]);
 
   assert.match(named, /Spotify · Personal listening/);
-  assert.match(unnamed, /this data source/);
+  // message-order-3 forbids a placeholder source row.
+  assert.doesNotMatch(unnamed, /this data source/);
 });
 
 test("consent names leave every form, action, method, field name and posted value unchanged on all four screens", () => {
