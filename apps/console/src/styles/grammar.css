@@ -790,3 +790,5 @@ button.rr-g-chip:focus-visible {
 .rr-g-group__body > .rr-g-field { padding-block: var(--pad-block); }
 
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
+
+.rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
