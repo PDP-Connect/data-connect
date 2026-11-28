@@ -20,7 +20,8 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | Command | Example |
 |---|---|
 | `list` | `npm --prefix e2e run -s scenes -- list` (id, title, journey, states, pages, `seededBy`) |
-| `states` | `npm --prefix e2e run -s scenes -- states` (each state member and its scenes; exit 1 on gaps) |
+| `states` | `npm --prefix e2e run -s scenes -- states` (the four gates: routes, type members, connector kinds, fault variants; exit 1 on a gap) |
+| `faults` | `npm --prefix e2e run -s scenes -- faults` (shoots each scene once, reads which dependencies each page touched, writes `generated/faults.json`; `shoot --faults` adds its variants) |
 | `doctor` | `npm --prefix e2e run -s scenes -- doctor --build` (workspace builds, console build, Chromium, ports) |
 | `serve` | `npm --prefix e2e run -s scenes -- serve first-sync-running` (prints URL and password file; Ctrl-C stops) |
 | `shoot` | `npm --prefix e2e run -s scenes -- shoot --scene row-10-paused --size phone --theme dark --loading --out ~/.tmp/x` |
@@ -131,6 +132,22 @@ missing, or its declared row differs from the observed row). Errors go to stderr
    owner or runtime path reaches the state, and say why.
 
 Data in scenes is invented. Scenes recorded from a real instance stay outside the repository.
+
+## Gates
+
+`scenes states` reports four gates and exits 1 on a gap:
+
+- **Routes**: every `page.tsx` under `apps/console/src/app` is on some scene's page list (computed
+  by `gates.ts` from the scenes' paths), or has `{ none: why }` in `routesWithoutScene`
+  (`coverage.ts`). `apps/console/src/app/(console)/scene-coverage.test.ts` fails on a new page with
+  neither.
+- **Types**: the typed tables in `coverage.ts`, one per union a console page switches on to choose
+  what to show. A `none` member is a gap; `notYet(...)` marks one a world could reach but no scene
+  shows yet.
+- **Kinds**: every connector kind is a source in `one-of-each-kind`, and that world shows each page
+  that lists or configures connectors (`KIND_PAGES`).
+- **Faults**: `generated/faults.json` exists. `scenes faults` writes it from the call log: for each
+  page that touched a dependency, one variant with it down and, where the dial has it, one slow.
 
 ## Add a typed table
 

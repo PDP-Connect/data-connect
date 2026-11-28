@@ -15,7 +15,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
-import { coverage } from "./coverage.ts"
+import { coverage, routesWithoutScene } from "./coverage.ts"
 import { writeJudgeSet } from "./judge-set.ts"
 import type { Finding } from "./checks.ts"
 import { seededBy } from "./scene-types.ts"
@@ -28,6 +28,9 @@ import { worldFacts } from "./world/facts.ts"
 import { kindsOf } from "./world/kinds.ts"
 import { readShippedManifests, SHIPPED_MANIFESTS } from "./world/registry.ts"
 import { WORLD_IDS, worldScene } from "./world/worlds.ts"
+import { faultVariants, variantScene } from "./faults.ts"
+import { FAULTS_FILE, faultGate, kindGate, readFaults, routeGate } from "./gates.ts"
+import { WORLD_PAGES } from "./world/worlds.ts"
 import { act, type Cli, dialWorld, down, factsOf, HANDS_EXIT, HELP, ls, see, trace, up } from "./hands/commands.ts"
 import { isRunning, readState } from "./hands/registry.ts"
 import type { Scene } from "./scene-types.ts"
@@ -109,8 +112,19 @@ function withThen(scene: Scene): Scene {
   return then.length ? { ...scene, steps: [...scene.steps, ...then.map(dial => ({ dial }))] } : scene
 }
 
+/** The generated fault variants (`scenes faults`), as scenes. */
+function faultScenes(root: string): Scene[] {
+  const table = readFaults(root)
+  if (!table) fail("usage", `No fault table at ${FAULTS_FILE}`, "Make it: npm --prefix e2e run scenes -- faults")
+  return table.variants.flatMap(variant => {
+    const original = findScene(variant.scene, root)
+    return original ? [variantScene(variant, original)] : []
+  })
+}
+
 function pickScenes(): Scene[] {
   const wanted = flags.get("scene")
+  if (flags.has("faults") && !wanted) return [...scenes, ...faultScenes(codeRoot())]
   if (!wanted) return [...scenes]
   const found = wanted.map(id => findScene(id))
   const unknown = wanted.filter((_, index) => !found[index])
@@ -208,7 +222,7 @@ async function doctor() {
 
 function list() {
   const states = statesByScene()
-  const rows = scenes.map(scene => ({
+  const rows = (scenes as readonly Scene[]).map(scene => ({
     id: scene.id,
     journey: scene.journey ?? null,
     pages: scene.pages.map(page => page.path),
@@ -222,7 +236,7 @@ function list() {
 
 function states() {
   const rows: { type: string; member: string; scenes: string[]; none?: string }[] = []
-  const known = new Set(scenes.map(scene => scene.id))
+  const known = new Set<string>([...scenes.map(scene => scene.id), ...WORLD_IDS])
   const unknown: string[] = []
   for (const [type, table] of Object.entries(coverage)) {
     for (const [member, entry] of Object.entries(table as Record<string, unknown>)) {
@@ -233,9 +247,28 @@ function states() {
     }
   }
   const gaps = rows.filter(row => row.scenes.length === 0)
-  emit({ gaps: gaps.length, states: rows, unknownScenes: unknown }, () =>
-    rows.map(row => `${row.type}.${row.member}: ${row.scenes.join(", ") || `NONE (${row.none ?? "no scene"})`}`).join("\n")
+  const root = codeRoot()
+  const worlds = WORLD_IDS.map(id => ({ id, pages: WORLD_PAGES, steps: [], title: id }))
+  const routes = routeGate(root, [...scenes, ...worlds], routesWithoutScene)
+  const kinds = kindGate(root)
+  const faults = faultGate(root, new Set(scenes.map(scene => scene.id)))
+  const typeTables = new Set(rows.map(row => row.type))
+  const summary = {
+    faults: { gap: faults.missing || faults.unknownScenes.length > 0, unknownScenes: faults.unknownScenes, variants: faults.variants },
+    kinds: { gap: kinds.missingKinds.length > 0 || kinds.missingPages.length > 0, kinds: kinds.kinds, missingKinds: kinds.missingKinds, missingPages: kinds.missingPages, pages: kinds.pages },
+    routes: { covered: routes.rows.length - routes.gaps.length, gaps: routes.gaps, stale: routes.stale, total: routes.rows.length },
+    types: { covered: rows.length - gaps.length, tables: typeTables.size, total: rows.length },
+  }
+  emit({ gaps: gaps.length, gates: summary, states: rows, unknownScenes: unknown }, () =>
+    [
+      ...rows.map(row => `${row.type}.${row.member}: ${row.scenes.join(", ") || `NONE (${row.none ?? "no scene"})`}`),
+      "",
+      ...routes.rows.filter(row => row.scenes.length === 0).map(row => `route ${row.route}: NONE (${row.none ?? "no scene and no reason"})`),
+      "",
+      `routes ${summary.routes.covered}/${summary.routes.total}; type members ${summary.types.covered}/${summary.types.total} in ${summary.types.tables} tables; kinds ${kinds.kinds - kinds.missingKinds.length}/${kinds.kinds} on ${kinds.pages - kinds.missingPages.length}/${kinds.pages} pages; fault variants ${faults.variants}${faults.missing ? " (no table: run scenes faults)" : ""}`,
+    ].join("\n")
   )
+  if (routes.gaps.some(row => !row.none) || routes.stale.length || summary.kinds.gap || summary.faults.gap) process.exit(EXIT.findings)
   if (unknown.length) fail("usage", `Coverage names scenes that do not exist: ${unknown.join(", ")}`, "Fix e2e/scenes/coverage.ts")
   if (gaps.length) process.exit(EXIT.findings)
 }
@@ -439,6 +472,35 @@ function dial() {
   }
 }
 
+/** faults [--scene a,b] [--jobs N]: shoot each scene once, read which dependencies each page touched, write the fault table. */
+async function faults() {
+  const root = codeRoot()
+  checkStaleOrExit(root)
+  const out = resolve(flag("out") ?? join(homedir(), ".tmp/dc-scenes-faults-run"))
+  const result = await shoot({
+    chromium: findChromium(),
+    codeRev: codeRev(root),
+    codeRoot: root,
+    dialsFor,
+    jobs: Number(flag("jobs") ?? 3),
+    loading: false,
+    log: line => process.stderr.write(`${line}\n`),
+    out,
+    scenes: flags.get("scene") ? pickScenes() : [...scenes],
+    sizes: ["phone"],
+    states: statesByScene(),
+    themes: ["light"],
+  })
+  if (result.failures.length) fail("scene", `${result.failures.length} scene(s) failed; the table would miss their pages. First: ${result.failures[0]!.scene}: ${result.failures[0]!.message}`, result.failures[0]!.hint)
+  const variants = faultVariants(result.records)
+  const file = join(root, FAULTS_FILE)
+  mkdirSync(join(file, ".."), { recursive: true })
+  writeFileSync(file, `${JSON.stringify({ generatedAt: new Date().toISOString(), note: "Generated by scenes faults; do not edit.", variants }, null, 2)}\n`)
+  const byDependency: Record<string, number> = {}
+  for (const variant of variants) byDependency[variant.dependency] = (byDependency[variant.dependency] ?? 0) + 1
+  emit({ byDependency, file: FAULTS_FILE, manifest: result.manifest, variants: variants.length }, () => `${variants.length} fault variants in ${FAULTS_FILE}: ${JSON.stringify(byDependency)}`)
+}
+
 const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
 
 function upWorld() {
@@ -457,6 +519,7 @@ const commands: Record<string, () => unknown> = {
   doctor,
   down: () => down(cli),
   facts,
+  faults,
   "judge-set": judgeSet,
   list,
   ls: () => ls(cli),
@@ -472,7 +535,7 @@ if (command && flags.has("help")) {
   process.exit(0)
 }
 if (!command || !commands[command])
-  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: up, see, act, dial, facts, trace, down, ls; list, states, doctor, serve, shoot, check, catalogue, judge-set. Add --help to any. See e2e/scenes/README.md")
+  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: up, see, act, dial, facts, trace, down, ls; list, states, faults, doctor, serve, shoot (--faults), check, catalogue, judge-set. Add --help to any. See e2e/scenes/README.md")
 try {
   await commands[command]()
 } catch (error) {

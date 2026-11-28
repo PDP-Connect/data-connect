@@ -9,7 +9,9 @@ import { helperScenes } from "./helper.ts"
 import { pageScenes } from "./pages.ts"
 import { listScenes } from "./lists.ts"
 import { browseScenes } from "./browse.ts"
+import { routeScenes } from "./routes.ts"
+import { worldStateScenes } from "./world-states.ts"
 
-export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes] as const
+export const scenes = [...firstSyncScenes, manifestWithoutDisplay, ...sourceRowScenes, ...listScenes, ...helperScenes, ...pageScenes, ...browseScenes, ...routeScenes, ...worldStateScenes] as const
 
 export type SceneId = (typeof scenes)[number]["id"]

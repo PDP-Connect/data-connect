@@ -25,6 +25,11 @@ export interface Seeded {
   readonly runs: Record<string, string>
   /** Grant ids by the `as` of a grant step. */
   readonly grants: Record<string, string>
+  /** Request URIs and pending approval ids by the `as` of a request step. */
+  readonly requests: Record<string, string>
+  readonly approvals: Record<string, string>
+  /** Trace ids of the last run of each connection. */
+  readonly traces: Record<string, string>
   readonly runStatus: Record<string, string>
   readonly sceneNow: () => number
 }
@@ -396,6 +401,32 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")
   }
 
+  const requests: Record<string, string> = {}
+  const approvals: Record<string, string> = {}
+  async function pendingRequest(step: Extract<SceneStep, { request: unknown }>["request"]) {
+    await register(step.source)
+    const sourceId = manifestFor(stack, step.source).source?.id
+    const origin = stack.baseUrl
+    const client = must(
+      await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      `Registering the app ${step.client}`,
+      "The scripted client uses dynamic registration"
+    )
+    const pushed = must(
+      await call(request, "POST", `${origin}/oauth/par`, {
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name })), type: "https://pdpp.dev/data-access" }],
+        client_id: client.client_id,
+      }),
+      `The app's request for ${step.source}`,
+      "The source id is the manifest's `source.id`; the streams must exist in the manifest"
+    )
+    requests[step.as] = String(pushed.request_uri)
+    const pending = must(await call(request, "GET", `${stack.asUrl}/_ref/approvals`), "Reading pending approvals", "")
+    const list: any[] = pending?.data ?? pending?.approvals ?? []
+    const mine = list.find(item => JSON.stringify(item).includes(String(client.client_id))) ?? list[list.length - 1]
+    if (mine?.approval_id) approvals[step.as] = String(mine.approval_id)
+  }
+
   async function revokeGrant(name: string) {
     const clientId = clients[name]
     if (!clientId) throw new SceneError("scene", `Unknown grant "${name}"`, "Add it with a grant step first")
@@ -420,6 +451,13 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
+    else if ("request" in step) await pendingRequest(step.request)
+    else if ("providerApp" in step)
+      must(
+        await call(request, "POST", `${stack.asUrl}/_ref/provider-app-config`, { identity_group: step.providerApp.group, values: step.providerApp.values }),
+        `Saving the sign-in app ${step.providerApp.group}`,
+        "A connector that declares this provider_identity_group must be registered first"
+      )
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
     else if ("catalog" in step) {
@@ -453,7 +491,17 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   // The world as it is looked at: the scene's live dials, over any `dial` steps.
   const now = readDials(stack.worldDir)
   writeDials(stack.worldDir, withDials(now, Object.fromEntries((["browser", "catalogue", "provider"] as const).filter(name => liveDialsAtEnd[name] !== "ok").map(name => [name, liveDialsAtEnd[name]]))))
-  return { connections, grants, runStatus, runs, sceneNow: () => Date.now() + offset }
+  // Trace ids: of each connection's last run, and of each grant (the app's activity trace).
+  const traces: Record<string, string> = {}
+  for (const [as, runId] of Object.entries(runs)) {
+    const row = db().prepare("SELECT trace_id FROM run_history WHERE run_id = ?").get(runId) as { trace_id?: string } | undefined
+    if (row?.trace_id) traces[as] = row.trace_id
+  }
+  for (const [as, grantId] of Object.entries(grants)) {
+    const row = db().prepare("SELECT trace_id FROM grants WHERE grant_id = ?").get(grantId) as { trace_id?: string } | undefined
+    if (row?.trace_id) traces[as] = row.trace_id
+  }
+  return { approvals, connections, grants, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

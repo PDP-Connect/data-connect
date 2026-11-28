@@ -1,0 +1,79 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Scenes that reach the pages no other scene shows: technical detail pages, day views, the
+ * setup pages of each kind of connector, the consent page and a pending approval. They exist
+ * so every console route is photographed (coverage.ts, Routes). Data is invented.
+ */
+
+import { defineScene } from "../scene-types.ts"
+import { steam, steamRun } from "./kit.ts"
+
+export const routeScenes = [
+  defineScene({
+    id: "routes-technical",
+    pages: [
+      { expect: "Scene Assistant", name: "audit-technical", path: "/audit/technical" },
+      { expect: "Technical details for connecting an app", name: "connect-technical", path: "/connect/technical" },
+      { expect: "Technical details", name: "deployment-technical", path: "/deployment/technical" },
+      { expect: "Tokens for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
+      { expect: "Technical details for apps", name: "grants-technical", path: "/grants/technical" },
+      { expect: "Data sources technical overview", name: "sources-history-technical", path: "/sources/technical/history" },
+    ],
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
+    title: "Routes: the technical pages of the server, tokens, apps and history",
+  }),
+  defineScene({
+    id: "routes-one-source-detail",
+    pages: [
+      { expect: "Technical details for this activity", name: "audit-trace", path: "/audit/{trace:g}" },
+      { expect: "Scene Assistant, today", name: "audit-day", path: "/audit/day?app={grant:g}&day={date}" },
+      { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/grants/{grant:g}/technical" },
+      { expect: "Technical details for Steam", name: "source-technical", path: "/sources/{conn:a}/technical" },
+      { expect: "Owned games: what arrived", name: "stream-health", path: "/sources/{conn:a}/owned_games/health" },
+      { expect: "Technical details for this sync", name: "sync-technical", path: "/syncs/{run:a}/technical" },
+      { expect: "Steam, today", name: "sync-day", path: "/syncs/day?connection_id={conn:a}&day={date}" },
+    ],
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
+    title: "Routes: one Steam source and one app in detail (trace, day views, technical pages, stream health)",
+  }),
+  defineScene({
+    id: "routes-tools",
+    pages: [
+      { expect: "No grant packages yet", name: "grant-packages", path: "/grants/packages" },
+      { expect: "Tokens for scripts and tools", name: "grant-bootstrap", path: "/grants/bootstrap" },
+      { expect: "Turn on Developer mode", name: "grant-request", path: "/grants/request" },
+      { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
+      { expect: "Schedules", name: "sources-schedules", path: "/sources/schedules" },
+      { expect: "Foundation showcase", name: "design-system", path: "/design-system" },
+    ],
+    steps: [steam("a", steamRun(2))],
+    title: "Routes: app packages, the developer request tool, old addresses that move on, the design system",
+  }),
+  defineScene({
+    id: "routes-setup-pages",
+    pages: [
+      { expect: "Connect Steam", name: "static-secret", path: "/connect/static-secret/steam" },
+      { expect: "Steam is connected.", name: "static-secret-status", path: "/connect/static-secret/steam/status/{conn:a}" },
+      { expect: "Connect Strava", name: "manual-upload", path: "/connect/manual-upload/strava" },
+      { expect: "Connect Amazon", name: "browser-session", path: "/connect/browser-session/amazon" },
+      { expect: "Amazon", name: "browser-session-launch", path: "/connect/browser-session/amazon/launch?connection_id={conn:b}" },
+    ],
+    steps: [
+      { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.26" }, { available: "1.0.34", connector: "strava", installed: "1.0.34" }, { available: "0.2.28", connector: "amazon", installed: "0.2.28" }] },
+      steam("a", steamRun(2)),
+      { as: "b", connect: "amazon", first: "auto", secret: { password: "scene-password", username: "sam@example.com" } },
+    ],
+    title: "Routes: the setup page of each kind of connector (key, file upload, browser sign-in)",
+  }),
+  defineScene({
+    id: "routes-app-request",
+    pages: [
+      { expect: "Scene Assistant wants to read your data", name: "consent", path: "/consent?request_uri={request:r}" },
+      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:r}" },
+    ],
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }],
+    title: "Routes: an app asks for Steam data and waits for the owner (the consent page and the pending approval)",
+  }),
+]

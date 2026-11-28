@@ -11,9 +11,27 @@
 
 import type { FirstSyncOutcome } from "../../apps/console/src/app/(console)/connect/status/[connectionId]/first-sync-outcome.ts"
 import type { SourceStatusRow } from "../../apps/console/src/app/(console)/lib/source-status-words.ts"
+import type { ConnectorReadinessReason } from "../../apps/console/src/app/(console)/lib/connector-readiness-contract.ts"
+import type { ConnectorInstallActivationState } from "../../apps/console/src/app/(console)/lib/connector-install-presentation.ts"
+import type { PrimaryRowAction } from "../../apps/console/src/app/(console)/lib/connection-evidence.ts"
+import type { ScheduleState } from "../../apps/console/src/app/(console)/lib/schedule-words.ts"
+import type { SourceWorkGroupId } from "../../apps/console/src/app/(console)/lib/source-actionability.ts"
+import type { RecoveryStep } from "../../apps/console/src/app/(console)/lib/source-recovery-state.ts"
+import type { SourceSetupAvailability } from "../../apps/console/src/app/(console)/lib/source-setup-presentation.ts"
+import type { ReadinessStatus } from "../../apps/console/src/app/(console)/components/deployment-readiness-rows.ts"
+import type { OwnerPasswordSource } from "../../apps/console/src/app/(console)/settings/owner-password-data.ts"
+import type { TraceEndorseVariant } from "../../apps/console/src/app/(console)/audit/trace-endorse-status.ts"
+import type { RecentSyncOutcome } from "../../apps/console/src/app/(console)/syncs/syncs-model.ts"
+import type { TerminalRunStatus } from "../../apps/console/src/app/(console)/syncs/[runId]/run-terminal-status.ts"
+import type { SourceRowMenuItem } from "../../apps/console/src/app/(console)/sources/sources-view-model.ts"
+import type { ConfigAvailability } from "../../apps/console/src/app/(console)/sources/[connector]/connection-config-view-model.ts"
 import type { SceneId } from "./scenes/index.ts"
+import type { WorldId } from "./world/worlds.ts"
 
-type Entry = readonly SceneId[] | { readonly none: string }
+type Entry = readonly (SceneId | WorldId)[] | { readonly none: string }
+
+/** Not shown by any scene yet although a world could show it: the reason says how. Counted as a gap. */
+const notYet = (how: string) => ({ none: `Not yet: ${how}` })
 
 export const coverage = {
   FirstSyncOutcome: {
@@ -88,4 +106,126 @@ export const coverage = {
     23: { none: "Status not available (no owner state): the server always sends owner_state" },
     24: { none: "Status not available (final fallback): no server answer reaches it" },
   } satisfies Record<SourceStatusRow, Entry>,
+  // Types console pages switch on to choose what to show (found from lib/*-words.ts, *-outcome.ts and
+  // view models; see ~/.tmp/dc-design/world/B/REPORT.md). Entries are assigned from each scene's steps
+  // and page text; only SourceStatusRow has an oracle (observe.ts).
+  ConnectorInstallActivationState: {
+    // Oura in packages-mixed: installed at the published version, so its row offers no Update.
+    active: ["packages-mixed"],
+    update_available: ["packages-mixed", "one-of-each-kind", "updates-ready-same-name"],
+    not_installed: notYet("unverified: add-catalog lists uninstalled connectors, but no page text names the state"),
+    not_listed: { none: "Every world publishes every shipped manifest; only a connector registered but absent from the registry reaches it, and the world has no step that unpublishes" },
+  } satisfies Record<ConnectorInstallActivationState, Entry>,
+  ConnectorReadinessReason: {
+    runnable: ["add-signin-form"],
+    not_browser_bound: ["sign-in-apps-google"],
+    not_installed: notYet("open /sources/add/<browser connector> before its package is installed; add-source-blocked may show it, not verified"),
+    not_published: { none: "Every shipped manifest is published in every world" },
+    catalog_unavailable: notYet("add-signin-form with --dial catalogue=down (a fault variant from faults.json)"),
+    artifact_invalid: { none: "Needs an installed package whose bytes fail verification; world installs are written by the world and verify (a release that fails verification is not reachable, DEPENDENCIES.md)" },
+    inspection_unavailable: { none: "Needs the install store to fail when read; no dial breaks the server's own disk" },
+    not_implemented: { none: "No shipped manifest is a placeholder" },
+    host_requirement_unmet: notYet("a browser connector whose binding this host lacks (anthropic, character_ai) on its add page"),
+  } satisfies Record<ConnectorReadinessReason, Entry>,
+  SourceSetupAvailability: {
+    available_now: ["add-key-form"],
+    requires_server_setup: ["sign-in-apps-google"],
+    experimental_opt_in: notYet("a development-tier connector's add page with developer mode on (a browser setting)"),
+    not_available_here: ["add-source-blocked"],
+  } satisfies Record<SourceSetupAvailability, Entry>,
+  ScheduleState: {
+    scheduled: ["records-browse", "routes-tools"],
+    manual: notYet("a source whose schedule the owner turned off (no step turns a schedule off yet)"),
+    unknown: notYet("a source whose schedule read fails; no dial breaks the schedule read"),
+  } satisfies Record<ScheduleState["kind"], Entry>,
+  TerminalRunStatus: {
+    succeeded: ["sync-detail-succeeded"],
+    failed: ["sync-detail-failed"],
+    succeeded_with_gaps: notYet("the sync page of row-16-some-did-not-come's last run"),
+    cancelled: notYet("a run the owner stops; the scene format has no stop step"),
+    deferred: { none: "A deferred run handle needs the scheduler to defer under load; no scene or dial makes it" },
+  } satisfies Record<NonNullable<TerminalRunStatus>, Entry>,
+  RecentSyncOutcome: {
+    ok: ["history-today"],
+    failed: ["history-today"],
+    partial: ["history-mixed-week"],
+    running: ["row-11-syncing"],
+    unknown: { none: "A run with no status the console knows; the server sends only known statuses" },
+  } satisfies Record<RecentSyncOutcome, Entry>,
+  TraceEndorseVariant: {
+    active: ["routes-one-source-detail"],
+    continuous: notYet("an app trace still in progress on /audit/<trace>"),
+    denied: notYet("an app request the owner refused (the request step, then Don't allow)"),
+    expiring: { none: "No status maps to expiring in traceEndorseStatus today" },
+    revoked: { none: "No status maps to revoked in traceEndorseStatus today" },
+    unknown: notYet("an app trace with a status outside succeeded/started/failed"),
+  } satisfies Record<TraceEndorseVariant, Entry>,
+  // The work group orders lists and history; a page with one source does not show it, so these
+  // need an oracle like observe.ts (the console's own grouping run on the server's answer).
+  SourceWorkGroupId: {
+    working: notYet("unverified: sources-mixed-six likely; needs a grouping oracle"),
+    needsOwner: notYet("unverified: row-8-waiting-for-code likely; needs a grouping oracle"),
+    systemIssue: notYet("unverified: row-12-scheduled-503 likely; needs a grouping oracle"),
+    review: notYet("unverified: row-13-count-mismatch likely; needs a grouping oracle"),
+    notMeasured: notYet("unverified: row-21-not-compared likely; needs a grouping oracle"),
+    unavailable: notYet("unverified: row-4-not-installed likely; needs a grouping oracle"),
+  } satisfies Record<SourceWorkGroupId, Entry>,
+  RecoveryStep: {
+    none: notYet("unverified: sources-one likely; no page text names the step"),
+    owner_required: notYet("unverified: row-8-waiting-for-code likely"),
+    active: notYet("unverified: row-11-syncing likely"),
+    eligible: notYet("a failed run with a retry due (row-12-scheduled-503 may show it; not verified)"),
+    queued: notYet("a recovery run waiting for a slot"),
+    cooling: notYet("a source in a provider cooldown after rate limiting"),
+    stalled: notYet("recovery work older than the stall window (a clock step after a failed run)"),
+    system_issue: notYet("recovery blocked by a server fault"),
+  } satisfies Record<RecoveryStep, Entry>,
+  PrimaryRowAction: {
+    // "Try again" on the row: the sync action under its retry label.
+    sync: ["row-12-scheduled-503", "row-13-count-mismatch"],
+    cooldown_wait: notYet("a source cooling down after rate limiting"),
+    device_wait: { none: "Needs a collector on another device (no stand-in, DEPENDENCIES.md row 15)" },
+  } satisfies Record<PrimaryRowAction["kind"], Entry>,
+  SourceRowMenuItem: {
+    // The row's "…" menu is closed in every photograph; a hands walk (act press) opens it.
+    sync: notYet("open the row menu on sources-one (scenes act)"),
+    open: notYet("open the row menu on sources-one (scenes act)"),
+    revoke: notYet("open the row menu on sources-one (scenes act)"),
+    reactivate: notYet("open the row menu on row-3-disconnected (scenes act)"),
+    add_export: notYet("a file-import source on Data sources (a strava source; its upload step is not in the format)"),
+    reprocess: notYet("a file-import source with exports"),
+  } satisfies Record<SourceRowMenuItem["kind"], Entry>,
+  ConfigAvailability: {
+    not_declared: notYet("unverified: an undeclared connector's source page shows no configuration section, so no text proves it"),
+    editable: notYet("the source page of a connector that declares options_schema (3 shipped manifests do)"),
+    empty: { none: "No shipped manifest declares an empty options_schema" },
+    unreadable: { none: "Needs the server to send an unreadable options schema; no dial does" },
+  } satisfies Record<ConfigAvailability["kind"], Entry>,
+  ServerCheckStatus: {
+    ok: ["settings-sections"],
+    warn: ["deployment-search-stale"],
+    error: notYet("a server with no owner password (password source absent): no dial removes it yet"),
+    info: notYet("an informational check row"),
+    unknown: notYet("the address check before it answers (a --loading shot of settings-sections may show it; not verified)"),
+  } satisfies Record<ReadinessStatus, Entry>,
+  OwnerPasswordSource: {
+    env: ["settings-sections"],
+    desktop: ["settings-password-desktop"],
+    app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
+  } satisfies Record<OwnerPasswordSource, Entry>,
 } as const
+
+/**
+ * Console routes no scene photographs, and why. Every other `page.tsx` must be on some scene's
+ * page list (gates.ts computes it); a new page with neither fails
+ * apps/console/src/app/(console)/scene-coverage.test.ts.
+ */
+export const routesWithoutScene: Readonly<Record<string, { readonly none: string }>> = {
+  "/connect/provider-auth/[connectorId]": {
+    none: "No world reaches it: the setup plan ignores saved shared sign-in details (F4 in ~/.tmp/dc-design/world/B/FOUND.md), so every provider sign-in connector stays deployment-blocked and the page answers not found",
+  },
+  "/event-subscriptions/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
+  "/grants/packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
+  "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
+  "/sources/stream-playground": { none: "Moves on to /stream-playground (developer tool, off in every world)" },
+}

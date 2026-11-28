@@ -10,11 +10,13 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coverage } from "../../../../../e2e/scenes/coverage.ts";
+import { coverage, routesWithoutScene } from "../../../../../e2e/scenes/coverage.ts";
+import { routeGate } from "../../../../../e2e/scenes/gates.ts";
 import { scenes } from "../../../../../e2e/scenes/scenes/index.ts";
+import { WORLD_IDS, WORLD_PAGES } from "../../../../../e2e/scenes/world/worlds.ts";
 
 test("every console state member has scenes or a stated reason for none", () => {
-  const ids = new Set<string>(scenes.map((scene) => scene.id));
+  const ids = new Set<string>([...scenes.map((scene) => scene.id), ...WORLD_IDS]);
   for (const [type, table] of Object.entries(coverage)) {
     for (const [member, entry] of Object.entries(table as Record<string, unknown>)) {
       if (Array.isArray(entry)) {
@@ -26,4 +28,13 @@ test("every console state member has scenes or a stated reason for none", () => 
       }
     }
   }
+});
+
+test("every console page is photographed by a scene or says why not", () => {
+  const worlds = WORLD_IDS.map((id) => ({ id, pages: WORLD_PAGES, steps: [], title: id }));
+  const gate = routeGate(new URL("../../../../..", import.meta.url).pathname, [...scenes, ...worlds], routesWithoutScene);
+  const unexplained = gate.gaps.filter((row) => !row.none).map((row) => row.route);
+  assert.deepEqual(unexplained, [], `pages with no scene and no reason: ${unexplained.join(", ")}`);
+  assert.deepEqual(gate.stale, [], `reasons for pages that no longer exist: ${gate.stale.join(", ")}`);
+  assert.deepEqual(gate.shownAnyway, [], `pages listed as unreached that a scene shows: ${gate.shownAnyway.join(", ")}`);
 });

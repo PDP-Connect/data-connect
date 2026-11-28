@@ -24,6 +24,7 @@ import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
 import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
 import { worldFacts } from "./world/facts.ts"
+import { readCalls } from "./world/call-log.ts"
 
 export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
@@ -82,6 +83,8 @@ export interface ShotRecord {
   facts?: string
   /** The world's dials when the shot was taken. */
   dials?: Dials
+  /** Stand-in calls made while this page loaded, by dependency (the world's call log). */
+  touched: Record<string, number>
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
@@ -125,11 +128,15 @@ export interface SceneFailure {
   hint: string
 }
 
-function fillPath(path: string, seeded: Seeded): string {
+export function fillPath(path: string, seeded: Seeded): string {
   return path
     .replace(/\{conn:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.connections[as] ?? `missing-${as}`))
     .replace(/\{run:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.runs[as] ?? `missing-${as}`))
     .replace(/\{grant:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.grants[as] ?? `missing-${as}`))
+    .replace(/\{trace:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.traces[as] ?? `missing-${as}`))
+    .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
+    .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
+    .replace(/\{date\}/g, () => new Date(seeded.sceneNow()).toISOString().slice(0, 10))
 }
 
 const NAME_SHIM = "globalThis.__name = globalThis.__name || ((f) => f)"
@@ -164,6 +171,8 @@ async function capture(
           page.on("pageerror", error => errors.push(`pageerror: ${error.message.slice(0, 300)}`))
           const base = `${scene.id}--${String(index + 1).padStart(2, "0")}-${pageName}--${sizeName}-${theme}${loading ? "--loading" : ""}`
           const started = Date.now()
+          // Stand-in calls made while this page loads: which outside dependencies it touches.
+          const callsBefore = readCalls(stack.worldDir).length
           let status: number | null = null
           let facts: PageFacts
           let shots: Awaited<ReturnType<typeof captureShots>>
@@ -214,6 +223,9 @@ async function capture(
             step: scene.step ?? null,
             text: `shots/${base}.txt`,
             theme,
+            touched: readCalls(stack.worldDir)
+              .slice(callsBefore)
+              .reduce<Record<string, number>>((counts, call) => ({ ...counts, [call.dependency]: (counts[call.dependency] ?? 0) + 1 }), {}),
             title: scene.title,
             url: path,
           }

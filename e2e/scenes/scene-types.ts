@@ -93,6 +93,17 @@ export type SceneStep =
         readonly path: string
       }
     }
+  /**
+   * An app asks for access and the request waits for the owner: dynamic registration and the pushed
+   * request, no review. `as` names it for `{request:<as>}` (the request URI the consent page takes)
+   * and `{approval:<as>}` (the pending approval's id).
+   */
+  | { readonly request: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  /**
+   * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
+   * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.
+   */
+  | { readonly providerApp: { readonly group: string; readonly values: Readonly<Record<string, string>> } }
   /** The owner revokes an app's access (the grant's own revoke call). */
   | { readonly revokeGrant: string }
   /** Move the scene clock, e.g. "+2h", "-6d", "+30m". */
@@ -107,7 +118,11 @@ export type SceneStep =
   | { readonly store: string; readonly why: string; readonly sql: readonly string[] }
 
 export interface ScenePage {
-  /** Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection) and `{grant:<as>}` placeholders. */
+  /**
+   * Path with `{conn:<as>}`, `{run:<as>}` (the last run of that connection), `{trace:<as>}` (that run's
+   * trace id), `{grant:<as>}`, `{request:<as>}`, `{approval:<as>}` and `{date}` (the scene's day, YYYY-MM-DD)
+   * placeholders.
+   */
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
