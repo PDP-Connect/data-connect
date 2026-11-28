@@ -104,5 +104,6 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
 test("the first-run Home title sits where the loading screen's title bar sits", async () => {
   const overview = await readFile(OVERVIEW_FILE, "utf8");
   const firstRun = overview.slice(overview.indexOf("function FirstRun"));
-  assert.match(firstRun.slice(0, 200), /className="mx-auto max-w-2xl pb-8"/, "no extra top padding: the loading screen has none");
+  // GRAMMAR.md 1: the page kind owns the head and adds no top padding of its own; the loading screen has none either.
+  assert.match(firstRun.slice(0, 400), /<TaskPage\b/, "the first visit is a TaskPage");
 });

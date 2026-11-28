@@ -17,7 +17,8 @@
 
 import { IcButton, IcTimestamp } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
-import { DataList, PageHeader, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -75,8 +76,9 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Apps" />
+          <ThingPage title="Apps">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -127,10 +129,7 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <div className="mb-2 text-[13px] text-muted-foreground">
-        <Link className="min-h-11 inline-flex items-center underline-offset-2 hover:underline" href="/grants">← Apps</Link>
-      </div>
-      <PageHeader title={appName} />
+      <ThingPage title={appName} trail={[{ href: "/grants", label: "Apps" }, { label: appName }]}>
 
       {sp.revoke_error ? (
         <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>
@@ -295,6 +294,7 @@ export default async function GrantPackageDetailPage({
         </Section>
       ) : null}
       </details>
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }

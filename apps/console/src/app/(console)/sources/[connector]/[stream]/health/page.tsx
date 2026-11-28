@@ -3,7 +3,8 @@
 
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { CheckPage } from "../../../../components/page-kinds.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
@@ -79,8 +80,9 @@ export default async function StreamHealthPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="What arrived" />
+          <CheckPage title="What arrived">
           <ServerUnreachable />
+          </CheckPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -139,22 +141,17 @@ function StreamHealthReport({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
+      <CheckPage verdict={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`} title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { href: streamPath, label: humanizeFieldLabel(streamName) },
           { label: "What arrived" },
-        ]}
-        count={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`}
-        description={
+        ]} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
           </span>
-        }
-        title={`${humanizeFieldLabel(streamName)}: what arrived`}
-      />
+        }>
 
       <Section title="What the records show">
         {health.sampled === 0 ? <p className="pdpp-caption text-muted-foreground">No records to check yet.</p> : null}
@@ -300,6 +297,7 @@ function StreamHealthReport({
         )}
       </Section>
       </details>
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -323,21 +321,17 @@ function StreamHealthUnavailable({
 }) {
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
+      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { label: humanizeFieldLabel(streamName) },
           { label: "What arrived" },
-        ]}
-        description={
+        ]} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
           </span>
-        }
-        title={`${humanizeFieldLabel(streamName)}: what arrived`}
-      />
+        }>
       <div className="border-border/70 border-y py-4">
         <p className="pdpp-caption text-foreground">
           What arrived is not available for {sourceLabel}.
@@ -357,6 +351,7 @@ function StreamHealthUnavailable({
           </p>
         </details>
       </div>
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }

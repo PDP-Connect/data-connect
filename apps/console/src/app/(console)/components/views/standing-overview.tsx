@@ -8,6 +8,7 @@ import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
+import { ListPage, TaskPage } from "../page-kinds.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { actionEmphasis } from "../../lib/action-emphasis.ts";
 import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
@@ -43,13 +44,6 @@ function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: stri
   );
 }
 
-function DemoNotice({ notice }: { notice?: string }) {
-  return notice ? (
-    <Text as="p" className="mb-3 text-[13px] text-muted-foreground">
-      {notice}
-    </Text>
-  ) : null;
-}
 
 function PageWarning({ href }: { href: string }) {
   return (
@@ -63,46 +57,6 @@ function PageWarning({ href }: { href: string }) {
       </Link>
       .
     </Text>
-  );
-}
-
-function PageHeading({
-  data,
-  notice,
-  showSubtitle = true,
-}: {
-  data: HomeData;
-  notice?: string;
-  showSubtitle?: boolean;
-}) {
-  // Lead decision (home-pictures 8): the title starts where the /sources title
-  // starts; the demo notice sits under the title there too.
-  return (
-    <header className="mb-8">
-      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      <Text
-        as="h1"
-        className="font-semibold text-[23px] text-foreground leading-tight tracking-[-0.022em] min-[860px]:text-[26px]"
-      >
-        {data.title}
-      </Text>
-      {showSubtitle && data.subtitle ? (
-        <Text as="p" className="mt-2 text-[13px] text-muted-foreground tabular-nums">
-          {data.subtitle}
-        </Text>
-      ) : null}
-      {notice ? (
-        <Text as="p" className="mt-3 text-[13px] text-muted-foreground">
-          {notice}
-        </Text>
-      ) : null}
-      {data.noSources ? (
-        <Link className={`${FILLED_BUTTON} mt-4`} href={data.addSourceHref}>
-          Add a data source
-        </Link>
-      ) : null}
-      {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-    </header>
   );
 }
 
@@ -386,32 +340,24 @@ function AppsBlock({ data }: { data: HomeData }) {
 }
 
 function FirstRun({ data, notice }: { data: HomeData; notice?: string }) {
+  // The first visit is one task: add a first data source (GRAMMAR.md 1, TaskPage).
   return (
-    <div className="mx-auto max-w-2xl pb-8">
-      <DemoNotice notice={notice} />
+    <TaskPage
+      intro="DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
+      submit={<Link className={FILLED_BUTTON} href={data.addSourceHref}>Add a data source</Link>}
+      title={data.title}
+    >
+      {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
       {data.offeredSources.length > 0 ? (
-        <div aria-hidden="true" className="mb-7 flex items-center gap-3">
+        <div aria-hidden="true" className="rr-g-buttons">
           {data.offeredSources.map((entry) => (
             <LogoTile iconId={entry.iconId} key={entry.iconId} name={entry.name} size="large" />
           ))}
         </div>
       ) : null}
-      <Text
-        as="h1"
-        className="font-semibold text-[23px] text-foreground leading-tight tracking-[-0.022em] min-[860px]:text-[26px]"
-      >
-        {data.title}
-      </Text>
-      <Text as="p" className="mt-3 max-w-xl text-[16px] text-foreground leading-6">
-        DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose
-        which apps and assistants may read it.
-      </Text>
-      <Link className={`${FILLED_BUTTON} mt-6`} href={data.addSourceHref}>
-        Add a data source
-      </Link>
       {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-    </div>
+    </TaskPage>
   );
 }
 
@@ -421,9 +367,15 @@ export function StandingOverview({ data, notice }: { data: HomeData; notice?: st
   }
 
   return (
-    <div className="mx-auto max-w-6xl pb-8">
-      <PageHeading data={data} notice={notice} />
-      <div className="grid gap-10 min-[860px]:grid-cols-[minmax(0,1fr)_22rem]">
+    <ListPage
+      action={data.noSources ? <Link className={FILLED_BUTTON} href={data.addSourceHref}>Add a data source</Link> : undefined}
+      summary={data.subtitle || undefined}
+      title={data.title}
+    >
+      {notice ? <p className="rr-g-second">{notice}</p> : null}
+      {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
+      {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
+      <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
           <DataSourcesBlock data={data} />
@@ -432,6 +384,6 @@ export function StandingOverview({ data, notice }: { data: HomeData; notice?: st
           <AppsBlock data={data} />
         </div>
       </div>
-    </div>
+    </ListPage>
   );
 }

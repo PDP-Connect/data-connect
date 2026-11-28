@@ -21,6 +21,7 @@
  * ref-client. All filter params and cursor pagination are preserved verbatim.
  */
 
+import { TechnicalPage } from "../components/page-kinds.tsx";
 import {
   buttonVariants,
   Body,
@@ -130,8 +131,9 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TracesHeader />
-          <ServerUnreachable />
+          <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
+            <ServerUnreachable />
+          </TechnicalPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -144,7 +146,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <TracesHeader />
+      <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
 
       <TraceFilterBand hasFilters={hasFilters} params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
@@ -162,31 +164,13 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
         <TracePeekSlot envelope={peekEnvelope} isPeeking={isPeeking} params={params} traceId={peekTraceId} />
       </div>
+      </TechnicalPage>
     </RecordroomShellWithPalette>
   );
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function TracesHeader() {
-  return (
-    <header style={{ marginBottom: 24, maxWidth: 640 }}>
-      <h1 className="pdpp-heading text-foreground" style={{ margin: "0 0 4px" }}>
-        Activity
-      </h1>
-      <p
-        style={{
-          color: "var(--muted-foreground)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 16,
-          margin: 0,
-        }}
-      >
-        What apps read and when.
-      </p>
-    </header>
-  );
-}
 
 function ActiveFilterChips({ params }: { params: Params }) {
   return (

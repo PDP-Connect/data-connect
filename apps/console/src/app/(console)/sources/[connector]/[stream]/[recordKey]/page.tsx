@@ -8,7 +8,7 @@ import {
   deriveFieldSchemaTypes,
   humanizeFieldLabel,
 } from "@pdpp/display";
-import { PageHeader } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../../../components/page-kinds.tsx";
 import { RecordIdentity } from "@pdpp/operator-ui/components/record-identity";
 import { buildBlobAffordance, buildPeekFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -123,8 +123,9 @@ export default async function RecordDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Data sources" />
+          <ThingPage title="Data sources">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -238,14 +239,14 @@ export default async function RecordDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
+      <ThingPage title={
+          <RecordIdentity hasImage={detailHasImage} preview={detailPreview} recordKey={recordId} showGlyph={false} variant="header" />
+        } trail={[
           { href: "/sources", label: "Data sources" },
           { href: connectorHref, label: sourceLabel },
           { href: streamHref, label: humanizeFieldLabel(streamName) },
           ...(recordCrumb ? [{ label: recordCrumb }] : []),
-        ]}
-        description={
+        ]} intro={
           <>
             <span className="mr-2 inline-flex items-center gap-2">
               <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
@@ -253,11 +254,7 @@ export default async function RecordDetailPage({
             </span>
             Updated {updatedAt}
           </>
-        }
-        title={
-          <RecordIdentity hasImage={detailHasImage} preview={detailPreview} recordKey={recordId} showGlyph={false} variant="header" />
-        }
-      />
+        }>
 
       {record.warnings.length > 0 ? (
         <details className="mb-6 border-border/70 border-y py-3">
@@ -281,6 +278,7 @@ export default async function RecordDetailPage({
         }}
         streamRecordsHref={streamHref}
       />
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }

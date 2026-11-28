@@ -3,7 +3,8 @@
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { ListPage } from "../components/page-kinds.tsx";
 import { Button } from "@pdpp/operator-ui/ui/button";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import Link from "next/link";
@@ -142,13 +143,11 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
   }
 
   return (
-    <>
-      <PageHeader
-        breadcrumbs={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
-        count={query && data ? `${results.toLocaleString()} found` : undefined}
-        description="Search for a sync, an app, or an activity entry by ID. Search record text in Explore."
-        title="Search"
-      />
+    <ListPage
+      intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${results.toLocaleString()} found.` : ""}`}
+      title="Search"
+      trail={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
+    >
 
       <form className="mb-6" method="get">
         <label className="mb-1 block" htmlFor="jump-q">
@@ -230,7 +229,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
           />
         </div>
       ) : null}
-    </>
+    </ListPage>
   );
 }
 

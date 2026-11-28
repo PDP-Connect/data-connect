@@ -37,18 +37,8 @@ const EXEMPT: Record<string, string> = {
 
 /** Pages not moved onto a kind yet. Remove a page from here when it moves; never add one. */
 const NOT_YET_MOVED = new Set<string>([
-  "(console)/audit/[traceId]/page.tsx",
-  "(console)/audit/technical/page.tsx",
   "(console)/explore/page.tsx",
-  "(console)/grants/packages/[packageId]/page.tsx",
-  "(console)/grants/packages/page.tsx",
-  "(console)/page.tsx",
-  "(console)/search/page.tsx",
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx",
-  "(console)/sources/[connector]/[stream]/health/page.tsx",
-  "(console)/sources/[connector]/[stream]/page.tsx",
   "(console)/sources/page.tsx",
-  "(console)/sources/technical/history/page.tsx",
 ]);
 
 /**
@@ -57,10 +47,10 @@ const NOT_YET_MOVED = new Set<string>([
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
-  "(console)/audit/[traceId]/page.tsx": [23, 11, 1, 3, 0],
+  "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
   "(console)/audit/page.tsx": [14, 5, 0, 0, 1],
-  "(console)/audit/technical/page.tsx": [16, 9, 1, 0, 0],
+  "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 0],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 8, 0, 1, 0],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [28, 21, 0, 2, 0],
   "(console)/connect/manual-upload/[connectorId]/page.tsx": [63, 40, 0, 2, 1],
@@ -80,13 +70,13 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/grants/[grantId]/page.tsx": [16, 5, 0, 0, 3],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
   "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
-  "(console)/grants/packages/[packageId]/page.tsx": [31, 20, 2, 1, 2],
+  "(console)/grants/packages/[packageId]/page.tsx": [30, 19, 2, 1, 2],
   "(console)/grants/packages/page.tsx": [10, 7, 1, 0, 0],
   "(console)/grants/page.tsx": [9, 4, 0, 0, 8],
   "(console)/grants/request/page.tsx": [37, 31, 0, 3, 2],
   "(console)/grants/technical/page.tsx": [35, 14, 1, 0, 0],
   "(console)/notifications/page.tsx": [49, 25, 2, 1, 3],
-  "(console)/page.tsx": [52, 26, 1, 0, 0],
+  "(console)/page.tsx": [40, 18, 1, 0, 0],
   "(console)/schedules/page.tsx": [34, 15, 0, 1, 5],
   "(console)/search/page.tsx": [19, 17, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [8, 8, 0, 1, 2],
@@ -102,7 +92,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 3],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 1],
   "(console)/sources/page.tsx": [9, 7, 1, 2, 1],
-  "(console)/sources/technical/history/page.tsx": [35, 21, 1, 5, 2],
+  "(console)/sources/technical/history/page.tsx": [33, 18, 1, 0, 2],
   "(console)/stream-playground/page.tsx": [67, 45, 0, 1, 14],
   "(console)/syncs/[runId]/page.tsx": [136, 71, 2, 3, 5],
   "(console)/syncs/[runId]/stream/page.tsx": [64, 44, 0, 1, 14],
@@ -133,6 +123,13 @@ const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/connect/technical/page.tsx": "a technical page whose file holds its own tables of clients and ids; not split yet",
   "(console)/grants/[grantId]/technical/page.tsx": "a technical page whose file holds its own record list; not split yet",
   "(console)/grants/technical/page.tsx": "a technical page whose file holds its own grant table; not split yet",
+  "(console)/audit/[traceId]/page.tsx": "a technical page whose file holds its own timeline panels; not split yet",
+  "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
+  "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
+  "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
+  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": "the page file holds the record panels; not split yet",
+  "(console)/sources/[connector]/[stream]/health/page.tsx": "the page file holds the check tables; not split yet",
+  "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
 };
 
 test("a moved page's own file sets no margin, font size or head of its own", () => {

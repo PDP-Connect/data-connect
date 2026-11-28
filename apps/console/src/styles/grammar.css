@@ -244,6 +244,18 @@
   color: var(--foreground-faint);
 }
 
+/* Two columns on a wide screen (Home: what needs you and the sources, then the apps); one on a phone. */
+.rr-g-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--group-gap);
+}
+@media (min-width: 860px) {
+  .rr-g-split {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+}
+
 /* ─── Group of rows ──────────────────────────────────────────────────── */
 .rr-g-group {
   display: grid;

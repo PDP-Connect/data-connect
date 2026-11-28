@@ -14,7 +14,8 @@ import {
   parseTimestampValue,
 } from "@pdpp/display";
 import { formatStreamPageCount } from "./stream-page-count.ts";
-import { DataList, PageHeader, Pager, Section } from "@pdpp/operator-ui/components/primitives";
+import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
+import { ThingPage } from "../../../components/page-kinds.tsx";
 import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
@@ -211,8 +212,9 @@ export default async function StreamPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Data sources" />
+          <ThingPage title="Data sources">
           <ServerUnreachable />
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -223,14 +225,11 @@ export default async function StreamPage({
       // honest state instead of crashing to the segment error boundary.
       return (
         <RecordroomShellWithPalette>
-          <PageHeader
-            breadcrumbs={[
+          <ThingPage title={humanizeFieldLabel(streamName)} trail={[
               { href: "/sources", label: "Data sources" },
               { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
               { label: humanizeFieldLabel(streamName) },
-            ]}
-            title={humanizeFieldLabel(streamName)}
-          />
+            ]}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
               This kind of record is not available for {sourceLabel}.
@@ -243,6 +242,7 @@ export default async function StreamPage({
               to see what it has now.
             </p>
           </div>
+          </ThingPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -293,18 +293,11 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        actions={
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={`${streamPath}/health`}>
-            What arrived →
-          </Link>
-        }
-        breadcrumbs={[
+      <ThingPage state={<Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { label: humanizeFieldLabel(streamName) },
-        ]}
-        description={
+        ]} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>
@@ -314,9 +307,7 @@ export default async function StreamPage({
               · <span className="text-foreground">{sourceLabel}</span>
             </span>
           </span>
-        }
-        title={humanizeFieldLabel(streamName)}
-      />
+        }>
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         {pageCount ? <p className="pdpp-caption text-muted-foreground">{pageCount}</p> : <span />}
@@ -459,6 +450,7 @@ export default async function StreamPage({
       )}
 
       <Pager next={nextHref} prev={prevHref} />
+      </ThingPage>
     </RecordroomShellWithPalette>
   );
 }

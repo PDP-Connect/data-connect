@@ -11,6 +11,7 @@
  * connection is never told to "log in again".
  */
 
+import { TechnicalPage } from "../components/page-kinds.tsx";
 import {
   Band,
   BandCell,
@@ -790,13 +791,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <div className="mx-auto w-full max-w-5xl">
-      <header className="mb-6">
-        <h1 className="text-[23px] font-semibold leading-tight tracking-[-0.022em] text-foreground min-[860px]:text-[26px]">
-          {title}
-        </h1>
-        {seeded ? <p className="mt-2 text-[13px] text-muted-foreground">Sample data</p> : null}
-      </header>
+    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={[{ href: "/syncs", label: "Sync history" }, { label: title }]}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}
@@ -849,6 +844,6 @@ export function SyncsView({
           {sourcePager}
         </div>
       </details>
-    </div>
+    </TechnicalPage>
   );
 }

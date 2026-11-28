@@ -59,7 +59,7 @@ const HUMAN_PAGE_TITLE_RE = /title=\{humanizeFieldLabel\(streamName\)\}/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const DETAILS_WRAP_EVIDENCE_RE = /<details[\s\S]*?<StreamEvidenceSection[\s\S]*?<\/details>/;
 const REMOVED_DUPLICATE_SOURCE_LINK_RE = /value="Open source"/;
-const KIND_MAIN_COPY_RE = /<PageHeader\n {8}actions=[\s\S]*?(?=<details)/;
+const KIND_MAIN_COPY_RE = /<ThingPage state=[\s\S]*?(?=<details)/;
 const BANNED_VISIBLE_KIND_WORDS_RE = /\b(?:stream|run|connector|manifest|cursor|grant|trace|projection)\b|Raw JSON|Source-scoped Syncs/i;
 const BULLET_RE = /•/;
 const PARTIAL_WARNING_USE_RE = /partialReadSentence\(page\.warnings\)/;
