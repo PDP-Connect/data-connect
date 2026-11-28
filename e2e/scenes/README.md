@@ -31,6 +31,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
 | `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
 | `walk` | `npm --prefix e2e run -s scenes -- walk --job update-one --attempts 3 --out ~/.tmp/walks` (a model does a job; see "Walks") |
+| `judge`, `ledger` | `npm --prefix e2e run -s scenes -- judge truth --world one-of-each-kind --out ~/.tmp/judge --run` (see "Judges and the ledger") |
 | `switcher` | `npm --prefix e2e run -s scenes -- switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
@@ -108,6 +109,32 @@ valid first presses, acts against the shortest verified path, repeats, dead ends
 tokens, model and world time apart); each plan a `summary.json` of distributions. `walk --all`
 runs every unblocked job in each of its worlds, healthy and with each dependency it uses failing.
 `--view picture` sends the phone picture with numbered marks (the unmarked picture is kept).
+
+## Judges and the ledger
+
+`scenes judge <kind> --out <dir>` writes one self-contained folder per case: its inputs and a
+`TASK.md` assembled from `judge/prompts/` (never the answer key, earlier findings or product code).
+Any agent can answer a folder by writing `findings.json` there (page, world and dials, the visible
+words quoted, what the person did, the consequence, kind, element, severity, evidence file; "no
+finding" is allowed). `judge run --out <dir>` (or `--run` when making cases) sends each unanswered
+folder to the model endpoint and keeps its raw answer as `answer.md`; `judge collect --out <dir>`
+gathers every `findings.json`.
+
+- `truth --world <w> [--dial] [--pages /a,/b]`: each page's screens as a person scrolls them, plus
+  facts at the same moment.
+- `alike --world <w> [--pages]`: a list page's rows side by side, plus facts.
+- `job --walks <dir>`: each walk's trace, without facts.
+- `look --run-dir <shoot dir>`: the anonymised picture set against BAR.md (judge-set).
+- `silent-faults --manifest <shoot --faults manifest> [--traces <dir>]`: no model. A page "says
+  nothing when X is down" when its text with X down or slow equals the healthy text while it offers
+  a control that, in some traced step (`~/.tmp/dc-scenes-runs`), made a call to X.
+
+`scenes ledger add|verify|report --ledger <file outside the repository> --head <rev>`: one entry per
+fault, identified by route (ids folded), world state (world and failing dials), defect kind and
+element, so the same fault found twice is one entry; status open, fixed (with the run that proved
+it), owner's call, or not a fault. `verify [--dial k=v]` re-runs each open or fixed entry's world and
+page and checks whether its quoted evidence is still on screen; `report` lists open entries by
+severity and layer and the trend across heads. `judge silent-faults --ledger <file>` adds directly.
 
 ## The switcher (for a phone)
 

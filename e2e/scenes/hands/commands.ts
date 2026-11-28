@@ -59,6 +59,16 @@ export const HELP: Record<string, string> = {
   the page it shows. Choosing one starts it (or reuses it) and shows its address and dials as buttons;
   Open signs the phone in without showing the password.
   Example: scenes switcher --port 18749`,
+  judge: `judge truth|alike --world <w> [--dial name=value] [--pages /a,/b] --out <dir> [--run]
+judge job --walks <dir> --out <dir> [--run]; judge look --run-dir <shoot dir> --out <dir>
+judge silent-faults --manifest <shoot --faults manifest> [--traces <dir>] [--ledger <file> --head <rev>]
+judge collect --out <dir>
+  Writes one folder per case (inputs and TASK.md from judge/prompts/); any agent can answer it with
+  findings.json; --run sends each to the model endpoint. silent-faults needs no model.
+  Example: scenes judge truth --world one-of-each-kind --out ~/.tmp/judge --run`,
+  ledger: `ledger add --from <findings.json> --ledger <file> --head <rev> | ledger verify --ledger <file> --head <rev> [--dial name=value] | ledger report --ledger <file>
+  One entry per fault (route, world state, kind, element); verify re-runs each entry's world and page.
+  Example: scenes ledger report --ledger ~/.tmp/ledger.json`,
   walk: `walk --job <id> [--world <w>] [--dial name=value] [--attempts 3] [--view text|picture] [--steps 25] [--minutes 15] --out <dir>
 walk --all [--attempts 3] [--jobs 1] --out <dir>
   A model tries a job through see, act and finish only (SCENES_MODEL_BASE_URL, SCENES_MODEL_KEY,

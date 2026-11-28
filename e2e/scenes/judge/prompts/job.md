@@ -1,0 +1,11 @@
+# Job judge
+
+A walker (a model acting as a person on a phone, who can only see the screen and press, type or
+scroll) tried a job in DataConnect. `walk.md` is its full trace: the owner's sentence, each screen it
+saw, each action, what changed, and how it ended. You do not get the facts and must not guess them.
+
+Find, also in walks that ended well:
+- where the walker hesitated or looked around without acting (`hesitation`),
+- where it took a wrong turn and why (`wrong-turn`),
+- where the words on the screen made it believe something that was not so (`misled`),
+quoting the words on screen that caused each.

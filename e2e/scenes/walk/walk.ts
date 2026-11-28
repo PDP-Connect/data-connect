@@ -289,5 +289,8 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     world: options.world,
   }
   writeFileSync(join(options.out, "walk.json"), `${JSON.stringify(result, null, 2)}\n`)
+  // The facts the outcome was decided on, for a judge or a person checking it (never shown to the walker).
+  if (before) writeFileSync(join(options.out, "facts-before.json"), `${JSON.stringify(before, null, 2)}\n`)
+  if (after) writeFileSync(join(options.out, "facts-after.json"), `${JSON.stringify(after, null, 2)}\n`)
   return result
 }

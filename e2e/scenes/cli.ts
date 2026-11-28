@@ -127,7 +127,9 @@ function pickScenes(): Scene[] {
   const wanted = flags.get("scene")
   if (flags.has("faults") && !wanted) return [...scenes, ...faultScenes(codeRoot())]
   if (!wanted) return [...scenes]
-  const found = wanted.map(id => findScene(id))
+  // With --faults, a variant id (`scene~dependency-dial~page`) names one generated fault variant.
+  const variants = flags.has("faults") && wanted.some(id => id.includes("~")) ? faultScenes(codeRoot()) : []
+  const found = wanted.map(id => variants.find(scene => scene.id === id) ?? findScene(id))
   const unknown = wanted.filter((_, index) => !found[index])
   if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
   return found as Scene[]
@@ -577,6 +579,18 @@ async function walkCommand() {
   emit({ out, walks: summaries }, () => summaryTable(summaries))
 }
 
+async function judgeCommand() {
+  const { judge } = await import("./judge/commands.ts")
+  const root = codeRoot()
+  return judge({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root), writeJudgeSet })
+}
+
+async function ledgerCmd() {
+  const { ledgerCommand } = await import("./judge/commands.ts")
+  const root = codeRoot()
+  return ledgerCommand({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root), writeJudgeSet })
+}
+
 const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
 
 function upWorld() {
@@ -596,7 +610,9 @@ const commands: Record<string, () => unknown> = {
   down: () => down(cli),
   facts,
   faults,
+  judge: judgeCommand,
   "judge-set": judgeSet,
+  ledger: ledgerCmd,
   list,
   ls: () => ls(cli),
   see: () => see(cli),

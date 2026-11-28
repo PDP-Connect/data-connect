@@ -75,3 +75,28 @@ export async function chat(config: ModelConfig, messages: readonly Message[], to
     usage: { completion: body.usage?.completion_tokens ?? 0, prompt: body.usage?.prompt_tokens ?? 0 },
   }
 }
+
+/** One plain completion (no tools), for judges. Returns the text. */
+export async function complete(config: ModelConfig, messages: readonly Message[], timeoutMs = 600_000): Promise<{ text: string; answeredBy: string | null; usage: Reply["usage"]; ms: number }> {
+  const started = Date.now()
+  let response: Response
+  try {
+    response = await fetch(`${config.baseUrl}/chat/completions`, {
+      body: JSON.stringify({ max_tokens: 4000, messages, model: config.model, temperature: 0.2 }),
+      headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
+      method: "POST",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    throw new ModelError(`The model endpoint did not answer: ${(error as Error).message}`)
+  }
+  const text = await response.text()
+  if (!response.ok) throw new ModelError(`The model endpoint answered ${response.status}: ${text.slice(0, 300)}`)
+  const body = JSON.parse(text)
+  return {
+    answeredBy: body.model ?? null,
+    ms: Date.now() - started,
+    text: String(body.choices?.[0]?.message?.content ?? ""),
+    usage: { completion: body.usage?.completion_tokens ?? 0, prompt: body.usage?.prompt_tokens ?? 0 },
+  }
+}
