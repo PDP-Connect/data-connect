@@ -79,6 +79,8 @@ export interface StepChoice {
   readonly options?: Readonly<Record<string, string>>
   /** Answers to the speculative questions this step used (typed value, answer, quoted line). */
   readonly used?: Readonly<Record<string, { readonly chosen: string; readonly confidence: number }>>
+  /** The choice walker's step was unsure, so a chat model chose instead (`--escalate`): what Jev had chosen. */
+  readonly escalated?: { readonly from: string; readonly by: string; readonly ms: number }
 }
 
 export interface WalkResult {

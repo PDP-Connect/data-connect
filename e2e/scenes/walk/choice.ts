@@ -26,75 +26,14 @@ import { call, startWorld, stopWorld } from "../hands/commands.ts"
 import type { SeeControl } from "../hands/see.ts"
 import type { Job } from "../jobs/types.ts"
 import type { WorldFacts } from "../world/facts.ts"
-import { ModelError, redact } from "./model.ts"
+import { type ChoiceAnswer, type JevConfig, type NoulAnswer, type Question, systemOne } from "../jev/client.ts"
+import { complete, type ModelConfig, ModelError } from "./model.ts"
 import { concludeWalk, live, must, settledFacts, type StepChoice, stopLiveOnSignal, ToolError, type WalkOptions, type WalkResult, type WalkStep } from "./walk.ts"
 
-/** Price per input token (Jev 1.13/1.14: $0.042 per million input tokens; output is free). docs.typesafe.ai/models */
-export const JEV_INPUT_USD_PER_TOKEN = 0.042 / 1_000_000
-
-export interface JevConfig {
-  readonly baseUrl: string
-  readonly key: string
-  readonly model: string
-}
-
-export function jevConfig(env: NodeJS.ProcessEnv = process.env): JevConfig {
-  if (!env.TYPESAFE_API_KEY) throw new ModelError("Missing TYPESAFE_API_KEY (the TypeSafe key, passed by environment variable)")
-  return { baseUrl: (env.TYPESAFE_BASE_URL ?? "https://api.typesafe.ai").replace(/\/$/, ""), key: env.TYPESAFE_API_KEY, model: env.SCENES_JEV_MODEL ?? "jev-latest" }
-}
-
-export interface ChoiceAnswer {
-  readonly type?: "choice"
-  readonly choice: string
-  readonly confidence: number
-  readonly probabilities: Readonly<Record<string, number>>
-}
-
-export interface NoulAnswer {
-  readonly type: "noul"
-  readonly noul: number
-}
+export { type ChoiceAnswer, JEV_INPUT_USD_PER_TOKEN, type JevConfig, jevConfig, type NoulAnswer, systemOne } from "../jev/client.ts"
 
 /** A stop question must reach this probability of yes before the walker stops. */
 export const STOP_AT = 0.7
-
-export interface JevReply {
-  readonly model: string
-  readonly answers: Readonly<Record<string, ChoiceAnswer | NoulAnswer>>
-  readonly usage: { readonly input_tokens: number; readonly output_tokens: number }
-  readonly ms: number
-}
-
-type Question =
-  | { readonly type: "choice"; readonly instructions: string; readonly criteria: Readonly<Record<string, string>> }
-  | { readonly type: "noul"; readonly instructions: string; readonly criteria?: { readonly true: string; readonly false: string } }
-
-/** One System One request; one retry after a pause on 429, 529 or 5xx. */
-export async function systemOne(config: JevConfig, state: unknown, questions: Readonly<Record<string, Question>>, fetcher: typeof fetch = fetch): Promise<JevReply> {
-  const started = Date.now()
-  for (let attempt = 1; ; attempt++) {
-    let response: Response
-    try {
-      response = await fetcher(`${config.baseUrl}/v1/systemone`, {
-        body: JSON.stringify({ model: config.model, questions, state }),
-        headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-        method: "POST",
-        signal: AbortSignal.timeout(120_000),
-      })
-    } catch (error) {
-      if (attempt < 2) continue
-      throw new ModelError(`TypeSafe did not answer: ${redact(config, (error as Error).message)}`)
-    }
-    const text = await response.text()
-    if ((response.status === 429 || response.status >= 500) && attempt < 2) {
-      await new Promise(done => setTimeout(done, 2000))
-      continue
-    }
-    if (!response.ok) throw new ModelError(`TypeSafe answered ${response.status}: ${redact(config, text)}`)
-    const body = JSON.parse(text)
-    return { answers: body.answers, model: body.model, ms: Date.now() - started, usage: body.usage }
-  }
-}
 
 const PERSON = "A person using DataConnect on a phone. Not an engineer. Knows only what is on the screen; cannot read code, files or logs."
 
@@ -193,7 +132,25 @@ export function actionFor(option: string, value: string | null): string[] | null
 
 const ranked = (probabilities: Readonly<Record<string, number>>) => Object.entries(probabilities).sort((a, b) => b[1] - a[1]) as [string, number][]
 
-export async function walkChoice(options: WalkOptions & { readonly jev: JevConfig; readonly fetcher?: typeof fetch }): Promise<WalkResult> {
+/** Below this confidence a step is unsure; with `escalate`, a chat model chooses it instead. */
+export const ESCALATE_BELOW = 0.5
+
+/**
+ * Ask a chat model to choose one of the same options for an unsure step. It sees what Jev saw (the
+ * goal, what was done, the screen) and answers with an option key; anything else keeps Jev's choice.
+ */
+export async function escalateStep(config: ModelConfig, state: { goal: string; done_so_far: readonly string[]; screen: string; person: string }, options: Readonly<Record<string, string>>) {
+  const list = Object.entries(options).map(([key, meaning]) => `${key}: ${meaning}`).join("\n")
+  const reply = await complete(config, [
+    { content: `${state.person} You are trying to: ${state.goal}. Choose what to do next on this screen. Answer with exactly one option key from the list and nothing else.`, role: "system" },
+    { content: `Done so far:\n${state.done_so_far.join("\n")}\n\nScreen:\n${state.screen}\n\nOptions:\n${list}\n\nYour answer (one option key):`, role: "user" },
+  ])
+  const text = reply.text.replace(/<think>[\s\S]*?<\/think>/g, "").trim()
+  const key = Object.keys(options).sort((a, b) => b.length - a.length).find(option => text === option || text.startsWith(option) || text.includes(`"${option}"`) || text.split("\n").some(line => line.trim() === option))
+  return { key: key ?? null, ms: reply.ms, model: reply.answeredBy ?? config.model, tokens: reply.usage.prompt + reply.usage.completion }
+}
+
+export async function walkChoice(options: WalkOptions & { readonly jev: JevConfig; readonly fetcher?: typeof fetch; readonly escalate?: ModelConfig }): Promise<WalkResult> {
   const started = Date.now()
   mkdirSync(options.out, { recursive: true })
   const trace: WalkStep[] = []
@@ -247,8 +204,21 @@ export async function walkChoice(options: WalkOptions & { readonly jev: JevConfi
       const valueAnswer = reply.answers.value as ChoiceAnswer | undefined
       const used: Record<string, { chosen: string; confidence: number }> = { cannot: { chosen: "yes", confidence: cannot }, done: { chosen: "yes", confidence: done } }
       const finish = done >= STOP_AT || cannot >= STOP_AT ? (done >= cannot ? "finish done" : "finish cannot") : null
+      // An unsure step (not a stop) goes to a stronger model when one is given; its answer is recorded.
+      let chosenOption = next.choice
+      let escalated: StepChoice["escalated"]
+      if (!finish && options.escalate && next.confidence < ESCALATE_BELOW) {
+        const asked = await escalateStep(options.escalate, request.state, request.options)
+        modelMs += asked.ms
+        tokens.prompt += asked.tokens
+        if (asked.key && asked.key !== next.choice) {
+          escalated = { by: asked.model, from: next.choice, ms: asked.ms }
+          chosenOption = asked.key
+        }
+      }
       const choice = (extra: Record<string, { chosen: string; confidence: number }>): StepChoice => ({
-        chosen: finish ?? next.choice,
+        chosen: finish ?? chosenOption,
+        ...(escalated ? { escalated } : {}),
         // A stop is as sure as its yes/no; an action as sure as its Choice.
         confidence: finish ? Math.max(done, cannot) : next.confidence,
         options: request.options,
@@ -268,14 +238,14 @@ export async function walkChoice(options: WalkOptions & { readonly jev: JevConfi
         break
       }
       let value: string | null = null
-      if (next.choice.startsWith("type into") && valueAnswer) {
+      if (chosenOption.startsWith("type into") && valueAnswer) {
         const entries = Object.entries(options.job.values ?? {})
         value = entries[Number(valueAnswer.choice.slice(1)) - 1]?.[1] ?? null
         used.value = { chosen: value ?? valueAnswer.choice, confidence: valueAnswer.confidence }
       }
-      const args = actionFor(next.choice, value)
-      if (!args || (args[0] === "type" && !value)) throw new ToolError(`the choice ${next.choice} has no action`)
-      const target = /^\D+ (\d+)$/.exec(next.choice)?.[1]
+      const args = actionFor(chosenOption, value)
+      if (!args || (args[0] === "type" && !value)) throw new ToolError(`the choice ${chosenOption} has no action`)
+      const target = /^\D+ (\d+)$/.exec(chosenOption)?.[1]
       const control = target ? (controls.find(item => item.n === Number(target))?.name ?? null) : null
       const toolStarted = Date.now()
       const answer = await call(id, "/act", { args, observation, png: false })

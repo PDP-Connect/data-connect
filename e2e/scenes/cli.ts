@@ -560,7 +560,9 @@ async function walkCommand() {
   const out = resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") ?? join(homedir(), ".tmp/dc-scenes-walks"))
   const view = (flag("view") ?? "text") as "text" | "picture"
   if (view !== "text" && view !== "picture") fail("usage", "--view takes text or picture", "Example: --view picture")
-  const options = { attempts: Number(flag("attempts") ?? 3), codeRoot: root, config, jev, log: (line: string) => process.stderr.write(`${line}\n`), maxMs: Number(flag("minutes") ?? 15) * 60_000, maxSteps: Number(flag("steps") ?? 25), out, view }
+  // `--escalate` (choice walker only): an unsure step is chosen by the chat model instead (an experiment, not the default).
+  const escalate = walker === "choice" && flags.has("escalate") ? modelConfig() : undefined
+  const options = { attempts: Number(flag("attempts") ?? 3), codeRoot: root, config, escalate, jev, log: (line: string) => process.stderr.write(`${line}\n`), maxMs: Number(flag("minutes") ?? 15) * 60_000, maxSteps: Number(flag("steps") ?? 25), out, view }
   type Plan = Parameters<typeof runPlan>[0]
   let plans: Plan[]
   if (flags.has("all")) {
@@ -615,6 +617,12 @@ async function judgeCommand() {
   return judge({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root), writeJudgeSet })
 }
 
+async function jevCmd() {
+  const { jevCommand } = await import("./jev/commands.ts")
+  const root = codeRoot()
+  return jevCommand({ cli, codeRoot: root, dialsFor, findScene: id => findScene(id, root) })
+}
+
 async function ledgerCmd() {
   const { ledgerCommand } = await import("./judge/commands.ts")
   const root = codeRoot()
@@ -654,6 +662,7 @@ const commands: Record<string, () => unknown> = {
   faults,
   judge: judgeCommand,
   "judge-set": judgeSet,
+  jev: jevCmd,
   ledger: ledgerCmd,
   list,
   ls: () => ls(cli),

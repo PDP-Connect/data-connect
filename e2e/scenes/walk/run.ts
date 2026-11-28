@@ -101,14 +101,14 @@ export function summarize(plan: WalkPlan, results: readonly WalkResult[], outDir
 
 export async function runPlan(
   plan: WalkPlan,
-  options: { attempts: number; config: ModelConfig; codeRoot: string; view: "text" | "picture"; maxSteps: number; maxMs: number; out: string; log: (line: string) => void; jev?: JevConfig }
+  options: { attempts: number; config: ModelConfig; codeRoot: string; view: "text" | "picture"; maxSteps: number; maxMs: number; out: string; log: (line: string) => void; jev?: JevConfig; escalate?: ModelConfig }
 ): Promise<WalkSummary> {
   // The choice walker's walks sit beside the chat walker's, under their own folder name.
-  const dir = join(options.out, plan.job.id, `${plan.world}${plan.dialLabel ? `+${plan.dialLabel}` : ""}`, options.jev ? "choice" : options.view)
+  const dir = join(options.out, plan.job.id, `${plan.world}${plan.dialLabel ? `+${plan.dialLabel}` : ""}`, options.jev ? (options.escalate ? "choice-escalate" : "choice") : options.view)
   mkdirSync(dir, { recursive: true })
   const results: WalkResult[] = []
   for (let attempt = 1; attempt <= options.attempts; attempt++) {
-    const run = options.jev ? (walkOptions: Parameters<typeof walk>[0]) => walkChoice({ ...walkOptions, jev: options.jev! }) : walk
+    const run = options.jev ? (walkOptions: Parameters<typeof walk>[0]) => walkChoice({ ...walkOptions, escalate: options.escalate, jev: options.jev! }) : walk
     const result = await run({
       codeRoot: options.codeRoot,
       config: options.config,

@@ -39,9 +39,14 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
 `--out dir` (default `~/.tmp/dc-design/scenes/out`), `--code <checkout>` (another checkout's console
 and server, for example old code), `--dial name=value` (over the scene's own dials), `--then name=value`
-(turn a dial after the steps; a boot dial restarts the server). It writes `manifest.json` (one record
-per shot: picture, text, accessibility tree, console errors, checks, `consoleDecided`, `dials`, `facts`,
-seed ids), `facts/<scene>.json`, `journeys.json` and `index.html`.
+(turn a dial after the steps; a boot dial restarts the server), `--reveal N` (also open, on a fresh
+load, each control the page declares as revealing content: a closed `<details>`, `aria-expanded="false"`,
+`aria-haspopup`, an unselected tab; at most N per page, one of each repeated kind, the app's menu on a
+scene's first page only; `--reveal 0` counts them; see `reveal.ts`). It writes `manifest.json` (one
+record per shot: picture, text, accessibility tree, console errors, checks, `consoleDecided`, `dials`,
+`facts`, seed ids, the whole page as `see` reads it (`see`), the state's `hash` (words with ids and
+clock times folded, and picture), and for an opened control `reveal`, for a page `reveals` (found,
+opened, skipped and why)), `facts/<scene>.json`, `journeys.json` and `index.html`.
 
 `--scene`, `serve` and `facts` also take the generated worlds: `one-of-each-kind` (one source for each
 connector kind, each a version behind the published one, one up to date, one connector installed and
@@ -109,6 +114,35 @@ valid first presses, acts against the shortest verified path, repeats, dead ends
 tokens, model and world time apart); each plan a `summary.json` of distributions. `walk --all`
 runs every unblocked job in each of its worlds, healthy and with each dependency it uses failing.
 `--view picture` sends the phone picture with numbered marks (the unmarked picture is kept).
+`--walker choice` takes each step as one Jev request (below); with `--escalate`, a step whose Choice
+confidence is under 0.5 is chosen by the chat model instead (an experiment, not the default; the trace
+records `escalated`).
+
+## Jev: atomic judgments as a pre-filter
+
+`scenes jev <battery|first-press|calibrate>` uses TypeSafe's System One model (Jev) the way its docs
+say: code owns the flow and builds the state; one request carries many narrow questions (Choice, Noul,
+Score) with explicit criteria; code composes the answers and sends uncertain or flagged cases to a
+stronger check. The key is `TYPESAFE_API_KEY` (environment only, never printed); the model is pinned
+in `jev/client.ts` (`JEV_MODEL`; `SCENES_JEV_MODEL` overrides) and every output records the version
+that answered, tokens, dollars and seconds. Answers are cached by the hash of exactly what was sent.
+
+- `jev battery --manifest <shoot manifest> --out <dir> [--thresholds calibration.json]
+  [--changed-only judged.json [--record]] [--size] [--theme] [--scene re]`: per page state, one request
+  (`jev/battery.ts`): states a problem? says the cause? says what to do (and a Score of how specific)?
+  per line, a word a non-engineer would not know? per line, untrue by the facts about the source it
+  names? per button, the facts say it cannot succeed now? per pair of similarly named controls (paired
+  in code), could a person confuse them? Facts go in the state for this judge only. Writes each
+  state's raw probabilities and candidate findings. With `--changed-only`, a state is asked only when
+  its words' hash differs from the one recorded at the last judged head; `--record` records them.
+- `jev first-press --out <dir> [--job a,b]`: for each job, code presses its shortest path; on each page
+  one request asks which control the person presses next (a Choice in three option orders, since Jev
+  leans to the first option) and whether any control fits (a companion Noul). Reports the probability
+  on a valid step, its spread across orders, whether it held, and the strongest wrong control. It
+  never answers a browser confirm.
+- `jev calibrate --labels <file> --out <dir>`: the battery on labelled pages (`jev/calibrate.ts` gives
+  the label format); agreement per property and threshold, with denominators. A threshold moves only
+  with at least 8 labels and two of each kind.
 
 ## Judges and the ledger
 
@@ -131,10 +165,15 @@ gathers every `findings.json`.
 
 `scenes ledger add|verify|report --ledger <file outside the repository> --head <rev>`: one entry per
 fault, identified by route (ids folded), world state (world and failing dials), defect kind and
-element, so the same fault found twice is one entry; status open, fixed (with the run that proved
-it), owner's call, or not a fault. `verify [--dial k=v]` re-runs each open or fixed entry's world and
+element, so the same fault found twice is one entry; status candidate, open, fixed (with the run that
+proved it), owner's call, or not a fault. A judge's finding is a **candidate** until a strong second
+check (never the model that found it, never the local model) confirms from the evidence files that a
+person sees it and that it is wrong: `ledger ground-cases --out <dir>` writes one folder per candidate
+(entry, evidence copies, `TASK.md` from `judge/prompts/ground.md`); an agent writes `grounding.json`;
+`ledger ground-collect --out <dir>` applies the answers and refuses a confirmation whose quote is not
+in the evidence. Mechanical and silent-faults findings are measurements and are open when found. `verify [--dial k=v]` re-runs each open or fixed entry's world and
 page and checks whether its quoted evidence is still on screen; `report` lists open entries by
-severity and layer and the trend across heads. `judge silent-faults --ledger <file>` adds directly.
+severity and layer, candidates apart, and the trend across heads. `judge silent-faults --ledger <file>` adds directly.
 
 ## The switcher (for a phone)
 
@@ -220,7 +259,8 @@ satisfies Record<TheUnion, Entry>`. A new member with no entry fails `types:chec
 `node --import tsx --test e2e/scenes/*.test.ts`: `checks.test.ts` proves each check on a page made to
 break it and on a clean page; `world.test.ts` drives the server's real install service through the
 registry stand-in at each dial; `world-facts.test.ts` proves facts import no console code;
-`claims.test.ts` races processes for one claim.
+`claims.test.ts` races processes for one claim; `jev.test.ts` checks what the Jev pre-filter asks and
+how code composes the answers (no network).
 
 ## Limits
 
