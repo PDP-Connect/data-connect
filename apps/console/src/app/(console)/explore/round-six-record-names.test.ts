@@ -55,3 +55,10 @@ test("round-6: Home fallback admits parts but never accounts or facets", async (
   assert.equal(newRecordsForToday([entry("part")]).length, 1);
   assert.deepEqual(newRecordsForToday([entry("row"), entry("row", "Sam")]).map(item => item.preview?.title), ["Sam", undefined]);
 });
+
+test("round-6: shared identity marks a title fallback as derived even with body, actor or amount", async () => {
+  const {recordIdentityView} = await import("@pdpp/operator-ui/components/record-identity");
+  const identity = recordIdentityView({kind: "message", body: "Body", author: "Sender", amount: "12.00"}, "Messages");
+  assert.equal(identity.primary, "Messages");
+  assert.equal(identity.isDerived, true);
+});
