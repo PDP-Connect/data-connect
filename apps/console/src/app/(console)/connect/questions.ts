@@ -3,10 +3,10 @@
 export const firstQuestions = [
   { kind: "owned_games", question: "Which of my games have I never played?" },
   { kind: "messages", question: "What did I get messages about most this month?" },
-  { kind: "emails", question: "Find the receipt for my last flight." },
+  { kind: "message_bodies", question: "Find the receipt for my last flight." },
   { kind: "orders", question: "What did I order most recently?" },
   { kind: "transactions", question: "How much did I spend on groceries last month?" },
-  { kind: "listening_history", question: "What did I listen to most this month?" },
+  { kind: "saved_tracks", question: "What have I saved to listen to?" },
   { kind: "activities", question: "How did my activity change this month?" },
   { kind: "repositories", question: "Which of my repositories changed most recently?" },
   { kind: "events", question: "What events do I have coming up?" },

@@ -35,3 +35,13 @@ test("each assistant respects all four address states", () => {
     assert.equal(assistantNeedsAddress(app.id, "bad"), true);
   }
 });
+
+test("every starter question names a record kind shipped by the connectors", async () => {
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const root = new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/", import.meta.url);
+  const kinds = new Set(readdirSync(root).flatMap(name => {
+    const manifest = JSON.parse(readFileSync(new URL(`${name}/manifest.json`, root), "utf8"));
+    return (manifest.streams ?? []).map((stream: {name: string}) => stream.name);
+  }));
+  for (const row of firstQuestions) assert.ok(kinds.has(row.kind), row.kind);
+});
