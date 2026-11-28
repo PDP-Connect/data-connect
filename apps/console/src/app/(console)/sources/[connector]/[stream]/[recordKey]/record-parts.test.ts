@@ -139,3 +139,56 @@ test("the shared record row truncates names while the detail page orders text be
 	assert.match(content, /textPartCount > 1/);
 	assert.match(content, /intro=\{textPartCount/);
 });
+
+test("a long record name fits beside its time and actually paints an ellipsis", async () => {
+	const React = await import("react");
+	Object.assign(globalThis, { React });
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { RecordRow } = await import("../../../../components/record-row.tsx");
+	const { launchBrowser, openShippedPage } = await import(
+		"../../../../explore/compiled-console-css.harness.ts"
+	);
+	const browser = await launchBrowser();
+	try {
+		const html = renderToStaticMarkup(
+			React.createElement(RecordRow, {
+				now: 0,
+				entry: {
+					connectorId: "gmail",
+					connectionDisplayName: "Gmail",
+					connectionId: "mail",
+					recordId: "body",
+					stream: "message_bodies",
+					emittedAt: "1970-01-01T00:00:00Z",
+					displayAt: "1970-01-01T00:00:00Z",
+					displayIsSemantic: false,
+					preview: {
+						kind: "generic",
+						title:
+							"Meet at the bakery at noon. Bring your walking shoes for the park afterwards.",
+					},
+				},
+			}),
+		);
+		const page = await openShippedPage(browser, html, { width: 358 });
+		const metrics = await page.evaluate(() => {
+			const name = document.querySelector<HTMLElement>(".rr-g-record-name");
+			const time = document.querySelector<HTMLElement>(".rr-g-row__time");
+			if (!name || !time) {
+				throw new Error("record name and time must render");
+			}
+			return {
+				right: name.getBoundingClientRect().right,
+				timeLeft: time.getBoundingClientRect().left,
+				width: name.clientWidth,
+				scroll: name.scrollWidth,
+				overflow: getComputedStyle(name).textOverflow,
+			};
+		});
+		assert.ok(metrics.right <= metrics.timeLeft, JSON.stringify(metrics));
+		assert.ok(metrics.width < metrics.scroll);
+		assert.equal(metrics.overflow, "ellipsis");
+	} finally {
+		await browser.close();
+	}
+});

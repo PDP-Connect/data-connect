@@ -436,6 +436,7 @@ button.rr-g-row {
   min-width: 0;
 }
 .rr-g-row__name {
+  min-width: 0;
   overflow-wrap: anywhere;
   font-size: var(--text-row);
   font-weight: var(--weight-name);
