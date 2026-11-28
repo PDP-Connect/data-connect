@@ -64,8 +64,9 @@ async function mounted(
 	}
 }
 async function click(container: HTMLElement, text: string) {
+	// A Manage action is a row whose name is the action (GRAMMAR.md 4); a confirm's button says it alone.
 	const buttons = [...container.querySelectorAll("button")].filter(
-		(button) => button.textContent?.trim() === text,
+		(button) => button.textContent?.trim() === text || button.querySelector(".rr-g-row__name")?.textContent === text,
 	);
 	assert.ok(buttons.length, text);
 	await act(async () => buttons.at(-1)?.click());

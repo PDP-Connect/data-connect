@@ -418,6 +418,26 @@ button.rr-g-row {
   height: 16px;
   color: var(--foreground-faint);
 }
+/* A list of rows drawn as a list (ul/ol) keeps no bullets or indent of its own. */
+:is(ul, ol).rr-g-group__body {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A small text action inside a row's second line ("Change"): it is not a button on a line of its own. */
+.rr-g-inline {
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  text-underline-offset: 3px;
+}
+.rr-g-inline:hover {
+  text-decoration: underline;
+}
+
 /* The add row of an empty or open list: "+ Create a token". */
 .rr-g-row--add .rr-g-row__name {
   color: var(--primary);

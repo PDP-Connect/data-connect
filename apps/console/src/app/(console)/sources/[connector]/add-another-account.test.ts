@@ -32,7 +32,8 @@ test("an addable service offers the second-account connect page with the service
   available = true;
   const { AddAnotherAccount } = await component;
   const html = renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" }));
-  assert.match(html, />Add another Amazon account<\/a>/);
+  // GRAMMAR.md 4: a Manage row: the action as its name, "This one stays as it is." as its second line.
+  assert.match(html, /<a class="rr-g-row"[^>]*href="\/sources\/add\/amazon">[\s\S]*?>Add another Amazon account<\/span>/);
   assert.match(html, /href="\/sources\/add\/amazon"/);
 });
 

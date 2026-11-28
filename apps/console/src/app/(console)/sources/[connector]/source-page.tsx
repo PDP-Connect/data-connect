@@ -920,8 +920,8 @@ function ConnectorPageView({
               currentLabel={connectionLabelSeed}
               typeName={formatConnectorKeyForDisplay(connectorId)}
             /> : null}
-            {revoked && !neverConnected ? <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between"><p className="pdpp-body">Starts a new connection to {serviceName}.</p><Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link></div> : null}
-            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} variant="outline" /> ) : null}
+            {revoked && !neverConnected ? <Row href={addSourceHrefForConnector(connectorId)} label="set-up-again" name={<>Set up again</>} second={`Starts a new connection to ${serviceName}.`} /> : null}
+            {scheduleSyncAvailable ? ( <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel={syncIdleLabel} initialRunning={running} row={{}} variant="outline" /> ) : null}
             {pausable ? <PauseConnectionSection connectionId={renameSelector} /> : null}
             <CredentialRepairLinks
               revoked={revoked}
@@ -934,6 +934,7 @@ function ConnectorPageView({
             />
             {!neverConnected && !revoked ? addAnotherAccountAction : null}
             <ConnectionDangerZone
+              section="manage"
               connectorNotInstalled={connectorNotInstalled}
               hasRecords={recordTotal.count !== 0}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -949,6 +950,22 @@ function ConnectorPageView({
               neverConnected={neverConnected}
             />
           </SourceManage>
+          {<ConnectionDangerZone
+            section="remove"
+            connectorNotInstalled={connectorNotInstalled}
+            hasRecords={recordTotal.count !== 0}
+            activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
+            connectionId={connectorInstanceId ?? connectionId}
+            displayName={displayName}
+            serviceName={serviceName}
+            credentialKind={manifestCredentialKind(manifest)}
+            initialDialog={model.initialDialog}
+            error={dangerError}
+            message={dangerMessage ? "Done." : undefined}
+            setupFailed={setupFailed}
+            inactive={revoked || archived || oneTime}
+            neverConnected={neverConnected}
+          />}
 
       </ThingPage>
     </RecordroomShellWithPalette>
@@ -1788,16 +1805,12 @@ function ConnectionIdentityLine({
  * pause with revoke, so the owner can tell the two apart before acting.
  */
 function PauseConnectionSection({ connectionId }: { connectionId: string | null }) {
+  // GRAMMAR.md 4: an action on a Thing is a row; this one submits its form.
   return (
-    <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-      <p className="pdpp-body text-muted-foreground">Stops checking for now. Your records are kept.</p>
-      <form className="shrink-0" action={pauseConnectionAction}>
-        {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <IcButton data-testid="detail-action-pause-connection" size="sm" type="submit" variant="ghost">
-          Pause syncing
-        </IcButton>
-      </form>
-    </div>
+    <form action={pauseConnectionAction}>
+      {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
+      <Row label="pause" name="Pause syncing" second="Stops checking for now. Your records are kept." submit testId="detail-action-pause-connection" />
+    </form>
   );
 }
 
@@ -1915,9 +1928,6 @@ function CredentialRepairLinks({
 }) {
   if (setupFailed || topButtonShown) return null;
   return storedCredentialUpdateHref && !revoked && hasStaticSecretCredentialUpdate ? (
-    <div className="mt-5 flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
-      <p className="pdpp-body text-muted-foreground">Replace the saved {noun}. Your records are kept.</p>
-      <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={storedCredentialUpdateHref}>{label}</Link>
-    </div>
+    <Row href={storedCredentialUpdateHref} label="replace-sign-in" name={label} second={`Replace the saved ${noun}. Your records are kept.`} />
   ) : null;
 }

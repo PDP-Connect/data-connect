@@ -73,7 +73,9 @@ test("the header shows the account line and a 48px source mark", async () => {
 test("a disconnected source has setup in the header and Manage", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md §One data source: the two disconnected-source links share one setup destination.
-  assert.equal((src.match(/>Set up again<\/Link>/g) ?? []).length, 2);
+  // The header's button and the Manage row (GRAMMAR.md 4).
+  assert.equal((src.match(/>Set up again<\/Link>/g) ?? []).length, 1);
+  assert.match(src, /<Row href=\{addSourceHrefForConnector\(connectorId\)\} label="set-up-again" name=\{<>Set up again<\/>\}/);
   // DIRECTION.md §One data source: keep one “Set up again” action, not the duplicate reconnect label.
   assert.doesNotMatch(src, />Reconnect source</);
 });

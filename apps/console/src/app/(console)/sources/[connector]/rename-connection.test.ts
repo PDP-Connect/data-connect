@@ -48,8 +48,9 @@ const ISLAND_HIDES_WHEN_NULL_RE = /if \(connectionId === null\) \{\s*return null
 // 24x24px at 390x844, well under the 44px bar. The fix grows the hit area
 // via a `::before` pseudo-element (`inset-[-10px]`) rather than the visible
 // box, so this pins the technique, not just a bigger className.
-const ISLAND_HIT_AREA_RE = /before:absolute before:inset-\[-10px\] before:content-\[''\]/;
-const ISLAND_VISIBLE_BOX_RE = /size-4/;
+// GRAMMAR.md 4 (round 2): Rename is a whole row, 56px tall and pressed anywhere, so it meets the 44px bar itself.
+const ISLAND_HIT_AREA_RE = /<Row expanded=\{editing\} label="rename" name="Rename"/;
+const ISLAND_VISIBLE_BOX_RE = /second="Change the name shown in DataConnect\."/;
 
 const PAGE_SEED_RE = /isFallbackConnectionLabel\(\{[\s\S]*?\}\)\s*\?\s*""\s*:\s*\(summary\.display_name \?\? ""\)/;
 const PAGE_RENDERS_ISLAND_RE = /<RenameConnection/;

@@ -52,6 +52,12 @@ export type RowProps = Trailing & {
   expanded?: boolean | undefined;
   /** The row labels its switch: pressing anywhere on the row toggles it. */
   htmlFor?: string | undefined;
+  /** The row submits the form it sits in (Pause syncing): the whole row is the submit button. */
+  submit?: boolean | undefined;
+  /** For tests: the row's own test id. */
+  testId?: string | undefined;
+  /** The row's press is not available right now. */
+  disabled?: boolean | undefined;
 };
 
 function Inner({ mark, name, second, trail }: { mark?: ReactNode; name: ReactNode; second?: ReactNode; trail: ReactNode }) {
@@ -71,13 +77,14 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, mark, href, external, add, onClick, tone, children, id, label, expanded, htmlFor, time, action, control } = props;
-  const pressable = Boolean(href || onClick);
+  const { name, second, mark, href, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  const pressable = Boolean(href || onClick || submit);
   const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
     "data-row": label,
+    "data-testid": testId,
     "data-tone": tone,
   };
   const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
@@ -96,9 +103,9 @@ export function Row(props: RowProps) {
         {inner}
       </Link>
     );
-  } else if (onClick) {
+  } else if (onClick || submit) {
     row = (
-      <button {...common} aria-expanded={expanded} id={id} onClick={onClick} type="button">
+      <button {...common} aria-expanded={expanded} disabled={disabled} id={id} onClick={onClick} type={submit ? "submit" : "button"}>
         {inner}
       </button>
     );

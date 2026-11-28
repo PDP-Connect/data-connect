@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Row } from "../../components/row.tsx";
 import { IcButton } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -74,7 +75,11 @@ export function SyncNowButton({
   runningLabel = "Syncing…",
   title,
   variant = "default",
-}: Props) {
+  row,
+}: Props & {
+  /** Draw the trigger as a Manage row (GRAMMAR.md 4): the label as the name, `second` as its line. */
+  row?: { second?: string } | undefined;
+}) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<SyncToast | null>(null);
@@ -187,17 +192,20 @@ export function SyncNowButton({
   // screen a long server message ran off the left edge and painted over the
   // content beneath it (it reserved no space).
   return (
-    <div className="inline-flex min-w-0 max-w-full flex-col items-start gap-1">
-      <IcButton
-        aria-label={`${buttonLabel} for ${displayName}`}
-        disabled={busy}
-        onClick={handleClick}
-        size="sm"
-        title={title}
-        variant={toIcVariant(variant)}
-      >
-        {buttonLabel}
-      </IcButton>
+    <div className={row ? "rr-g-stack" : "inline-flex min-w-0 max-w-full flex-col items-start gap-1"}>
+      {row ? (
+        <Row disabled={busy} label="sync-now" name={buttonLabel} onClick={handleClick} second={row.second} />
+      ) : (
+        <IcButton
+          aria-label={`${buttonLabel} for ${displayName}`}
+          disabled={busy}
+          onClick={handleClick}
+          title={title}
+          variant={toIcVariant(variant)}
+        >
+          {buttonLabel}
+        </IcButton>
+      )}
       {notInstalledKey ? (
         <div className="w-[18rem] min-w-0 max-w-full">
           <ConnectorInstallPrompt

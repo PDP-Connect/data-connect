@@ -354,14 +354,14 @@ test("management questions show their sentence once with compact confirmation co
     const document = (await renderDemo(state)).window.document;
     const panel = document.querySelector('[role="alertdialog"]');
     assert.ok(panel);
-    assert.match(panel.className, /max-w-xl/);
+    assert.match(panel.className, /rr-g-stack/);
     const sentence = panel.querySelector('[id$="-sentence"]')?.textContent;
     assert.ok(sentence);
     assert.equal((document.body.textContent ?? "").split(sentence).length, 2, state);
     const buttons = [...panel.querySelectorAll("button")];
     assert.equal(buttons.at(-1)?.textContent, "Cancel");
     assert.equal(buttons.at(-1)?.parentElement, buttons[0]?.parentElement);
-    assert.match(buttons[0]?.parentElement?.className ?? "", /flex-row-reverse/);
+    assert.match(buttons[0]?.parentElement?.className ?? "", /rr-g-buttons/);
     if (state === "dialog-delete") assert.equal(buttons[0]?.getAttribute("data-variant"), "destructive");
     if (state === "dialog-disconnect") assert.equal(buttons[0]?.getAttribute("data-variant"), "ghost");
   }
@@ -443,7 +443,8 @@ test("timing and controls follow disconnected, paused and running states", async
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
-  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again").length, 2);
+  // The header's button and the Manage row (its name, with its sentence as the second line).
+  assert.equal([...disconnected.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again").length, 2);
   assert.match(visibleOutsideDetails(await renderDemo("status-10")), /Not checked while paused/);
   const running = visibleOutsideDetails(await renderDemo("status-11"));
   assert.equal(running.match(/Syncing now/gu)?.length, 1);

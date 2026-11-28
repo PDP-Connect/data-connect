@@ -89,7 +89,8 @@ test("reset control requires confirmation and reports refusal or success", async
   try {
     await act(async () => root.render(createElement(ConnectionDangerZone, { displayName: "Northwind", connectionId: "source-1" })));
     // Detail brief item 8 (DIRECTION.md "This data source"): today's "Reset and re-sync" is named "Sync again from the start".
-    const button = [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Copy everything again");
+    // GRAMMAR.md 4: the action is a row named "Copy everything again".
+    const button = [...container.querySelectorAll("button")].find((item) => item.querySelector(".rr-g-row__name")?.textContent === "Copy everything again");
     assert.ok(button);
     await act(async () => button.click());
     assert.equal(resetCalls, 0);
@@ -100,7 +101,7 @@ test("reset control requires confirmation and reports refusal or success", async
     assert.equal(runCalls, 0);
     // detail-page-2 decision 4: a plain sentence; the raw server text sits only in the folded Details under it.
     const alert = container.querySelector('[role="alert"]');
-    assert.equal(alert?.querySelector("p")?.textContent, "This could not be done. Try again.");
+    assert.equal(alert?.querySelector(".rr-g-state")?.textContent, "This could not be done. Try again.");
     // The server's own text is never drawn (it can echo what was typed); authored words stand in.
     assert.equal(alert?.querySelector("details p")?.textContent, "Something went wrong.");
     assert.doesNotMatch(container.textContent ?? "", /collection run is already active/);
@@ -124,7 +125,7 @@ test("Remove or reset opens by itself when it carries a result to show", async (
   try {
     await act(async () => root.render(createElement(ConnectionDangerZone, { displayName: "Northwind", connectionId: "source-1" })));
     // detail-repair 1: the section starts closed so the page ends calm.
-    assert.equal(container.querySelector("#danger-zone")?.tagName, "DIV");
+    assert.equal(container.querySelector("#danger-zone")?.tagName, "SECTION");
     // A refused disconnect or delete redirects to #danger-zone with ?error=; a closed section would hide it.
     await act(async () => root.render(createElement(ConnectionDangerZone, { displayName: "Northwind", connectionId: "source-1", error: "This could not be done." })));
     assert.ok(container.querySelector('[role="alert"]'));

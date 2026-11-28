@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { Row } from "../components/row.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -260,28 +261,30 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     nextSync = "Next sync paused";
   }
 
+  // GRAMMAR.md 3: one row per source: its name (a link to it), one line saying its schedule with
+  // "Change" in it, and Pause or Resume as the one trailing button. What Change opens sits under it.
   if (presentation === "plain") return (
-    <li className="border-border/70 border-b py-3 last:border-b-0">
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <div className="grid gap-1">
-          <Link className="text-foreground hover:underline" href={recordsHref}>{displayName}</Link>
-          <p className="text-sm text-muted-foreground">{scheduleSentence(summary, observedAt, deviceName)}</p>
-          {pausedScheduleReason(summary) ? <p className="text-sm text-muted-foreground">{pausedScheduleReason(summary)}</p> : null}
-        </div>
-        {!localDevice ? <div className="flex gap-2">
-          <IcButton aria-label={`Change how often ${displayName} syncs`} className="min-h-11" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} size="sm" variant="ghost">Change</IcButton>
-          {schedule ? <IcButton aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} className="min-h-11" disabled={isPending || practice} onClick={enabled ? handlePause : handleResume} size="sm" variant="ghost">{enabled ? "Pause" : "Resume"}</IcButton> : null}
+    <li className="rr-g-rowitem">
+      <Row
+        action={!localDevice && schedule ? <IcButton aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume} variant="ghost">{enabled ? "Pause" : "Resume"}</IcButton> : undefined}
+        label="schedule"
+        mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
+        name={<Link href={recordsHref}>{displayName}</Link>}
+        second={<>
+          {[scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary)].filter(Boolean).join(" ")}
+          {!localDevice ? <>{" · "}<button aria-expanded={editState === "editing"} aria-label={`Change how often ${displayName} syncs`} className="rr-g-inline" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} type="button">Change</button></> : null}
+        </>}
+      >
+        {editState === "editing" ? <div className="rr-g-buttons" aria-label="How often to sync" role="group">
+          {scheduleChoices(summary).map((choice) => <IcButton key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} variant="ghost" onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</IcButton>)}
+          <IcButton variant="ghost" onClick={() => setEditState("idle")}>Cancel</IcButton>
         </div> : null}
-      </div>
-      {editState === "editing" ? <div className="grid justify-items-start gap-1 py-3" aria-label="How often to sync">
-        {scheduleChoices(summary).map((choice) => <IcButton key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} variant="ghost" size="sm" onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</IcButton>)}
-        <IcButton variant="ghost" size="sm" onClick={() => setEditState("idle")}>Cancel</IcButton>
-      </div> : null}
-      {confirmingDelete ? <div role="alertdialog" aria-label="Stop automatic syncs" className="grid gap-2 py-3">
-        <p>Automatic syncs will stop; your records will stay.</p>
-        <div className="flex gap-2"><IcButton disabled={isPending || practice} onClick={handleDelete} size="sm">Stop automatic syncs</IcButton><IcButton variant="ghost" size="sm" onClick={() => setConfirmingDelete(false)}>Cancel</IcButton></div>
-      </div> : null}
-      {toast ? <div role="status"><p>This change could not be saved. Try again.</p><IcButton variant="ghost" size="sm" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</IcButton></div> : null}
+        {confirmingDelete ? <div role="alertdialog" aria-label="Stop automatic syncs" className="rr-g-stack">
+          <p>Automatic syncs will stop; your records will stay.</p>
+          <div className="rr-g-buttons"><IcButton disabled={isPending || practice} onClick={handleDelete} variant="destructive">Stop automatic syncs</IcButton><IcButton variant="ghost" onClick={() => setConfirmingDelete(false)}>Cancel</IcButton></div>
+        </div> : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>This change could not be saved. Try again.</p><div><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</IcButton></div></div> : null}
+      </Row>
     </li>
   );
 
