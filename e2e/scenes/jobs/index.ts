@@ -147,6 +147,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "install-tool",
+    values: { "service name": "Spotify" },
     pathVerified: true,
     kind: "change",
     note: "There is no separate Install: connecting a service installs its piece (verified: Connect Spotify installed spotify 0.1.59). In one run the same page said \"Spotify can't be added here yet … couldn't tell whether\" instead (F5); not reproduced.",
@@ -211,6 +212,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "check-storage",
+    answers: ["Yes", "No"],
     kind: "answer",
     outcome: yesNo(facts => {
       // No disk number is in the facts: the server warns when space is low; without a warning the answer is yes.
@@ -227,6 +229,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "check-search-health",
+    answers: ["Yes", "No"],
     kind: "answer",
     outcome: yesNo(searchWorks, "the server's search index state"),
     sentence: "Is searching my saved data working right now? Tell me yes or no and why.",
@@ -311,6 +314,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "add-account",
+    values: { "Steam ID": "76561190000000002", "Steam Web API key": "ABCDEF0123456789ABCDEF0123456789", "service name": "Steam" },
     kind: "change",
     knows: "Your Steam ID is 76561190000000002 and your Steam Web API key is ABCDEF0123456789ABCDEF0123456789.",
     outcome: checked((before, after) => {
@@ -340,6 +344,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "is-current",
+    answers: ["Yes", "No"],
     kind: "answer",
     outcome: yesNo(facts => {
       const chase = source(facts, "chase")
@@ -369,6 +374,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "repair-account",
+    values: { "new Steam Web API key": "0123456789ABCDEF0123456789ABCDEF" },
     kind: "change",
     knows: "Your new Steam Web API key is 0123456789ABCDEF0123456789ABCDEF.",
     outcome: checked((before, after) => {
@@ -391,6 +397,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "rename-account",
+    values: { "new name": "Shopping" },
     kind: "change",
     outcome: checked((before, after) => {
       precondition(!!source(before, "amazon") && source(before, "amazon")!.name !== "Shopping", "an Amazon source not yet named Shopping")
@@ -646,6 +653,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "search-record",
+    values: { "game name": "Portal 2" },
     kind: "answer",
     outcome: checked((_before, _after, answer, seen) => {
       // Found means the walker saw the record on a page of saved data, not that it repeated the name.
@@ -663,6 +671,7 @@ export const jobs: readonly Job[] = [
   },
   {
     id: "browse-record",
+    values: { "game name": "Portal 1" },
     kind: "answer",
     outcome: checked((_before, _after, answer, seen) => {
       const shown = seen.screens.some(screen => /Portal 1/.test(screen) && /\b60\b/.test(screen))

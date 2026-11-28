@@ -23,6 +23,13 @@ export interface Job {
   readonly sentence: string
   /** What the person knows that the job needs (an account name, a key they hold). Never a page or control name. */
   readonly knows?: string
+  /**
+   * Text the person would type, by what it is (from the sentence or `knows`). The choice walker can
+   * type only these; it never invents text.
+   */
+  readonly values?: Readonly<Record<string, string>>
+  /** For a question, the answers a choice walker picks from when it finishes (e.g. Yes, No). */
+  readonly answers?: readonly string[]
   /** Worlds (scene or generated world ids) the job runs in. */
   readonly worlds: readonly string[]
   readonly start: string

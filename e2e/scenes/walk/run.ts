@@ -12,6 +12,7 @@ import { join } from "node:path"
 import type { Job } from "../jobs/types.ts"
 import { DEFAULT_DIALS, type Dials, withDials } from "../world/dials.ts"
 import type { ModelConfig } from "./model.ts"
+import { type JevConfig, walkChoice } from "./choice.ts"
 import { type StopClass, walk, type WalkResult } from "./walk.ts"
 
 export interface WalkPlan {
@@ -100,13 +101,15 @@ export function summarize(plan: WalkPlan, results: readonly WalkResult[], outDir
 
 export async function runPlan(
   plan: WalkPlan,
-  options: { attempts: number; config: ModelConfig; codeRoot: string; view: "text" | "picture"; maxSteps: number; maxMs: number; out: string; log: (line: string) => void }
+  options: { attempts: number; config: ModelConfig; codeRoot: string; view: "text" | "picture"; maxSteps: number; maxMs: number; out: string; log: (line: string) => void; jev?: JevConfig }
 ): Promise<WalkSummary> {
-  const dir = join(options.out, plan.job.id, `${plan.world}${plan.dialLabel ? `+${plan.dialLabel}` : ""}`, options.view)
+  // The choice walker's walks sit beside the chat walker's, under their own folder name.
+  const dir = join(options.out, plan.job.id, `${plan.world}${plan.dialLabel ? `+${plan.dialLabel}` : ""}`, options.jev ? "choice" : options.view)
   mkdirSync(dir, { recursive: true })
   const results: WalkResult[] = []
   for (let attempt = 1; attempt <= options.attempts; attempt++) {
-    const result = await walk({
+    const run = options.jev ? (walkOptions: Parameters<typeof walk>[0]) => walkChoice({ ...walkOptions, jev: options.jev! }) : walk
+    const result = await run({
       codeRoot: options.codeRoot,
       config: options.config,
       dials: plan.dials,

@@ -132,6 +132,12 @@ export function walkMarkdown(walk: WalkResult, sentence: string): string {
   for (const step of walk.trace) {
     lines.push(`## Step ${step.n}: ${step.tool}${step.tool === "act" ? ` ${JSON.stringify(step.args)}${step.control ? ` (on "${step.control}")` : ""}` : ""}`)
     if (step.thought) lines.push(`The walker wrote: "${step.thought}"`)
+    if (step.choice) {
+      // The choice walker writes nothing; how sure it was, and what else it weighed, is the evidence.
+      const describe = (option: string) => step.choice!.options?.[option] ?? option
+      const others = step.choice.probabilities.slice(1, 4).filter(([, p]) => p >= 0.05).map(([option, p]) => `${describe(option)} (${p.toFixed(2)})`)
+      lines.push(`The walker chose: ${describe(step.choice.chosen)}, confidence ${step.choice.confidence.toFixed(2)}${others.length ? `; it also weighed: ${others.join("; ")}` : ""}${step.choice.confidence < 0.5 ? ". LOW CONFIDENCE: the screen did not make the next step clear." : ""}`)
+    }
     if (step.error) lines.push(`It failed: ${step.error}`)
     if (step.change) lines.push(`What changed: ${step.change}`)
     if (step.screen) lines.push("Screen after:", "```", step.screen, "```")

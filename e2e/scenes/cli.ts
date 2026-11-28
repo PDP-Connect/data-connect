@@ -541,17 +541,25 @@ async function walkCommand() {
   const { jobs, findJob } = await import("./jobs/index.ts")
   const { planDials, runPlan, summaryTable } = await import("./walk/run.ts")
   const { faultValues } = await import("./faults.ts")
+  // `--walker chat` (default): a chat model with see/act/finish tools. `--walker choice`: one TypeSafe Choice per step (walk/choice.ts).
+  const walker = flag("walker") ?? "chat"
+  if (walker !== "chat" && walker !== "choice") fail("usage", "--walker takes chat or choice", "Example: --walker choice")
   let config: ReturnType<typeof modelConfig>
+  let jev: import("./walk/choice.ts").JevConfig | undefined
   try {
-    config = modelConfig()
+    if (walker === "choice") {
+      jev = (await import("./walk/choice.ts")).jevConfig()
+      config = { baseUrl: jev.baseUrl, key: "", model: jev.model }
+    } else config = modelConfig()
   } catch (error) {
-    if (error instanceof ModelError) fail("environment", error.message, "Set SCENES_MODEL_BASE_URL, SCENES_MODEL_KEY and SCENES_MODEL (an OpenAI-compatible endpoint)")
+    if (error instanceof ModelError)
+      fail("environment", error.message, walker === "choice" ? "Set TYPESAFE_API_KEY (and optionally SCENES_JEV_MODEL)" : "Set SCENES_MODEL_BASE_URL, SCENES_MODEL_KEY and SCENES_MODEL (an OpenAI-compatible endpoint)")
     throw error
   }
   const out = resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") ?? join(homedir(), ".tmp/dc-scenes-walks"))
   const view = (flag("view") ?? "text") as "text" | "picture"
   if (view !== "text" && view !== "picture") fail("usage", "--view takes text or picture", "Example: --view picture")
-  const options = { attempts: Number(flag("attempts") ?? 3), codeRoot: root, config, log: (line: string) => process.stderr.write(`${line}\n`), maxMs: Number(flag("minutes") ?? 15) * 60_000, maxSteps: Number(flag("steps") ?? 25), out, view }
+  const options = { attempts: Number(flag("attempts") ?? 3), codeRoot: root, config, jev, log: (line: string) => process.stderr.write(`${line}\n`), maxMs: Number(flag("minutes") ?? 15) * 60_000, maxSteps: Number(flag("steps") ?? 25), out, view }
   type Plan = Parameters<typeof runPlan>[0]
   let plans: Plan[]
   if (flags.has("all")) {

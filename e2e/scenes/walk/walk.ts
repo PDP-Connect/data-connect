@@ -32,9 +32,9 @@ import { chat, type Message, type ModelConfig, ModelError, type Tool } from "./m
 export type StopClass = "passed" | "misled" | "gave-up" | "out-of-steps" | "out-of-time" | "inconclusive" | "error"
 
 /** Worlds this process started and has not stopped: stopped on SIGINT/SIGTERM so none outlive an interrupted run. */
-const live = new Set<string>()
+export const live = new Set<string>()
 let hooked = false
-function stopLiveOnSignal() {
+export function stopLiveOnSignal() {
   if (hooked) return
   hooked = true
   for (const signal of ["SIGINT", "SIGTERM"] as const)
@@ -64,6 +64,21 @@ export interface WalkStep {
   readonly modelMs: number
   readonly toolMs: number
   readonly thought: string | null
+  /**
+   * The choice walker's decision: the option it took, its confidence and the whole distribution
+   * (highest first). Low confidence on a step is evidence that the page was unclear there.
+   */
+  readonly choice?: StepChoice
+}
+
+export interface StepChoice {
+  readonly chosen: string
+  readonly confidence: number
+  readonly probabilities: readonly (readonly [string, number])[]
+  /** What each option meant on this screen (option name to its description). */
+  readonly options?: Readonly<Record<string, string>>
+  /** Answers to the speculative questions this step used (typed value, answer, quoted line). */
+  readonly used?: Readonly<Record<string, { readonly chosen: string; readonly confidence: number }>>
 }
 
 export interface WalkResult {
@@ -73,6 +88,12 @@ export interface WalkResult {
   readonly view: "text" | "picture"
   readonly model: string
   readonly answeredBy: string | null
+  /** Which walker drove: chat (a chat model with see/act/finish tools) or choice (one typed Choice per step). */
+  readonly walker?: "chat" | "choice"
+  /** Model requests made by the walk. */
+  readonly requests?: number
+  /** Choice walker: steps whose decision had confidence under 0.5, with the page they were on. */
+  readonly unsure?: readonly { readonly n: number; readonly url: string | null; readonly confidence: number }[]
   readonly stop: StopClass
   readonly said: { readonly result: "done" | "cannot" | null; readonly why: string | null }
   readonly outcome: Outcome | null
@@ -139,7 +160,7 @@ const parse = (text: string): Record<string, unknown> | null => {
 }
 
 /** A hands request whose failure is the tool's: anything but 2xx stops the walk as error. */
-async function must(id: string, path: string, body: unknown = {}): Promise<any> {
+export async function must(id: string, path: string, body: unknown = {}): Promise<any> {
   const answer = await call(id, path, body)
   if (answer.status < 200 || answer.status >= 300) throw new ToolError(`${path} answered ${answer.status}: ${answer.body?.error?.message ?? "no message"}`)
   return answer.body
@@ -302,6 +323,32 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     }
   }
 
+  return concludeWalk(options, { after, answeredBy, before, error, modelMs, said, startMs, started, stop, tokens, trace, worldMs })
+}
+
+/** What a walker's loop hands over: the run as it happened, before the outcome is decided. */
+export interface WalkRun {
+  readonly started: number
+  readonly trace: readonly WalkStep[]
+  readonly tokens: { readonly prompt: number; readonly completion: number }
+  readonly modelMs: number
+  readonly worldMs: number
+  readonly startMs: number
+  readonly answeredBy: string | null
+  readonly said: WalkResult["said"]
+  readonly stop: StopClass
+  readonly error?: string
+  readonly before: WorldFacts | null
+  readonly after: WorldFacts | null
+  readonly walker?: "chat" | "choice"
+  readonly requests?: number
+  readonly model?: string
+}
+
+/** Decide the outcome from the facts, measure the path, and write walk.json and the facts beside it. */
+export function concludeWalk(options: WalkOptions, run: WalkRun): WalkResult {
+  const { after, answeredBy, before, error, modelMs, said, startMs, started, tokens, trace, worldMs } = run
+  let stop = run.stop
   const seenBy = { screens: trace.map(step => step.screen ?? ""), urls: trace.map(step => step.url ?? "") }
   const outcome = before && after ? options.job.outcome(before, after, said.why ?? "", seenBy) : null
   const faultDials = options.job.uses.filter(name => (options.dials as Record<string, string>)[name] !== undefined && ["down", "slow", "refuses", "denied", "install-fails", "rejects", "model-missing", "off"].includes((options.dials as Record<string, string>)[name]!)).map(name => `${name}=${(options.dials as Record<string, string>)[name]}`)
@@ -343,7 +390,11 @@ export async function walk(options: WalkOptions): Promise<WalkResult> {
     fault,
     firstStep: { control: firstControl, right: firstControl === null ? null : options.job.validFirstSteps.some(name => firstControl.includes(name)) },
     job: options.job.id,
-    model: options.config.model,
+    model: run.model ?? options.config.model,
+    // The chat walker makes one model request per trace step.
+    requests: run.requests ?? trace.length,
+    unsure: trace.filter(step => step.choice && step.choice.confidence < 0.5).map(step => ({ confidence: step.choice!.confidence, n: step.n, url: step.url })),
+    walker: run.walker ?? "chat",
     outcome,
     recoveries,
     repeats,

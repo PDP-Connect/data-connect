@@ -15,3 +15,8 @@ your answer `"faultVerdict": {"verdict": "recovered | explained | unexplained", 
 recovered when the job was done anyway; explained when a screen the walker saw told the person what
 failed and what they could do (quote it); unexplained otherwise. A walker that guessed the cause
 without the screen saying it does not make it explained.
+
+Some walks come from a walker that writes nothing and picks one option per step; each step then says
+what it chose, how confident it was and what else it weighed. A step marked LOW CONFIDENCE means the
+screen did not make the next step clear: treat it as a place to look for `hesitation`, quoting the
+words on that screen.
