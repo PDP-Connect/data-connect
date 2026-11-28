@@ -183,7 +183,7 @@ function roleValue(
     return;
   }
   const field = fieldForRole(roles, role);
-  return field && !IDENTIFIER_FIELD_RE.test(field) ? str(data[field], max) : undefined;
+  return field ? str(data[field], max) : undefined;
 }
 
 /** Compact a single field value for a generic key/value cell. */

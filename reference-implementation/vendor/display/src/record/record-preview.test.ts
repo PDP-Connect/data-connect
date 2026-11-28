@@ -169,13 +169,25 @@ test("kinds without role-backed card slots render as generic previews", () => {
   }
 });
 
+test("declared identifier-named titles use human values and reject identifier values", () => {
+  for (const field of ["id", "user_id", "userId"]) {
+    const human = buildRecordPreview("titled", { [field]: "First appointment" }, undefined,
+      { [field]: "primary-title" });
+    assert.equal(rowPrimary(human, "Titled"), "First appointment");
+
+    const identifier = buildRecordPreview("titled", { [field]: "12345678-1234-1234-1234-123456789abc" }, undefined,
+      { [field]: "primary-title" });
+    assert.equal(rowPrimary(identifier, "Titled"), "Titled");
+  }
+});
+
 test("declared title fields ending in id syllables remain human content", () => {
   for (const field of ["grid", "paid", "solid"]) {
     assert.equal(buildRecordPreview("titled", { [field]: "Downtown schedule" }, undefined,
       { [field]: "primary-title" })?.title, "Downtown schedule");
   }
   for (const field of ["id", "ID", "uuid", "guid", "message_id", "messageId", "messageID", "message_uuid", "messageUuid", "messageGUID"]) {
-    assert.notEqual(buildRecordPreview("titled", { [field]: "Internal key" }, undefined,
+    assert.equal(buildRecordPreview("titled", { [field]: "Internal key" }, undefined,
       { [field]: "primary-title" })?.title, "Internal key");
   }
   const preview = buildRecordPreview("generic", { grid: "Schedule", paid: true });
