@@ -1,3 +1,5 @@
+import { parseFeedRole } from "@pdpp/connector-protocol";
+
 import { BindingDeclarationError, normalizeBindingDeclarations } from "../runtime/binding-declarations.ts";
 import { collectionProfileDeclarationProblem } from "../runtime/collection-profile-support.ts";
 // Copyright The PDP-Connect Contributors
@@ -2089,6 +2091,11 @@ function validateManifestStream({
     throw invalidConnectorManifest(`Duplicate stream name: ${streamObj.name as string}`, code);
   }
   seenStreamNames.add(streamObj.name as string);
+  try {
+    parseFeedRole((streamObj.display as { feed_role?: unknown } | undefined)?.feed_role);
+  } catch {
+    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
+  }
   validateStreamAvailabilityDeclaration(streamObj, code);
   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));
 

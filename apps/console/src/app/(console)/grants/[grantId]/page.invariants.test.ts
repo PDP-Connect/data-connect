@@ -25,7 +25,8 @@ test("the per-row Remove control on an app's page is 44px tall on a coarse point
   // GRAMMAR.md 5 (round 2): it is the row's one outlined Button, drawn 36px; the coarse-pointer
   // rule in globals.css gives every button a 44px press area (touch-targets.test.ts).
   const button = source.slice(source.lastIndexOf("<", at), source.indexOf(">", at));
-  assert.match(button, /<Button tone="outlined"/);
+  // round-5.md moves this action into the row menu.
+  assert.match(button, /<Menu.Item/);
 });
 // Round 8 B2: a source the owner just removed leaves "What it can read" at once; the rule is deriveAppReadingView (app-access.test.ts).
 test("the app page lists the rows deriveAppReadingView returns, not its own filter", () => {

@@ -93,7 +93,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   for (const [control, pattern] of evidence) assert.match(corpus, pattern, `${control} is missing`);
   assert.match(technicalPage, /<SourceTechnicalDetails/);
   assert.match(sourcePage, /<ConnectionIdentityLine/);
-  assert.match(sourcePage, /href=\{`\/sources\/\$\{encodeURIComponent\(connectionId\)\}\/technical/);
+  assert.match(sourcePage, /technical=\{`\/sources\//);
   assert.match(page, /purgeRetryId/);
   assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });

@@ -3,7 +3,7 @@
 
 /**
  * Record-list value-formatting pin — proves the stream LIST page renders a declared
- * currency field with minor-unit formatting (chase `amount` 3000 -> `$30.00`) on
+ * currency field with minor-unit formatting (chase `amount` 3000 -> `30.00`) on
  * BOTH list surfaces: the desktop `<table>` cell (`cellText`) and the mobile
  * `RecordCard`.
  *
@@ -34,6 +34,7 @@
  * No network, no credentials, no next runtime.
  */
 
+// Round-6 lead currency correction: units alone no longer imply dollars.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -60,9 +61,9 @@ const LIST_IMPORTS_FORMAT = /formatRecordFieldValue[\s\S]*from "@pdpp\/display"/
 // structured-value tier for arrays/objects, `formatStructuredCell` from
 // `@pdpp/display`).
 const LIST_FORMATS_CELL_AMOUNT =
-  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\]\)/;
+  /formatRecordFieldValue\(value, column, declaredFieldTypes\[column\], fieldSchemaTypes\[column\], record\.data\)/;
 const LIST_CELL_FALLS_BACK = /structured\.text : stringifyCell\(value\)/;
-const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\]\)/;
+const LIST_CARD_FORMATS_AMOUNT = /formatRecordFieldValue\(raw, c, declaredFieldTypes\[c\], fieldSchemaTypes\[c\], record\.data\)/;
 // Grouping reads the JSON-Schema type; the declared presentation type never carries `integer`.
 const LIST_DERIVES_SCHEMA_TYPES = /fieldSchemaTypes = deriveFieldSchemaTypes\(streamMetadata\)/;
 const LIST_CARD_FALLS_BACK = /v = stringifyCell\(raw\)/;
@@ -94,7 +95,7 @@ function stringifyCellReplica(v: unknown): string {
 function displayCell(
   value: unknown,
   fieldName: string,
-  declaredType: string | undefined,
+  declaredType: unknown,
   schemaType?: string
 ): string {
   const formatted = formatRecordFieldValue(value, fieldName, declaredType, schemaType);
@@ -110,10 +111,10 @@ const CHASE_AMOUNT_CAPS: DeclaredFieldTypes = { amount: "currency" };
 test("BEHAVIOR declared-currency minor-units cell renders as scaled dollars, not the raw integer", () => {
   assert.equal(
     displayCell(3000, "amount", CHASE_AMOUNT_CAPS.amount),
-    "$30.00",
-    "a chase `amount` of 3000 with a declared `currency` type must render as $30.00, not 3000"
+    "30.00",
+    "a chase `amount` of 3000 with a declared `currency` type must render as 30.00, not 3000"
   );
-  assert.equal(displayCell(-1245, "amount", CHASE_AMOUNT_CAPS.amount), "-$12.45", "negative minor-units keeps its sign");
+  assert.equal(displayCell(-1245, "amount", CHASE_AMOUNT_CAPS.amount), "-12.45", "negative minor-units keeps its sign");
 });
 
 test("BEHAVIOR an UNDECLARED numeric cell is left as the plain integer (no magnitude guess)", () => {
@@ -173,7 +174,7 @@ test("BEHAVIOR a money record shows its declared amount at the end of the visibl
   const roles: DeclaredFieldRoles = { amount: "amount", merchant: "primary-title" };
   const { kind } = classifyRecordKind("transactions", data, fieldTypes, undefined, roles);
   const preview = buildRecordPreview(kind, data, fieldTypes, roles);
-  assert.equal(preview?.amount, "$30.00");
+  assert.equal(preview?.amount, "30.00");
 
   const src = await readFile(LIST_PAGE, "utf8");
   assert.match(src, ROW_AMOUNT_AT_END, "the preview amount is visible and aligned at the row end");

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Round-6 lead currency correction: units without a declared currency carry no symbol.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRecordPreview } from "./record-preview.ts";
@@ -41,7 +42,7 @@ test("builds a role-backed money preview and formats declared currency cents", (
       title: preview?.title,
     },
     {
-      amount: "-$12.45",
+      amount: "-12.45",
       amountPositive: false,
       body: "Lunch",
       kind: "money",
@@ -58,7 +59,7 @@ test("an explicit declared milliunits type divides by 1000", () => {
     { amount: "amount" }
   );
 
-  assert.equal(preview?.amount, "-$12.45");
+  assert.equal(preview?.amount, "-12.45");
 });
 
 test("builds a role-backed message preview", () => {

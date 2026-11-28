@@ -19,5 +19,5 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   let model: Awaited<ReturnType<typeof loadSyncHistory>>;
   try { model = await loadSyncHistory(params); }
   catch { return <RecordroomShellWithPalette><ListPage title="Sync history"><p>This could not be loaded. <Link href="/syncs">Try again</Link>.</p></ListPage></RecordroomShellWithPalette>; }
-  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
+  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView runs={model.runs} moreRuns={model.moreRuns} rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
 }

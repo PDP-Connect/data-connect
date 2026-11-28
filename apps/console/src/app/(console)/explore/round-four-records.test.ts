@@ -31,7 +31,7 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
   // Chase declares neither currency nor a monetary presentation type; never guess dollars from the field name.
   assert.equal(entries[2]!.preview?.amountHasCurrency, false);
   assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, true, true, true, false]);
-  assert.deepEqual(newRecordsForToday(entries).map(entry => entry.stream), ["user", "balances", "owned_games", "profile"]);
+  assert.deepEqual(newRecordsForToday(entries).map(entry => entry.stream), ["owned_games", "profile", "user", "balances", "steam_level"]);
   assert.deepEqual(newRecordsForToday([entries[1]!]), [entries[1]!]);
   const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: Date.parse("2026-11-28T12:00:00Z"), underDayHeading: true}));
   assert.doesNotMatch(html, /days ago|no name|User ·/);

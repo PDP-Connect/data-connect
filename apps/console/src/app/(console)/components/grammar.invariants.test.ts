@@ -97,8 +97,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],
   "(console)/syncs/[runId]/stream/page.tsx": [56, 38, 0, 1, 11],
   "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
-  "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 4],
-  "(console)/syncs/page.tsx": [2, 1, 0, 0, 3],
+  "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 2],
+  "(console)/syncs/page.tsx": [2, 1, 0, 0, 1],
   "consent/page.tsx": [2, 15, 0, 2, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };

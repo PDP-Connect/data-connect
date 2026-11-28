@@ -24,6 +24,7 @@ import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./rec
 import {
   buildExpandCapabilities,
   buildFieldCapabilities,
+  buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
 
@@ -121,6 +122,7 @@ export function buildStreamMetadataEntry({
       expandStreamGrant as CapabilityStreamGrant,
       manifestStreamNames
     ),
+    display: buildStreamDisplay(manifestStream),
     field_capabilities: buildFieldCapabilities(
       asCapabilityStream(projectedManifestStream),
       streamGrant as CapabilityStreamGrant

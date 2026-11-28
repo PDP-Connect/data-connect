@@ -37,7 +37,10 @@ export default async function SourceTechnicalRoute({
 				<RowGroup>
 					<Row href="/sources/technical/history" name="Data sources technical overview" />
 				</RowGroup>
-				<SourceTechnicalDetails
+				<RowGroup label="Kinds with no declared place">
+          {(model.manifest.streams as Array<{name: string; display?: {feed_role?: string}}>).filter(stream => !stream.display?.feed_role).map(stream => <Row key={stream.name} name={stream.name} href={`/explore?connection=${encodeURIComponent(model.connectionId)}&stream=${encodeURIComponent(stream.name)}`} />)}
+        </RowGroup>
+        <SourceTechnicalDetails
 					model={model}
 					now={new Date().toISOString()}
 					dangerError={sp.error}
