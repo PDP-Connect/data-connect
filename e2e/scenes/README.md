@@ -30,6 +30,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `catalogue kinds` | `npm --prefix e2e run -s scenes -- catalogue kinds` (each connector kind and its connectors) |
 | `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
 | `up`, `see`, `act`, `dial`, `trace`, `down`, `ls` | the hands: see "Do a job in a world" below; each takes `--help` |
+| `switcher` | `npm --prefix e2e run -s scenes -- switcher --port 18749` (a page on this computer's LAN address for a phone: worlds and scenes by page; Open signs in; dials as buttons) |
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
 `shoot` flags: `--scene a,b`, `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
@@ -90,6 +91,15 @@ $ scenes act w1 press 4 --human
 the page changed: "Amazon | 0.2.28"; 1 line gone
 $ scenes trace w1 --out ~/.tmp/update.md && scenes down w1
 ```
+
+## The switcher (for a phone)
+
+`scenes switcher --port <18700-18749>` serves one plain page on this computer's LAN address. It lists
+running worlds and every scene under the page it shows. Choosing one starts it, or reuses a world
+already running it, and shows its dials as buttons. A world listens on 127.0.0.1 only, so **Open**
+gives it a LAN port that forwards to it and signs the phone in on the way; the password is never
+shown. Cookies belong to a host, not a port: opening a second world signs the phone out of the
+first. Ctrl-C stops the switcher; the worlds keep running (`scenes ls`, `scenes down <id>`).
 
 ## Worlds, dials, facts
 

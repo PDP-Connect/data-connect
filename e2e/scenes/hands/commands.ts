@@ -54,6 +54,11 @@ export const HELP: Record<string, string> = {
   trace: `trace <id> [--out file.md]
   Every step so far: time, command, the screen before and after, the picture, the stand-in calls.
   Example: scenes trace w1 --out ~/.tmp/update-trace.md`,
+  switcher: `switcher --port <18700-18749>
+  Serve one plain page on this computer's LAN address that lists running worlds and every scene by
+  the page it shows. Choosing one starts it (or reuses it) and shows its address and dials as buttons;
+  Open signs the phone in without showing the password.
+  Example: scenes switcher --port 18749`,
   up: `up <scene|world> [--dial name=value] [--then name=value] [--size phone|desktop] [--signed-out] [--minutes 120] [--shape file]
   Start a world and return when it is ready and signed in (phone size by default). Prints its id and
   address. The owner password is never printed; passwordFile is for a person opening the address.

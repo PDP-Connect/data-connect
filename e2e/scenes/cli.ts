@@ -33,6 +33,7 @@ import { FAULTS_FILE, faultGate, kindGate, readFaults, routeGate } from "./gates
 import { WORLD_PAGES } from "./world/worlds.ts"
 import { act, type Cli, dialWorld, down, factsOf, HANDS_EXIT, HELP, ls, see, trace, up } from "./hands/commands.ts"
 import { isRunning, readState } from "./hands/registry.ts"
+import { claimPort } from "./claims.ts"
 import type { Scene } from "./scene-types.ts"
 
 const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2, ...HANDS_EXIT } as const
@@ -501,6 +502,15 @@ async function faults() {
   emit({ byDependency, file: FAULTS_FILE, manifest: result.manifest, variants: variants.length }, () => `${variants.length} fault variants in ${FAULTS_FILE}: ${JSON.stringify(byDependency)}`)
 }
 
+/** switcher --port <18700-18749>: a page on the LAN that lists worlds and scenes by page and opens them. */
+async function switcher() {
+  const port = Number(flag("port"))
+  if (!(Number.isInteger(port) && port >= PORT_RANGE[0] && port <= PORT_RANGE[1])) fail("usage", "switcher needs --port in 18700-18749", "Example: switcher --port 18749")
+  if (!claimPort(port)) fail("environment", `Port ${port} is taken by another scenes run`, "Pick another port in 18700-18749")
+  const { runSwitcher } = await import("./hands/switcher.ts")
+  await runSwitcher({ codeRoot: codeRoot(), log: line => process.stderr.write(`${line}\n`), port, scenes: [...scenes] })
+}
+
 const cli: Cli = { emit, fail: fail as Cli["fail"], flag, flags, json, positional }
 
 function upWorld() {
@@ -527,6 +537,7 @@ const commands: Record<string, () => unknown> = {
   serve,
   shoot: runShoot,
   states,
+  switcher,
   trace: () => trace(cli),
   up: upWorld,
 }
