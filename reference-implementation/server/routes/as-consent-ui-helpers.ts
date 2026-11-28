@@ -3806,7 +3806,7 @@ export async function renderHostedMcpSourceSelection(
     }
     if (reviewDuration) {
       reviewDuration.textContent =
-        decision.(accessMode === "single_use" || accessMode === "one_time")
+        decision.accessMode === "single_use"
           ? "One-time access — one retrieval, then no more without your approval."
           : "Ongoing access — including new matching records, until you revoke it.";
     }
