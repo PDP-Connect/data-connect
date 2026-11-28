@@ -3,10 +3,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useState, useTransition } from "react";
 import { type RunInteractionActionState, submitRunInteractionAction } from "./actions.ts";
+import { Button } from "../../components/button.tsx";
 
 interface InteractionField {
   autocomplete?: string | null;
@@ -127,22 +128,22 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
         <fieldset className="flex min-w-0 flex-col gap-2 rounded-md border border-border p-3">
           <legend className="pdpp-caption text-foreground">Cancel this request? DataConnect stops waiting for your answer.</legend>
           <div className="flex flex-wrap gap-2">
-            <IcButton disabled={isPending} onClick={confirmCancel} size="sm" type="button" variant="destructive">
+            <Button tone="danger" disabled={isPending} onClick={confirmCancel} type="button">
               Yes, cancel interaction
-            </IcButton>
-            <IcButton disabled={isPending} onClick={() => setConfirmingCancel(false)} size="sm" type="button" variant="ghost">
+            </Button>
+            <Button tone="outlined" disabled={isPending} onClick={() => setConfirmingCancel(false)} type="button">
               Keep answering
-            </IcButton>
+            </Button>
           </div>
         </fieldset>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <IcButton disabled={isPending} size="sm" type="submit">
+          <Button tone="filled" disabled={isPending} type="submit">
             {isPending ? "Submitting…" : effectiveSubmitLabel}
-          </IcButton>
-          {kind !== "credentials" ? <IcButton disabled={isPending} onClick={handleCancel} size="sm" type="button" variant="ghost">
+          </Button>
+          {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
             Cancel interaction
-          </IcButton> : null}
+          </Button> : null}
         </div>
       )}
     </form>

@@ -5,7 +5,6 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { ListPage } from "../components/page-kinds.tsx";
-import { Button } from "@pdpp/operator-ui/ui/button";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -15,6 +14,7 @@ import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { type GrantSummary, type RunSummary, refSearch, type TraceSummary } from "../lib/ref-client.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
+import { Button } from "../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -163,7 +163,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
             placeholder="Paste an ID…"
             type="search"
           />
-          <Button className="-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10" size="default" type="submit" variant="outline">
+          <Button tone="outlined" className="-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10" type="submit">
             Search
           </Button>
         </div>

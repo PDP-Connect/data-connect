@@ -87,11 +87,15 @@ export const PATTERNS = {
   emoji: /\p{Emoji_Presentation}|[\u{1F000}-\u{1FAFF}]|\u26A0/gu,
 } as const;
 
-/** Filled buttons: a brand button with no variant, a filled `buttonClass`, an operator Button with no variant. */
+/**
+ * Filled buttons: the grammar's `Button` with `tone="filled"` (or no tone: it defaults to filled), a
+ * `buttonClass` with tone "filled", and a brand `IcButton` with no variant. A tone chosen by an
+ * expression that can be "filled" counts as one.
+ */
 export function filledButtons(source: string): number {
   const brand = tags(source, "IcButton").filter((tag) => !/\bvariant=/.test(tag) || /variant="(?:default|human)"/.test(tag)).length;
-  const operator = tags(source, "Button").filter((tag) => !/\bvariant=/.test(tag) || /variant="default"/.test(tag)).length;
-  return brand + operator + count(source, /buttonClass\(\{[^}]*filled: true/g);
+  const button = tags(source, "Button").filter((tag) => !/\btone=/.test(tag) || /\btone=(?:"filled"|\{[^}]*"filled")/.test(tag)).length;
+  return brand + button + count(source, /buttonClass\(\{[^)]*\btone: [^,}]*"filled"/g);
 }
 
 export type PageCounts = {

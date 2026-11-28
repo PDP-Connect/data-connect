@@ -3,13 +3,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { formatRelative } from "@pdpp/display";
 import { useActionState } from "react";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
+import { Button } from "../components/button.tsx";
 
 function relativeExpiry(value: string): string {
   const date = new Date(value);
@@ -112,14 +112,12 @@ export function ReenrollButton({
         <input name="display_name" type="hidden" value="" />
         <input name="expires_in_seconds" type="hidden" value="900" />
         <input name="local_binding_name" type="hidden" value={localBindingName} />
-        <IcButton
-          variant="ghost"
-          size="sm"
+        <Button tone="outlined"
           disabled={pending}
           type="submit"
         >
           {pending ? "Generating…" : "Set up again"}
-        </IcButton>
+        </Button>
       </form>
     </div>
   );

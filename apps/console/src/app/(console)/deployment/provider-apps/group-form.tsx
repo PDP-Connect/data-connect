@@ -1,11 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 import { Field } from "../../components/field.tsx";
 import { RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { Button } from "../../components/button.tsx";
 
 // One field within a group's single form. Only `label` is ever rendered — the
 // field's underlying logical key travels as part of the input `name` so the
@@ -67,9 +68,9 @@ export function GroupForm({
           <FieldInput field={field} key={field.logical_key} />
         ))}
         <div className="rr-g-form__submit">
-          <IcButton type="submit" variant="ghost">
+          <Button tone="outlined" type="submit">
             {allConfigured ? "Update" : "Save"}
-          </IcButton>
+          </Button>
         </div>
       </form>
     </RowGroup>

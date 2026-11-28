@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
@@ -17,6 +17,7 @@ import {
   searchAddSourceList,
 } from "./add-source-list-model.ts";
 import { formatLocalTime } from "../../settings/plain-text.ts";
+import { Button, buttonClass } from "../../components/button.tsx";
 
 function Row({ row }: { row: AddSourceRow }) {
   return (
@@ -107,9 +108,9 @@ export function AddSourceList({
           <p className="pdpp-caption text-muted-foreground">
             {result.kind === "cannot-add" ? cannotAddCopy(result.name) : noMatchCopy(result.query)}
           </p>
-          <IcButton onClick={() => update("")} size="sm" type="button" variant="ghost">
+          <Button tone="outlined" onClick={() => update("")} type="button">
             {ADD_SOURCE_COPY.showAll}
-          </IcButton>
+          </Button>
         </div>
       )}
     </div>
@@ -121,7 +122,7 @@ export function AddSourceLoadFailed({ message = ADD_SOURCE_COPY.loadFailed, href
     <div className="grid gap-2 py-3" data-testid="add-source-load-failed">
       <p className="pdpp-caption text-muted-foreground" role="alert">{message}</p>
       <div>
-        <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={href}>
+        <Link className={buttonClass({ tone: "outlined" })} href={href}>
           {ADD_SOURCE_COPY.retry}
         </Link>
       </div>

@@ -3,10 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { accountCopy, acceptedFilesLine, fileCopy, formatBytes } from "../../../sources/add/connect-copy.ts";
 import { StartFailed } from "../../../sources/add/connect-parts.tsx";
+import { Button } from "../../../components/button.tsx";
 
 interface ManualUploadSetupForForm {
   accepted_file_extensions: string[];
@@ -754,13 +754,13 @@ export function ManualUploadForm({
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
       {note}
       <div className="flex flex-wrap gap-2">
-        <IcButton className="min-h-11" disabled={pending} name="intent" type="submit" value="import">
+        <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">
           {pending ? "Importing…" : fileCopy.button}
-        </IcButton>
+        </Button>
         {hasValidator ? (
-          <IcButton className="min-h-11" disabled={pending} name="intent" type="submit" value="preview" variant="ghost">
+          <Button tone="outlined" disabled={pending} name="intent" type="submit" value="preview">
             {pending ? "Checking…" : fileCopy.checkFirst}
-          </IcButton>
+          </Button>
         ) : null}
       </div>
     </form>

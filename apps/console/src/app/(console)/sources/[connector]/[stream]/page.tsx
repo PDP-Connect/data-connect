@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcTimestamp } from "@pdpp/brand-react";
+import { buttonClass } from "../../../components/button.tsx";
+import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
   classifyRecordKind,
@@ -293,7 +294,7 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage state={<Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
+      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
           { href: "/sources", label: "Data sources" },
           { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
           { label: humanizeFieldLabel(streamName) },
@@ -314,14 +315,14 @@ export default async function StreamPage({
         <div className="flex flex-wrap items-center gap-2">
           {tableView ? (
             <Link
-              className={buttonVariants({ className: "min-h-11", size: "sm", variant: "ghost" })}
+              className={buttonClass({ tone: "outlined" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order })}
             >
               Show as rows
             </Link>
           ) : (
             <Link
-              className={buttonVariants({ className: "min-h-11", size: "sm", variant: "ghost" })}
+              className={buttonClass({ tone: "outlined" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order, view: "table" })}
             >
               Show as table

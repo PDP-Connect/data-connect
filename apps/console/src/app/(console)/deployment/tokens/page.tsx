@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SupportCopy } from "../../components/support-copy.tsx";
-import { buttonClass } from "../../components/button-class.ts"
+import { buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx"
 import { ListPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
@@ -85,7 +85,7 @@ export default async function TokensPage({
             <div className="rr-g-stack">
               <CopyField label="Token" value={created} />
               <p>Copy it now. You won’t see it again.</p>
-              <Link className={buttonClass({ filled: true })} href="/deployment/tokens">
+              <Link className={buttonClass({ tone: "filled" })} href="/deployment/tokens">
                 Done
               </Link>
             </div>

@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useRouter } from "next/navigation"
-import { Button } from "@/components/ui/button.tsx"
 import { useRef, useState } from "react"
 import { requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts"
 import {
@@ -13,6 +12,7 @@ import {
 } from "./owner-password-actions.ts"
 import { OwnerCredentialSetting } from "./owner-credential-setting.tsx"
 import type { OwnerPasswordSource } from "./owner-password-data.ts"
+import { Button } from "../components/button.tsx";
 
 /**
  * The one "Owner password" section. `source` comes from the RI
@@ -131,7 +131,7 @@ export function OwnerPasswordSetting({
             {message}
           </p>
         ) : null}
-        <Button
+        <Button tone="filled"
           disabled={busy}
           onClick={() => void requestDesktopChange()}
           type="button"
@@ -191,7 +191,7 @@ export function OwnerPasswordSetting({
           value={confirmation}
         />
       </label>
-      <Button
+      <Button tone="filled"
         className="justify-self-start"
         disabled={busy}
         type="submit"

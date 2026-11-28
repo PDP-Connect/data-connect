@@ -22,10 +22,10 @@ test("the per-row Remove control on an app's page is 44px tall on a coarse point
   // GRAMMAR.md 3 (round 2): the row's button says "Remove"; its name is for a screen reader.
   const at = source.indexOf("aria-label={`Remove ${name}`}");
   assert.ok(at > 0);
-  // GRAMMAR.md 5: it is the row's one outlined button, an IcButton; the coarse-pointer rule in
-  // globals.css draws every .pdpp-btn 44px tall on a touch screen.
-  const button = source.slice(at, source.indexOf(">", at));
-  assert.match(button, /variant="ghost"/);
+  // GRAMMAR.md 5 (round 2): it is the row's one outlined Button, drawn 36px; the coarse-pointer
+  // rule in globals.css gives every button a 44px press area (touch-targets.test.ts).
+  const button = source.slice(source.lastIndexOf("<", at), source.indexOf(">", at));
+  assert.match(button, /<Button tone="outlined"/);
 });
 // Round 8 B2: a source the owner just removed leaves "What it can read" at once; the rule is deriveAppReadingView (app-access.test.ts).
 test("the app page lists the rows deriveAppReadingView returns, not its own filter", () => {

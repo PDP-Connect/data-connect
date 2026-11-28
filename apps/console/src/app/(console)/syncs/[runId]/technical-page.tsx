@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "../../components/button.tsx";
 import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import Link from "next/link";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { notFound } from "next/navigation";
@@ -129,7 +129,7 @@ export default async function RunDetailPage({
               Check server settings if it still does not work.
             </p>
             <div className="mt-5 flex flex-wrap gap-4 text-sm">
-              <Link className={buttonVariants({ className: "min-h-11", size: "sm", variant: "outline" })} href={`/syncs/${encodeURIComponent(runId)}`}>
+              <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(runId)}`}>
                 Try again
               </Link>
               <Link className="text-primary underline-offset-2 hover:underline" href="/deployment">
@@ -375,7 +375,7 @@ function CurrentAssistanceSection({
     >
       {requiresBrowserSurfaceAssistance(currentAssistance) ? (
         <Link
-          className={buttonVariants({ className: "min-h-11", size: "sm", variant: "outline" })}
+          className={buttonClass({ tone: "outlined" })}
           href={`/syncs/${encodeURIComponent(runId)}/stream`}
         >
           Open the browser

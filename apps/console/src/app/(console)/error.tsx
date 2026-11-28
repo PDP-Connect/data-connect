@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "./components/button.tsx";
 import { useEffect, useState } from "react";
 import { createRetryCounter, nextRetryDelayMs } from "./components/read-resilient-retry.ts";
 import { RecordroomShellWithPalette } from "./components/recordroom-shell-with-palette.tsx";
@@ -104,7 +104,7 @@ export default function DashboardError({ error, reset }: { error: Error & { dige
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
-            className={buttonVariants({ size: "sm", variant: "default" })}
+            className={buttonClass({ tone: "filled" })}
             onClick={() => {
               retryCounter.attempts = 0;
               setGaveUp(false);
@@ -114,7 +114,7 @@ export default function DashboardError({ error, reset }: { error: Error & { dige
           >
             Try again
           </button>
-          <a className={buttonVariants({ size: "sm", variant: "ghost" })} href="/owner/login?return_to=%2F">
+          <a className={buttonClass({ tone: "outlined" })} href="/owner/login?return_to=%2F">
             Sign in again
           </a>
         </div>

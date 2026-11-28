@@ -4,13 +4,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SupportCopy } from "../components/support-copy.tsx";
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { Field } from "../components/field.tsx";
 import { useActionState, useState } from "react";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
+import { Button } from "../components/button.tsx";
 
 const MACOS_ONLY_LOCAL_COLLECTOR_CONNECTORS = ["imessage", "apple-photos"] as const;
 const EXTERNAL_TOOL_LOCAL_COLLECTOR_CONNECTORS = ["google-messages", "signal"] as const;
@@ -85,9 +86,9 @@ export function EnrollmentForm({
         </Field>
         <input name="expires_in_seconds" type="hidden" value="900" />
         <div className="rr-g-form__submit">
-          <IcButton disabled={pending || practice} type="submit">
+          <Button tone="filled" disabled={pending || practice} type="submit">
             {pending ? "Creating…" : "Create setup code"}
-          </IcButton>
+          </Button>
         </div>
       </form>
 

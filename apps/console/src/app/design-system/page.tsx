@@ -19,55 +19,14 @@
  * from routing, which is why /_design 404s.)
  */
 
-import {
-  Band,
-  BandCell,
-  Body,
-  BodyLg,
-  Caption,
-  Carbon,
-  Copyline,
-  DataRow,
-  DataRowDetail,
-  DataRowMeta,
-  DataRowWho,
-  Display,
-  DisplayMd,
-  Endorse,
-  Eyebrow,
-  Heading,
-  HumanSurface,
-  IcButton,
-  IcField,
-  IcInput,
-  KV,
-  KVRow,
-  Label,
-  Monogram,
-  ProtocolSurface,
-  Scope,
-  Sheet,
-  SheetBody,
-  SheetFoot,
-  SheetHead,
-  SheetSerial,
-  SheetTitle,
-  Table,
-  TableCell,
-  TableHeader,
-  TableHeaderRow,
-  TableRow,
-  Tag,
-  Title,
-  Typed,
-  TypedSm,
-} from "@pdpp/brand-react";
+import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
 import type { Metadata } from "next";
-import { buttonClass } from "../(console)/components/button-class.ts";
+import { buttonClass } from "../(console)/components/button.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
 import { CheckPage, ListPage, TaskPage, ThingPage } from "../(console)/components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
 import { StateMark } from "../(console)/components/state-mark.tsx";
+import { Button } from "../(console)/components/button.tsx";
 
 export const metadata: Metadata = {
   robots: { follow: false, index: false },
@@ -136,7 +95,7 @@ function GrammarSpecimens() {
       </ListPage>
       <ThingPage
         mark={<Tile letter="V" />}
-        state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ filled: true })} href="#sign-in">Sign in again</a></>}
+        state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
         technical="#technical"
         title="Thing page"
         trail={[{ href: "#sources", label: "Data sources" }, { label: "Venmo" }]}
@@ -151,7 +110,7 @@ function GrammarSpecimens() {
       </ThingPage>
       <TaskPage
         intro="One sentence about the task."
-        submit={<><button className={buttonClass({ filled: true, large: true })} type="button">Allow</button><button className={buttonClass({ large: true })} type="button">Don't allow</button></>}
+        submit={<><button className={buttonClass({ size: "large", tone: "filled" })} type="button">Allow</button><button className={buttonClass({ size: "large" })} type="button">Don't allow</button></>}
         title="Task page"
         trail={[{ href: "#apps", label: "Apps" }]}
       >
@@ -169,11 +128,11 @@ function GrammarSpecimens() {
         </RowGroup>
       </CheckPage>
       <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: 12 }}>
-        <button className={buttonClass({ filled: true, large: true })} type="button">Large filled</button>
-        <button className={buttonClass({ large: true })} type="button">Large outlined</button>
-        <button className={buttonClass({ filled: true })} type="button">Regular filled</button>
+        <button className={buttonClass({ size: "large", tone: "filled" })} type="button">Large filled</button>
+        <button className={buttonClass({ size: "large" })} type="button">Large outlined</button>
+        <button className={buttonClass({ tone: "filled" })} type="button">Regular filled</button>
         <button className={buttonClass()} type="button">Regular outlined</button>
-        <button className={buttonClass({ danger: true })} type="button">Remove</button>
+        <button className={buttonClass({ tone: "danger" })} type="button">Remove</button>
         <span className="rr-g-chip">Chip</span>
         <StateMark tone="attention">Attention</StateMark>
         <StateMark tone="accent">Accent</StateMark>
@@ -252,23 +211,23 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       {/* ─── Buttons ─── */}
       <Section title="Buttons">
         <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <IcButton>Default</IcButton>
-          <IcButton variant="human">Approve 3 streams</IcButton>
-          <IcButton variant="ghost">Cancel</IcButton>
-          <IcButton variant="destructive">Revoke</IcButton>
+          <Button tone="filled">Default</Button>
+          <Button tone="filled">Approve 3 streams</Button>
+          <Button tone="outlined">Cancel</Button>
+          <Button tone="danger">Revoke</Button>
         </div>
         <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <IcButton size="sm">Default sm</IcButton>
-          <IcButton size="sm" variant="human">
+          <Button tone="filled">Default sm</Button>
+          <Button tone="filled">
             Approve
-          </IcButton>
-          <IcButton size="sm" variant="ghost">
+          </Button>
+          <Button tone="outlined">
             Keep
-          </IcButton>
-          <IcButton size="sm" variant="destructive">
+          </Button>
+          <Button tone="danger">
             Revoke
-          </IcButton>
-          <IcButton disabled>Disabled</IcButton>
+          </Button>
+          <Button tone="filled" disabled>Disabled</Button>
         </div>
       </Section>
 
@@ -302,9 +261,9 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
           </SheetBody>
           <SheetFoot>
             <Copyline />
-            <IcButton size="sm" variant="destructive">
+            <Button tone="danger">
               Revoke
-            </IcButton>
+            </Button>
           </SheetFoot>
         </Sheet>
       </Section>
@@ -329,12 +288,12 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
             <SheetFoot>
               <Copyline>Carbon pressed — your copy stays here</Copyline>
               <div style={{ display: "flex", gap: "0.5rem" }}>
-                <IcButton size="sm" variant="ghost">
+                <Button tone="outlined">
                   Refuse all
-                </IcButton>
-                <IcButton size="sm" variant="human">
+                </Button>
+                <Button tone="filled">
                   Approve 2 streams
-                </IcButton>
+                </Button>
               </div>
             </SheetFoot>
           </Sheet>

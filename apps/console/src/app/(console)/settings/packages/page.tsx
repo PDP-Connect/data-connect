@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "../../components/button-class.ts";
+import { buttonClass } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { unstable_rethrow } from "next/navigation";
 import { SupportCopy } from "../../components/support-copy.tsx";

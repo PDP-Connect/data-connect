@@ -1,6 +1,5 @@
 "use client";
 import { appAccessKinds, appPlaceLine } from "../app-access-words.ts";
-import { buttonVariants, IcButton } from "@pdpp/brand-react";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -12,6 +11,7 @@ import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead 
 import { personDate, personDay } from "../../history/day-cut.ts";
 import { RecentReading } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
+import { Button, buttonClass } from "../../components/button.tsx";
 
 export function AppPage({
   app,
@@ -41,12 +41,12 @@ export function AppPage({
         <p>{title}</p>
         <p className="rr-g-second">{sentence}</p>
         <div className="rr-g-buttons">
-          <IcButton disabled={removal.busy} onClick={submit} variant="destructive">
+          <Button tone="danger" disabled={removal.busy} onClick={submit}>
             {label}
-          </IcButton>
-          <IcButton onClick={() => removal.setQuestion(null)} variant="ghost">
+          </Button>
+          <Button tone="outlined" onClick={() => removal.setQuestion(null)}>
             Cancel
-          </IcButton>
+          </Button>
         </div>
       </div>
     ) : null;
@@ -55,9 +55,9 @@ export function AppPage({
       <div className="rr-g-stack" role="alert">
         <StateMark tone="attention">Access could not be removed.</StateMark>
         <div className="rr-g-buttons">
-          <IcButton disabled={removal.busy} onClick={retry} variant="ghost">
+          <Button tone="outlined" disabled={removal.busy} onClick={retry}>
             Try again
-          </IcButton>
+          </Button>
           <Link className="underline" href={`/grants/${encodeURIComponent(app.hrefId)}/technical`}>
             What went wrong
           </Link>
@@ -69,7 +69,7 @@ export function AppPage({
       <>
         <span>{app.name} is waiting for your answer.</span>
         <Link
-          className={buttonVariants()}
+          className={buttonClass({ tone: "filled" })}
           href={demo ? "/consent?demo=one" : `/grants/approvals/${encodeURIComponent(app.pendingId || app.hrefId)}`}
         >
           Review
@@ -121,9 +121,9 @@ export function AppPage({
             return (
               <Row
                 action={canRead ? (
-                  <IcButton aria-label={`Remove ${name}`} onClick={() => removal.setQuestion(key)} variant="ghost">
+                  <Button tone="outlined" aria-label={`Remove ${name}`} onClick={() => removal.setQuestion(key)}>
                     Remove
-                  </IcButton>
+                  </Button>
                 ) : undefined}
                 key={key}
                 label="source"

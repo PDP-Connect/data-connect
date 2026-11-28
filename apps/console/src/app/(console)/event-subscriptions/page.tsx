@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SupportCopy } from "../components/support-copy.tsx";
-import { buttonClass } from "../components/button-class.ts"
+import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"

@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
@@ -34,6 +34,7 @@ import {
   unchangedCount,
   validateDraft,
 } from "./connection-config-view-model.ts";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /** Live config read: active revision, schema, and the base a propose echoes. */
@@ -226,9 +227,9 @@ function ConfigEditor({
             Your edits are still here. Review them against the latest settings before saving.
           </span>
           <div>
-            <IcButton onClick={reviewAgainstLatest} size="sm" type="button" variant="ghost">
+            <Button tone="outlined" onClick={reviewAgainstLatest} type="button">
               Review against latest
-            </IcButton>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -307,9 +308,9 @@ function CurrentSettings({
       ))}
       {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source's own defaults.</p> : null}
       <div>
-        <IcButton onClick={onEdit} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" onClick={onEdit} type="button">
           Change settings
-        </IcButton>
+        </Button>
       </div>
     </div>
   );
@@ -355,12 +356,12 @@ function DraftEditor({
         </fieldset>
       ))}
       <div className="flex flex-wrap gap-2">
-        <IcButton disabled={reviewDisabled} onClick={onReview} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" disabled={reviewDisabled} onClick={onReview} type="button">
           Save
-        </IcButton>
-        {edited ? <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">
+        </Button>
+        {edited ? <Button tone="outlined" onClick={onCancel} type="button">
           Cancel
-        </IcButton> : null}
+        </Button> : null}
       </div>
     </div>
   );
@@ -573,12 +574,12 @@ function ReviewChanges({
       {reasonMessage ? <p className="pdpp-body text-destructive">{reasonMessage}</p> : null}
 
       <div className="flex flex-wrap gap-2">
-        <IcButton onClick={onBack} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" onClick={onBack} type="button">
           Back to edit
-        </IcButton>
-        <IcButton disabled={isPending} onClick={onCommit} size="sm" type="button" variant="ghost">
+        </Button>
+        <Button tone="outlined" disabled={isPending} onClick={onCommit} type="button">
           {isPending ? "Saving…" : "Save"}
-        </IcButton>
+        </Button>
       </div>
     </div>
   );
@@ -630,10 +631,10 @@ function PendingProposal({
           })}
       </dl>
       <div className="flex gap-2">
-        <IcButton disabled={isPending} onClick={() => onConfirm(revision.revision)} size="sm" type="button" variant="ghost">
+        <Button tone="outlined" disabled={isPending} onClick={() => onConfirm(revision.revision)} type="button">
           {isPending ? "Confirming…" : "Confirm"}
-        </IcButton>
-        <IcButton disabled={isPending} onClick={onDecline} size="sm" type="button" variant="ghost">Don't change</IcButton>
+        </Button>
+        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don't change</Button>
       </div>
     </div>
   );

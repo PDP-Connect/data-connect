@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { buttonClass } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
@@ -11,7 +12,6 @@ import { historyKindName, type HistorySource } from "../../history/source-names.
 import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { copiedRecords, resolveSyncCause } from "../../lib/sync-cause.ts";
-import { buttonVariants } from "@pdpp/brand-react";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${copiedRecords(row.records)}` : "";
 }
@@ -39,7 +39,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
     >
       {more.length || source?.currentAnswer?.action ? <div className="rr-g-stack">
         {more.map(line=><p className="rr-g-second" key={line}>{line}</p>)}
-        {source?.currentAnswer?.action ? <div><Link className={buttonVariants()} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
+        {source?.currentAnswer?.action ? <div><Link className={buttonClass({ tone: "filled" })} href={`/sources/${encodeURIComponent(row.connection_id)}`}>{source.currentAnswer.action.label}</Link></div> : null}
       </div> : null}
     </Row>;
   })}</>;

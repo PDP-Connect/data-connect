@@ -1,10 +1,11 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { IcButton, IcInput } from "@pdpp/brand-react"
+import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
 import { Field } from "../../components/field.tsx"
 import { Row } from "../../components/row.tsx"
+import { Button } from "../../components/button.tsx";
 
 /** The list's add row (GRAMMAR.md 8): "+ Create a token" opens the one field it needs, right under it. */
 export function CreateTokenRow({
@@ -23,9 +24,9 @@ export function CreateTokenRow({
             <IcInput id="token-name" name="name" placeholder="Backup script" required />
           </Field>
           <div className="rr-g-form__submit">
-            <IcButton disabled={practice} type="submit">
+            <Button tone="filled" disabled={practice} type="submit">
               Create a token
-            </IcButton>
+            </Button>
           </div>
         </form>
       ) : null}

@@ -362,8 +362,8 @@ test("management questions show their sentence once with compact confirmation co
     assert.equal(buttons.at(-1)?.textContent, "Cancel");
     assert.equal(buttons.at(-1)?.parentElement, buttons[0]?.parentElement);
     assert.match(buttons[0]?.parentElement?.className ?? "", /rr-g-buttons/);
-    if (state === "dialog-delete") assert.equal(buttons[0]?.getAttribute("data-variant"), "destructive");
-    if (state === "dialog-disconnect") assert.equal(buttons[0]?.getAttribute("data-variant"), "ghost");
+    if (state === "dialog-delete") assert.equal(buttons[0]?.getAttribute("data-tone"), "danger");
+    if (state === "dialog-disconnect") assert.equal(buttons[0]?.getAttribute("data-tone"), "outlined");
   }
 });
 
@@ -475,7 +475,7 @@ test("positive kinds never carry the whole-kind failure sentence", async () => {
 
 test("polished controls give disconnected setup one filled action and device navigation one home", async () => {
   const disconnected = (await renderDemo("status-3")).window.document;
-  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /variant-default/);
+  assert.match([...disconnected.querySelectorAll("[data-testid=source-actions] a")].find((node) => node.textContent === "Set up again")?.className ?? "", /^pdpp-btn$/);
   const device = (await renderDemo("status-10-local-device")).window.document;
   assert.equal([...device.querySelectorAll("a")].filter((node) => node.textContent === "View this device").length, 1);
   assert.equal((visibleOutsideDetails(await renderDemo("status-19")).match(/Rename/g) ?? []).length, 1);
@@ -568,7 +568,8 @@ test("every required recovery action on the source page is filled; optional ones
     const document = (await renderDemo(`status-${row}`)).window.document;
     const control = [...document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].find((node) => node.textContent?.trim() === status.action?.label);
     if (!control) { wrong.push(`row ${row} ${status.action.label} not in header`); continue; }
-    const filled = /variant-default/.test(control.className) || control.getAttribute("data-variant") === "default";
+    // The grammar's Button: filled is the plain .pdpp-btn (a link drawn by buttonClass) or data-tone="filled".
+    const filled = control.getAttribute("data-tone") === "filled" || /^pdpp-btn$/.test(control.className);
     if (filled !== status.action.filled) wrong.push(`row ${row} ${status.action.label} filled=${filled} expected=${status.action.filled}`);
   }
   assert.deepEqual(wrong, []);

@@ -1,10 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants as primaryButtonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../button.tsx";
 import { Text } from "@pdpp/brand-react";
 import "@pdpp/brand-react/components.css";
-import { buttonVariants } from "@pdpp/operator-ui/ui/button";
 import { cn } from "@pdpp/operator-ui/ui/utils";
 import Link from "next/link";
 import { ConnectorMark } from "../connector-mark.tsx";
@@ -12,20 +11,6 @@ import { ListPage, TaskPage } from "../page-kinds.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { actionEmphasis } from "../../lib/action-emphasis.ts";
 import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
-
-// One primary button for the same action everywhere: Apps uses the same maker.
-const FILLED_BUTTON = primaryButtonVariants({
-  className: "h-[30px] rounded-[6px] px-2.5 text-[13px]",
-  variant: "default",
-});
-
-// Lead decision (home-pictures 3) was: every button in the needs-you box is outlined.
-// Changed (closing judge, round 6): the needed action is the page's one filled button and
-// "Connect an app" goes quiet while something needs the person (lib/action-emphasis.ts). DIRECTION.md, Values: buttons use the stronger line.
-const OUTLINED_BUTTON = cn(
-  buttonVariants({ size: "default", variant: "outline" }),
-  "h-[30px] rounded-[6px] border-border-strong px-2.5 text-[13px] dark:border-border-strong"
-);
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
 const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
@@ -130,7 +115,7 @@ function NeedRow({ need }: { need: HomeNeedRow }) {
       </div>
       {need.actionLabel ? (
         <Link
-          className={`${FILLED_BUTTON} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
+          className={`${buttonClass({ tone: "filled" })} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
           href={need.actionHref}
         >
           {need.actionLabel}
@@ -305,7 +290,7 @@ function AppsBlock({ data }: { data: HomeData }) {
               All access tokens
             </Link>
           ) : null}
-          <Link className={actionEmphasis(data.needsVisible).optional === "quiet" ? OUTLINED_BUTTON : FILLED_BUTTON} href={data.appsHref}>
+          <Link className={buttonClass({ tone: actionEmphasis(data.needsVisible).optional === "quiet" ? "outlined" : "filled" })} href={data.appsHref}>
             Connect an app
           </Link>
         </div>
@@ -344,7 +329,7 @@ function FirstRun({ data, notice }: { data: HomeData; notice?: string }) {
   return (
     <TaskPage
       intro="DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
-      submit={<Link className={FILLED_BUTTON} href={data.addSourceHref}>Add a data source</Link>}
+      submit={<Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link>}
       title={data.title}
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
@@ -368,7 +353,7 @@ export function StandingOverview({ data, notice }: { data: HomeData; notice?: st
 
   return (
     <ListPage
-      action={data.noSources ? <Link className={FILLED_BUTTON} href={data.addSourceHref}>Add a data source</Link> : undefined}
+      action={data.noSources ? <Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link> : undefined}
       summary={data.subtitle || undefined}
       title={data.title}
     >

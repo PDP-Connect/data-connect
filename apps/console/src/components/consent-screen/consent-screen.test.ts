@@ -327,7 +327,7 @@ test("the owner's refusal is a first-class action beside Allow", () => {
   // Consent brief: the two equal actions are Allow and Don't allow.
   assert.match(CLIENT_SOURCE, /rejectAction\(\)/, "Don't allow must call the reject action");
   assert.match(CLIENT_SOURCE, /Don&apos;t allow/);
-  assert.match(CLIENT_SOURCE, /variant="ghost"/, "Don't allow renders as a real secondary action, not a link");
+  assert.match(CLIENT_SOURCE, /<Button tone="outlined" size="large" disabled=\{busy\} onClick=\{\(\) => submit\("reject"\)\}/, "Don't allow renders as a real secondary action, not a link");
 });
 
 test("a completed decision navigates to the client and leaves no back-button replay", () => {

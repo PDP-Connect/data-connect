@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
 import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -19,6 +19,7 @@ import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
 import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
+import { Button } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -151,9 +152,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="All data sources"
             />
           </label>
-          <IcButton type="submit" variant="ghost">
+          <Button tone="outlined" type="submit">
             Filter
-          </IcButton>
+          </Button>
         </form>
         <form
           action="/grants/technical"
@@ -191,9 +192,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="Any state"
             />
           </label>
-          <IcButton size="sm" type="submit" variant="ghost">
+          <Button tone="outlined" type="submit">
             Filter
-          </IcButton>
+          </Button>
           {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
             <Link
               className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 py-2 text-[13px] text-muted-foreground"

@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName } from "../../app-access.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
-import { buttonClass } from "@/app/(console)/components/button-class.ts";
+import { buttonClass } from "../../../components/button.tsx";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -19,6 +19,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
+import { Button } from "../../../components/button.tsx";
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
   if (value === null || value === undefined) {
@@ -314,12 +315,12 @@ export function ApprovalReview({
     <div className="rr-g-stack">
       <p className="rr-g-second">If you don't allow it, {appName} will not get access to your data.</p>
       <div className="rr-g-buttons">
-        <Link className={buttonClass({ filled: true, large: true })} href={`${reviewHref}?confirm=1`}>Allow</Link>
+        <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>Allow</Link>
         <form action={denyAction}>
           <input name="approval_id" type="hidden" value={detail.approval_id} />
           <input name="kind" type="hidden" value={detail.kind} />
           <input name="deny_confirmation" type="hidden" value="yes" />
-          <IcButton size="lg" type="submit" variant="ghost">Don't allow</IcButton>
+          <Button tone="outlined" size="large" type="submit">Don't allow</Button>
         </form>
       </div>
     </div>
@@ -340,10 +341,10 @@ export function ApprovalReview({
           </>
         ) : null}
         <div className="rr-g-buttons">
-          <IcButton aria-label={`Allow ${appName}`} size="lg" type="submit">
+          <Button tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit">
             Allow
-          </IcButton>
-          <a className={buttonClass({ large: true })} href={reviewHref}>
+          </Button>
+          <a className={buttonClass({ size: "large" })} href={reviewHref}>
             Back
           </a>
         </div>

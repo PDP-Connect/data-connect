@@ -2,7 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SupportCopy } from "../components/support-copy.tsx";
-import { IcButton, IcInput } from "@pdpp/brand-react"
+import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
 import type {
   ClientEventSubscriptionSummary,
@@ -14,6 +14,7 @@ import { webhookHost, webhookNotice, type WebhookScope, webhookState } from "./w
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
 import { StateMark } from "../components/state-mark.tsx"
 import { Field } from "../components/field.tsx"
+import { Button } from "../components/button.tsx";
 export function WebhookList({
   rows,
   names,
@@ -102,12 +103,12 @@ export function WebhookDetail({
                   them back on.
                 </label>
                 <div className="rr-g-form__submit">
-                  <IcButton disabled={practice} type="submit">
+                  <Button tone="filled" disabled={practice} type="submit">
                     Stop
-                  </IcButton>
-                  <IcButton variant="ghost" onClick={() => setConfirm(false)}>
+                  </Button>
+                  <Button tone="outlined" onClick={() => setConfirm(false)}>
                     Cancel
-                  </IcButton>
+                  </Button>
                 </div>
               </form>
             ) : null}

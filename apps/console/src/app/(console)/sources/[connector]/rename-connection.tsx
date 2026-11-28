@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome 2.5.5 cannot resolve this pnpm package export; tsc and pnpm Node resolution validate it.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
@@ -11,6 +11,7 @@ import { type RenameConnectionResult, renameConnectionAction } from "./actions.t
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Field } from "../../components/field.tsx";
 import { Row } from "../../components/row.tsx";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /**
@@ -119,12 +120,12 @@ export function RenameConnection({ connectionId, currentLabel, typeName }: Props
             />
           </Field>
           <div className="rr-g-form__submit">
-            <IcButton disabled={isPending || !value.trim()} type="submit">
+            <Button tone="filled" disabled={isPending || !value.trim()} type="submit">
               {isPending ? "Saving…" : "Save"}
-            </IcButton>
-            <IcButton disabled={isPending} onClick={cancel} type="button" variant="ghost">
+            </Button>
+            <Button tone="outlined" disabled={isPending} onClick={cancel} type="button">
               Cancel
-            </IcButton>
+            </Button>
           </div>
         </form>
       ) : null}

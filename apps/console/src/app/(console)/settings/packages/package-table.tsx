@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
@@ -12,6 +11,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { WentWrong } from "../../sources/add/connect-parts.tsx";
 import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
 import { type PackageRow, packagesCopy } from "./package-rows-model.ts";
+import { Button } from "../../components/button.tsx";
 
 function PackageRowView({ row }: { row: PackageRow }) {
   const router = useRouter();
@@ -26,21 +26,20 @@ function PackageRowView({ row }: { row: PackageRow }) {
     });
   };
   const update = row.updateTo ? (
-    <IcButton disabled={isPending} onClick={() => run(() => updateConnectorAction(row.connectorId))} type="button" variant="ghost">
+    <Button tone="outlined" disabled={isPending} onClick={() => run(() => updateConnectorAction(row.connectorId))} type="button">
       Update
-    </IcButton>
+    </Button>
   ) : null;
   const uninstall = row.canUninstall ? (
-    <IcButton
+    <Button tone="danger"
       disabled={isPending}
       onClick={() => {
         if (window.confirm(packagesCopy.uninstallConfirm(row.displayName))) run(() => uninstallConnectorAction(row.connectorKey));
       }}
       type="button"
-      variant="destructive"
     >
       Uninstall
-    </IcButton>
+    </Button>
   ) : null;
   // GRAMMAR.md 3: one trailing button. A package that can be both updated and uninstalled opens
   // its two actions as rows.

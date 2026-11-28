@@ -94,5 +94,5 @@ test("server CTA row actions keep their label without inventing a run", async ()
     view,
     /primaryVerdictAction\.kind === "refresh_now" \|\| instance\.primaryVerdictAction\.kind === "retry_gap"/
   );
-  assert.match(view, /<Link className=\{`\$\{buttonVariants\([\s\S]*?href=\{instance\.detailHref\}/);
+  assert.match(view, /<Link className=\{`\$\{buttonClass\([\s\S]*?href=\{instance\.detailHref\}/);
 });

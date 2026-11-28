@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Button } from "@/components/ui/button.tsx"
 import { CopyField } from "../components/copy-field.tsx"
 import { Row } from "../components/row.tsx"
 import { StateMark } from "../components/state-mark.tsx"
@@ -11,6 +10,7 @@ import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useState } from "react"
 import { createDesktopPairingAction } from "./desktop-pairing-actions.ts"
 import { countdownLabel, secondsRemaining } from "./desktop-pairing.ts"
+import { Button } from "../components/button.tsx";
 
 interface IssuedPairing {
   code: string
@@ -137,7 +137,7 @@ export function DesktopPairingSetting({ practice = false }: { practice?: boolean
             </>
           ) : null}
           <div>
-            <Button disabled={busy} onClick={() => void create()} type="button" variant="outline">
+            <Button tone="outlined" disabled={busy} onClick={() => void create()} type="button">
               {busy ? "Creating…" : "Create pairing code"}
             </Button>
           </div>

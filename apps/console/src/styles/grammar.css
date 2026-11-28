@@ -674,6 +674,16 @@ code.rr-g-copy__value {
   border: 1px solid var(--control-border);
   border-radius: var(--radius-control);
 }
+/* A quiet button: a text button with no box (a toggle, "Show all"); same height and press area. */
+.pdpp-btn.rr-g-btn--quiet {
+  color: var(--muted-foreground);
+  background: transparent;
+  border-color: transparent;
+}
+.pdpp-btn.rr-g-btn--quiet:hover:not(:disabled) {
+  color: var(--foreground);
+  background: var(--muted);
+}
 /* Filter chips: one height. */
 .rr-g-chip {
   display: inline-flex;

@@ -31,11 +31,10 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { buttonVariants, IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
-import { Button } from "@pdpp/operator-ui/ui/button";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
@@ -49,6 +48,7 @@ import type {
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
 import { clientPublishedLinks, sourceAccountLabel } from "./consent-screen-model.ts";
+import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 
 interface SelectionState {
   [sourceId: string]: {
@@ -266,12 +266,10 @@ function StreamRow({
         <span className="pdpp-body">{stream.label}</span>
         <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>
         {selected ? (
-          <Button
+          <Button tone="link"
             aria-expanded={limiting}
             onClick={() => setLimiting((value) => !value)}
-            size="sm"
             type="button"
-            variant="link"
           >
             Limit what it sees
           </Button>
@@ -496,9 +494,9 @@ export function ConsentUnavailable({
       {kind === "expired" ? <p>Go back to the app and connect again.</p> : null}
       {kind === "answered" ? <a href="/grants">See your apps</a> : null}
       {kind === "error" && (
-        <IcButton onClick={retry} type="button" variant="ghost">
+        <Button tone="outlined" onClick={retry} type="button">
           Try again
-        </IcButton>
+        </Button>
       )}
     </main>
   );
@@ -757,13 +755,13 @@ export function ConsentScreen({
       {/* GRAMMAR.md 7: Allow (filled, large) and Don't allow (outlined, large), side by side, last. */}
       <div className="rr-g-buttons">
         {model.sources.length > 0 ? (
-          <IcButton disabled={busy || nothingChosen} onClick={() => submit("accept")} size="lg" type="button" variant="default">
+          <Button tone="filled" size="large" disabled={busy || nothingChosen} onClick={() => submit("accept")} type="button">
             {busy ? "Working…" : "Allow"}
-          </IcButton>
+          </Button>
         ) : null}
-        <IcButton disabled={busy} onClick={() => submit("reject")} size="lg" type="button" variant="ghost">
+        <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
           Don&apos;t allow
-        </IcButton>
+        </Button>
       </div>
       {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
       {model.client.returnTo ? <p className="rr-g-second">You’ll go back to {model.client.returnTo}.</p> : null}
@@ -817,7 +815,7 @@ export function ConsentScreen({
             {model.sources.length === 0 ? (
               <div className={styles.searchEmpty}>
                 <p>You have no data sources yet, so there is nothing to share.</p>
-                <a className={buttonVariants()} href="/sources/add">
+                <a className={buttonClass({ tone: "filled" })} href="/sources/add">
                   Add a data source
                 </a>
               </div>

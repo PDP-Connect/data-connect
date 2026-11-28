@@ -3,13 +3,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
 import { StartFailed } from "./connect-parts.tsx";
 import { createProgramCommandAction, programCheckedInAction } from "./program-actions.ts";
+import { Button } from "../../components/button.tsx";
 
 const CHECK_IN_INTERVAL_MS = 3000;
 
@@ -28,9 +28,9 @@ export function ProgramConnectBody({ name, onRetry, view }: { name: string; onRe
         <>
           <StartFailed message={view.message} sentence="The command could not be made. Try again." />
           <div>
-            <IcButton onClick={onRetry} size="sm" type="button" variant="default">
+            <Button tone="filled" onClick={onRetry} type="button">
               Try again
-            </IcButton>
+            </Button>
           </div>
         </>
       ) : null}

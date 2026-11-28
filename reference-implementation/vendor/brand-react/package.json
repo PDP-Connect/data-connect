@@ -7,6 +7,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./button": "./src/button.tsx",
     "./components.css": "./src/components.css",
     "./hex-color": "./src/hex-color.ts",
     "./product-identity": "./src/product-identity.ts",

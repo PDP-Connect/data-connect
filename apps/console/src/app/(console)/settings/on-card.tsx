@@ -4,7 +4,7 @@
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { ArrowLeftRight, Eye, Timer } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Button } from "@/components/ui/button.tsx";
+import { Button } from "../components/button.tsx";
 import type { Inventory } from "./prepare-remote-access.ts";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { plain } from "./plain-text.ts";
@@ -25,7 +25,7 @@ export function CopyButton({
   const failure = outcome ? copyFailureLine(outcome) : null;
   return (
     <>
-      <Button onClick={() => void copyText(text).then(setOutcome)} type="button" variant={variant}>
+      <Button onClick={() => void copyText(text).then(setOutcome)} tone={variant === "default" ? "filled" : "outlined"} type="button">
         {outcome === "copied" ? "Copied" : label}
       </Button>
       {failure ? (
@@ -219,7 +219,7 @@ export function OnCard({
           </a>
         </div> : null}
         <div className="flex flex-wrap gap-3">
-          <Button disabled={busy} onClick={onTurnOff} type="button" variant="outline">
+          <Button disabled={busy} onClick={onTurnOff} tone="outlined" type="button">
             Turn off
           </Button>
         </div>

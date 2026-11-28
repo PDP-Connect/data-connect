@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton, IcField, IcInput } from "@pdpp/brand-react";
+import { IcField, IcInput } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
@@ -20,6 +20,7 @@ import { AppAccessList } from "../../grants/app-access-list.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { needsRemoteAccess } from ".././remote-access.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from ".././actions.ts";
+import { Button, buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -126,9 +127,9 @@ function ClientIdentityForm() {
         </IcField>
       </div>
       <div className="mt-3 flex justify-end">
-        <IcButton size="sm" type="submit" variant="ghost">
+        <Button tone="outlined" type="submit">
           Create identity
-        </IcButton>
+        </Button>
       </div>
     </form>
   );
@@ -167,7 +168,7 @@ function ClientIdentityList({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Link
-                className={buttonVariants({ size: "sm", variant: selected ? "default" : "ghost" })}
+                className={buttonClass({ tone: selected ? "filled" : "outlined" })}
                 href={`/connect?client_identity=${encodeURIComponent(identity.document_id)}`}
               >
                 {selected ? "Selected" : "Use"}
@@ -184,9 +185,9 @@ function ClientIdentityList({
                   <form action={deleteCimdClientIdentityAction} className="mt-3">
                     <input name="document_id" type="hidden" value={identity.document_id} />
                     <input name="confirm_delete" type="hidden" value="yes" />
-                    <IcButton size="sm" type="submit" variant="destructive">
+                    <Button tone="danger" type="submit">
                       Remove identity
-                    </IcButton>
+                    </Button>
                   </form>
                 </div>
               </details>

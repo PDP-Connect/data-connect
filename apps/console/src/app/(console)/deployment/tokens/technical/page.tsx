@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "../../../components/button.tsx";
 import {
   buttonVariants,
   IcTimestamp,
@@ -79,7 +80,7 @@ function OwnerAgentOnboardingCard({ entrypoint }: { entrypoint: string }) {
           </p>
         </div>
         <Link
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href="/deployment"
         >
           Review deployment metadata

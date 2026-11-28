@@ -9,6 +9,6 @@ const read = (rel: string) => readFileSync(new URL(rel, here), "utf8");
 
 test("Stop on a running sync is a real button, not an underlined caption", () => {
   const src = read("stop-copying.tsx");
-  assert.match(src, /buttonVariants\(/);
+  assert.match(src, /buttonClass\(\{ tone: "outlined" \}\)/);
   assert.doesNotMatch(src, /variant: "outline"/);
 });

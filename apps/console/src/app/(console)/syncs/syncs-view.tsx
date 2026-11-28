@@ -12,25 +12,7 @@
  */
 
 import { TechnicalPage } from "../components/page-kinds.tsx";
-import {
-  Band,
-  BandCell,
-  buttonVariants,
-  Caption,
-  type ConnectorIconLike,
-  IcButton,
-  IcPopover,
-  IcPopoverPopup,
-  IcPopoverTrigger,
-  IcTimestamp,
-  KV,
-  KVRow,
-  Rhythm,
-  Table,
-  TableCell,
-  TableHeader,
-  TableHeaderRow,
-} from "@pdpp/brand-react";
+import { Band, BandCell, Caption, type ConnectorIconLike, IcPopover, IcPopoverPopup, IcPopoverTrigger, IcTimestamp, KV, KVRow, Rhythm, Table, TableCell, TableHeader, TableHeaderRow } from "@pdpp/brand-react";
 import { formatCoverageAxis, humanizeFieldLabel } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { ReactNode } from "react";
@@ -50,6 +32,7 @@ import type {
   SyncRow,
   SyncsViewModel,
 } from "./syncs-model.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 /** One filterable/pageable option for a recent-syncs filter control. */
 interface RecentSyncsFilterOption {
@@ -182,9 +165,9 @@ function FailureCardPanel({ card, connectorIcons }: { card: FailureCard; connect
       <div className="rr-fix__act">
         {summary.cta === "connection_detail" || summary.cta === "reconnect" ? (
           <Link href={dashboardRoutes.connector(card.connectionId)} prefetch={false}>
-            <IcButton size="sm" variant="human">
+            <Button tone="filled">
               {ownerActionLabel}
-            </IcButton>
+            </Button>
           </Link>
         ) : null}
         {summary.cta === "view_runs" ? (
@@ -223,9 +206,9 @@ function PendingSetupCardPanel({ card, connectorIcons }: { card: PendingSetupCar
       </div>
       <div className="rr-fix__act">
         <Link href={card.continueHref} prefetch={false}>
-          <IcButton size="sm" variant="human">
+          <Button tone="filled">
             {card.actionLabel}
-          </IcButton>
+          </Button>
         </Link>
       </div>
     </section>
@@ -448,7 +431,7 @@ function RecentSyncsFilters({ paging }: { paging: RecentSyncsPaging }) {
       />
       {hasFilter ? (
         <a
-          className={`${buttonVariants({ size: "sm", variant: "ghost" })} h-11 min-h-11 min-[860px]:h-[30px] min-[860px]:min-h-0`}
+          className={buttonClass({ tone: "outlined" })}
           href={recentSyncsHref(paging.params, { connector_id: undefined, run_cursor: undefined, status: undefined })}
         >
           Clear filters
@@ -522,7 +505,7 @@ function RecentSyncsPager({ paging }: { paging: RecentSyncsPaging }) {
     <nav aria-label="Sync history pagination" className="mt-4 flex flex-wrap gap-2">
       {paging.isPaged ? (
         <a
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href={recentSyncsHref(restOfParams, { run_cursor: undefined })}
         >
           Restart from newest
@@ -530,7 +513,7 @@ function RecentSyncsPager({ paging }: { paging: RecentSyncsPaging }) {
       ) : null}
       {paging.hasMore && paging.nextCursor ? (
         <a
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href={recentSyncsHref(paging.params, { run_cursor: paging.nextCursor })}
         >
           Show more

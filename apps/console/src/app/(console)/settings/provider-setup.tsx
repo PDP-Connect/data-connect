@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react"
 import type { projectSetupOperation } from "pdpp-reference-implementation/reachability-projection"
-import { Button } from "@/components/ui/button.tsx"
 import { Input } from "@/components/ui/input.tsx"
 import { openResource } from "../../../../../../src/lib/open-resource"
 import type { requestReachability } from "./reachability-client.ts"
@@ -33,6 +32,7 @@ import {
   signInCopy,
   signInStage,
 } from "./sign-in.ts"
+import { Button } from "../components/button.tsx";
 
 type SetupView = ReturnType<typeof projectSetupOperation>
 type Request = typeof requestReachability
@@ -297,7 +297,7 @@ function InputCard({
       {action.consent ? <WhatThisDoes actionDisclosure={action.disclosure} consents={[action.consent]} shown={[action.label]} /> : null}
       {approval ? null : <p role="status">We couldn't load this service's details. Try again.</p>}
       <div className="flex flex-wrap gap-3">
-        <Button
+        <Button tone="filled"
           type="button"
           disabled={busy || !approval || (!optional && (secret ? !filled : typed.trim() === ""))}
           onClick={() => {
@@ -678,7 +678,7 @@ export function ProviderSetup({
   const action = view?.nextAction
   const holdsResources = view?.resources.some(resource => resource.removal !== "confirmed") ?? false
   const cancelButton = view && (view.state !== "cancelled" || holdsResources) ? (
-    <Button variant="outline" type="button" disabled={busy || disabled}
+    <Button tone="outlined" type="button" disabled={busy || disabled}
       onClick={() => void change(() => send<SetupView>(`${path}/cancel`, { providerId }), false, "turn-off")}>
       {reservation.cleanup || !isCurrentWay() || view.state === "complete" ? "Undo setup" : "Cancel setup"}
     </Button>
@@ -729,7 +729,7 @@ export function ProviderSetup({
         {computer ? <p>{`Tailscale found this computer: ${computer.label}.`}</p> : null}
         <WhatThisDoes consents={shown} />
         <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={busy || disabled} onClick={() => void runChain(view)}>
+          <Button tone="filled" type="button" disabled={busy || disabled} onClick={() => void runChain(view)}>
             {computer ? `Use this computer (${computer.host})` : `Sign in to ${service}`}
           </Button>
         </div>
@@ -749,10 +749,10 @@ export function ProviderSetup({
         {error ? <ErrorNotice error={error} /> : null}
         {cancelButton}
         <div className="flex flex-wrap gap-3">
-          <Button type="button" disabled={busy} onClick={() => void openAdmin(adminCopy.href)}>
+          <Button tone="filled" type="button" disabled={busy} onClick={() => void openAdmin(adminCopy.href)}>
             Open Tailscale admin
           </Button>
-          <Button variant="outline" type="button" disabled={busy} onClick={() => void checkAgain()}>
+          <Button tone="outlined" type="button" disabled={busy} onClick={() => void checkAgain()}>
             Check again
           </Button>
         </div>
@@ -788,7 +788,7 @@ export function ProviderSetup({
         {stage === "sign-in" ? <WhatThisDoes consents={shown} /> : null}
         <div className="flex flex-wrap gap-3">
           {copy.button ? (
-            <Button
+            <Button tone="filled"
               type="button"
               disabled={busy || disabled}
               onClick={() => void (stage === "sign-in" ? runChain(view) : tryAgain(view))}
@@ -797,7 +797,7 @@ export function ProviderSetup({
             </Button>
           ) : null}
           {stage === "sign-in" ? (
-            <Button variant="outline" type="button" disabled={busy} onClick={() => void copySignIn(view)}>
+            <Button tone="outlined" type="button" disabled={busy} onClick={() => void copySignIn(view)}>
               Copy sign-in link
             </Button>
           ) : null}
@@ -887,12 +887,11 @@ export function ProviderSetup({
         {onResume &&
         view?.scope.draftId &&
         !["cancelled", "denied", "expired"].includes(view.state) ? (
-          <Button type="button" disabled={busy || disabled} onClick={onResume}>
+          <Button tone="filled" type="button" disabled={busy || disabled} onClick={onResume}>
             Resume setup
           </Button>
         ) : null}
-        <Button
-          variant="outline"
+        <Button tone="outlined"
           type="button"
           disabled={busy}
           onClick={() => void change(() => send<SetupView>(readPath), false, "check")}
@@ -900,7 +899,7 @@ export function ProviderSetup({
           Check setup status
         </Button>
         {missing ? (
-          <Button
+          <Button tone="filled"
             type="button"
             disabled={busy || disabled}
             onClick={() =>
@@ -916,8 +915,7 @@ export function ProviderSetup({
           </Button>
         ) : null}
         {view && view.state !== "cancelled" ? (
-          <Button
-            variant="outline"
+          <Button tone="outlined"
             type="button"
             disabled={busy || disabled}
             onClick={() => void change(() => {

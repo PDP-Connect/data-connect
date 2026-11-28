@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Eye, Lock, Timer } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { Button } from "@/components/ui/button.tsx";
 import { Input } from "@/components/ui/input.tsx";
 import { ApprovalDisclosure, ConsentDisclosures, ConsentFacts, PlainDisclosure, readDisclosure, splitFacts, UnknownFactsCount } from "./reachability-consent.tsx";
 import { type Action, type Draft, type FactKind, formatDisclosures, effectLines, type Review, shortFactLines } from "./prepare-remote-access.ts";
 import { plain } from "./plain-text.ts";
+import { Button } from "../components/button.tsx";
 
 // The icon each short fact line carries, as in the approved mockups: who must
 // sign in, who can read traffic, and what it costs or how long it lasts.
@@ -154,7 +154,7 @@ export function TurnOnCard({
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy || !complete} onClick={() => void submit()} type="button">
+        <Button tone="filled" disabled={busy || !complete} onClick={() => void submit()} type="button">
           Turn on remote access
         </Button>
       </div>
@@ -226,14 +226,14 @@ export function AllowCard({
         </p>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button
+        <Button tone="filled"
           disabled={busy || !complete || blocked}
           onClick={() => void allow()}
           type="button"
         >
           Allow
         </Button>
-        <Button disabled={busy} onClick={onOther} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onOther} type="button">
           Choose another way
         </Button>
       </div>
@@ -286,7 +286,7 @@ export function TurningOnChecklist({
         })}
       </ol>
       <div className="flex flex-wrap gap-3">
-        <Button disabled={busy} onClick={onCancel} type="button" variant="outline">
+        <Button tone="outlined" disabled={busy} onClick={onCancel} type="button">
           Cancel
         </Button>
       </div>

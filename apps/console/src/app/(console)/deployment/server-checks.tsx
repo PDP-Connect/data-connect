@@ -3,7 +3,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton } from "@pdpp/brand-react";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import { checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
@@ -20,6 +19,7 @@ import {
   type ServerInputs,
   storageBackendRow,
 } from "../components/deployment-readiness-rows.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 export function ServerChecks({ inputs, technical = false, desktop = false, practice }: { inputs: ServerInputs; technical?: boolean; desktop?: boolean; practice?: { address: string | null; probe: RefreshTokenProbe } }) {
   if (technical) return <TechnicalServerChecks inputs={inputs} />;
@@ -129,7 +129,7 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
       <span className={`text-[13px] ${state.tone}`}>{state.label}</span>
       {row.action ? (
         <div className="sm:col-start-2">
-          <button className={buttonVariants({ className: "min-h-11 w-fit", size: "sm", variant: "ghost" })} onClick={row.action.onClick} type="button">
+          <button className={buttonClass({ className: "w-fit", tone: "outlined" })} onClick={row.action.onClick} type="button">
             {row.action.label}
           </button>
         </div>

@@ -109,7 +109,7 @@ test("the kind page uses outlined view controls and sentence-case paging copy", 
   const src = await readFile(PAGE_FILE, "utf8");
 
   // DIRECTION.md, “Values”: buttons are outlined unless they are the page's one main action.
-  assert.equal(src.match(/buttonVariants\(\{ className: "min-h-11", size: "sm", variant: "ghost" \}\)/g)?.length, 2);
+  assert.equal(src.match(/className=\{buttonClass\(\{ tone: "outlined" \}\)\}/g)?.length, 3);
   // DIRECTION.md, “Values”: section and control labels use sentence case.
   const count = await readFile(new URL("./stream-page-count.ts", import.meta.url), "utf8");
   assert.match(count, /const pagePrefix = `Page \$\{input\.pageNumber\} · \$\{input\.shown\}`/);

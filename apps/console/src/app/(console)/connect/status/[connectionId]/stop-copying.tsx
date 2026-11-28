@@ -1,11 +1,11 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { buttonVariants, IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cancelRunAction } from "../../../syncs/[runId]/actions.ts";
 import { WentWrong } from "../../../sources/add/connect-parts.tsx";
+import { Button, buttonClass } from "../../../components/button.tsx";
 export function StopCopying({
 	name,
 	runId,
@@ -55,7 +55,7 @@ export function StopCopying({
 				/>
 			) : (
 				<button
-					className={`${buttonVariants({ size: "sm", variant: "ghost" })} min-h-11`}
+					className={buttonClass({ tone: "outlined" })}
 					onClick={() => setConfirming(true)}
 					type="button"
 				>
@@ -87,24 +87,20 @@ export function StopCopyingQuestion({
 				again any time.
 			</p>
 			<div className="flex gap-2">
-				<IcButton
+				<Button tone="danger"
 					disabled={pending}
 					onClick={onStop}
-					size="sm"
 					type="button"
-					variant="destructive"
 				>
 					{pending ? "Stopping…" : "Stop"}
-				</IcButton>
-				<IcButton
+				</Button>
+				<Button tone="outlined"
 					disabled={pending}
 					onClick={onKeepGoing}
-					size="sm"
 					type="button"
-					variant="ghost"
 				>
 					Keep going
-				</IcButton>
+				</Button>
 			</div>
 		</div>
 	);

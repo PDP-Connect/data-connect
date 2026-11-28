@@ -1,7 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { IcButton, IcInput } from "@pdpp/brand-react"
+import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { revokeOwnerBearerAction } from "../../settings/owner-sessions-actions.ts"
@@ -13,6 +13,7 @@ import {
 import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
 import { Field } from "../../components/field.tsx"
+import { Button } from "../../components/button.tsx";
 export function PlainTokenList({
   groups,
   practice = false,
@@ -72,38 +73,36 @@ function RemoveOne({
               <form action={revokeOwnerClientTokenAction}>
                 <input type="hidden" name="client_id" value={token.clientId} />
                 <input type="hidden" name="token_id_public" value={token.id} />
-                <IcButton disabled={practice} type="submit">
+                <Button tone="filled" disabled={practice} type="submit">
                   Remove
-                </IcButton>
+                </Button>
               </form>
             ) : (
-              <IcButton disabled={practice || busy} onClick={remove}>
+              <Button tone="filled" disabled={practice || busy} onClick={remove}>
                 Remove
-              </IcButton>
+              </Button>
             )}
-            <IcButton
-              variant="ghost"
+            <Button tone="outlined"
              
               onClick={() => setConfirm(false)}
             >
               Cancel
-            </IcButton>
+            </Button>
           </div>
         </div>
       ) : (
-        <IcButton variant="ghost" onClick={() => setConfirm(true)}>
+        <Button tone="outlined" onClick={() => setConfirm(true)}>
           Remove
-        </IcButton>
+        </Button>
       )}
       {error ? (
         <div role="status">
           <p>This could not be removed. Try again.</p>
-          <IcButton
-            variant="ghost"
+          <Button tone="outlined"
             onClick={() => navigator.clipboard.writeText(error)}
           >
             Copy details for support
-          </IcButton>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -152,12 +151,12 @@ function TokenRow({
                     <IcInput id={`rename-${group.key}`} name="client_name" defaultValue={group.name} required />
                   </Field>
                   <div className="rr-g-form__submit">
-                    <IcButton disabled={practice} type="submit">
+                    <Button tone="filled" disabled={practice} type="submit">
                       Save name
-                    </IcButton>
-                    <IcButton variant="ghost" onClick={() => setRename(false)}>
+                    </Button>
+                    <Button tone="outlined" onClick={() => setRename(false)}>
                       Cancel
-                    </IcButton>
+                    </Button>
                   </div>
                 </form>
               ) : null}
@@ -176,7 +175,7 @@ function TokenRow({
                       />
                     </li>
                   ))}
-                  {!showAll && group.tokens.length > 5 ? <li><IcButton variant="ghost" onClick={() => setShowAll(true)}>Show all {group.count}</IcButton></li> : null}
+                  {!showAll && group.tokens.length > 5 ? <li><Button tone="outlined" onClick={() => setShowAll(true)}>Show all {group.count}</Button></li> : null}
                 </ul>
               ) : null}
             </Row>
@@ -189,18 +188,18 @@ function TokenRow({
               second={group.count > 1 ? "Anything using them stops working at once." : "Anything using it stops working at once."}
               tone="danger"
             >
-              {remove && !group.clientId ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><IcButton disabled={practice} onClick={removeAll} variant="destructive">Remove all {group.count}</IcButton><IcButton variant="ghost" onClick={() => setRemove(false)}>Cancel</IcButton></div></div> : null}
+              {remove && !group.clientId ? <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}><p>Remove all {group.count} tokens for {group.name}? Anything using them stops working at once.</p><div className="rr-g-buttons"><Button tone="danger" disabled={practice} onClick={removeAll}>Remove all {group.count}</Button><Button tone="outlined" onClick={() => setRemove(false)}>Cancel</Button></div></div> : null}
               {remove && group.clientId ? (
                 <div className="rr-g-stack" role="alertdialog" aria-label={`Remove ${group.name}`}>
                   <p>Remove {group.name}? Anything using it stops working at once.</p>
                   <form action={revokeOwnerTokenAction} className="rr-g-buttons">
                     <input type="hidden" name="client_id" value={group.clientId} />
-                    <IcButton disabled={practice} type="submit" variant="destructive">
+                    <Button tone="danger" disabled={practice} type="submit">
                       {removeLabel}
-                    </IcButton>
-                    <IcButton variant="ghost" onClick={() => setRemove(false)}>
+                    </Button>
+                    <Button tone="outlined" onClick={() => setRemove(false)}>
                       Cancel
-                    </IcButton>
+                    </Button>
                   </form>
                 </div>
               ) : null}
@@ -208,7 +207,7 @@ function TokenRow({
           ) : group.count === 1 && group.tokens[0] ? (
             <RemoveOne token={group.tokens[0]} name={group.name} practice={practice} />
           ) : null}
-          {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</IcButton></div> : null}
+          {groupError ? <div role="status"><p>Some tokens could not be removed. Refresh this page to check before trying again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(groupError)}>Copy details for support</Button></div> : null}
           {group.incomplete ? (
             <p className="rr-g-second">
               Some individual tokens could not be loaded. Refresh this page to try

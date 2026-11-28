@@ -3,12 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
 import { connectorNotInstalledWords } from "../../lib/source-status-words.ts";
 import { installConnectorForSourceAction } from "./install-connector-action.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /** Bare connector key the owner install route accepts (e.g. `chase`). */
@@ -72,16 +72,14 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, conn
         <p className="pdpp-caption min-w-0 break-words text-muted-foreground">Your records stay.</p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <IcButton
+        <Button tone="filled"
           data-testid="connector-install-action"
           disabled={isPending}
           onClick={install}
-          size="sm"
           type="button"
-          variant="default"
         >
           {isPending ? "Installing…" : actionLabel ?? "Install again"}
-        </IcButton>
+        </Button>
         {feedback ? (
           <div
             aria-live="polite"

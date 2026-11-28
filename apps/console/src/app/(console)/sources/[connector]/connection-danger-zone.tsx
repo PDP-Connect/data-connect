@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
+import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type ReactNode } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
@@ -17,6 +17,7 @@ import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Field } from "../../components/field.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
 	/** Which part to draw: the reset row (in Manage), the Remove group, or both (default). */
@@ -176,7 +177,7 @@ function ActionQuestion({
 function QuestionButtons({ children, onCancel }: { children: ReactNode; onCancel: () => void }) {
   return <div className="rr-g-buttons">
     {children}
-    <IcButton onClick={onCancel} type="button" variant="ghost">Cancel</IcButton>
+    <Button tone="outlined" onClick={onCancel} type="button">Cancel</Button>
   </div>;
 }
 
@@ -210,7 +211,7 @@ function ResetSourceForm({
 					sentence={sentence}
 					onCancel={() => setOpen(false)}
 				>
-					<QuestionButtons onCancel={() => setOpen(false)}><IcButton
+					<QuestionButtons onCancel={() => setOpen(false)}><Button tone="filled"
 						disabled={isPending}
 						onClick={() => {
 							setMessage(null);
@@ -230,7 +231,7 @@ function ResetSourceForm({
 						type="button"
 					>
 						{isPending ? "Starting…" : label}
-					</IcButton></QuestionButtons>
+					</Button></QuestionButtons>
 				</ActionQuestion>
 			) : null}
 			{message ? (
@@ -265,9 +266,9 @@ function RevokeForm({
 					<form action={revokeConnectionAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
 						<input name="confirm_revoke" type="hidden" value="yes" />
-						<QuestionButtons onCancel={() => setOpen(false)}><IcButton type="submit" variant="ghost">
+						<QuestionButtons onCancel={() => setOpen(false)}><Button tone="outlined" type="submit">
 							{label}
-						</IcButton></QuestionButtons>
+						</Button></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}
@@ -322,13 +323,12 @@ function DeleteForm({
 								value={typed}
 							/>
 						</Field> : null}
-						<QuestionButtons onCancel={close}><IcButton
+						<QuestionButtons onCancel={close}><Button tone="danger"
 							disabled={!confirmed}
 							type="submit"
-							variant="destructive"
 						>
 							{activeRunId ? "Stop the sync and delete" : label}
-						</IcButton></QuestionButtons>
+						</Button></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}

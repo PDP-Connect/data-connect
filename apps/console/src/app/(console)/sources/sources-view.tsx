@@ -3,8 +3,9 @@
 
 "use client";
 
+import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
@@ -249,16 +250,16 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   const variant = instance.statusWords.needsYou ? "default" : "ghost";
   if (action.kind === "sync_now" || action.kind === "retry_first_sync") {
     return (
-      <IcButton className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} size="sm" type="button" variant={variant}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
         {pending ? "Starting…" : action.label}
-      </IcButton>
+      </Button>
     );
   }
   if (action.kind === "resume" && instance.connectionId) {
     return (
       <form action={resumeAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
@@ -267,7 +268,7 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
       <form action={resumeScheduleAction} className="rr-s-row__action-form">
         <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
@@ -275,16 +276,16 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
     return (
       <form action={resumeSetupAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <IcButton disabled={!interactive} size="sm" type="submit" variant={variant}>{action.label}</IcButton>
+        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
       </form>
     );
   }
   if (action.kind === "server_cta" && instance.codeEntryHref) {
-    return <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
+    return <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
   }
   if (action.kind === "set_up_again") {
     return (
-      <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
+      <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={`/sources/add?source_q=${encodeURIComponent(instance.connectorId)}`}>
         {action.label}
       </Link>
     );
@@ -292,13 +293,13 @@ function RowAction({ instance, interactive, pending, onSync, resumeAction, resum
   if (action.kind === "server_cta" && instance.primaryVerdictAction?.ownerRunnable &&
       (instance.primaryVerdictAction.kind === "refresh_now" || instance.primaryVerdictAction.kind === "retry_gap")) {
     return (
-      <IcButton className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} size="sm" type="button" variant={variant}>
+      <Button className="rr-s-row__action" disabled={!interactive || pending || instance.isRunning} onClick={onSync} type="button" tone={variant === "default" ? "filled" : "outlined"}>
         {pending ? "Starting…" : action.label}
-      </IcButton>
+      </Button>
     );
   }
   return (
-    <Link className={`${buttonVariants({ size: "sm", variant })} rr-s-row__action`} href={instance.detailHref}>
+    <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.detailHref}>
       {action.label}
     </Link>
   );
@@ -363,8 +364,8 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction
       <p>Revoke stops future collection for this data source and signs out its saved browser session. Already-collected records, app access, and activity history stay.</p>
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop future collection for this data source; keep its records.</label>
       <div className="rr-s-confirm__actions">
-        <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">Keep</IcButton>
-        <IcButton disabled={!confirmed} size="sm" type="submit" variant="destructive">Confirm revoke</IcButton>
+        <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
+        <Button disabled={!confirmed} type="submit" tone="danger">Confirm revoke</Button>
       </div>
     </form>
   );
@@ -390,8 +391,8 @@ function ReactivateCeremony({
       <input name="connection_id" type="hidden" value={connectionId} />
       <p>Reactivate resumes collection for this data source. Your {records} preserved; nothing is erased. Collection resumes on the next scheduled sync.{signInNote}</p>
       <div className="rr-s-confirm__actions">
-        <IcButton onClick={onCancel} size="sm" type="button" variant="ghost">Cancel</IcButton>
-        <IcButton size="sm" type="submit">Reactivate</IcButton>
+        <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
+        <Button type="submit">Reactivate</Button>
       </div>
     </form>
   );

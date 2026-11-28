@@ -30,7 +30,7 @@ import { StateMark } from "../components/state-mark.tsx";
  * ceremony without a live server. The live path never imports the fixtures
  * when `demo` is absent.
  */
-import { buttonVariants, IcButton, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import {
@@ -64,6 +64,7 @@ import {
   toSourcesView,
 } from "./sources-view-model.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "./updates-ready-model.ts";
+import { Button, buttonClass } from "../components/button.tsx";
 
 const SOURCES_PATH = "/sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
@@ -232,7 +233,7 @@ function SourcesPage({
   return (
     <div className="rr-g-contents" data-pdpp-reference-revision={REFERENCE_REVISION}>
       <ListPage
-        action={<Link className={buttonVariants({ variant: quietAdd ? "ghost" : "default" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>}
+        action={<Link className={buttonClass({ tone: quietAdd ? "outlined" : "filled" })} href={`${SOURCES_PATH}/add`}>Add a data source</Link>}
         intro={notice}
         title="Data sources"
       >
@@ -244,9 +245,9 @@ function SourcesPage({
           // session is left. The retry runs the same purge again.
           <form action={purgeBrowserProfileAction} data-testid="sources-purge-retry">
             <input name="connection_id" type="hidden" value={purgeRetryId} />
-            <IcButton type="submit" variant="destructive">
+            <Button tone="danger" type="submit">
               Remove saved browser session
-            </IcButton>
+            </Button>
           </form>
         ) : null}
         {message && !error ? (

@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import type { OwnerIssuedClient } from "../../lib/ref-client.ts";
 import { revokeOwnerClientTokenAction, revokeOwnerTokenAction } from "./actions.ts";
+import { Button } from "../../components/button.tsx";
 
 export interface AccessTokenRow extends OwnerIssuedClient {
   createdLabel: string;
@@ -38,9 +39,9 @@ export function ConfirmTokenRevoke({ clientId, tokenIdPublic }: { clientId: stri
   const [confirming, setConfirming] = useState(false);
   if (!confirming) {
     return (
-      <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirming(true)} type="button">
+      <Button tone="danger" onClick={() => setConfirming(true)} type="button">
         Revoke this access token
-      </button>
+      </Button>
     );
   }
   return (
@@ -51,13 +52,13 @@ export function ConfirmTokenRevoke({ clientId, tokenIdPublic }: { clientId: stri
         <form action={revokeOwnerClientTokenAction}>
           <input name="client_id" type="hidden" value={clientId} />
           <input name="token_id_public" type="hidden" value={tokenIdPublic} />
-          <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" type="submit">
+          <Button tone="danger" type="submit">
             Confirm revoke
-          </button>
+          </Button>
         </form>
-        <button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setConfirming(false)} type="button">
+        <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
           Cancel
-        </button>
+        </Button>
       </div>
     </fieldset>
   );
@@ -111,17 +112,16 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
           <div className="mt-3 flex flex-wrap gap-2">
             <form action={revokeOwnerTokenAction}>
               <input name="client_id" type="hidden" value={token.client_id} />
-              <button className="min-h-11 rounded-[6px] px-3 text-[13px] text-destructive hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" type="submit">
+              <Button tone="danger" type="submit">
                 Revoke access token
-              </button>
+              </Button>
             </form>
-            <button
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Button tone="outlined"
               onClick={() => setConfirmingRevoke(false)}
               type="button"
             >
               Cancel
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

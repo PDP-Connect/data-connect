@@ -15,7 +15,7 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
-import { IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
@@ -39,6 +39,7 @@ import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
+import { Button } from "../../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -287,9 +288,9 @@ export default async function GrantPackageDetailPage({
                 grants.
               </span>
             </label>
-            <IcButton type="submit" variant="destructive">
+            <Button tone="danger" type="submit">
               Revoke package
-            </IcButton>
+            </Button>
           </form>
         </Section>
       ) : null}

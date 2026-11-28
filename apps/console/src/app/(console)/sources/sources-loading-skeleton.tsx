@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, Text } from "@pdpp/brand-react";
+import { buttonClass } from "../components/button.tsx";
+import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { LoadingRegion } from "../components/route-loading.tsx";
 
@@ -23,7 +24,7 @@ export function SourcesLoadingSkeleton() {
       <header className="rr-s-header">
         <div className="rr-s-header__title-row">
           <Text as="h1" className="rr-s-header__title" size="title" weight="semi">Data sources</Text>
-          <Link className={buttonVariants({ size: "sm", variant: "default" })} href="/sources/add">Add a data source</Link>
+          <Link className={buttonClass({ tone: "filled" })} href="/sources/add">Add a data source</Link>
         </div>
       </header>
       <ul aria-hidden="true" className="divide-y divide-border/70 border-border/70 border-y">

@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcTimestamp } from "@pdpp/brand-react";
+import { IcTimestamp } from "@pdpp/brand-react";
 import { Row } from "../components/row.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
@@ -19,6 +19,7 @@ import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { pausedScheduleReason, scheduleChoices, scheduleSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
+import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
   connectorIcon?: import("@pdpp/brand-react").ConnectorIconLike | null;
@@ -123,15 +124,12 @@ function ScheduleEditButton({
   onEdit: (every: string, jitter: string) => void;
 }) {
   return (
-    <IcButton
-      className="min-h-11"
+    <Button tone="outlined"
       disabled={isPending || intervalSeconds === null}
       onClick={() => onEdit(formatIntervalForInput(intervalSeconds), formatIntervalForInput(jitterSeconds))}
-      size="sm"
-      variant="ghost"
     >
       Edit
-    </IcButton>
+    </Button>
   );
 }
 
@@ -266,7 +264,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
-        action={!localDevice && schedule ? <IcButton aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume} variant="ghost">{enabled ? "Pause" : "Resume"}</IcButton> : undefined}
+        action={!localDevice && schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : undefined}
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
@@ -276,14 +274,14 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         </>}
       >
         {editState === "editing" ? <div className="rr-g-buttons" aria-label="How often to sync" role="group">
-          {scheduleChoices(summary).map((choice) => <IcButton key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} variant="ghost" onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</IcButton>)}
-          <IcButton variant="ghost" onClick={() => setEditState("idle")}>Cancel</IcButton>
+          {scheduleChoices(summary).map((choice) => <Button tone="outlined" key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</Button>)}
+          <Button tone="outlined" onClick={() => setEditState("idle")}>Cancel</Button>
         </div> : null}
         {confirmingDelete ? <div role="alertdialog" aria-label="Stop automatic syncs" className="rr-g-stack">
           <p>Automatic syncs will stop; your records will stay.</p>
-          <div className="rr-g-buttons"><IcButton disabled={isPending || practice} onClick={handleDelete} variant="destructive">Stop automatic syncs</IcButton><IcButton variant="ghost" onClick={() => setConfirmingDelete(false)}>Cancel</IcButton></div>
+          <div className="rr-g-buttons"><Button tone="danger" disabled={isPending || practice} onClick={handleDelete}>Stop automatic syncs</Button><Button tone="outlined" onClick={() => setConfirmingDelete(false)}>Cancel</Button></div>
         </div> : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>This change could not be saved. Try again.</p><div><IcButton variant="ghost" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</IcButton></div></div> : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>This change could not be saved. Try again.</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );
@@ -325,13 +323,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
             {schedule && enabled !== null && (
               <>
                 {enabled ? (
-                  <IcButton className="min-h-11" disabled={isPending} onClick={handlePause} size="sm" variant="ghost">
+                  <Button tone="outlined" disabled={isPending} onClick={handlePause}>
                     Pause
-                  </IcButton>
+                  </Button>
                 ) : (
-                  <IcButton className="min-h-11" disabled={isPending} onClick={handleResume} size="sm" variant="ghost">
+                  <Button tone="outlined" disabled={isPending} onClick={handleResume}>
                     Resume
-                  </IcButton>
+                  </Button>
                 )}
                 <ScheduleEditButton
                   intervalSeconds={intervalSeconds}
@@ -346,9 +344,9 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
               </>
             )}
             {showScheduleSetup && (
-              <IcButton className="min-h-11" disabled={isPending} onClick={() => setEditState("editing")} size="sm" variant="ghost">
+              <Button tone="outlined" disabled={isPending} onClick={() => setEditState("editing")}>
                 Set schedule
-              </IcButton>
+              </Button>
             )}
           </div>
         </div>
@@ -446,13 +444,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
 
         {schedule ? (
           <div className="grid gap-2">
-            <IcButton className="min-h-11 text-destructive" disabled={isPending} onClick={() => setConfirmingDelete(true)} size="sm" variant="ghost" type="button">Delete</IcButton>
+            <Button tone="danger" disabled={isPending} onClick={() => setConfirmingDelete(true)} type="button">Delete</Button>
             {confirmingDelete ? (
               <div aria-labelledby={`delete-schedule-${summary.connection_id}`} className="grid gap-2 rounded-[6px] border border-border-strong p-3" role="alertdialog">
                 <p id={`delete-schedule-${summary.connection_id}`}>Delete the schedule for {displayName}? Automatic syncs will stop; your records will stay.</p>
                 <div className="flex flex-wrap gap-2">
-                  <IcButton className="min-h-11" disabled={isPending} onClick={handleDelete} size="sm" type="button" variant="destructive">Delete schedule</IcButton>
-                  <IcButton className="min-h-11" disabled={isPending} onClick={() => setConfirmingDelete(false)} size="sm" type="button" variant="ghost">Cancel</IcButton>
+                  <Button tone="danger" disabled={isPending} onClick={handleDelete} type="button">Delete schedule</Button>
+                  <Button tone="outlined" disabled={isPending} onClick={() => setConfirmingDelete(false)} type="button">Cancel</Button>
                 </div>
               </div>
             ) : null}
@@ -538,12 +536,12 @@ function ScheduleEditor({
           />
         </label>
         <div className="flex gap-2">
-          <IcButton disabled={isPending} onClick={onSave} size="sm">
+          <Button tone="filled" disabled={isPending} onClick={onSave}>
             Save
-          </IcButton>
-          <IcButton disabled={isPending} onClick={onCancel} size="sm" variant="ghost">
+          </Button>
+          <Button tone="outlined" disabled={isPending} onClick={onCancel}>
             Cancel
-          </IcButton>
+          </Button>
         </div>
       </div>
     </div>

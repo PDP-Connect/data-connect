@@ -3,8 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Button } from "../../components/button.tsx";
 import { Row } from "../../components/row.tsx";
-import { IcButton } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
@@ -54,10 +54,6 @@ interface SyncToast {
 }
 
 // operator-ui's "outline" weight maps to Ink Carbon's "ghost".
-type IcButtonVariant = "default" | "destructive" | "ghost";
-function toIcVariant(v: "default" | "destructive" | "outline"): IcButtonVariant {
-  return v === "outline" ? "ghost" : v;
-}
 
 function syncRunHref(runId: string | undefined): string | null {
   const normalizedRunId = runId?.trim();
@@ -196,15 +192,15 @@ export function SyncNowButton({
       {row ? (
         <Row disabled={busy} label="sync-now" name={buttonLabel} onClick={handleClick} second={row.second} />
       ) : (
-        <IcButton
+        <Button
           aria-label={`${buttonLabel} for ${displayName}`}
           disabled={busy}
           onClick={handleClick}
           title={title}
-          variant={toIcVariant(variant)}
+          tone={variant === "default" ? "filled" : variant === "destructive" ? "danger" : "outlined"}
         >
           {buttonLabel}
-        </IcButton>
+        </Button>
       )}
       {notInstalledKey ? (
         <div className="w-[18rem] min-w-0 max-w-full">

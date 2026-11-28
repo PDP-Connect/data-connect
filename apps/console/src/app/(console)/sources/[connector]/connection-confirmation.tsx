@@ -16,6 +16,7 @@ import {
 } from "../../lib/generic-confirmation-evidence.ts";
 import type { RefAcknowledgedLossRecord, RefCoverageHorizon } from "../../lib/ref-client.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Button } from "../../components/button.tsx";
 
 type ConfirmationAction = (formData: FormData) => void | Promise<void>;
 
@@ -160,9 +161,9 @@ function HorizonForm({
         />
       </label>
       <div>
-        <button className="rounded-md border border-border px-3 py-2 font-medium text-foreground text-sm" type="submit">
+        <Button tone="outlined" type="submit">
           Record history boundary
-        </button>
+        </Button>
       </div>
     </form>
   );
@@ -259,9 +260,9 @@ function LossForm({
         />
       </label>
       <div>
-        <button className="rounded-md border border-border px-3 py-2 font-medium text-foreground text-sm" type="submit">
+        <Button tone="outlined" type="submit">
           Record loss acknowledgement
-        </button>
+        </Button>
       </div>
     </form>
   );

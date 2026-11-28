@@ -3,10 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Button } from "@/components/ui/button.tsx"
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useRef, useState } from "react"
 import { exportRecoveryKitAction } from "./recovery-key-actions.ts"
+import { Button } from "../components/button.tsx";
 
 /**
  * Exports the Personal Server recovery kit as a printable code. The kit holds
@@ -153,14 +153,13 @@ export function RecoveryKeySetting({
             {code}
           </pre>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Button tone="outlined" className="justify-self-start"
               onClick={copyCode}
               type="button"
             >
               {copyState === "copied" ? "Copied" : "Copy"}
             </Button>
-            <Button className="min-h-11 rounded-[6px] border border-border px-3 text-[13px]" onClick={cancel} type="button">
+            <Button tone="outlined" onClick={cancel} type="button">
               Done
             </Button>
             {copyState === "failed" ? (
@@ -191,15 +190,13 @@ export function RecoveryKeySetting({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            <Button tone="outlined"
               disabled={busy}
               type="submit"
             >
               {busy ? "Checking…" : "Show recovery code"}
             </Button>
-            <Button
-              className="min-h-11 rounded-[6px] border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Button tone="outlined"
               disabled={busy}
               onClick={cancel}
               type="button"
@@ -209,8 +206,7 @@ export function RecoveryKeySetting({
           </div>
         </form>
       ) : view === "hidden" ? (
-        <Button
-          className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        <Button tone="outlined" className="justify-self-start"
           onClick={() => {
             setCode(null)
             setView("asking")

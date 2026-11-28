@@ -6,6 +6,7 @@
 import { Diagnostics } from "./diagnostics.tsx"
 import { useState } from "react"
 import { revealOwnerCredentialAction } from "./owner-credential-actions.ts"
+import { Button } from "../components/button.tsx";
 
 /**
  * Reveals the owner's own auto-generated login password
@@ -94,13 +95,13 @@ export function OwnerCredentialSetting({
             {password}
           </pre>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <Button tone="outlined"
+              className="justify-self-start"
               onClick={copyPassword}
               type="button"
             >
               {copyState === "copied" ? "Copied" : "Copy to clipboard"}
-            </button>
+            </Button>
             {copyState === "failed" ? (
               <span className="pdpp-caption text-muted-foreground">
                 Could not copy automatically. Select the text above and copy it manually.
@@ -110,14 +111,14 @@ export function OwnerCredentialSetting({
         </div>
       ) : null}
 
-      <button
-        className="min-h-11 justify-self-start rounded-[6px] border border-border px-3 text-[13px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      <Button tone="outlined"
+        className="justify-self-start"
         disabled={busy}
         onClick={runReveal}
         type="button"
       >
         {busy ? "Revealing…" : password ? "Reveal again" : "Show password"}
-      </button>
+      </Button>
     </div>
   )
 }

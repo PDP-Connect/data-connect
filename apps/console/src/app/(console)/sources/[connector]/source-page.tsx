@@ -1,4 +1,5 @@
 import { readPersonOffset } from "../../history/server-day.ts";
+import { Button, buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel, isOwnerRecordKind } from "../../lib/source-record-label.ts";
@@ -8,7 +9,6 @@ import { buildAppPractice } from "../../grants/app-practice.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonVariants, IcButton } from "@pdpp/brand-react";
 import type { StreamManifestEntry } from "@pdpp/display";
 import {
   formatConnectorKeyForDisplay,
@@ -899,7 +899,7 @@ function ConnectorPageView({
         <SourceRecords model={model} />
         {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="rr-g-second">{UNMEASURED_CAVEAT}</p> : null}
         {manualUploadHref ? <div className="rr-g-buttons">
-          <Link className={buttonVariants({ size: "sm", variant: "ghost" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
+          <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
       </RowGroup> : null}
@@ -1261,19 +1261,19 @@ function ConnectorPrimaryHeaderAction({
     );
   }
   if (statusAction?.kind === "set_up_again") {
-    return <Link className={buttonVariants({ size: "sm", variant: "default" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
+    return <Link className={buttonClass({ tone: "filled" })} href={addSourceHrefForConnector(connectorId)}>Set up again</Link>;
   }
   if (statusAction?.kind === "resume") {
     return <ResumeConnectionButton connectionId={connectionId} filled={statusAction.filled} label={statusAction.label} />;
   }
   if (statusAction?.kind === "repair_sign_in") {
-    return <Link className={buttonVariants({ size: "sm", variant: statusAction.filled ? "default" : "ghost" })} href={browserSessionRepairHref ?? storedCredentialUpdateHref ?? credentialUpdateHref ?? addSourceHrefForConnector(connectorId)}>{statusAction.label}</Link>;
+    return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={browserSessionRepairHref ?? storedCredentialUpdateHref ?? credentialUpdateHref ?? addSourceHrefForConnector(connectorId)}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "repair_credential" && credentialUpdateHref) {
-    return <Link className={buttonVariants({ size: "sm", variant: statusAction.filled ? "default" : "ghost" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
+    return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "continue_setup") {
-    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><IcButton size="sm" type="submit" variant={statusAction.filled ? "default" : "ghost"}>{statusAction.label}</IcButton></form>;
+    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><Button type="submit" tone={statusAction.filled ? "filled" : "outlined"}>{statusAction.label}</Button></form>;
   }
   if (statusAction?.kind === "install") {
     return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
@@ -1309,7 +1309,7 @@ function ConnectorPrimaryHeaderAction({
 }
 
 function ResumeConnectionButton({ connectionId, filled, label }: { connectionId: string | null; filled: boolean; label: string }) {
-  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><IcButton size="sm" type="submit" variant={filled ? "default" : "ghost"}>{label}</IcButton></form>;
+  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><Button type="submit" tone={filled ? "filled" : "outlined"}>{label}</Button></form>;
 }
 
 function reauthActionPresentation({
@@ -1403,7 +1403,7 @@ function RenderedVerdictHeaderAction({
     });
     return (
       <Link
-        className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+        className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
         href={repair.href}
         title={repair.title}
@@ -1460,7 +1460,7 @@ function RenderedVerdictHeaderAction({
         </span>
       ) : (
         <Link
-          className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+          className={buttonClass({ tone: filled ? "filled" : "outlined" })}
           data-action-stale-target="true"
           data-testid="detail-action-rendered-verdict"
           href={browserSessionRepairHref}
@@ -1472,7 +1472,7 @@ function RenderedVerdictHeaderAction({
     }
     return (
       <Link
-        className={buttonVariants({ size: "sm", variant: filled ? "default" : "ghost" })}
+        className={buttonClass({ tone: filled ? "filled" : "outlined" })}
         data-testid="detail-action-rendered-verdict"
         href={`/syncs/${encodeURIComponent(action.target.run_id)}`}
       >
@@ -1488,9 +1488,9 @@ function RenderedVerdictHeaderAction({
       <form action={resumeConnectorScheduleAction}>
         <input name="connector_id" type="hidden" value={connectorId} />
         {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <IcButton data-testid="detail-action-reattach-schedule" size="sm" type="submit" variant={filled ? "default" : "ghost"}>
+        <Button data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"}>
           {label ?? action.cta}
-        </IcButton>
+        </Button>
       </form>
     );
   }
@@ -1570,7 +1570,7 @@ function AcquisitionBatchRow({
           ) : null}
         </div>
         <Link
-          className={buttonVariants({ size: "sm", variant: "ghost" })}
+          className={buttonClass({ tone: "outlined" })}
           href={`/connect/status/${encodeURIComponent(connectionId)}`}
         >
           Open receipt

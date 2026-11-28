@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { buttonClass } from "../../components/button.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
@@ -10,7 +11,6 @@ import { clockLabel, sentenceDayLabel, startedAgo, personDay } from "../../histo
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 import { copiedRecords, resolveSyncCause } from "../../lib/sync-cause.ts";
-import { buttonVariants } from "@pdpp/brand-react";
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { currentStateAddsToFailure, durationWords, hereNowTitle, recordKindName, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, practice = false }: { model: OneSyncModel; offset: number; practice?: boolean }) {
@@ -33,9 +33,9 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
       <p><StateMark tone={tone}>{sentence}</StateMark></p>
       {m.outcome === "failed" ? <p>{cause.sentence}</p> : null}
       {m.currentSource?.currentState && m.outcome !== "needs_you" && currentStateAddsToFailure(m.outcome, cause.sentence, m.currentSource.currentState) ? <p>{m.currentSource.currentState}</p> : null}
-      {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} initialRunning={false} variant="default" /> : <Link className={buttonVariants()} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
+      {m.currentSource?.currentAnswer?.action && m.retryHref && m.outcome !== "needs_you" ? <div>{m.currentSource.currentAnswer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={m.currentSource.currentAnswer.action.label} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{m.currentSource.currentAnswer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
-      {m.outcome === "needs_you" ? <div><Link className={buttonVariants({ size: "lg" })} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
+      {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/syncs/${encodeURIComponent(m.id)}/stream`}>{m.currentSource?.currentAnswer?.action?.label ?? "Continue"}</Link></div> : null}
       {m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}
       {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? "You started it." : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}

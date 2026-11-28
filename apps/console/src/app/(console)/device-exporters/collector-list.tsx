@@ -2,7 +2,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ReenrollButton } from "./reenroll-button.tsx";
-import { IcButton } from "@pdpp/brand-react"
 import Link from "next/link"
 import { useState } from "react"
 import type { DeviceExporter } from "../lib/ref-client.ts"
@@ -10,6 +9,7 @@ import { connectionDisplayName } from "../lib/connection-display-name.ts"
 import { revokeDeviceExporterAction } from "./actions.ts"
 import { collectorGroups, collectorTime } from "./collector-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
+import { Button } from "../components/button.tsx";
 export function CollectorList({
   devices,
   practice = false,
@@ -45,9 +45,9 @@ export function CollectorList({
             ).map(device => (
               <Row
                 action={
-                  <IcButton variant="ghost" onClick={() => setRemoving(device.device_id)}>
+                  <Button tone="outlined" onClick={() => setRemoving(device.device_id)}>
                     Remove
-                  </IcButton>
+                  </Button>
                 }
                 key={device.device_id}
                 label="collector"
@@ -106,16 +106,15 @@ export function CollectorList({
                             type="hidden"
                             value="yes"
                           />
-                          <IcButton disabled={practice} type="submit" variant="destructive">
+                          <Button tone="danger" disabled={practice} type="submit">
                             Remove
-                          </IcButton>
+                          </Button>
                         </form>
-                        <IcButton
-                          variant="ghost"
+                        <Button tone="outlined"
                           onClick={() => setRemoving(null)}
                         >
                           Cancel
-                        </IcButton>
+                        </Button>
                       </div>
                     </div>
                   ) : null}

@@ -8,9 +8,9 @@ import type {
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import { Diagnostics } from "./diagnostics.tsx";
-import { Button } from "@/components/ui/button.tsx";
 import { isKnownFalseCondition } from "./known-false-conditions.ts";
 import { formatLocalTime, humanizeKey, plain, verbatimValue } from "./plain-text.ts";
+import { Button } from "../components/button.tsx";
 
 type Fact = ReturnType<typeof projectFact>;
 type Action = ReturnType<typeof projectAction>;
@@ -263,7 +263,7 @@ export function SetupApprovalCard({
           We couldn't load this service's details. Try again.
         </p>
       )}
-      <Button
+      <Button tone="filled"
         disabled={busy || !complete || !checked}
         onClick={() => {
           if (complete && checked) {
@@ -327,7 +327,7 @@ export function RuntimeRouteConsentCard({
       ) : (
         <p>These details have expired. Reload to see the new ones.</p>
       )}
-      <Button
+      <Button tone="filled"
         disabled={busy || !valid || approvedDigest !== review.consentFactsDigest}
         onClick={() =>
           valid &&

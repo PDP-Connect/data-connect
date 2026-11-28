@@ -1,7 +1,7 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { IcButton, IcInput, Text } from "@pdpp/brand-react";
+import { IcInput, Text } from "@pdpp/brand-react";
 import { StateMark } from "../components/state-mark.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,7 @@ import type { AppAccess } from "./app-access.ts";
 import { AppAccessList } from "./app-access-list.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
+import { Button } from "../components/button.tsx";
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The three access states share one filter and one removal state; keeping the composition together makes their boundaries visible.
 export function AppsGroups({
   apps,
@@ -86,10 +87,10 @@ export function AppsGroups({
               note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read."
             >
               {choosing ? <div className="rr-g-buttons">
-                <IcButton onClick={() => setSelected(unused.map(app=>app.hrefId))} variant="ghost">Tick all</IcButton>
-                <IcButton onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}} variant="ghost">Cancel</IcButton>
-                <IcButton disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)} variant="destructive">Remove access for {chosen.length} apps</IcButton>
-              </div> : <IcButton onClick={() => { setChoosing(true); setSelected([]); }} variant="ghost">Choose apps to remove</IcButton>}
+                <Button tone="outlined" onClick={() => setSelected(unused.map(app=>app.hrefId))}>Tick all</Button>
+                <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
+                <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
+              </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
               {confirm ? (
                 <div
                   aria-label="Remove unused apps"
@@ -99,20 +100,20 @@ export function AppsGroups({
                   <Text as="p">Remove access for {chosen.length} apps?</Text>
                   <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {appSourceCount(app)} data source{appSourceCount(app)===1?"":"s"}</li>)}</ul>
                   <Text as="p">They keep anything they already read.</Text>
-                  <IcButton disabled={busy} onClick={remove} variant="destructive">
+                  <Button tone="danger" disabled={busy} onClick={remove}>
                     Remove access for {chosen.length} apps
-                  </IcButton>
-                  <IcButton disabled={busy} onClick={() => setConfirm(false)} variant="ghost">
+                  </Button>
+                  <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>
                     Cancel
-                  </IcButton>
+                  </Button>
                 </div>
               ) : null}
               {failed.length ? (
                 <div className="rr-g-stack" role="alert">
                   <StateMark tone="attention">Access could not be removed for {failed.join(", ")}.</StateMark>
-                  <IcButton disabled={busy} onClick={() => setConfirm(true)} variant="ghost">
+                  <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
                     Try again
-                  </IcButton>
+                  </Button>
                 </div>
               ) : null}
               {choosing ? unused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} />}

@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { buttonVariants } from "@pdpp/brand-react";
+import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { RowGroup } from "../components/row.tsx";
 import Link from "next/link";
@@ -33,7 +33,7 @@ export default async function AppsPage({
     <RecordroomShellWithPalette>
       <ListPage
         action={(
-          <Link className={buttonVariants()} href="/connect">
+          <Link className={buttonClass({ tone: "filled" })} href="/connect">
             Connect an app
           </Link>
         )}

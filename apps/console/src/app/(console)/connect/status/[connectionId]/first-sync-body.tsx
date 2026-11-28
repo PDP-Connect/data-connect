@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { TechnicalDetailsLink } from "../../../components/technical-details-link.tsx";
-import {
-	buttonVariants,
-	IcButton,
-	type ConnectorIconLike,
-} from "@pdpp/brand-react";
+import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { DataList } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -33,11 +29,7 @@ function LinkButton({
 }) {
 	return (
 		<Link
-			className={buttonVariants({
-				className: "min-h-11",
-				size: "sm",
-				variant: primary ? "default" : "ghost",
-			})}
+			className={buttonClass({ tone: primary ? "filled" : "outlined" })}
 			href={link.href}
 		>
 			{link.label}
@@ -90,6 +82,7 @@ function ArrivedList({
 }
 
 import { StopCopying } from "./stop-copying.tsx";
+import { Button, buttonClass } from "../../../components/button.tsx";
 
 function Body({
 	name,
@@ -196,14 +189,11 @@ function Body({
 				<div className="flex flex-wrap gap-2">
 					<form action={resumeAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
-						<IcButton
-							className="min-h-11"
-							size="sm"
+						<Button tone="filled"
 							type="submit"
-							variant="default"
 						>
 							Resume
-						</IcButton>
+						</Button>
 					</form>
 					<LinkButton link={outcome.open} primary={false} />
 				</div>

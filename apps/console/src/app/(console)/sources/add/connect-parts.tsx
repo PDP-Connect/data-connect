@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buttonClass } from "../../components/button.tsx";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
-import { buttonVariants, IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
+import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
@@ -160,11 +161,11 @@ export function CannotBeAddedHere({
         <p className="pdpp-caption text-muted-foreground">{why.instead}</p>
         <div className="rr-g-buttons">
           {undecided && connectorKey ? (
-            <Link className={buttonVariants({ variant: "default" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
+            <Link className={buttonClass({ tone: "filled" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
               {gettingReadyCopy.retry}
             </Link>
           ) : null}
-          <Link className={buttonVariants({ variant: undecided && connectorKey ? "ghost" : "default" })} href="/sources/add">
+          <Link className={buttonClass({ tone: undecided && connectorKey ? "outlined" : "filled" })} href="/sources/add">
             {cannotAddCopy.back}
           </Link>
         </div>
