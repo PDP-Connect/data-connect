@@ -45,15 +45,25 @@ interface Proxy {
   readonly target: string
 }
 
-/** Forward a LAN port to a world's console, rewriting its own address in headers both ways. */
-function startProxy(port: number, host: string, target: URL): Promise<Server> {
+/**
+ * Forward a LAN port to one world's console, rewriting its own address in headers both ways.
+ * `alive()` is asked on every request and upgrade: once the world it was opened for is gone, the
+ * proxy answers 410 and closes, so it never forwards to whatever reuses the port.
+ */
+export function startProxy(port: number, host: string, target: URL, alive: () => boolean, onDead: () => void): Promise<Server> {
   const self = `http://${host}:${port}`
   const rewriteRequest = (headers: IncomingMessage["headers"]) => {
     const out: Record<string, string | string[] | undefined> = { ...headers, host: target.host }
     for (const name of ["origin", "referer"]) if (typeof out[name] === "string") out[name] = (out[name] as string).replace(self, target.origin)
     return out
   }
+  const gone = (res: { writeHead?: ServerResponse["writeHead"]; end: () => void; destroy?: () => void }) => {
+    onDead()
+    res.writeHead?.(410, { "content-type": "text/plain" })
+    res.end()
+  }
   const server = createServer((req, res) => {
+    if (!alive()) return gone(res)
     const upstream = httpRequest({ headers: rewriteRequest(req.headers), host: target.hostname, method: req.method, path: req.url, port: target.port }, answer => {
       const headers = { ...answer.headers }
       if (typeof headers.location === "string") headers.location = headers.location.replace(target.origin, self)
@@ -67,6 +77,11 @@ function startProxy(port: number, host: string, target: URL): Promise<Server> {
     req.pipe(upstream)
   })
   server.on("upgrade", (req, socket, head) => {
+    if (!alive()) {
+      onDead()
+      socket.destroy()
+      return
+    }
     const upstream = connect(Number(target.port), target.hostname, () => {
       const headers = rewriteRequest(req.headers)
       const lines = [`${req.method} ${req.url} HTTP/1.1`, ...Object.entries(headers).flatMap(([name, value]) => (Array.isArray(value) ? value.map(v => `${name}: ${v}`) : value === undefined ? [] : [`${name}: ${value}`]))]
@@ -80,7 +95,7 @@ function startProxy(port: number, host: string, target: URL): Promise<Server> {
   })
   return new Promise((done, failed) => {
     server.once("error", failed)
-    server.listen(port, "0.0.0.0", () => done(server))
+    server.listen(port, host, () => done(server))
   })
 }
 
@@ -131,13 +146,34 @@ export async function runSwitcher(options: { port: number; scenes: readonly Scen
     return promise
   }
 
+  const closeProxy = (id: string) => {
+    const proxy = proxies.get(id)
+    if (!proxy) return
+    proxies.delete(id)
+    proxy.server.close()
+    proxy.server.closeAllConnections?.()
+    releasePort(proxy.port)
+  }
+  // A world can stop without the switcher (down, expiry, a crash): close its proxy within seconds.
+  const reaper = setInterval(() => {
+    for (const [id, proxy] of proxies) {
+      const now = readState(id)
+      if (!(isRunning(now) && now.url === proxy.target)) closeProxy(id)
+    }
+  }, 2000)
+  reaper.unref()
+
   const proxyFor = async (world: WorldState): Promise<Proxy> => {
     const existing = proxies.get(world.id)
     if (existing) return existing
+    const same = () => {
+      const now = readState(world.id)
+      return isRunning(now) && now.startedAt === world.startedAt && now.url === world.url
+    }
     for (let port = PORT_RANGE[0]; port <= PORT_RANGE[1]; port++) {
       if (!claimPort(port)) continue
       try {
-        const server = await startProxy(port, host, new URL(world.url as string))
+        const server = await startProxy(port, host, new URL(world.url as string), same, () => closeProxy(world.id))
         const proxy = { port, server, target: world.url as string }
         proxies.set(world.id, proxy)
         return proxy
@@ -240,12 +276,7 @@ export async function runSwitcher(options: { port: number; scenes: readonly Scen
       if (req.method === "POST" && url.pathname === "/stop") {
         const id = (await readForm(req)).get("id") ?? ""
         await post(id, "/down", {}).catch(() => null)
-        const proxy = proxies.get(id)
-        if (proxy) {
-          proxy.server.close()
-          releasePort(proxy.port)
-          proxies.delete(id)
-        }
+        closeProxy(id)
         return redirect(res, "/")
       }
       show(res, 404, page("Not found", "<p>Not found.</p><p><a href='/'>Back</a></p>"))
@@ -255,7 +286,8 @@ export async function runSwitcher(options: { port: number; scenes: readonly Scen
   })
   await new Promise<void>((done, failed) => {
     server.once("error", failed)
-    server.listen(options.port, "0.0.0.0", () => done())
+    // Only the chosen address: never every interface (a VPN or public one would publish owner access).
+    server.listen(options.port, host, () => done())
   })
   options.log(`Switcher at http://${host}:${options.port}/ (Ctrl-C stops it; worlds keep running: scenes ls)`)
   await new Promise<void>(done => {
@@ -263,5 +295,6 @@ export async function runSwitcher(options: { port: number; scenes: readonly Scen
     process.once("SIGTERM", done)
   })
   server.close()
-  for (const proxy of proxies.values()) proxy.server.close()
+  clearInterval(reaper)
+  for (const id of [...proxies.keys()]) closeProxy(id)
 }

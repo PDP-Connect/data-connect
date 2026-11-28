@@ -59,3 +59,37 @@ test("facts reach no console code", () => {
   assert.ok([...result.files].some(file => file.endsWith("world/registry.ts")))
   assert.ok(result.files.size >= 5)
 })
+
+test("unreadable stored data is an unknown fact, never an empty one", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs")
+  const { homedir } = await import("node:os")
+  const { worldFacts } = await import("./world/facts.ts")
+  const dir = mkdtempSync(join(process.env.TEST_TMPDIR ?? join(homedir(), ".tmp"), "scenes-facts-"))
+  try {
+    const db = new DatabaseSync(join(dir, "scene.sqlite"))
+    db.exec("CREATE TABLE connector_installs (connector_id TEXT, record_json TEXT, updated_at TEXT)")
+    db.exec("INSERT INTO connector_installs VALUES ('steam', '{not json', 'x')")
+    db.exec("CREATE TABLE connector_instances (connector_instance_id TEXT, connector_id TEXT, display_name TEXT, status TEXT)")
+    db.exec("INSERT INTO connector_instances VALUES ('cin_1', 'steam', 'Steam', 'active')")
+    db.exec("CREATE TABLE grants (grant_id TEXT, client_id TEXT, status TEXT, grant_json TEXT, issued_at TEXT)")
+    db.exec("INSERT INTO grants VALUES ('g1', 'c1', 'active', 'broken', 'x')")
+    db.exec("CREATE TABLE oauth_clients (client_id TEXT, metadata_json TEXT)")
+    db.exec("CREATE TABLE tokens (revoked INTEGER, expires_at TEXT)")
+    db.exec("INSERT INTO tokens VALUES (0, 'not a time')")
+    db.close()
+    mkdirSync(join(dir, "world"))
+    writeFileSync(join(dir, "clock.json"), JSON.stringify({ offsetMs: 0 }))
+    const down = { get: async () => ({ ok: () => false, status: () => 503, text: async () => "down" }) }
+    const facts = await worldFacts({ asUrl: "http://127.0.0.1:9", clockFile: join(dir, "clock.json"), codeRoot: repo, dataDir: dir, dbPath: join(dir, "scene.sqlite"), worldDir: join(dir, "world") }, down as never)
+    const steam = Array.isArray(facts.connectors) ? facts.connectors.find(item => item.connector === "steam") : undefined
+    assert.ok(steam && typeof steam.installed === "object" && steam.installed !== null && "unknown" in steam.installed, "a malformed install record is unknown, not 'not installed'")
+    const grant = Array.isArray(facts.apps) ? facts.apps[0]?.grants[0] : undefined
+    assert.ok(grant && "unknown" in (grant.sources as object), "a malformed grant's sources are unknown, not none")
+    assert.ok("unknown" in (facts.tokens as object), "an unreadable expiry makes the token count unknown")
+    assert.ok("unknown" in (facts.password.serverAnswer as object), "a failed owner read is unknown")
+    assert.ok("unknown" in (facts.devices.collectors as object), "a missing table is unknown, not zero collectors")
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+})

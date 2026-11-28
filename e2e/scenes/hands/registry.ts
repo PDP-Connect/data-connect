@@ -15,6 +15,8 @@ import { claim } from "../claims.ts"
 import type { Dials } from "../world/dials.ts"
 
 export const WORLDS_HOME = process.env.SCENE_WORLDS_HOME ?? join(homedir(), ".tmp/dc-scenes-worlds")
+/** Each world run's trace and pictures, under an id that is never reused (`<world>-<start time>`). */
+export const RUNS_HOME = process.env.SCENE_RUNS_HOME ?? join(homedir(), ".tmp/dc-scenes-runs")
 
 export interface WorldState {
   readonly id: string
@@ -28,6 +30,8 @@ export interface WorldState {
   /** For a person opening `url` in their own browser; the password itself is never printed. */
   readonly passwordFile?: string
   readonly startedAt: string
+  /** This run's trace and pictures; kept after the world stops. */
+  readonly runDir?: string
   readonly error?: { readonly code: string; readonly message: string; readonly hint: string }
 }
 
@@ -74,14 +78,27 @@ export function writeState(state: WorldState): void {
   renameSync(`${file}.tmp`, file)
 }
 
-/** Worlds whose host is running. Directories of stopped worlds are removed. */
+/** True while the `up` that took this id still holds its claim (the host may not have written state yet). */
+function beingCreated(id: string): boolean {
+  try {
+    const owner = Number(JSON.parse(readFileSync(join(WORLDS_HOME, `${id}.claim`), "utf8")).pid)
+    return Number.isInteger(owner) && alive(owner)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Worlds whose host is running. The control directories of stopped worlds are removed; their
+ * traces live on under RUNS_HOME. A world still being created is left alone.
+ */
 export function listWorlds(): WorldState[] {
   if (!existsSync(WORLDS_HOME)) return []
   const out: WorldState[] = []
   for (const name of readdirSync(WORLDS_HOME).filter(item => /^w\d+$/.test(item)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))) {
     const state = readState(name)
     if (state && alive(state.pid)) out.push(state)
-    else rmSync(worldHome(name), { force: true, recursive: true })
+    else if (!beingCreated(name)) rmSync(worldHome(name), { force: true, recursive: true })
   }
   return out
 }

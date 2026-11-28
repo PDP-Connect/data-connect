@@ -9,7 +9,7 @@
  * `down`, on SIGTERM/SIGINT, or when its time runs out (`--minutes`).
  */
 
-import { appendFileSync, chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { join } from "node:path"
 import { type BrowserContext, chromium, type Dialog, type Page } from "playwright"
@@ -24,8 +24,8 @@ import { readCalls } from "../world/call-log.ts"
 import { DIAL_APPLIES, type Dials, parseDial, readDials, withDials, writeDials } from "../world/dials.ts"
 import { worldFacts } from "../world/facts.ts"
 import { worldScene } from "../world/worlds.ts"
-import { controlSocket, type WorldState, worldHome, writeState } from "./registry.ts"
-import { describeChange, formatSee, type SeeResult, settledSee } from "./see.ts"
+import { controlSocket, RUNS_HOME, type WorldState, worldHome, writeState } from "./registry.ts"
+import { deliver, describeChange, formatSee, resolveDelivered, type SeeResult, settledSee } from "./see.ts"
 
 export interface HostOptions {
   readonly id: string
@@ -52,7 +52,10 @@ export class HandsError extends Error {
 const options = JSON.parse(process.argv[2] ?? "{}") as HostOptions
 const home = worldHome(options.id)
 const started = new Date().toISOString()
-const base: WorldState = { id: options.id, pid: process.pid, scene: options.scene, startedAt: started, status: "starting" }
+/** This run's evidence (trace, pictures): kept after the world stops, never reused. */
+const runDir = join(RUNS_HOME, `${options.id}-${started.replace(/[:.]/g, "-")}`)
+mkdirSync(join(runDir, "pictures"), { recursive: true })
+const base: WorldState = { id: options.id, pid: process.pid, runDir, scene: options.scene, startedAt: started, status: "starting" }
 writeState(base)
 
 function findWorldScene(): Scene {
@@ -100,34 +103,74 @@ try {
         const text = (result: SeeResult) => formatSee(result, stack.baseUrl)
         const picture = async (wanted: boolean) => {
           if (!wanted || dialog) return null
-          const file = join(home, "pictures", `${String(++pictures).padStart(3, "0")}.png`)
+          const file = join(runDir, "pictures", `${String(++pictures).padStart(3, "0")}.png`)
           await page.screenshot({ path: file })
           return file
+        }
+        /**
+         * The picture with each control of the last `see` marked by its number (Set-of-Mark), and
+         * the same picture unmarked, kept for audit: a mark makes a control salient.
+         */
+        const markedPicture = async () => {
+          if (dialog) return null
+          const plain = await picture(true)
+          const marked = (plain as string).replace(/\.png$/, "-marked.png")
+          await page.evaluate(() => {
+            const list = (window as unknown as { __handsDelivered?: Element[] }).__handsDelivered ?? []
+            const layer = document.createElement("div")
+            layer.id = "__hands_marks"
+            layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647"
+            list.forEach((el, index) => {
+              const r = el.getBoundingClientRect()
+              const box = document.createElement("div")
+              box.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;outline:2px solid #e00;`
+              const tag = document.createElement("div")
+              tag.textContent = String(index + 1)
+              tag.style.cssText = `position:fixed;left:${Math.max(0, r.left - 2)}px;top:${Math.max(0, r.top - 14)}px;background:#e00;color:#fff;font:bold 11px/13px sans-serif;padding:0 3px;border-radius:3px;`
+              layer.append(box, tag)
+            })
+            document.body.append(layer)
+          })
+          await page.screenshot({ path: marked })
+          await page.evaluate(() => document.getElementById("__hands_marks")?.remove())
+          return { marked, plain }
         }
         /** Run one step and append it to the trace: time, command, the screen before and after, picture, stand-in calls. */
         const traced = async <T extends { see: SeeResult; change?: string; picture?: string | null }>(command: string, run: () => Promise<T>) => {
           const callsBefore = readCalls(stack.worldDir).length
           const before = command.startsWith("see") ? null : await screen()
           const at = new Date().toISOString()
-          const result = await run()
-          const calls = readCalls(stack.worldDir).slice(callsBefore)
-          appendFileSync(
-            join(home, "trace.jsonl"),
-            `${JSON.stringify({ after: text(result.see), at, before: before && text(before), calls, change: result.change ?? null, command, picture: result.picture ?? null, step: ++step })}\n`
-          )
-          return result
+          const write = (entry: Record<string, unknown>) =>
+            appendFileSync(
+              join(runDir, "trace.jsonl"),
+              `${JSON.stringify({ at, before: before && text(before), calls: readCalls(stack.worldDir).slice(callsBefore), command, step: ++step, ...entry })}\n`
+            )
+          try {
+            const result = await run()
+            write({ after: text(result.see), change: result.change ?? null, picture: result.picture ?? null })
+            return result
+          } catch (error) {
+            // A failed step is evidence too: what was asked, what was on screen, what went wrong.
+            const now = await screen().catch(() => null)
+            write({ after: now ? text(now) : null, change: null, error: (error as Error).message, picture: null })
+            throw error
+          }
         }
 
-        /** The element numbered `n` by the last `see`, if it is still on the page and visible. */
+        /** What the walker was last shown, and its number: acts resolve against it, never a fresher read. */
+        let delivered: SeeResult | null = null
+        let observation = 0
+        const show = async (result: SeeResult) => {
+          if (!result.dialog) await deliver(page)
+          delivered = result
+          observation++
+          return result
+        }
+        /** The element numbered `n` in the delivered observation, if it is still that control. */
         const control = async (n: number) => {
           if (dialog) throw new HandsError("stale", "A dialog is open; press 1 (OK) or 2 (Cancel)", `scenes see ${options.id}`)
-          const handle = await page.evaluateHandle(index => {
-            const list = (window as unknown as { __hands?: Element[] }).__hands
-            const el = list?.[index - 1]
-            return el && el.isConnected && (el as HTMLElement).checkVisibility?.() !== false ? el : null
-          }, n)
-          const element = handle.asElement()
-          if (!element) throw new HandsError("stale", `Control ${n} is no longer on the page`, `Look again: scenes see ${options.id}`)
+          const element = delivered ? await resolveDelivered(page, n, delivered) : null
+          if (!element) throw new HandsError("stale", `Control ${n} is not the control you were shown any more (the screen changed)`, `Look again: scenes see ${options.id}`)
           return element
         }
 
@@ -144,13 +187,17 @@ try {
               else if (n === 2) await open.dismiss()
               else throw new HandsError("stale", "A dialog is open: 1 is OK, 2 is Cancel", `scenes see ${options.id}`)
               dialog = null
-            } else await (await control(n)).click({ timeout: 10_000 })
+            } else
+              await (await control(n)).click({ timeout: 10_000 }).catch((error: Error) => {
+                if (/not attached|detached/i.test(error.message)) throw new HandsError("stale", `Control ${n} changed before it could be pressed`, `Look again: scenes see ${options.id}`)
+                throw error
+              })
           } else if (kind === "type") {
             const n = Number(first)
             const value = rest.join(" ")
             if (!Number.isInteger(n) || n < 1) throw new HandsError("usage", "type takes a control number and the text", `Example: scenes act ${options.id} type 5 sam@example.com`)
             const element = await control(n)
-            const tag = await element.evaluate(el => el.tagName)
+            const tag = await element.evaluate(el => (el as Element).tagName)
             if (tag === "SELECT") await element.selectOption({ label: value })
             else await element.fill(value)
           } else if (kind === "key") {
@@ -176,7 +223,7 @@ try {
             await page.goto(`${stack.baseUrl}${first}`, { waitUntil: "networkidle" })
           } else throw new HandsError("usage", `Unknown action: ${kind ?? "(none)"}`, "Actions: press <n> | type <n> <text> | key <name> | scroll up|down | back | open <path>")
           await page.waitForTimeout(250)
-          const after = await screen()
+          const after = await show(await screen())
           const change = describeChange(before, after, url, page.url(), stack.baseUrl)
           return { change, picture: await picture(png), see: after }
         }
@@ -195,7 +242,11 @@ try {
         })
         const socket = controlSocket(options.id)
         rmSync(socket, { force: true })
-        const server = createServer((req, res) => void handle(req, res))
+        // One request at a time: a see and an act must never interleave on the page.
+        let queue: Promise<void> = Promise.resolve()
+        const server = createServer((req, res) => {
+          queue = queue.then(() => handle(req, res)).catch(() => undefined)
+        })
         async function handle(req: IncomingMessage, res: ServerResponse) {
           let body = ""
           for await (const chunk of req) body += chunk
@@ -206,15 +257,20 @@ try {
           }
           try {
             if (req.url === "/see") {
+              const marks = Boolean((input as { marks?: boolean }).marks)
               const result = await traced("see", async () => {
-                const shot = await screen()
-                return { picture: await picture(Boolean(input.png)), see: shot }
+                const shot = await show(await screen())
+                const pictures = marks ? await markedPicture() : null
+                return { picture: pictures ? pictures.marked : await picture(Boolean(input.png)), pictures, see: shot }
               })
-              reply(200, { picture: result.picture, screen: text(result.see) })
+              reply(200, { controls: result.see.controls, observation, picture: result.picture, pictures: result.pictures, screen: text(result.see), url: result.see.url })
             } else if (req.url === "/act") {
               const args = input.args ?? []
+              const seen = (input as { observation?: number }).observation
+              if (seen !== undefined && seen !== observation)
+                throw new HandsError("stale", `You acted on screen ${seen}; the current screen is ${observation}`, `Look again: scenes see ${options.id}`)
               const result = await traced(`act ${args.join(" ")}`, () => act(args, Boolean(input.png)))
-              reply(200, { change: result.change, picture: result.picture, screen: text(result.see) })
+              reply(200, { change: result.change, controls: result.see.controls, observation, picture: result.picture, screen: text(result.see), url: result.see.url })
             } else if (req.url === "/dial") {
               const changes = input.dials ?? []
               const pairs = changes.map(parseDial)
@@ -224,7 +280,7 @@ try {
                   await stack.restart?.(next)
                   await page.reload({ waitUntil: "networkidle" }).catch(() => null)
                 } else writeDials(stack.worldDir, next)
-                return { change: `dials: ${changes.join(" ")}`, see: await screen() }
+                return { change: `dials: ${changes.join(" ")}`, see: await show(await screen()) }
               })
               writeState({ ...ready, dials: next })
               reply(200, { change: result.change, dials: next, screen: text(result.see) })

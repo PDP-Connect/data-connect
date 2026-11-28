@@ -20,6 +20,8 @@ import type { RecoveryStep } from "../../apps/console/src/app/(console)/lib/sour
 import type { SourceSetupAvailability } from "../../apps/console/src/app/(console)/lib/source-setup-presentation.ts"
 import type { ReadinessStatus } from "../../apps/console/src/app/(console)/components/deployment-readiness-rows.ts"
 import type { OwnerPasswordSource } from "../../apps/console/src/app/(console)/settings/owner-password-data.ts"
+import type { CopyOutcome } from "../../apps/console/src/app/(console)/settings/copy-text.ts"
+import type { SignInStage } from "../../apps/console/src/app/(console)/settings/sign-in.ts"
 import type { TraceEndorseVariant } from "../../apps/console/src/app/(console)/audit/trace-endorse-status.ts"
 import type { RecentSyncOutcome } from "../../apps/console/src/app/(console)/syncs/syncs-model.ts"
 import type { TerminalRunStatus } from "../../apps/console/src/app/(console)/syncs/[runId]/run-terminal-status.ts"
@@ -213,6 +215,18 @@ export const coverage = {
     desktop: ["settings-password-desktop"],
     app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
   } satisfies Record<OwnerPasswordSource, Entry>,
+  // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome; remote-access
+  // sign-in renders SignInStage).
+  CopyOutcome: {
+    copied: notYet("press a copy button in a hands walk (the photograph never presses)"),
+    unavailable: notYet("a browser without a clipboard; no world sets one"),
+    failed: notYet("a browser that refuses the clipboard write; no world sets one"),
+  } satisfies Record<CopyOutcome, Entry>,
+  SignInStage: {
+    "sign-in": { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
+    denied: { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
+    expired: { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
+  } satisfies Record<SignInStage, Entry>,
 } as const
 
 /**

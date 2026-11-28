@@ -15,7 +15,7 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { sceneDir } from "../stack.ts"
 import type { Dials } from "../world/dials.ts"
-import { controlSocket, isRunning, listWorlds, newWorldId, readState, type WorldState, worldHome } from "./registry.ts"
+import { controlSocket, isRunning, listWorlds, newWorldId, readState, RUNS_HOME, type WorldState, worldHome } from "./registry.ts"
 
 export const HANDS_EXIT = { action: 7, no_world: 5, stale: 6 } as const
 
@@ -65,7 +65,7 @@ export const HELP: Record<string, string> = {
   Example: scenes up one-of-each-kind --dial catalogue=ok`,
 }
 
-function call(id: string, path: string, body: unknown = {}): Promise<{ status: number; body: any }> {
+export function call(id: string, path: string, body: unknown = {}): Promise<{ status: number; body: any }> {
   return new Promise((done, failed) => {
     const req = request({ headers: { "content-type": "application/json" }, method: "POST", path, socketPath: controlSocket(id), timeout: 600_000 }, res => {
       let text = ""
@@ -102,21 +102,41 @@ async function ask(cli: Cli, id: string, path: string, body?: unknown): Promise<
   return answer.body
 }
 
-export async function up(cli: Cli, options: { dials: Dials; scene: string; codeRoot: string }) {
-  const size = cli.flag("size") ?? "phone"
-  if (size !== "phone" && size !== "desktop") cli.fail("usage", `Unknown size ${size}`, "Use --size phone or --size desktop")
+export interface StartOptions {
+  readonly scene: string
+  readonly dials: Dials
+  readonly codeRoot: string
+  readonly size?: "phone" | "desktop"
+  readonly signedOut?: boolean
+  readonly minutes?: number
+  readonly shape?: string
+  readonly then?: readonly string[]
+}
+
+export class StartError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly hint: string
+  ) {
+    super(message)
+  }
+}
+
+/** Start a world host in the background and wait until it is ready (or failed). */
+export async function startWorld(options: StartOptions): Promise<WorldState> {
   const id = newWorldId()
   const home = worldHome(id)
   const host = {
     codeRoot: options.codeRoot,
     dials: options.dials,
     id,
-    minutes: Number(cli.flag("minutes") ?? 120),
+    minutes: options.minutes ?? 120,
     scene: options.scene,
-    shape: cli.flag("shape") ? resolve(process.env.INIT_CWD ?? process.cwd(), cli.flag("shape") as string) : undefined,
-    signedOut: cli.flags.has("signed-out"),
-    size,
-    then: cli.flags.get("then") ?? [],
+    shape: options.shape,
+    signedOut: options.signedOut ?? false,
+    size: options.size ?? "phone",
+    then: options.then ?? [],
   }
   mkdirSync(home, { recursive: true })
   const log = openSync(join(home, "host.log"), "a")
@@ -129,18 +149,48 @@ export async function up(cli: Cli, options: { dials: Dials; scene: string; codeR
   child.unref()
   for (let waited = 0; waited < 15 * 60_000; waited += 500) {
     const state = readState(id)
-    if (state?.status === "ready") {
-      cli.emit(
-        { dials: state.dials, id, next: `scenes see ${id}`, passwordFile: state.passwordFile, scene: state.scene, signedIn: state.signedIn, size: state.size, url: state.url },
-        () => `${id} is ready at ${state.url} (${state.size}, ${state.signedIn ? "signed in" : "signed out"})\nNext: scenes see ${id}`
-      )
-      return
-    }
-    if (state?.status === "failed" && state.error) cli.fail(state.error.code === "usage" ? "usage" : state.error.code === "scene" ? "scene" : "environment", state.error.message, state.error.hint)
-    if (child.exitCode !== null && child.exitCode !== 0) cli.fail("environment", `The world host stopped (exit ${child.exitCode})`, `See ${join(home, "host.log")}`)
+    if (state?.status === "ready") return state
+    if (state?.status === "failed" && state.error) throw new StartError(state.error.code, state.error.message, state.error.hint)
+    if (child.exitCode !== null && child.exitCode !== 0) throw new StartError("environment", `The world host stopped (exit ${child.exitCode})`, `See ${join(home, "host.log")}`)
     await delay(500)
   }
-  cli.fail("environment", `World ${id} did not get ready in 15 minutes`, `See ${join(home, "host.log")}; stop it: scenes down ${id}`)
+  throw new StartError("environment", `World ${id} did not get ready in 15 minutes`, `See ${join(home, "host.log")}; stop it: scenes down ${id}`)
+}
+
+/** Stop a world and wait for its host to exit. */
+export async function stopWorld(id: string): Promise<boolean> {
+  const state = readState(id)
+  if (!isRunning(state)) return true
+  await call(id, "/down").catch(() => null)
+  for (let waited = 0; waited < 90_000 && isRunning(readState(id)); waited += 500) await delay(500)
+  if (isRunning(readState(id))) {
+    process.kill(state.pid, "SIGTERM")
+    await delay(5000)
+  }
+  return !isRunning(readState(id))
+}
+
+export async function up(cli: Cli, options: { dials: Dials; scene: string; codeRoot: string }) {
+  const size = cli.flag("size") ?? "phone"
+  if (size !== "phone" && size !== "desktop") cli.fail("usage", `Unknown size ${size}`, "Use --size phone or --size desktop")
+  try {
+    const state = await startWorld({
+      ...options,
+      minutes: Number(cli.flag("minutes") ?? 120),
+      shape: cli.flag("shape") ? resolve(process.env.INIT_CWD ?? process.cwd(), cli.flag("shape") as string) : undefined,
+      signedOut: cli.flags.has("signed-out"),
+      size,
+      then: cli.flags.get("then") ?? [],
+    })
+    const id = state.id
+    cli.emit(
+      { dials: state.dials, id, next: `scenes see ${id}`, passwordFile: state.passwordFile, scene: state.scene, signedIn: state.signedIn, size: state.size, url: state.url },
+      () => `${id} is ready at ${state.url} (${state.size}, ${state.signedIn ? "signed in" : "signed out"})\nNext: scenes see ${id}`
+    )
+  } catch (error) {
+    if (error instanceof StartError) cli.fail(error.code === "usage" ? "usage" : error.code === "scene" ? "scene" : "environment", error.message, error.hint)
+    throw error
+  }
 }
 
 export async function see(cli: Cli) {
@@ -177,8 +227,9 @@ interface TraceStep {
   readonly command: string
   readonly change: string | null
   readonly before: string | null
-  readonly after: string
+  readonly after: string | null
   readonly picture: string | null
+  readonly error?: string
   readonly calls: readonly { dependency: string; operation: string; dial: string; answer: string }[]
 }
 
@@ -187,10 +238,11 @@ export function traceMarkdown(id: string, steps: readonly TraceStep[]): string {
   for (const step of steps) {
     out.push(`## ${step.step}. ${step.at} \`scenes ${step.command.replace(/^(\w+)/, `$1 ${id}`)}\``, "")
     if (step.change) out.push(`Change: ${step.change}`, "")
+    if (step.error) out.push(`Failed: ${step.error}`, "")
     if (step.calls.length) out.push("Stand-in calls:", ...step.calls.map(item => `- ${item.dependency} ${item.operation} (dial ${item.dial}): ${item.answer.slice(0, 200)}`), "")
     else out.push("Stand-in calls: none", "")
     if (step.before) out.push("Before:", "```", step.before, "```", "")
-    out.push("After:", "```", step.after, "```", "")
+    if (step.after) out.push("After:", "```", step.after, "```", "")
     if (step.picture) out.push(`Picture: ${step.picture}`, "")
   }
   return out.join("\n")
@@ -199,8 +251,10 @@ export function traceMarkdown(id: string, steps: readonly TraceStep[]): string {
 export function trace(cli: Cli) {
   const id = cli.positional[0]
   if (!id) cli.fail("usage", "Name the world", "scenes trace w1")
-  const file = join(worldHome(id), "trace.jsonl")
-  if (!existsSync(file)) cli.fail("no_world", `No trace for world ${id}`, "scenes ls")
+  // A world's trace lives in its run directory (state.json names it); --run reads a stopped world's.
+  const runDir = cli.flag("run") ?? readState(id)?.runDir
+  const file = runDir ? join(runDir, "trace.jsonl") : ""
+  if (!(file && existsSync(file))) cli.fail("no_world", `No trace for world ${id}`, `scenes ls; stopped worlds' traces are under ${RUNS_HOME}: scenes trace ${id} --run <dir>`)
   const steps = readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as TraceStep)
   const out = cli.flag("out")
   if (out) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), out), `${traceMarkdown(id, steps)}\n`)
@@ -210,19 +264,14 @@ export function trace(cli: Cli) {
 
 export async function down(cli: Cli) {
   const state = runningWorld(cli, cli.positional[0])
-  await call(state.id, "/down").catch(() => null)
-  for (let waited = 0; waited < 90_000 && isRunning(readState(state.id)); waited += 500) await delay(500)
-  if (isRunning(readState(state.id))) {
-    process.kill(state.pid, "SIGTERM")
-    await delay(5000)
-  }
-  cli.emit({ id: state.id, stopped: !isRunning(readState(state.id)) }, () => `${state.id} stopped`)
+  const stopped = await stopWorld(state.id)
+  cli.emit({ id: state.id, stopped }, () => `${state.id} stopped`)
 }
 
 export function ls(cli: Cli) {
   const worlds = listWorlds()
   cli.emit(
-    worlds.map(world => ({ dials: world.dials, id: world.id, scene: world.scene, size: world.size, startedAt: world.startedAt, status: world.status, url: world.url })),
+    worlds.map(world => ({ dials: world.dials, id: world.id, runDir: world.runDir, scene: world.scene, size: world.size, startedAt: world.startedAt, status: world.status, url: world.url })),
     () => worlds.map(world => `${world.id}  ${world.status}  ${world.scene}  ${world.url ?? ""}`).join("\n") || "No worlds running"
   )
 }

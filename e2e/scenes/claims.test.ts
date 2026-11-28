@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -66,6 +66,41 @@ test("an output directory has one writer", () => {
     assert.throws(() => claimDirectory(dir), /Another scenes run/)
     release()
     claimDirectory(dir)()
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+})
+
+test("of many processes taking over a dead owner's claim, exactly one wins", () => {
+  const dir = scratch()
+  try {
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" })
+    const file = join(dir, "18703")
+    writeFileSync(file, JSON.stringify({ pid: Number(dead.stdout), what: "port" }))
+    const racer = `import { claim } from ${JSON.stringify(join(import.meta.dirname, "claims.ts"))}\nconst won = claim(${JSON.stringify(file)}, "race")\nprocess.stdout.write(won ? "won" : "lost")\nawait new Promise(done => setTimeout(done, 400))\n`
+    const script = join(dir, "racer.mts")
+    writeFileSync(script, racer)
+    const runs = execFileSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do ${JSON.stringify(process.execPath)} --import tsx ${JSON.stringify(script)} & done; wait`], { encoding: "utf8" })
+    assert.equal(runs.match(/won/g)?.length, 1, runs)
+  } finally {
+    rmSync(dir, { force: true, recursive: true })
+  }
+})
+
+test("a claim whose pid now belongs to another process is taken over; a half-made one only once it is old", () => {
+  const dir = scratch()
+  try {
+    const reused = join(dir, "18704")
+    // Our own pid, but a start time that is not ours: the owner that wrote it is gone.
+    writeFileSync(reused, JSON.stringify({ pid: process.pid, start: "1", what: "port" }))
+    assert.equal(claim(reused, "port"), true)
+    releaseClaim(reused)
+    const half = join(dir, "18705")
+    writeFileSync(half, "")
+    assert.equal(claim(half, "port"), false, "a claim being written is held")
+    utimesSync(half, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+    assert.equal(claim(half, "port"), true, "an abandoned half-made claim is taken over")
+    releaseClaim(half)
   } finally {
     rmSync(dir, { force: true, recursive: true })
   }

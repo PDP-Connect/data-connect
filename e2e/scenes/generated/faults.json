@@ -1,5 +1,494 @@
 {
-  "generatedAt": "2026-11-28T07:24:41.037Z",
+  "generatedAt": "2026-11-28T08:33:47.860Z",
+  "inventory": [
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-worked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-partial-after-security-check"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-empty"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-running"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-needs-you"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-failed"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-paused"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "first-sync-revoked"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}",
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "manifest-not-installed-venmo"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-3-disconnected"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-4-not-installed"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-6-first-sync-zero"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}",
+        "/syncs/{run:a}"
+      ],
+      "scene": "row-8-waiting-for-code"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-9-setup-in-progress"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-10-paused"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-11-syncing"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-13-count-mismatch"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-first-sync-503"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-12-scheduled-503"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-key-rejected"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-16-some-did-not-come"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-17-idle-ten-days"
+    },
+    {
+      "pages": [
+        "/sources",
+        "/sources/{conn:a}"
+      ],
+      "scene": "row-21-not-compared"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-one"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-mixed-six"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-seventeen-two-same-name"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "sources-needs-install"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-empty"
+    },
+    {
+      "pages": [
+        "/audit"
+      ],
+      "scene": "activity-empty"
+    },
+    {
+      "pages": [
+        "/audit"
+      ],
+      "scene": "activity-no-sources"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-today"
+    },
+    {
+      "pages": [
+        "/syncs"
+      ],
+      "scene": "history-mixed-week"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "updates-ready-same-name"
+    },
+    {
+      "pages": [
+        "/sources"
+      ],
+      "scene": "updates-ready-four-sources"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-waiting-for-password"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-waiting-for-security-code"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "helper-browser-lost"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-nothing-connected"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-one-healthy"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-one-needs-attention"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-source-failed"
+    },
+    {
+      "pages": [
+        "/"
+      ],
+      "scene": "home-many-sources"
+    },
+    {
+      "pages": [
+        "/sources/add"
+      ],
+      "scene": "add-catalog"
+    },
+    {
+      "pages": [
+        "/sources/add/steam"
+      ],
+      "scene": "add-key-form"
+    },
+    {
+      "pages": [
+        "/sources/add/github_browser"
+      ],
+      "scene": "add-source-blocked"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-key-submitted-accepted"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-key-submitted-rejected"
+    },
+    {
+      "pages": [
+        "/sources/add/venmo"
+      ],
+      "scene": "add-signin-form"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}/stream?auto_open=1"
+      ],
+      "scene": "add-signin-form-submitted"
+    },
+    {
+      "pages": [
+        "/connect/status/{conn:a}"
+      ],
+      "scene": "add-setup-in-progress"
+    },
+    {
+      "pages": [
+        "/settings",
+        "/settings/remote-access"
+      ],
+      "scene": "settings-default"
+    },
+    {
+      "pages": [
+        "/settings/sign-in",
+        "/settings/packages",
+        "/deployment/tokens",
+        "/notifications",
+        "/privacy",
+        "/settings/technical",
+        "/device-exporters",
+        "/event-subscriptions",
+        "/deployment",
+        "/deployment/provider-apps"
+      ],
+      "scene": "settings-sections"
+    },
+    {
+      "pages": [
+        "/connect"
+      ],
+      "scene": "apps-connect-an-app"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-none"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-one-app"
+    },
+    {
+      "pages": [
+        "/grants"
+      ],
+      "scene": "apps-access-revoked"
+    },
+    {
+      "pages": [
+        "/sources/{conn:a}/owned_games",
+        "/sources/{conn:a}/owned_games/76561190000000001%3A1",
+        "/search?q=Portal",
+        "/explore",
+        "/schedules",
+        "/audit"
+      ],
+      "scene": "records-browse"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-succeeded"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-failed"
+    },
+    {
+      "pages": [
+        "/syncs/{run:a}"
+      ],
+      "scene": "sync-detail-running"
+    },
+    {
+      "pages": [
+        "/grants/{grant:g}"
+      ],
+      "scene": "app-access-detail"
+    },
+    {
+      "pages": [
+        "/audit/technical",
+        "/connect/technical",
+        "/deployment/technical",
+        "/deployment/tokens/technical",
+        "/grants/technical",
+        "/sources/technical/history"
+      ],
+      "scene": "routes-technical"
+    },
+    {
+      "pages": [
+        "/audit/{trace:g}",
+        "/audit/day?app={grant:g}&day={date}",
+        "/grants/{grant:g}/technical",
+        "/sources/{conn:a}/technical",
+        "/sources/{conn:a}/owned_games/health",
+        "/syncs/{run:a}/technical",
+        "/syncs/day?connection_id={conn:a}&day={date}"
+      ],
+      "scene": "routes-one-source-detail"
+    },
+    {
+      "pages": [
+        "/grants/packages",
+        "/grants/bootstrap",
+        "/grants/request",
+        "/sources/deployment",
+        "/sources/schedules",
+        "/design-system"
+      ],
+      "scene": "routes-tools"
+    },
+    {
+      "pages": [
+        "/connect/static-secret/steam",
+        "/connect/static-secret/steam/status/{conn:a}",
+        "/connect/manual-upload/strava",
+        "/connect/browser-session/amazon",
+        "/connect/browser-session/amazon/launch?connection_id={conn:b}"
+      ],
+      "scene": "routes-setup-pages"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/grants/approvals/{approval:r}"
+      ],
+      "scene": "routes-app-request"
+    },
+    {
+      "pages": [
+        "/settings/packages"
+      ],
+      "scene": "packages-mixed"
+    },
+    {
+      "pages": [
+        "/settings/packages"
+      ],
+      "scene": "packages-catalogue-down"
+    },
+    {
+      "pages": [
+        "/deployment"
+      ],
+      "scene": "deployment-search-stale"
+    },
+    {
+      "pages": [
+        "/settings",
+        "/settings/sign-in"
+      ],
+      "scene": "settings-password-desktop"
+    },
+    {
+      "pages": [
+        "/deployment/provider-apps"
+      ],
+      "scene": "sign-in-apps-none-listed"
+    },
+    {
+      "pages": [
+        "/deployment/provider-apps",
+        "/sources/add/google-calendar"
+      ],
+      "scene": "sign-in-apps-google"
+    }
+  ],
   "note": "Generated by scenes faults; do not edit.",
   "variants": [
     {

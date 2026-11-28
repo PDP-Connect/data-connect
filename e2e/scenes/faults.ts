@@ -10,7 +10,6 @@
  */
 
 import type { Scene } from "./scene-types.ts"
-import type { ShotRecord } from "./shoot.ts"
 import type { FaultVariant } from "./gates.ts"
 import { DIAL_APPLIES, DIAL_VALUES, type DialName } from "./world/dials.ts"
 
@@ -21,7 +20,15 @@ export function faultValues(dependency: DialName): string[] {
   return ["down", "slow"].filter(value => values.includes(value))
 }
 
-export function faultVariants(shots: readonly Pick<ShotRecord, "scene" | "page" | "loading" | "touched">[]): FaultVariant[] {
+/** The fields of a shot record (shoot.ts) the table is made from. */
+interface ShotTouch {
+  readonly scene: string
+  readonly page: string
+  readonly loading: boolean
+  readonly touched: Readonly<Record<string, number>>
+}
+
+export function faultVariants(shots: readonly ShotTouch[]): FaultVariant[] {
   const seen = new Set<string>()
   const out: FaultVariant[] = []
   for (const shot of shots) {
@@ -45,11 +52,12 @@ export function faultVariants(shots: readonly Pick<ShotRecord, "scene" | "page" 
  */
 export function variantScene(variant: FaultVariant, original: Scene): Scene {
   const page = original.pages.find(item => item.path === variant.page)
+  if (!page) throw new Error(`Fault variant ${variant.id}: ${original.id} has no page ${variant.page}. The fault table is stale: npm --prefix e2e run scenes -- faults`)
   return {
     ...original,
     dials: { ...(original.dials ?? {}), [variant.dependency]: variant.dial },
     id: variant.id,
-    pages: page ? [{ ...page, expect: "", expectedConsole: [...(page.expectedConsole ?? []), { match: ".", why: `fault variant: ${variant.dependency}=${variant.dial}; console errors are findings to read, not scene failures` }] }] : [],
+    pages: [{ ...page, expect: "", expectedConsole: [...(page.expectedConsole ?? []), { match: ".", why: `fault variant: ${variant.dependency}=${variant.dial}; console errors are findings to read, not scene failures` }] }],
     title: `${original.title} — with ${variant.dependency}=${variant.dial}`,
   }
 }

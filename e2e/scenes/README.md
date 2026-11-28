@@ -58,16 +58,17 @@ prefix is written `scenes`. Add `--human` to read plain text instead of JSON.
    scene from `scenes list`. `--size desktop`, `--signed-out` and `--dial name=value` change it.
 2. `scenes see <id>` prints the screen: visible text in reading order (`#` marks headings), each
    control in the text as `[n] name`, then the controls as `n role "name" (state)`, then whether
-   the page continues. Only what is on screen now; scroll to see more.
+   the page continues. Only what is on screen now; scroll to see more. A picture it cannot read
+   (a photo, the remote browser's screen) shows as a `[a picture … cannot read]` line.
 3. `scenes act <id> <action>` does one thing, waits for the page to settle and prints one line
    saying what changed, then the new screen. Actions: `press <n>`, `type <n> <text>`,
    `key <name>` (Enter, Escape, Tab), `scroll down`, `scroll up`, `back`, `open <path>`.
-   Numbers come from the last screen and change when the page changes. If a control is gone, the
-   command fails with exit 6: run `see` again.
+   Numbers mean the controls on the last screen you were shown. If that control is gone or now
+   says something else, the command fails with exit 6 (never presses another one): run `see` again.
 4. `scenes dial <id> catalogue=down` makes an outside service fail (see `world/dials.ts`); the next
    action meets it.
-5. `scenes trace <id> --out file.md` writes every step; `scenes down <id>` stops the world;
-   `scenes ls` lists running worlds.
+5. `scenes trace <id> --out file.md` writes every step, failed ones too; `scenes down <id>` stops
+   the world; `scenes ls` lists running worlds. A run's trace stays in `~/.tmp/dc-scenes-runs/`.
 
 Rules for a walker: use only `see` and `act`. Do not read `facts` (they are for judges), the
 source code or the server. If the screen does not say how to do the job, that is the finding.
@@ -98,8 +99,11 @@ $ scenes trace w1 --out ~/.tmp/update.md && scenes down w1
 running worlds and every scene under the page it shows. Choosing one starts it, or reuses a world
 already running it, and shows its dials as buttons. A world listens on 127.0.0.1 only, so **Open**
 gives it a LAN port that forwards to it and signs the phone in on the way; the password is never
-shown. Cookies belong to a host, not a port: opening a second world signs the phone out of the
-first. Ctrl-C stops the switcher; the worlds keep running (`scenes ls`, `scenes down <id>`).
+shown. It listens on that one address only (not every interface), and anyone on the LAN who can
+reach it can open worlds as their owner: that is deliberate for a test tool, so run it only on a
+trusted network. A world's LAN port closes when the world stops, however it stops. Cookies belong to
+a host, not a port: opening a second world signs the phone out of the first. Ctrl-C stops the
+switcher; the worlds keep running (`scenes ls`, `scenes down <id>`).
 
 ## Worlds, dials, facts
 
@@ -156,8 +160,11 @@ Data in scenes is invented. Scenes recorded from a real instance stay outside th
   shows yet.
 - **Kinds**: every connector kind is a source in `one-of-each-kind`, and that world shows each page
   that lists or configures connectors (`KIND_PAGES`).
-- **Faults**: `generated/faults.json` exists. `scenes faults` writes it from the call log: for each
-  page that touched a dependency, one variant with it down and, where the dial has it, one slow.
+- **Faults**: `generated/faults.json` was made from every current scene and page (its inventory), has
+  variants, and each names a real page, a live dial and both failing values. `scenes faults` writes
+  it from the call log: for each page that touched a dependency while loading, one variant with it
+  down and, where the dial has it, one slow. `faults --scene …` writes `faults-partial.json` instead.
+  Dependencies that only an action touches (pressing Update) are not discovered yet.
 
 ## Add a typed table
 

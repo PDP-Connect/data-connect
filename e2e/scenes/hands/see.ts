@@ -38,6 +38,8 @@ export interface SeeResult {
   readonly lines: readonly string[]
   readonly controls: readonly SeeControl[]
   readonly scroll: { readonly above: number; readonly below: number }
+  /** Pictures in view this text cannot read (see the picture view). */
+  readonly unread?: number
   /** A dialog drawn by the page (`dialog[open]`, role dialog) is in view: its name or "(no name)". */
   readonly modal?: string
   /** A browser dialog (alert, confirm) waiting for an answer, if any. */
@@ -82,6 +84,48 @@ function readScreen() {
     return bottom - top >= 4 && right - left >= 2
   }
 
+  /** Not hidden under another element at this point (an opaque overlay, a fixed header). */
+  function onTop(el: Element, rect: DOMRect | Box): boolean {
+    const x = Math.min(Math.max((rect.left + rect.right) / 2, 0), vw - 1)
+    const y = Math.min(Math.max((rect.top + rect.bottom) / 2, 0), vh - 1)
+    const top = document.elementFromPoint(x, y)
+    return !top || el.contains(top) || top.contains(el)
+  }
+
+  /** The part of a text node a person can see: whole when every line is in view, else word by word. */
+  function visiblePart(node: Text): string {
+    const parent = node.parentElement
+    if (!parent) return ""
+    const clip = clipOf(parent)
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const rects = [...range.getClientRects()]
+    const seen = rects.filter(rect => meets(rect, clip) && onTop(parent, rect))
+    if (seen.length === 0) return ""
+    const text = node.textContent ?? ""
+    if (seen.length === rects.length) return text.replace(/\s+/g, " ")
+    const words: string[] = []
+    const re = /\S+/g
+    for (let match = re.exec(text); match; match = re.exec(text)) {
+      range.setStart(node, match.index)
+      range.setEnd(node, match.index + match[0].length)
+      const rect = range.getBoundingClientRect()
+      if (meets(rect, clip) && onTop(parent, rect)) words.push(match[0])
+    }
+    return words.length ? ` ${words.join(" ")} ` : ""
+  }
+
+  /** The words under `el` a person can see now (for control names and labels). */
+  function visibleText(el: Element): string {
+    const parts: string[] = []
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = (node as Text).parentElement
+      if (parent && visibleElement(parent)) parts.push(visiblePart(node as Text))
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim()
+  }
+
   const visibleElement = (el: Element) =>
     (el as HTMLElement).checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true } as never) ?? true
 
@@ -120,8 +164,8 @@ function readScreen() {
       ids
         .split(/\s+/)
         .map(id => document.getElementById(id))
-        .filter((label): label is HTMLElement => !!label && visibleElement(label) && label.getBoundingClientRect().width > 1)
-        .map(label => label.innerText)
+        .filter((label): label is HTMLElement => !!label && visibleElement(label))
+        .map(label => visibleText(label))
         .join(" ")
     )
   }
@@ -132,13 +176,14 @@ function readScreen() {
       ? squash(labelledBy.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" "))
       : ""
     const img = el.querySelector("img[alt]")?.getAttribute("alt") ?? ""
-    return squash(el.getAttribute("aria-label") || fromIds || el.getAttribute("title") || img || "")
+    const labelText = (el as HTMLInputElement).labels ? [...((el as HTMLInputElement).labels ?? [])].map(l => l.textContent ?? "").join(" ") : ""
+    return squash(el.getAttribute("aria-label") || fromIds || labelText || el.getAttribute("title") || img || "")
   }
 
   function nameOf(el: Element): string {
     if (isField(el)) {
       const labels = (el as HTMLInputElement).labels
-      const label = labels?.length ? squash([...labels].map(l => (l as HTMLElement).innerText).join(" ")) : ""
+      const label = labels?.length ? squash([...labels].map(l => visibleText(l)).join(" ")) : ""
       if (label) return label
       const labelledBy = visibleLabelledBy(el)
       if (labelledBy) return labelledBy
@@ -149,7 +194,7 @@ function readScreen() {
     }
     const type = (el as HTMLInputElement).type
     if (el.tagName === "INPUT" && ["button", "submit", "reset"].includes(type)) return squash((el as HTMLInputElement).value)
-    const text = squash((el as HTMLElement).innerText ?? "") || visibleLabelledBy(el)
+    const text = visibleText(el) || visibleLabelledBy(el)
     if (text) return text
     const hidden = hiddenName(el)
     return hidden ? `${hidden} (no visible label)` : "(no visible label)"
@@ -173,10 +218,10 @@ function readScreen() {
   }
 
   function valueOf(el: Element): string | undefined {
-    if (el.tagName === "SELECT") return squash((el as HTMLSelectElement).selectedOptions[0]?.innerText ?? "")
+    if (el.tagName === "SELECT") return [...(el as HTMLSelectElement).selectedOptions].map(option => squash(option.innerText)).join(", ")
     if (el.tagName === "INPUT") {
       const input = el as HTMLInputElement
-      if (["checkbox", "radio", "button", "submit", "reset", "image", "range"].includes(input.type)) return undefined
+      if (["checkbox", "radio", "button", "submit", "reset", "image"].includes(input.type)) return undefined
       return input.type === "password" ? "•".repeat(input.value.length) : input.value
     }
     if (el.tagName === "TEXTAREA") return (el as HTMLTextAreaElement).value
@@ -185,6 +230,7 @@ function readScreen() {
   }
 
   const controls: { n: number; role: string; name: string; state: string[]; value?: string }[] = []
+  let unread = 0
   const handles: Element[] = []
   const out: string[] = []
   let line = ""
@@ -204,17 +250,25 @@ function readScreen() {
         if (text && line && !line.endsWith(" ")) line += " "
         return
       }
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const clip = clipOf(node.parentElement)
-      if ([...range.getClientRects()].some(rect => meets(rect, clip))) line += text
+      line += visiblePart(node as Text)
       return
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return
     const el = node as Element
     const tag = el.tagName.toLowerCase()
-    if (["script", "style", "noscript", "template", "head", "svg", "img", "picture", "video", "canvas", "iframe"].includes(tag)) return
+    if (["script", "style", "noscript", "template", "head"].includes(tag)) return
     if (!visibleElement(el)) return
+    if (["svg", "img", "picture", "video", "canvas", "iframe"].includes(tag)) {
+      // A person sees a picture; `see` cannot read it. Say so when it is big enough to carry content
+      // (a remote browser's screen, a photo, a chart), so an empty-looking screen is not mistaken for one.
+      const rect = el.getBoundingClientRect()
+      if (rect.width >= 48 && rect.height >= 48 && meets(rect, clipOf(el.parentElement)) && onTop(el, rect)) {
+        flush()
+        out.push(`[a picture ${Math.round(rect.width)}x${Math.round(rect.height)} that this text view cannot read; look at the picture view]`)
+        unread++
+      }
+      return
+    }
     const display = getComputedStyle(el).display
     if (display === "contents") {
       for (const child of el.childNodes) walk(child, inheritedVisible, inRow)
@@ -227,7 +281,7 @@ function readScreen() {
     }
     if (el.matches(CONTROL) && !(tag === "a" && el.closest("button"))) {
       const rect = el.getBoundingClientRect()
-      if (!meets(rect, clipOf(el.parentElement))) return
+      if (!meets(rect, clipOf(el.parentElement)) || !onTop(el, rect)) return
       const n = controls.length + 1
       const name = nameOf(el)
       const value = valueOf(el)
@@ -275,11 +329,13 @@ function readScreen() {
     above = Math.max(above, el.scrollTop / height)
     below = Math.max(below, (el.scrollHeight - el.scrollTop - el.clientHeight) / height)
   }
-  ;(window as unknown as { __hands: Element[] }).__hands = handles
+  // Every read keeps its numbering as the latest; only an observation delivered to the walker
+  // becomes the one `act` resolves numbers against (deliver(), resolveDelivered()).
+  ;(window as unknown as { __handsLatest: Element[] }).__handsLatest = handles
   const modal = modalEl
     ? squash((modalEl.querySelector("h1, h2, h3, [role=heading]") as HTMLElement | null)?.innerText ?? "") || hiddenName(modalEl) || "(no name)"
     : undefined
-  return { controls, lines: out, ...(modal ? { modal } : {}), scroll: { above: Math.round(above * 10) / 10, below: Math.round(below * 10) / 10 }, title: document.title }
+  return { controls, lines: out, unread, ...(modal ? { modal } : {}), scroll: { above: Math.round(above * 10) / 10, below: Math.round(below * 10) / 10 }, title: document.title }
 }
 
 export async function see(page: Page): Promise<SeeResult> {
@@ -316,19 +372,28 @@ export function formatSee(result: SeeResult, base?: string): string {
 }
 
 /**
- * `see` once the screen has settled: the same text and controls twice, 400 ms apart, after
- * the network is idle (at most `limitMs`). Pages stream in parts, so one read right after
+ * `see` once the screen has settled: the same text and controls for 700 ms, nothing marked
+ * busy, after the network is idle (at most `limitMs`). Pages stream in parts, so one read right after
  * loading can catch a loading state that a person would see only for a moment.
  */
-export async function settledSee(page: Page, limitMs = 10_000): Promise<SeeResult> {
+export async function settledSee(page: Page, limitMs = 15_000): Promise<SeeResult> {
   const started = Date.now()
   await page.waitForLoadState("networkidle", { timeout: limitMs }).catch(() => null)
+  // A loading skeleton is stable too, so stability alone is not settled: also wait while the page
+  // marks itself busy (route-loading.tsx) or the document is still streaming in.
+  const busy = () =>
+    page.evaluate(() => document.readyState !== "complete" || !!document.querySelector('[aria-busy="true"]')).catch(() => false)
   let last = await see(page)
+  let stableSince = Date.now()
   while (Date.now() - started < limitMs) {
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(350)
     const next = await see(page)
-    if (formatSee(next) === formatSee(last)) return next
-    last = next
+    if (formatSee(next) !== formatSee(last)) {
+      last = next
+      stableSince = Date.now()
+      continue
+    }
+    if (Date.now() - stableSince >= 700 && !(await busy())) return next
   }
   return last
 }
@@ -354,4 +419,33 @@ export function describeChange(before: SeeResult, after: SeeResult, urlBefore: s
   if (added.length) return `the page changed: "${added[0]}"${added.length > 1 ? ` and ${added.length - 1} more new line${added.length > 2 ? "s" : ""}` : ""}${removed.length ? `; ${removed.length} line${removed.length > 1 ? "s" : ""} gone` : ""}`
   if (removed.length) return `the page changed: ${removed.length} line${removed.length > 1 ? "s" : ""} gone, first "${removed[0]}"`
   return "the page changed: a control's state changed"
+}
+
+type HandsWindow = { __handsLatest?: Element[]; __handsDelivered?: Element[] }
+
+/** Make the last read the observation the walker has: `act` resolves numbers against it. */
+export async function deliver(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as HandsWindow
+    w.__handsDelivered = w.__handsLatest ?? []
+  })
+}
+
+/**
+ * The element numbered `n` in the delivered observation, only if it is still that control: the
+ * same element, still on screen, with the same role, name and state. Otherwise null (stale): a
+ * number is never re-pointed at whatever now has it.
+ */
+export async function resolveDelivered(page: Page, n: number, delivered: SeeResult): Promise<import("playwright").ElementHandle | null> {
+  const then = delivered.controls[n - 1]
+  if (!then) return null
+  const fresh = await see(page)
+  const index = await page.evaluate(number => {
+    const w = window as unknown as HandsWindow
+    const el = w.__handsDelivered?.[number - 1]
+    return el?.isConnected ? (w.__handsLatest ?? []).indexOf(el) : -1
+  }, n)
+  const now = index >= 0 ? fresh.controls[index] : undefined
+  if (!now || now.role !== then.role || now.name !== then.name || JSON.stringify(now.state) !== JSON.stringify(then.state)) return null
+  return (await page.evaluateHandle(i => (window as unknown as HandsWindow).__handsLatest?.[i] ?? null, index)).asElement()
 }

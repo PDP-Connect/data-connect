@@ -8,7 +8,7 @@
  */
 
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { test } from "node:test"
@@ -152,5 +152,26 @@ test("browser=down ends a connection that is already open (a browser lost mid si
     await new Promise(done => fake.server.close(() => done(null)))
     releasePorts([port!])
     rmSync(dir, { force: true, recursive: true })
+  }
+})
+
+test("the fault gate refuses an empty table, a table made from fewer pages, and a lone variant", async () => {
+  const { faultGate, FAULTS_FILE } = await import("./gates.ts")
+  const { mkdirSync } = await import("node:fs")
+  const root = scratch()
+  try {
+    const scenes = [{ id: "s", pages: [{ expect: "x", path: "/a" }, { expect: "x", path: "/b" }], steps: [], title: "s" }]
+    mkdirSync(join(root, FAULTS_FILE, ".."), { recursive: true })
+    const write = (table: unknown) => writeFileSync(join(root, FAULTS_FILE), JSON.stringify(table))
+    write({ generatedAt: "t", inventory: [{ pages: ["/a", "/b"], scene: "s" }], variants: [] })
+    assert.ok(faultGate(root, scenes).problems.some(problem => /no variants/.test(problem)))
+    write({ generatedAt: "t", inventory: [{ pages: ["/a"], scene: "s" }], variants: [{ dependency: "catalogue", dial: "down", id: "v", page: "/a", scene: "s" }] })
+    const problems = faultGate(root, scenes).problems
+    assert.ok(problems.some(problem => /not in the table's inventory/.test(problem)), problems.join("; "))
+    assert.ok(problems.some(problem => /no catalogue=slow pair/.test(problem)), problems.join("; "))
+    write({ generatedAt: "t", inventory: [{ pages: ["/a", "/b"], scene: "s" }], variants: [{ dependency: "catalogue", dial: "down", id: "v1", page: "/a", scene: "s" }, { dependency: "catalogue", dial: "slow", id: "v2", page: "/a", scene: "s" }] })
+    assert.deepEqual(faultGate(root, scenes).problems, [])
+  } finally {
+    rmSync(root, { force: true, recursive: true })
   }
 })
