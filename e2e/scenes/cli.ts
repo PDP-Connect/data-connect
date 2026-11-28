@@ -3,7 +3,7 @@
 
 /**
  * scenes: make every console state appear on demand, photograph it, check it.
- * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set> [flags]
+ * Usage: npm --prefix e2e run scenes -- <list|states|doctor|serve|shoot|check|judge-set|facts|catalogue|dial> [flags]
  * Output is JSON when stdout is not a terminal (or with --json); --human forces text.
  * Exit: 0 ok, 1 findings or uncovered states, 2 usage, 3 environment, 4 scene failed.
  */
@@ -22,6 +22,12 @@ import { scenes } from "./scenes/index.ts"
 import { seedScene, signIn } from "./seed.ts"
 import { findChromium, type ShotRecord, type SceneFailure, SIZES, shoot, type SizeName, type Theme } from "./shoot.ts"
 import { consoleBuildId, PORT_RANGE, releasePorts, repoRoot, SceneError, startStack, takePorts } from "./stack.ts"
+import { DEFAULT_DIALS, DialError, type Dials, readDials, withDials, writeDials } from "./world/dials.ts"
+import { worldFacts } from "./world/facts.ts"
+import { kindsOf } from "./world/kinds.ts"
+import { readShippedManifests, SHIPPED_MANIFESTS } from "./world/registry.ts"
+import { WORLD_IDS, worldScene } from "./world/worlds.ts"
+import type { Scene } from "./scene-types.ts"
 
 const EXIT = { environment: 3, findings: 1, ok: 0, scene: 4, usage: 2 } as const
 const DEFAULT_OUT = join(homedir(), ".tmp/dc-design/scenes/out")
@@ -80,12 +86,43 @@ function statesByScene(): Record<string, Record<string, string[]>> {
   return out
 }
 
-function pickScenes() {
+/** A hand-written scene, or a generated world (`one-of-each-kind`, `household --shape <file>`). */
+function findScene(id: string | undefined, root = codeRoot()): Scene | null {
+  if (!id) return null
+  const scene = scenes.find(item => item.id === id)
+  if (scene) return withThen(scene)
+  try {
+    const world = worldScene(id, root, flag("shape") ? resolve(process.env.INIT_CWD ?? process.cwd(), flag("shape") as string) : undefined)
+    return world && withThen(world)
+  } catch (error) {
+    if (error instanceof DialError) fail("usage", error.message, "Check the shape file: see e2e/scenes/world/shapes/household-example.json")
+    throw error
+  }
+}
+
+/** `--then name=value`: turn these dials once the steps are done (a boot dial restarts the server). */
+function withThen(scene: Scene): Scene {
+  const then = flags.get("then") ?? []
+  return then.length ? { ...scene, steps: [...scene.steps, ...then.map(dial => ({ dial }))] } : scene
+}
+
+function pickScenes(): Scene[] {
   const wanted = flags.get("scene")
   if (!wanted) return [...scenes]
-  const unknown = wanted.filter(id => !scenes.some(scene => scene.id === id))
-  if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, "List them: npm --prefix e2e run scenes -- list")
-  return scenes.filter(scene => wanted.includes(scene.id))
+  const found = wanted.map(id => findScene(id))
+  const unknown = wanted.filter((_, index) => !found[index])
+  if (unknown.length) fail("usage", `Unknown scene: ${unknown.join(", ")}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  return found as Scene[]
+}
+
+/** The scene's dials, then each `--dial name=value` over them. */
+function dialsFor(scene: Scene): Dials {
+  try {
+    return withDials(withDials(DEFAULT_DIALS, scene.dials ?? {}), flags.get("dial") ?? [])
+  } catch (error) {
+    if (error instanceof DialError) fail("usage", error.message, "Example: --dial catalogue=down (dials: see e2e/scenes/world/dials.ts)")
+    throw error
+  }
 }
 
 function codeRoot(): string {
@@ -216,6 +253,7 @@ async function runShoot() {
     chromium: findChromium(),
     codeRev: codeRev(root),
     codeRoot: root,
+    dialsFor,
     jobs: Number(flag("jobs") ?? 2),
     loading: flags.has("loading"),
     log: line => process.stderr.write(`${line}\n`),
@@ -257,16 +295,16 @@ function check() {
 
 async function serve() {
   const id = positional[0]
-  const scene = scenes.find(item => item.id === id)
-  if (!scene) fail("usage", `Unknown scene: ${id ?? "(none)"}`, "List them: npm --prefix e2e run scenes -- list")
   const root = codeRoot()
+  const scene = findScene(id, root)
+  if (!scene) fail("usage", `Unknown scene: ${id ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
   checkStaleOrExit(root)
   const { chromium } = await import("playwright")
   const browser = await chromium.launch({ executablePath: findChromium() })
   try {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-        const stack = await startStack({ deployedImage: scene.image === "deployed", launch, root: scratch, signal }, root)
+        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
         const owner = await browser.newContext()
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
@@ -274,7 +312,7 @@ async function serve() {
         writeFileSync(passwordFile, stack.password)
         chmodSync(passwordFile, 0o600)
         emit(
-          { baseUrl: stack.baseUrl, connections: seeded.connections, ownerPasswordFile: passwordFile, pages: scene.pages.map(p => p.path), runs: seeded.runs, stop: "Ctrl-C (SIGINT) stops and deletes everything" },
+          { baseUrl: stack.baseUrl, connections: seeded.connections, ownerPasswordFile: passwordFile, pages: scene.pages.map(p => p.path), runs: seeded.runs, stop: "Ctrl-C (SIGINT) stops and deletes everything", worldDir: stack.worldDir },
           () => `${stack.baseUrl}  (password in ${passwordFile})\nCtrl-C stops.`
         )
         await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
@@ -307,9 +345,98 @@ function judgeSet() {
   emit(result, () => `${result.count} whole-page shots in ${out}; map in ${result.mapFile}`)
 }
 
-const commands: Record<string, () => unknown> = { check, doctor, "judge-set": judgeSet, list, serve, shoot: runShoot, states }
+/**
+ * catalogue kinds: each connector kind (computed from manifest fields) and its connectors.
+ * catalogue refresh --from <data-connectors checkout>: replace the shipped manifests with those
+ * committed at the checkout's HEAD (scripts/sync-shipped-manifests.mjs; reads git objects only).
+ */
+function catalogue() {
+  const root = codeRoot()
+  const sub = positional[0]
+  if (sub === "kinds") {
+    const kinds = kindsOf(readShippedManifests(root))
+    emit({ connectors: kinds.reduce((n, kind) => n + kind.connectors.length, 0), kinds }, () =>
+      kinds.map(kind => `${kind.id} (${kind.connectors.length}): ${kind.connectors.join(", ")}`).join("\n")
+    )
+    return
+  }
+  if (sub === "refresh") {
+    const from = flag("from")
+    if (!from) fail("usage", "catalogue refresh needs --from <data-connectors checkout>", "Example: catalogue refresh --from ~/code/data-connectors")
+    const checkout = resolve(process.env.INIT_CWD ?? process.cwd(), from)
+    let commit: string
+    try {
+      commit = execFileSync("git", ["-C", checkout, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    } catch {
+      fail("usage", `${checkout} is not a git checkout`, "Give --from a data-connectors checkout")
+    }
+    const result = spawnSync(process.execPath, [join(root, "scripts/sync-shipped-manifests.mjs"), "--commit", commit], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, DATA_CONNECTORS_REPO: checkout },
+    })
+    if (result.status !== 0) fail("environment", `Refreshing the catalogue failed:\n${(result.stderr || result.stdout).slice(-800)}`, `Run it by hand: DATA_CONNECTORS_REPO=${checkout} node scripts/sync-shipped-manifests.mjs --commit ${commit}`)
+    const manifests = readShippedManifests(root)
+    emit({ commit, connectors: manifests.size, kinds: kindsOf(manifests).length, path: SHIPPED_MANIFESTS }, () => `${manifests.size} manifests from ${commit} in ${SHIPPED_MANIFESTS}`)
+    return
+  }
+  fail("usage", `Unknown catalogue command: ${sub ?? "(none)"}`, "Use: catalogue kinds | catalogue refresh --from <checkout>")
+}
+
+/** facts <scene|world> [--dial k=v]: start the world, run its steps, print what is so, stop. */
+async function facts() {
+  const root = codeRoot()
+  const scene = findScene(positional[0], root)
+  if (!scene) fail("usage", `Unknown scene: ${positional[0] ?? "(none)"}`, `List them: npm --prefix e2e run scenes -- list (worlds: ${WORLD_IDS.join(", ")})`)
+  checkStaleOrExit(root)
+  const { chromium } = await import("playwright")
+  const browser = await chromium.launch({ executablePath: findChromium() })
+  try {
+    await runOwnedHarness(
+      async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
+        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        try {
+          const owner = await browser.newContext()
+          await signIn(owner, stack)
+          const seeded = await seedScene(scene, stack, owner)
+          await signIn(owner, stack)
+          const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
+          if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
+          emit(result, () => JSON.stringify(result, null, 2))
+          await owner.close()
+        } finally {
+          for (const proxy of stack.proxies) await new Promise(done => (proxy as { server: { close: (cb: () => void) => void } }).server.close(() => done(null)))
+          releasePorts(stack.ports)
+        }
+        return 0
+      },
+      { timeoutMs: 600_000 }
+    )
+  } finally {
+    await browser.close()
+  }
+}
+
+/**
+ * dial --world-dir <dir> name=value...: turn dials of a running world (`serve` prints its worldDir).
+ * Live dials act on the next call; boot dials (search, password) need the world restarted.
+ */
+function dial() {
+  const dir = flag("world-dir")
+  if (!dir) fail("usage", "dial needs --world-dir (serve prints it)", "Example: dial --world-dir /path/data/world catalogue=down")
+  try {
+    const next = withDials(readDials(dir), positional)
+    writeDials(dir, next)
+    emit(next, () => Object.entries(next).map(([name, value]) => `${name}=${value}`).join("\n"))
+  } catch (error) {
+    if (error instanceof DialError) fail("usage", error.message, "Example: dial --world-dir <dir> catalogue=down")
+    throw error
+  }
+}
+
+const commands: Record<string, () => unknown> = { catalogue, check, dial, doctor, facts, "judge-set": judgeSet, list, serve, shoot: runShoot, states }
 if (!command || !commands[command])
-  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: list, states, doctor, serve <scene>, shoot, check. See e2e/scenes/README.md")
+  fail("usage", `Unknown command: ${command ?? "(none)"}`, "Commands: list, states, doctor, serve <scene>, shoot, check, facts <scene>, catalogue kinds|refresh, dial. See e2e/scenes/README.md")
 try {
   await commands[command]()
 } catch (error) {

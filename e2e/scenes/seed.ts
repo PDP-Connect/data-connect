@@ -16,6 +16,9 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { SceneError, type Stack } from "./stack.ts"
+import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
+import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
+import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
   readonly connections: Record<string, string>
@@ -112,7 +115,53 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   let offset = 0
   let queued = 0
   const db = () => new DatabaseSync(stack.dbPath)
-  const queueDir = (key: string) => join(stack.dataDir, "scene-queue", key)
+  // A checkout with world seams runs the real install service against the world's registry.
+  const worldSeams = existsSync(join(stack.codeRoot, "reference-implementation/server/world-seams.ts"))
+  let api: OwnerApi | null = null
+  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
+  // Live dials describe the world when it is looked at. Its past (the steps) ran with every
+  // dependency answering, unless a `dial` step says otherwise; boot dials hold from the start.
+  const liveDialsAtEnd = readDials(stack.worldDir)
+  writeDials(stack.worldDir, withDials(liveDialsAtEnd, { browser: "ok", catalogue: "ok", provider: "ok" }))
+
+  /** Before a restart: let the server finish indexing what the steps added (at most 20 s), as a person's server would have. */
+  async function settleIndexing() {
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const handle = db()
+      const counts = (() => {
+        try {
+          return handle.prepare("SELECT (SELECT COUNT(*) FROM semantic_search_meta) AS meta, (SELECT COUNT(*) FROM semantic_search_backfill_progress) AS pending, (SELECT COUNT(*) FROM records) AS records").get() as { meta: number; pending: number; records: number }
+        } catch {
+          return { meta: 0, pending: 0, records: 0 }
+        } finally {
+          handle.close()
+        }
+      })()
+      if (counts.records === 0 || (counts.meta > 0 && counts.pending === 0)) return
+      await delay(250)
+    }
+  }
+
+  /** Publish the versions, then install each connector's `installed` version through the owner install route. */
+  async function installCatalog(entries: Extract<SceneStep, { catalog: unknown }>["catalog"]) {
+    const manifests = readShippedManifests(stack.codeRoot)
+    const unknown = entries.filter(entry => !manifests.has(entry.connector))
+    if (unknown.length) throw new SceneError("scene", `No shipped manifest for ${unknown.map(entry => entry.connector).join(", ")}`, `Pick keys from ${MANIFESTS}/`)
+    publish(
+      stack.worldDir,
+      Object.fromEntries(entries.map(entry => [entry.connector, { versions: [...new Set([entry.installed, entry.available])] }]))
+    )
+    for (const entry of entries) {
+      const key = registryKey(manifests.get(entry.connector)!)
+      const result = await (await owner()).send("POST", "/v1/owner/connector-install/install", { connector_id: key, digest: artifactDigest(key, entry.installed) })
+      if (result.status !== 201)
+        throw new SceneError("scene", `Installing ${entry.connector}@${entry.installed} failed (${result.status}): ${JSON.stringify(result.body).slice(0, 400)}`, "Check the world's catalogue dial and the server log")
+    }
+  }
+  // Scenes name connectors by their manifest directory ("anthropic_live"); the server and its routes
+  // use the manifest's connector_key ("anthropic-live").
+  const opKey = (name: string) => String(manifestFor(stack, name).connector_key ?? name)
+  const queueDir = (key: string) => join(stack.dataDir, "scene-queue", opKey(key))
 
   async function register(key: string) {
     if (registered.has(key)) return
@@ -174,7 +223,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   async function draft(step: Extract<SceneStep, { draft: string }>) {
     await register(step.draft)
     const body = must(
-      await call(request, "POST", `${stack.asUrl}/_ref/connectors/${step.draft}/draft-connection`, {
+      await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(step.draft)}/draft-connection`, {
         setup_fields: step.fields ?? {},
         ...(step.displayName ? { display_name: step.displayName } : {}),
       }),
@@ -200,7 +249,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
         fields.filter((f: any) => !f.secret && (step.fields?.[f.name] || f.required)).map((f: any) => [f.name, step.fields?.[f.name] ?? `scene-${step.as}`])
       )
       const draft = must(
-        await call(request, "POST", `${stack.asUrl}/_ref/connectors/${key}/draft-connection`, {
+        await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/draft-connection`, {
           setup_fields: setupFields,
           ...(step.displayName ? { display_name: step.displayName } : {}),
         }),
@@ -230,12 +279,12 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       runId = captured.auto_resume?.confirming_run?.run_id
       if (!runId) throw new SceneError("scene", `Saving the sign-in for ${key} started no first sync`, "Check the connector's setup")
     } else {
-      const started = must(await call(request, "POST", `${stack.asUrl}/_ref/connectors/${key}/run`, {}), `Starting ${key}`, "Check the connector key")
+      const started = must(await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(key)}/run`, {}), `Starting ${key}`, "Check the connector key")
       runId = started.run_id
       const row = db().prepare("SELECT connector_instance_id FROM run_history WHERE run_id = ?").get(runId) as { connector_instance_id?: string } | undefined
       connectionId =
         row?.connector_instance_id ??
-        (db().prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY rowid DESC").get(key) as any)?.connector_instance_id
+        (db().prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY rowid DESC").get(opKey(key)) as any)?.connector_instance_id
     }
     connections[step.as] = connectionId
     keys[step.as] = key
@@ -373,7 +422,18 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     else if ("grant" in step) await grant(step.grant)
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
-    else if ("catalog" in step) await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
+    else if ("catalog" in step) {
+      if (worldSeams) await installCatalog(step.catalog)
+      else await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
+    } else if ("dial" in step) {
+      const [name, value] = parseDial(step.dial)
+      const next = withDials(readDials(stack.worldDir), { [name]: value })
+      if (DIAL_APPLIES[name] === "boot") {
+        if (!stack.restart) throw new SceneError("scene", `Dial ${name} needs a server restart, which this stack cannot do`, "Set it with --dial when the world starts")
+        await settleIndexing()
+        await stack.restart(next)
+      } else writeDials(stack.worldDir, next)
+    }
     else if ("clock" in step) await setOffset(offset + parseOffset(step.clock))
     else if ("owner" in step) {
       const id = connections[step.on]
@@ -390,6 +450,9 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       handle.close()
     }
   }
+  // The world as it is looked at: the scene's live dials, over any `dial` steps.
+  const now = readDials(stack.worldDir)
+  writeDials(stack.worldDir, withDials(now, Object.fromEntries((["browser", "catalogue", "provider"] as const).filter(name => liveDialsAtEnd[name] !== "ok").map(name => [name, liveDialsAtEnd[name]]))))
   return { connections, grants, runStatus, runs, sceneNow: () => Date.now() + offset }
 }
 

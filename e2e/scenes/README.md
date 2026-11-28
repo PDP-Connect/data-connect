@@ -6,7 +6,12 @@ add sources, answer a security code, press Sync now, let the scheduler run, paus
 A scene connector supplies each run's protocol messages, so the runtime, its validators and the
 server build every answer. Nothing in the shipped app changes. A scene clock (`clock.mjs`) moves
 time for runs on past days. A state oracle runs the console's own status function on what the
-server sends, so the manifest records the real `SourceStatusRow` of each source.
+server sends, so the manifest records which `SourceStatusRow` the console decided for each source
+(`consoleDecided`); what is actually so is in `facts` (below).
+
+Every scene runs in a **world**: each outside dependency of the server has a stand-in with a
+**dial** (how it behaves or fails), and the world states its **facts**. The inventory of
+dependencies, their seams and dials is [DEPENDENCIES.md](DEPENDENCIES.md).
 
 ## Commands
 
@@ -20,12 +25,41 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `serve` | `npm --prefix e2e run -s scenes -- serve first-sync-running` (prints URL and password file; Ctrl-C stops) |
 | `shoot` | `npm --prefix e2e run -s scenes -- shoot --scene row-10-paused --size phone --theme dark --loading --out ~/.tmp/x` |
 | `check` | `npm --prefix e2e run -s scenes -- check --manifest ~/.tmp/x/manifest.json --min-severity medium` |
+| `facts` | `npm --prefix e2e run -s scenes -- facts one-of-each-kind --dial catalogue=down` (starts the world, prints what is so, stops) |
+| `catalogue kinds` | `npm --prefix e2e run -s scenes -- catalogue kinds` (each connector kind and its connectors) |
+| `catalogue refresh` | `npm --prefix e2e run -s scenes -- catalogue refresh --from ~/code/data-connectors` (the manifests committed at that checkout's HEAD) |
+| `dial` | `npm --prefix e2e run -s scenes -- dial --world-dir <worldDir from serve> catalogue=down` (turn a dial of a running world) |
 
 `shoot` flags: `--scene a,b`, `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
 `--out dir` (default `~/.tmp/dc-design/scenes/out`), `--code <checkout>` (another checkout's console
-and server, for example old code). It writes `manifest.json` (one record per shot: picture, text,
-accessibility tree, console errors, checks, observed state, seed ids), `journeys.json` and `index.html`.
+and server, for example old code), `--dial name=value` (over the scene's own dials), `--then name=value`
+(turn a dial after the steps; a boot dial restarts the server). It writes `manifest.json` (one record
+per shot: picture, text, accessibility tree, console errors, checks, `consoleDecided`, `dials`, `facts`,
+seed ids), `facts/<scene>.json`, `journeys.json` and `index.html`.
+
+`--scene`, `serve` and `facts` also take the generated worlds: `one-of-each-kind` (one source for each
+connector kind, each a version behind the published one, one up to date, one connector installed and
+unused) and `household --shape <file>` (example: `world/shapes/household-example.json`; a shape taken
+from a real instance stays outside the repository).
+
+## Worlds, dials, facts
+
+- **Catalogue.** Every world's registry publishes the shipped manifests in
+  `reference-implementation/test/fixtures/shipped-manifests/connectors`. The server's own install
+  service runs; `world/registry.ts` answers only its three registry calls. Install, update and
+  uninstall really happen, and a `catalog` step installs through the owner install route.
+- **Dials** (`world/dials.ts`): `catalogue`, `provider`, `browser` are live (read on each call);
+  `search` and `password` are boot dials (the server's environment). A scene sets `dials`; `--dial`
+  overrides; a `{ dial: "name=value" }` step turns one mid-scene. The steps run with live dials `ok`
+  (they are the world's past); the scene's live dials apply when the steps are done. The control file
+  is `<world dir>/dials.json`.
+- **Call log**: `<world dir>/calls.jsonl`, one line per stand-in call (dependency, operation, caller if
+  known, dial, answer).
+- **Facts** (`world/facts.ts`): sources, connectors and versions, last runs, apps and grants, tokens,
+  devices, password keeper, sign-in apps, storage and search state, dials, dependency calls. Read from
+  the server's database and owner API, the dials and the manifests; never from console code
+  (`world-facts.test.ts` proves the import graph).
 
 Exit codes: 0 ok; 1 findings or uncovered states; 2 usage; 3 environment (build, ports 18700-18749,
 Chromium); 4 a scene failed against the server (a validator rejected it, its `expect` text is
@@ -40,7 +74,7 @@ missing, or its declared row differs from the observed row). Errors go to stderr
    Use real shipped manifests (`reference-implementation/test/fixtures/shipped-manifests/connectors`).
 2. List the scene in `scenes/index.ts`. Its id becomes a `SceneId`.
 3. Add it to the state it shows in `coverage.ts`.
-4. Run `shoot --scene <id> --size phone --theme light` and read `observed` and `expect` in the
+4. Run `shoot --scene <id> --size phone --theme light` and read `consoleDecided` and `expect` in the
    manifest. A `store` or `uninstall` step marks the scene `seededBy: "store"`; use one only when no
    owner or runtime path reaches the state, and say why.
 
@@ -54,12 +88,20 @@ satisfies Record<TheUnion, Entry>`. A new member with no entry fails `types:chec
 
 ## Tests
 
-`node --import tsx --test e2e/scenes/checks.test.ts` proves each check on a page made to break it
-and on a clean page.
+`node --import tsx --test e2e/scenes/*.test.ts`: `checks.test.ts` proves each check on a page made to
+break it and on a clean page; `world.test.ts` drives the server's real install service through the
+registry stand-in at each dial; `world-facts.test.ts` proves facts import no console code.
 
 ## Limits
 
-- The connector catalog needs `ghcr.io`, so "updates ready" and the add-a-source flow are not
-  reachable yet. The remote-browser helper needs a fake browser-surface allocator (stage E).
+- The remote-browser helper's security-code field needs a fake browser-surface allocator (stage E).
 - SQLite `datetime('now')` defaults read real time, not the scene clock.
-- Only static-secret connectors can be added by a scene today.
+- A `connect` step adds a source of every connector kind: static-secret connectors through the draft
+  and sign-in capture, the rest through the connector's own run action. It does not walk the
+  browser sign-in, the file upload or the provider (OAuth) sign-in a person would; those need a
+  remote-browser surface, an upload step and an OAuth provider stand-in. Connectors whose runtime
+  needs a binding this host lacks (desktop session, enforced network constraints, page-context
+  browser features) are added, and their first sync fails at launch, as on a real server host.
+- No stand-in yet for the desktop app's background service, remote access providers, push services,
+  OAuth providers or a second computer (DEPENDENCIES.md, rows 5 and 10-16).
+- Concurrent `scenes` processes can race for ports; run one at a time.

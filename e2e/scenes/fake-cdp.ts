@@ -15,6 +15,8 @@ import { createServer, type Server } from "node:http"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { WebSocketServer, type WebSocket } from "ws"
+import { logCall } from "./world/call-log.ts"
+import { readDials } from "./world/dials.ts"
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), "assets")
 const pictures = {
@@ -35,7 +37,8 @@ export interface FakeCdp {
   delayMs: number
 }
 
-export async function startFakeCdp(port: number): Promise<FakeCdp> {
+/** `worldDir`: the world whose `browser` dial this browser obeys ("down": every connection is dropped). */
+export async function startFakeCdp(port: number, worldDir?: string): Promise<FakeCdp> {
   const server = createServer((_, res) => res.writeHead(404).end())
   const sockets = new WebSocketServer({ server })
   const log: string[] = []
@@ -43,7 +46,9 @@ export async function startFakeCdp(port: number): Promise<FakeCdp> {
   sockets.on("connection", (socket: WebSocket, request) => {
     // A page whose browser is lost: the connection drops as soon as the server opens it.
     const lost = request.url?.endsWith("-lost") === true
-    if (lost) {
+    const dial = worldDir ? readDials(worldDir).browser : "ok"
+    if (worldDir) logCall(worldDir, { answer: dial === "down" || lost ? "connection dropped" : "ok", caller: null, dependency: "browser", dial, operation: "connect" })
+    if (lost || dial === "down") {
       socket.terminate()
       return
     }

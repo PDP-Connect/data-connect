@@ -58,8 +58,16 @@ export type SceneStep =
   /**
    * Installed and newer-available versions for these connectors, so "Updates are ready" shows.
    * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
+   * With world seams (world/registry.ts), the world's registry publishes both versions and the owner
+   * install route installs `installed` through the server's own install service; scene-catalog.ts
+   * answers only on an older checkout without them.
    */
   | { readonly catalog: readonly { readonly connector: string; readonly installed: string; readonly available: string }[] }
+  /**
+   * Turn a dial while the steps run, e.g. "catalogue=down". Steps otherwise run with every live
+   * dependency answering; the scene's `dials` apply once the steps are done.
+   */
+  | { readonly dial: string }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
@@ -129,6 +137,11 @@ export interface Scene {
    * not carry. Names and marks must then come from the server.
    */
   readonly image?: "deployed"
+  /**
+   * How the world's outside dependencies behave (world/dials.ts), e.g. `{ catalogue: "down" }`.
+   * Boot dials (search, password) hold from the start; live dials once the steps are done.
+   */
+  readonly dials?: Readonly<Record<string, string>>
   readonly steps: readonly SceneStep[]
   readonly pages: readonly ScenePage[]
 }
@@ -147,5 +160,6 @@ export function done(records: number): SceneMessage {
 }
 
 export function seededBy(scene: Scene): "runtime" | "store" {
-  return scene.steps.some(step => "store" in step || "uninstall" in step || "catalog" in step) ? "store" : "runtime"
+  // A `catalog` step installs through the owner install route now: a runtime path, not a direct write.
+  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
 }

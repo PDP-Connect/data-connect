@@ -18,6 +18,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
+import { bootEnvironment, DEFAULT_DIALS, type Dials, writeDials } from "./world/dials.ts"
 
 export const sceneDir = fileURLToPath(new URL(".", import.meta.url))
 export const repoRoot = join(sceneDir, "../..")
@@ -42,6 +43,13 @@ export interface Stack {
   readonly password: string
   readonly clockFile: string
   readonly codeRoot: string
+  /** Dials, the call log and the published registry of this world. */
+  readonly worldDir: string
+  /**
+   * Stop the server and start it again with these dials, as changing an install's environment
+   * and restarting it does. Needed for boot dials (search, password). Data and sessions persist.
+   */
+  readonly restart?: (dials: Dials) => Promise<void>
 }
 
 type Launch = (args: string[], options?: { cwd?: string; extraEnv?: Record<string, string>; output?: boolean }) => {
@@ -102,7 +110,7 @@ export function consoleBuildId(codeRoot: string): string | null {
 }
 
 export async function startStack(
-  { root, launch, signal, deployedImage }: { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean },
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS }: { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials },
   codeRoot = repoRoot
 ): Promise<Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }> {
   if (!consoleBuildId(codeRoot))
@@ -115,7 +123,16 @@ export async function startStack(
   const clockFile = join(dataDir, "clock.json")
   await writeFile(clockFile, JSON.stringify({ offsetMs: 0 }))
   const baseUrl = `http://127.0.0.1:${webPort}`
-  const shared = {
+  const worldDir = join(dataDir, "world")
+  writeDials(worldDir, dials)
+  if (dials.password === "desktop-chosen") {
+    // What the desktop app records when the owner picks their own password.
+    const { ownerPasswordOwnerSetMarkerPath } = await import(join(codeRoot, "reference-implementation/server/owner-password-owner-set.ts"))
+    const marker = ownerPasswordOwnerSetMarkerPath(dataDir) as string
+    await mkdir(join(marker, ".."), { recursive: true })
+    await writeFile(marker, "{}\n")
+  }
+  const base = {
     AS_PORT: String(asPort),
     PDPP_AS_URL: `http://127.0.0.1:${asPort}`,
     PDPP_BIND_HOST: "127.0.0.1",
@@ -130,15 +147,33 @@ export async function startStack(
     PDPP_RS_URL: `http://127.0.0.1:${rsPort}`,
     PDPP_SEMANTIC_EMBEDDING_BACKEND: "stub",
     RS_PORT: String(rsPort),
+    PDPP_SCENE_WORLD: "1",
     SCENE_CLOCK_FILE: clockFile,
     SCENE_CODE_ROOT: codeRoot,
+    SCENE_WORLD_DIR: worldDir,
   }
+  const shared = { ...base, ...bootEnvironment(dials, worldDir) }
   const clock = join(sceneDir, "clock.mjs")
-  const server = launch(["--import", "tsx", "--import", clock, join(sceneDir, "scene-server.ts")], {
-    cwd: join(codeRoot, "reference-implementation"),
-    extraEnv: shared,
-  })
+  const startServer = (env: Record<string, string>) =>
+    launch(["--import", "tsx", "--import", clock, join(sceneDir, "scene-server.ts")], {
+      cwd: join(codeRoot, "reference-implementation"),
+      extraEnv: env,
+    })
+  let server = startServer(shared)
   await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, server, signal)
+  let current = dials
+  const restart = async (next: Dials) => {
+    // The console reads the password keeper from its own environment too: that needs a new world.
+    if (next.password !== current.password)
+      throw new SceneError("scene", "The password dial cannot change in a running world", "Start the world with --dial password=<value>")
+    current = next
+    writeDials(worldDir, next)
+    const old = server as ReturnType<Launch> & { completion?: Promise<unknown> }
+    if (old.pid) process.kill(-old.pid, "SIGTERM")
+    await old.completion
+    server = startServer({ ...base, ...bootEnvironment(next, worldDir) })
+    await waitReady(`${shared.PDPP_AS_URL}/.well-known/oauth-authorization-server`, server, signal)
+  }
   // The console reaches the server through delay proxies so `--loading` can hold its reads.
   const proxies = [
     await startDelayProxy(asProxyPort, shared.PDPP_AS_URL),
@@ -146,7 +181,7 @@ export async function startStack(
   ]
   // The fake remote browser. The scene connector registers its address for an interaction
   // (it reads the address from this file: a connector's environment is filtered).
-  const fakeCdp = await startFakeCdp(cdpPort as number)
+  const fakeCdp = await startFakeCdp(cdpPort as number, worldDir)
   await mkdir(join(dataDir, "scene-queue"), { recursive: true })
   await writeFile(join(dataDir, "scene-queue", "cdp-ws"), fakeCdp.wsUrl)
   proxies.push(fakeCdp as unknown as DelayProxy)
@@ -184,6 +219,8 @@ export async function startStack(
     password,
     ports,
     proxies,
+    restart,
     rsUrl: shared.PDPP_RS_URL,
+    worldDir,
   }
 }

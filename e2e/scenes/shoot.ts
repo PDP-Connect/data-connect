@@ -21,6 +21,8 @@ import type { Scene } from "./scene-types.ts"
 import { seededBy } from "./scene-types.ts"
 import { releaseHolds, type Seeded, seedScene, signIn } from "./seed.ts"
 import { releasePorts, SceneError, type Stack, startStack } from "./stack.ts"
+import { DEFAULT_DIALS, type Dials, readDials } from "./world/dials.ts"
+import { worldFacts } from "./world/facts.ts"
 
 export const SIZES = { desktop: { height: 900, width: 1280 }, phone: { height: 844, width: 390 } } as const
 export type SizeName = keyof typeof SIZES
@@ -39,6 +41,8 @@ export interface ShootOptions {
   readonly codeRev: string
   readonly chromium?: string
   readonly log: (line: string) => void
+  /** The dials of each scene's world (its own, then the command line's). Default: every dependency answers. */
+  readonly dialsFor?: (scene: Scene) => Dials
 }
 
 export interface ShotRecord {
@@ -68,7 +72,15 @@ export interface ShotRecord {
   consoleErrors: string[]
   checks: Finding[]
   expect: { text: string; found: boolean }
-  observed?: { SourceStatusRow: Record<string, number | null> }
+  /**
+   * What the console decided from the server's answers: its own status function run on them
+   * (observe.ts). Not a fact; the facts of the world are in `facts`.
+   */
+  consoleDecided?: { SourceStatusRow: Record<string, number | null> }
+  /** The world's facts after seeding (world/facts.ts), a file beside the manifest. */
+  facts?: string
+  /** The world's dials when the shot was taken. */
+  dials?: Dials
   codeRev: string
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
@@ -243,7 +255,7 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
       try {
         await runOwnedHarness(
           async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-            const stack = await startStack({ deployedImage: current.image === "deployed", launch, root, signal }, options.codeRoot)
+            const stack = await startStack({ deployedImage: current.image === "deployed", dials: options.dialsFor?.(current) ?? DEFAULT_DIALS, launch, root, signal }, options.codeRoot)
             const owner = await browser.newContext()
             try {
               try {
@@ -252,8 +264,13 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
               // A clock step can outlive the owner session; sign in again as the owner would.
               await signIn(owner, stack)
               const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
+              const factsFile = `facts/${current.id}.json`
+              const facts = await worldFacts(stack, owner.request, seeded.connections).catch((error: Error) => ({ error: error.message }))
+              await mkdir(join(options.out, "facts"), { recursive: true })
+              await writeFile(join(options.out, factsFile), `${JSON.stringify(facts, null, 2)}\n`)
+              const dials = readDials(stack.worldDir)
               const shot = await capture(browser, owner, stack, current, seeded, options, shotsDir)
-              for (const record of shot) record.observed = { SourceStatusRow: observedRows }
+              for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
               if (declared && !declared.includes(String(observedRows.a)))
