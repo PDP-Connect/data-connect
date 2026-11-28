@@ -10,7 +10,7 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
 import { type Browser, chromium, type Page } from "playwright"
-import { deliver, describeChange, formatSee, resolveDelivered, see } from "./hands/see.ts"
+import { deliver, describeChange, formatSee, pressElement, resolveDelivered, see } from "./hands/see.ts"
 import { findChromium } from "./shoot.ts"
 
 let browser: Browser
@@ -120,4 +120,22 @@ test("see reads only what shows: clipped words, names cut by their box, things u
   assert.match(text, /a picture 120x120 that this text view cannot read/)
   assert.equal(result.controls.find(control => control.role === "slider")?.value, "7")
   assert.equal(result.controls.find(control => control.role === "listbox")?.value, "One, Three")
+})
+
+test("a press that opens a native confirm returns at once with the dialog, instead of timing out", async () => {
+  await page.setContent(`<button onclick="document.title = confirm('Uninstall GitHub?') ? 'yes' : 'no'">Uninstall</button>`)
+  let open: import("playwright").Dialog | null = null
+  const hold = (dialog: import("playwright").Dialog) => {
+    open = dialog
+  }
+  page.on("dialog", hold)
+  const started = Date.now()
+  assert.equal(await pressElement(page, (await page.$("button"))!, 5000), "dialog")
+  assert.ok(Date.now() - started < 4000, "did not wait for the click timeout")
+  assert.equal((open as unknown as import("playwright").Dialog).message(), "Uninstall GitHub?")
+  await (open as unknown as import("playwright").Dialog).accept()
+  page.off("dialog", hold)
+  assert.equal(await page.title(), "yes")
+  await page.setContent("<button>Plain</button>")
+  assert.equal(await pressElement(page, (await page.$("button"))!), "pressed")
 })

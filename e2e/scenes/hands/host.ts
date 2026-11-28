@@ -27,7 +27,7 @@ import { worldFacts } from "../world/facts.ts"
 import { readShippedManifests } from "../world/registry.ts"
 import { worldScene } from "../world/worlds.ts"
 import { controlSocket, RUNS_HOME, type WorldState, worldHome, writeState } from "./registry.ts"
-import { deliver, describeChange, formatSee, resolveDelivered, type SeeResult, settledSee } from "./see.ts"
+import { deliver, describeChange, formatSee, pressElement, resolveDelivered, type SeeResult, settledSee } from "./see.ts"
 
 export interface HostOptions {
   readonly id: string
@@ -198,7 +198,7 @@ try {
               else throw new HandsError("stale", "A dialog is open: 1 is OK, 2 is Cancel", `scenes see ${options.id}`)
               dialog = null
             } else
-              await (await control(n)).click({ timeout: 10_000 }).catch((error: Error) => {
+              await pressElement(page, await control(n)).catch((error: Error) => {
                 if (/not attached|detached/i.test(error.message)) throw new HandsError("stale", `Control ${n} changed before it could be pressed`, `Look again: scenes see ${options.id}`)
                 throw error
               })

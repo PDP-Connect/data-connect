@@ -22,7 +22,7 @@
  * hold until the page changes.
  */
 
-import type { Page } from "playwright"
+import type { ElementHandle, Page } from "playwright"
 
 export interface SeeControl {
   readonly n: number
@@ -454,4 +454,24 @@ export async function resolveDelivered(page: Page, n: number, delivered: SeeResu
   const now = index >= 0 ? fresh.controls[index] : undefined
   if (!now || now.role !== then.role || now.name !== then.name || JSON.stringify(now.state) !== JSON.stringify(then.state)) return null
   return (await page.evaluateHandle(i => (window as unknown as HandsWindow).__handsLatest?.[i] ?? null, index)).asElement()
+}
+
+/**
+ * Press an element. A press that opens a native dialog (confirm, alert) blocks the click until the
+ * dialog is answered, so the press counts as done as soon as a dialog opens; the dialog is then
+ * what the walker sees and answers.
+ */
+export async function pressElement(page: Page, element: ElementHandle, timeout = 10_000): Promise<"pressed" | "dialog"> {
+  let onDialog: (() => void) | null = null
+  const opened = new Promise<"dialog">(resolve => {
+    onDialog = () => resolve("dialog")
+    page.once("dialog", onDialog)
+  })
+  const clicked = element.click({ timeout }).then(() => "pressed" as const)
+  clicked.catch(() => null)
+  try {
+    return await Promise.race([clicked, opened])
+  } finally {
+    if (onDialog) page.off("dialog", onDialog)
+  }
 }
