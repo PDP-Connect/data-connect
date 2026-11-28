@@ -259,7 +259,7 @@ async function capture(
           }
           if (loading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
-          if (!loading) {
+          if (!loading) try {
             Object.assign(record, await describeState(page, viewport, join(shotsDir, `${base}.see.txt`), join(shotsDir, `${base}.png`), stack.baseUrl))
             record.see = `shots/${base}.see.txt`
             if (options.reveal !== undefined) {
@@ -269,6 +269,9 @@ async function capture(
               let stale = 0
               for (const [k, candidate] of chosen.opened.entries()) {
                 const child = await context.newPage()
+                // A control that navigates away while it is read (a link that also declares a popup)
+                // destroys the page under the reader: that state is counted as stale, not a failed scene.
+                try {
                 const childErrors: string[] = []
                 child.on("console", message => {
                   if (message.type() === "error") childErrors.push(message.text().slice(0, 300))
@@ -312,10 +315,17 @@ async function capture(
                 Object.assign(childRecord, await describeState(child, viewport, join(shotsDir, `${childBase}.see.txt`), join(shotsDir, `${childBase}.png`), stack.baseUrl))
                 records.push(childRecord)
                 opened.push(candidate.name)
-                await child.close()
+                } catch (error) {
+                  stale++
+                  options.log(`${scene.id} ${path}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
+                }
+                await child.close().catch(() => null)
               }
               record.reveals = { found: chosen.found, opened, skipped: { ...chosen.skipped, stale } }
             }
+          } catch (error) {
+            // The page went away while it was read (it navigated by itself): its shot stands, its extras do not.
+            options.log(`${scene.id} ${path}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
           }
           await page.close()
         }
@@ -414,7 +424,8 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
             }
             return 0
           },
-          { timeoutMs: 300_000 }
+          // Five minutes per size and theme, doubled when opening what pages hide: a large world needs it.
+          { timeoutMs: 300_000 * options.sizes.length * options.themes.length * (options.reveal ? 2 : 1) }
         )
         options.log(`${current.id}: ${((Date.now() - started) / 1000).toFixed(1)}s`)
       } catch (error) {
