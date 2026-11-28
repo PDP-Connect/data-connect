@@ -721,7 +721,23 @@ code.rr-g-copy__value {
   color: var(--foreground);
   background: var(--muted);
 }
-/* Filter chips: one height. */
+/* Filter chips: one height. A chip that opens a filter is a button. */
+button.rr-g-chip {
+  max-width: 100%;
+  font: inherit;
+  font-size: var(--text-second);
+  font-weight: var(--weight-label);
+  color: var(--foreground);
+  cursor: pointer;
+  background: var(--background);
+}
+button.rr-g-chip:hover {
+  background: var(--muted);
+}
+button.rr-g-chip:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
+}
 .rr-g-chip {
   display: inline-flex;
   align-items: center;

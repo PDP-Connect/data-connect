@@ -462,7 +462,7 @@ function RecentSyncsFilterPopover({
     <IcPopover>
       <IcPopoverTrigger
         aria-label={`${label}: ${selectedLabel}`}
-        className="inline-flex h-11 min-h-11 max-w-[calc(100vw-2rem)] items-center gap-2 rounded-md border border-border-strong bg-background px-3 py-2 text-[13px] font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring min-[860px]:h-[30px] min-[860px]:min-h-0"
+        className="rr-g-chip"
         type="button"
       >
         <span className="truncate">{selectedLabel}</span>

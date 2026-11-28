@@ -90,14 +90,14 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 4],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 0],
   "(console)/sources/page.tsx": [9, 6, 1, 2, 10],
-  "(console)/sources/technical/history/page.tsx": [33, 18, 1, 0, 2],
+  "(console)/sources/technical/history/page.tsx": [30, 17, 1, 0, 2],
   "(console)/stream-playground/page.tsx": [59, 39, 0, 1, 10],
   "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],
   "(console)/syncs/[runId]/stream/page.tsx": [56, 38, 0, 1, 11],
   "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
   "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 4],
   "(console)/syncs/page.tsx": [9, 1, 0, 0, 3],
-  "consent/page.tsx": [2, 17, 0, 2, 2],
+  "consent/page.tsx": [2, 15, 0, 2, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 

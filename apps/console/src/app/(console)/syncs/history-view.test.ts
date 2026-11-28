@@ -100,9 +100,9 @@ test("history filters show the applied values on compact keyboard popovers", asy
   assert.equal(list.querySelectorAll("select").length, 0);
   const sourceTrigger = triggers[0];
   assert.ok(sourceTrigger);
-  assert.match(sourceTrigger.className, /max-w-\[calc\(100vw-2rem\)\]/);
-  assert.match(sourceTrigger.className, /min-\[860px\]:h-\[30px\]/);
-  assert.match(sourceTrigger.className, /h-11/);
+  // GRAMMAR.md 5: a filter is a chip (32px, one height; its press area is the 44px hit area), and
+  // grammar.css keeps a chip inside the screen (button.rr-g-chip: max-width 100%).
+  assert.equal(sourceTrigger.className, "rr-g-chip");
   const view = await readFile(new URL("syncs-view.tsx", import.meta.url), "utf8");
   assert.match(view, /IcPopoverPopup[\s\S]{0,120}className="max-h-\[min\(24rem,calc\(100vh-2rem\)\)\] w-\[min\(20rem,calc\(100vw-2rem\)\)\]/);
 });

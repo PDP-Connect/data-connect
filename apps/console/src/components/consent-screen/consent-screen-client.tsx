@@ -484,20 +484,25 @@ export function ConsentUnavailable({
   return (
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
-      <h1 className="pdpp-display">
-        {kind === "expired"
-          ? "This request has run out."
-          : kind === "answered"
-            ? "You already answered this request."
-            : "This request couldn’t be loaded."}
-      </h1>
-      {kind === "expired" ? <p>Go back to the app and connect again.</p> : null}
-      {kind === "answered" ? <a href="/grants">See your apps</a> : null}
-      {kind === "error" && (
-        <Button tone="outlined" onClick={retry} type="button">
-          Try again
-        </Button>
-      )}
+      <TaskPage
+        intro={kind === "expired" ? "Go back to the app and connect again." : undefined}
+        submit={
+          kind === "answered" ? (
+            <a className={buttonClass({ tone: "outlined" })} href="/grants">See your apps</a>
+          ) : kind === "error" ? (
+            <Button tone="outlined" onClick={retry} type="button">
+              Try again
+            </Button>
+          ) : undefined
+        }
+        title={
+          kind === "expired"
+            ? "This request has run out."
+            : kind === "answered"
+              ? "You already answered this request."
+              : "This request couldn’t be loaded."
+        }
+      />
     </main>
   );
 }
@@ -970,10 +975,10 @@ export function ConsentFinished({ appName, allowed }: { appName: string; allowed
   return (
     <main className={styles.page}>
       <DataConnectMark />
-      <h1 className="pdpp-display">
-        {allowed ? `Done. ${appName} can now read what you chose.` : `${appName} was not given access.`}
-      </h1>
-      <p>{allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}</p>
+      <TaskPage
+        intro={allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        title={allowed ? `Done. ${appName} can now read what you chose.` : `${appName} was not given access.`}
+      />
     </main>
   );
 }
