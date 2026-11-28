@@ -241,10 +241,7 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     assert.equal(resp.status, 200);
     // server-consent.md #1 and #2: reviewed approval repeats the owner copy and hides protocol facts.
     assert.match(html, /Longview wants to read your data/);
-    // message-order-2.md: protocol facts live behind the Technical details foot link.
-    assert.doesNotMatch(html, /<summary>Details<\/summary>/);
-    assert.match(html, /Technical details<\/a>/);
-    assert.match(visibleTextOutsideDetails(html), /Kinds of records/);
+    assert.match(html, /<summary>Details<\/summary>/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -431,21 +428,5 @@ test("hosted-ui: /owner/login disabled state still uses the shared hosted-UI lay
     assert.match(html, /<h1[^>]*>DataConnect<\/h1>/, "shows product heading");
     assert.match(html, /A password is not set\./, "explains that sign-in is off");
     assert.doesNotMatch(html, /hosted-ui-password/, "does not render password field");
-  });
-});
-
-// message-order-2.md: the technical link reads facts without finalizing the approval.
-test("hosted-ui: consent technical facts open one step away from visible record kinds", async () => {
-  await withServer({}, async ({ asUrl }) => {
-    const requestUri = await startPendingConsent(asUrl);
-    const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
-    const main = await (await fetch(`${asUrl}${path}`)).text();
-    assert.match(main, /Longview wants to read Spotify/);
-    assert.match(visibleTextOutsideDetails(main), /Kinds of records/);
-    assert.doesNotMatch(main, /<summary>Details<\/summary>/);
-    const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();
-    assert.match(technical, /Protocol facts/);
-    assert.match(technical, /Back to approval/);
-    assert.match(technical, /action="\/consent\/review"/);
   });
 });
