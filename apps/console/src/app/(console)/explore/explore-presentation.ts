@@ -17,7 +17,7 @@ const STRUCTURED_VALUE_RE = /^[[{]/;
 
 function humanText(value: string | undefined): string | undefined {
   const text = value?.replace(/\s+/g, " ").trim();
-  if (!text || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
+  if (!text || /^\(no .+\)$/.test(text) || /(?:^|[-_])(id|uuid|guid)$/i.test(text) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text) || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
     return undefined;
   }
   return text;
@@ -37,7 +37,7 @@ export function exploreRecordTitle({ preview, snippet, stream }: Pick<ExplorerFe
     }
   }
 
-  const text = humanText(preview?.body) ?? humanText(preview?.author) ?? preview?.fields?.map((field) => humanText(field.value)).find(Boolean);
+  const text = humanText(preview?.body) ?? humanText(preview?.author) ?? preview?.fields?.map((field) => field.value === field.name ? undefined : humanText(field.value)).find(Boolean);
   return text ?? humanizeFieldLabel(stream);
 }
 

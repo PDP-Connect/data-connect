@@ -822,6 +822,8 @@ function timelineRecordToEntry(
     // slots (rowPrimary/rowSecondary), never the old field-name-guessing summarize().
     kind,
     preview: buildRecordPreview(kind, data, dtypes, droles) ?? undefined,
+    hasNameOrAmountRole: Object.entries(droles).some(([field, role]) =>
+      ["primary-title", "secondary", "actor", "amount"].includes(role) && !/(id|uuid|guid)$/i.test(field)),
     recordId: rec.record_key,
     stream: rec.stream,
   };

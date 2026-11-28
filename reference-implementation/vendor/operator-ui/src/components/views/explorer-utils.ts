@@ -73,6 +73,8 @@ export interface ExplorerFeedEntry {
    * undefined" are already the same "no preview".
    */
   preview?: RecordPreview | undefined;
+  /** Whether the manifest declares human naming content or an amount, excluding identifier fields. */
+  hasNameOrAmountRole?: boolean;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
   retrievalMode?: "lexical" | "semantic" | "hybrid";

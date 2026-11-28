@@ -141,3 +141,11 @@ test("empty and failed Explore demos contain no record decorations", () => {
     assert.deepEqual(data.streamSeeAllLinks, []);
   }
 });
+
+// round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
+test("record names reject placeholders, identifiers and field-name values", () => {
+  for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
+    assert.equal(exploreRecordTitle({ stream: "user_stats", preview: {kind: "generic", title} }), "User stats");
+  }
+  assert.equal(exploreRecordTitle({stream: "user", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User");
+});
