@@ -10,10 +10,9 @@ import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Row, RowGroup } from "../row.tsx";
-import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { actionEmphasis } from "../../lib/action-emphasis.ts";
 import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
@@ -168,10 +167,9 @@ function NeedsBlock({ data }: { data: HomeData }) {
 }
 
 function DataSourceRow({ source }: { source: HomeSourceRow }) {
-  const count = sourceRecordCount(source.source).count;
   return <Row href={source.href} name={source.name} mark={<LogoTile iconId={source.source.connector_id} name={source.name} />}
     second={<span data-source-id={source.source.connection_id} data-status-row={source.status.row}><SourceStatusText status={source.status} /></span>}
-    time={count === null ? "Unknown" : count.toLocaleString("en-US")} />;
+    time={sourceRecordCountLabel(source.source)} />;
 }
 
 function DataSourcesBlock({ data }: { data: HomeData }) {
@@ -223,34 +221,13 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
 
 function AppsBlock({ data }: { data: HomeData }) {
   return (
-    <section aria-labelledby="home-apps-heading">
-      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-        <Text as="h2" className={SECTION_LABEL} id="home-apps-heading">
-          Apps that can read your data
-        </Text>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {data.allAppsLink ? (
-            <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href={data.allAppsHref}
-            >
-              All apps
-            </Link>
-          ) : null}
-          {data.allTokensLink ? (
-            <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              href={data.tokensHref}
-            >
-              All access tokens
-            </Link>
-          ) : null}
-          <Link className={buttonClass({ tone: actionEmphasis(data.needsVisible).optional === "quiet" ? "outlined" : "filled" })} href={data.appsHref}>
-            Connect an app
-          </Link>
-        </div>
-      </div>
-
+    <RowGroup label="Apps that can read your data" action={
+      <>
+        {data.allAppsLink ? <Link href={data.allAppsHref}>All apps</Link> : null}{" "}
+        {data.allTokensLink ? <Link href={data.tokensHref}>All access tokens</Link> : null}{" "}
+        <Link href={data.appsHref}>Connect an app</Link>
+      </>
+    }>
       {data.apps.slice(0, 3).map((app) => (
         <AppRow app={app} key={app.id} />
       ))}
@@ -275,7 +252,7 @@ function AppsBlock({ data }: { data: HomeData }) {
         </Text>
       ) : null}
       {data.appError ? <ReadFailure href={data.reloadHref} /> : null}
-    </section>
+    </RowGroup>
   );
 }
 

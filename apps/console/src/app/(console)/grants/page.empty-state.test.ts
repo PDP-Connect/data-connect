@@ -21,12 +21,10 @@ test("the empty section says 'now' when an app was removed, 'yet' when none was 
   assert.match(groups, /No app can read your data \$\{stopped\.length \? "now" : "yet"\}\./);
 });
 
-test("the Connect an app button looks the same on Home and on Apps", async () => {
+// First-answer fix brief: Today puts records first; Apps keeps its primary add action.
+test("Today uses a quiet Connect an app link while Apps keeps its header button", async () => {
   const home = await readFile(HOME_OVERVIEW, "utf8");
   const apps = await readFile(APPS_PAGE, "utf8");
-  // Same button maker on both pages (the grammar's one Button), so the same action has the same colour.
-  assert.match(apps, /import \{[^}]*\bbuttonClass\b[^}]*\} from "\.\.\/components\/button\.tsx"/);
-  assert.match(home, /import \{[^}]*\bbuttonClass\b[^}]*\} from "\.\.\/button\.tsx"/);
   assert.match(apps, /<Link className=\{buttonClass\(\{ tone: "filled" \}\)\} href="\/connect">/);
-  assert.match(home, /buttonClass\(\{ tone: actionEmphasis\(data\.needsVisible\)\.optional === "quiet" \? "outlined" : "filled" \}\)/);
+  assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
 });

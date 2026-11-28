@@ -8,7 +8,8 @@ import { buttonClass } from "../button.tsx";
 import { ConnectorMark } from "../connector-mark.tsx";
 import { AssistantRows } from "../../connect/assistant-rows.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
-import { sourceRecordCount } from "../../lib/source-record-count.ts";
+import { StateMark } from "../state-mark.tsx";
+import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import type { HomeData, HomeSourceRow } from "./standing-view-model.ts";
 import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data }: { data: HomeData }) {
@@ -21,6 +22,7 @@ export function HomeSetup({ data }: { data: HomeData }) {
         : []
     ),
   ];
+  const needingSources = sources.filter((source) => source.status.needsYou).length;
   return (
     <TaskPage
       title="Set up DataConnect"
@@ -48,14 +50,20 @@ export function HomeSetup({ data }: { data: HomeData }) {
               </>
             ) : (
               <>
-                {sources.map((source) => (
+                {sources.length > 2 ? (
+                  <Row
+                    name={`${sources.length} data sources`}
+                    href={data.sourcesHref}
+                    second={needingSources > 0 ? <StateMark tone="attention">{needingSources} need you</StateMark> : undefined}
+                  />
+                ) : sources.map((source) => (
                   <Row
                     key={source.id}
                     name={source.name}
                     href={source.href}
                     mark={<ConnectorMark connectorId={source.source.connector_id} name={source.name} />}
                     second={<SourceStatusText status={source.status} />}
-                    time={sourceRecordCount(source.source).count?.toLocaleString() ?? "Unknown"}
+                    time={sourceRecordCountLabel(source.source)}
                   />
                 ))}
                 <Row name="Add another" href={data.addSourceHref} add />
@@ -65,7 +73,7 @@ export function HomeSetup({ data }: { data: HomeData }) {
           {
             title: "Connect your assistant",
             state: noSources ? "later" : "current",
-            content: noSources ? <p className="rr-g-second">It reads only what you allow.</p> : <AssistantRows />,
+            content: noSources ? undefined : <AssistantRows />,
           },
           { title: "Ask it something", state: "later" },
         ]}

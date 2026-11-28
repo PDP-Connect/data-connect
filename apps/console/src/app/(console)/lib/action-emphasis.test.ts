@@ -12,9 +12,10 @@ test("the needed action is filled; the optional button goes quiet only while som
   assert.deepEqual(actionEmphasis(false), { needed: "filled", optional: "filled" });
 });
 
-test("Home and the Data sources list take their button style from that rule", () => {
+test("Today keeps its optional app link quiet; Data sources retains the button rule", () => {
   const home = read("../components/views/standing-overview.tsx");
-  assert.match(home, /actionEmphasis\(data\.needsVisible\)/);
+  // First-answer fix brief: records take priority over connecting another app.
+  assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
   assert.doesNotMatch(home, /className=\{`\$\{OUTLINED_BUTTON\} col-start-2/);
   const list = read("../sources/sources-view.tsx");
   assert.match(list, /instance\.statusWords\.needsYou \? "default" : "ghost"/);
