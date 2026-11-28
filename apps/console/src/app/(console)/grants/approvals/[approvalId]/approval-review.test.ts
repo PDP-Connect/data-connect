@@ -192,8 +192,10 @@ test("owner-device review explains the device request without exposing system te
 test("visible approval copy avoids system words in review and confirmation states", () => {
   const banned = /\b(grant|bearer|scope|manifest|stream|connector|OAuth|PKCE|DCR|JWKS)\b/i;
   // RAISE-RULES 4: technical evidence is folded into Details; visible copy stays plain.
-  assert.doesNotMatch(visibleMarkup(render(consent())), banned);
-  assert.doesNotMatch(visibleMarkup(render(consent(), true)), banned);
+  // The copy is the text a person reads; class names (a source's mark is `pdpp-connector-icon`) are not copy.
+  const text = (html: string) => visibleMarkup(html).replace(/<[^>]*>/g, " ");
+  assert.doesNotMatch(text(render(consent())), banned);
+  assert.doesNotMatch(text(render(consent(), true)), banned);
 });
 
 test("reviewed requests humanize record kinds and connector names", () => {

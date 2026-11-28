@@ -162,6 +162,21 @@
   border-radius: 999px;
 }
 
+/* Technical details folded at the foot: ids and raw answers nobody acts on. */
+.rr-g-technical > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--text-second);
+  color: var(--muted-foreground);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.rr-g-technical[open] > summary {
+  margin-bottom: 12px;
+}
+
 /* ─── Group of rows ──────────────────────────────────────────────────── */
 .rr-g-group {
   display: grid;

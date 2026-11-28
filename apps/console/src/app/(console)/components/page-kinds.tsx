@@ -38,6 +38,11 @@ type FrameProps = {
   submit?: ReactNode;
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
+  /**
+   * Technical details that live on this page (ids, raw answers nobody acts on), folded at the foot
+   * under "Technical details". The only place a page may fold anything (GRAMMAR.md 7).
+   */
+  technicalFold?: ReactNode;
   /** The page's element id, for in-page links. */
   id?: string;
   children?: ReactNode;
@@ -58,7 +63,7 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, technical, id, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, technical, technicalFold, id, children }: FrameProps) {
   return (
     <div className="rr-g-page" data-page-kind={kind} id={id}>
       <header className="rr-g-page__head">
@@ -75,9 +80,15 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, tec
       </header>
       {children ? <div className="rr-g-page__body">{children}</div> : null}
       {submit ? <div className="rr-g-page__submit">{submit}</div> : null}
-      {technical ? (
+      {technical || technicalFold ? (
         <footer className="rr-g-page__foot">
-          <TechnicalDetailsLink href={technical} />
+          {technical ? <TechnicalDetailsLink href={technical} /> : null}
+          {technicalFold ? (
+            <details className="rr-g-technical">
+              <summary>Technical details</summary>
+              {technicalFold}
+            </details>
+          ) : null}
         </footer>
       ) : null}
     </div>

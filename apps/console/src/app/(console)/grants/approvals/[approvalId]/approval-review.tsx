@@ -6,6 +6,10 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName } from "../../app-access.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
+import { buttonClass } from "@/app/(console)/components/button-class.ts";
+import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
+import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import type {
   ApprovalReview as ApprovalReviewData,
   ApprovalReviewJson,
@@ -280,22 +284,30 @@ export function ApprovalReview({
       : [appSourceName(artifact.source) ?? ""].filter(Boolean)
     : [];
   const what = sourceNames.length ? sourceNames.join(", ") : "your data";
+  const sources = artifact
+    ? artifact.version === "reference.batch-approval-review.v1"
+      ? artifact.sources.map((source) => ({ key: String(source.index), source: source.source, streams: source.resolved_streams }))
+      : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
+    : [];
+  const site = safeHref(artifact?.client.client_display?.uri);
   let decisionControl = (
-    <div className="mt-3 grid gap-3">
-      <Link className="inline-flex min-h-11 w-fit items-center rounded-[6px] bg-foreground px-3 text-[13px] font-medium text-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={`${reviewHref}?confirm=1`}>Allow</Link>
-      <p className="text-[13px] text-muted-foreground">If you don't allow it, {appName} will not get access to your data.</p>
-      <form action={denyAction}>
-        <input name="approval_id" type="hidden" value={detail.approval_id} />
-        <input name="kind" type="hidden" value={detail.kind} />
-        <input name="deny_confirmation" type="hidden" value="yes" />
-        <IcButton size="sm" type="submit" variant="ghost">Don't allow</IcButton>
-      </form>
+    <div className="rr-g-stack">
+      <p className="rr-g-second">If you don't allow it, {appName} will not get access to your data.</p>
+      <div className="rr-g-buttons">
+        <Link className={buttonClass({ filled: true, large: true })} href={`${reviewHref}?confirm=1`}>Allow</Link>
+        <form action={denyAction}>
+          <input name="approval_id" type="hidden" value={detail.approval_id} />
+          <input name="kind" type="hidden" value={detail.kind} />
+          <input name="deny_confirmation" type="hidden" value="yes" />
+          <IcButton size="lg" type="submit" variant="ghost">Don't allow</IcButton>
+        </form>
+      </div>
     </div>
   );
   if (confirm) {
     decisionControl = (
-      <form action={approveAction} className="mt-3 grid gap-3 rounded-md border border-border-strong p-4">
-        <p className="text-[13px] text-foreground">
+      <form action={approveAction} className="rr-g-stack">
+        <p>
           {detail.kind === "consent" ? `${appName} will be able to read ${what}. It keeps what it has already read if you remove access later.` : `${appName} will be able to control this device.`}
         </p>
         <input name="approval_confirmation" type="hidden" value="approve" />
@@ -307,11 +319,11 @@ export function ApprovalReview({
             <input name="approval_review_revision" type="hidden" value={detail.approval_review_revision} />
           </>
         ) : null}
-        <div className="flex flex-wrap gap-2">
-          <IcButton aria-label={`Allow ${appName}`} size="sm" type="submit">
+        <div className="rr-g-buttons">
+          <IcButton aria-label={`Allow ${appName}`} size="lg" type="submit">
             Allow
           </IcButton>
-          <a className="pdpp-caption self-center underline-offset-2 hover:underline" href={reviewHref}>
+          <a className={buttonClass({ large: true })} href={reviewHref}>
             Back
           </a>
         </div>
@@ -320,41 +332,45 @@ export function ApprovalReview({
   }
   if (detail.kind === "consent" && isBatch) {
     decisionControl = (
-      <p className="pdpp-body mt-3 rounded-md border border-border p-4">
+      <p>
           Open this request in the hosted approval page to choose which data sources to share.
       </p>
     );
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8">
-      <header className="mb-6 border-border/80 border-b pb-5">
-        <h1 className="pdpp-heading mt-1">
-          {detail.kind === "consent" ? `${appName} wants to read ${what}` : `${appName} wants control of this device`}
-        </h1>
-      </header>
+    <TaskPage
+      submit={decisionControl}
+      technicalFold={artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} /><ExactArtifactJson artifact={artifact} /></> : undefined}
+      title={detail.kind === "consent" ? `${appName} wants to read ${what}` : `${appName} wants control of this device`}
+    >
       {error ? (
-        <p
-          className="mb-5 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive"
-          role="alert"
-        >
-          This request could not be updated. Review it again before trying.
+        <p role="alert">
+          <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
         </p>
       ) : null}
-      <details className="mb-6 border-y border-border py-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
-        {artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} /><ExactArtifactJson artifact={artifact} /></> : (
-          <section aria-labelledby="owner-device-warning" className="mb-8">
-            <h2 className="pdpp-title" id="owner-device-warning">Owner device control</h2>
-            <p className="pdpp-body mt-3">This request authorizes control of the owner's device. There is no data access to review.</p>
-            <p className="pdpp-body mt-2">Request expires at {detail.kind === "owner_device" ? <IcTimestamp value={detail.expires_at} /> : null}.</p>
-          </section>
-        )}
-      </details>
-      <section aria-labelledby="decision">
-        <h2 className="pdpp-title" id="decision">Choose</h2>
-        {decisionControl}
-      </section>
-    </div>
+      {artifact ? (
+        <>
+          <RowGroup label="Who is asking">
+            <Row name={appName} second={site ?? undefined} />
+          </RowGroup>
+          <RowGroup label="Kinds of records">
+            {sources.map(({ key, source, streams }) => (
+              <Row
+                key={key}
+                mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
+                name={appSourceName(source) ?? "Data source not available"}
+                second={streams.map((stream) => humanizeFieldLabel(stream.name)).join(", ")}
+              />
+            ))}
+          </RowGroup>
+        </>
+      ) : (
+        <RowGroup label="Owner device control">
+          <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          <p>Request expires at {detail.kind === "owner_device" ? <IcTimestamp value={detail.expires_at} /> : null}.</p>
+        </RowGroup>
+      )}
+    </TaskPage>
   );
 }
