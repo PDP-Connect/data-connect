@@ -4,7 +4,7 @@
 // Round-6 lead currency correction: units without a declared currency carry no symbol.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildRecordPreview } from "./record-preview.ts";
+import { buildRecordPreview, rowPrimary } from "./record-preview.ts";
 
 test("returns null when no record body is available", () => {
   assert.equal(buildRecordPreview("message", null), null);
@@ -167,4 +167,26 @@ test("kinds without role-backed card slots render as generic previews", () => {
     assert.equal(preview?.coordinates, undefined);
     assert.equal(preview?.stats, undefined);
   }
+});
+
+test("declared title fields ending in id syllables remain human content", () => {
+  for (const field of ["grid", "paid", "solid"]) {
+    assert.equal(buildRecordPreview("titled", { [field]: "Downtown schedule" }, undefined,
+      { [field]: "primary-title" })?.title, "Downtown schedule");
+  }
+  for (const field of ["id", "ID", "uuid", "guid", "message_id", "messageId", "messageID", "message_uuid", "messageUuid", "messageGUID"]) {
+    assert.notEqual(buildRecordPreview("titled", { [field]: "Internal key" }, undefined,
+      { [field]: "primary-title" })?.title, "Internal key");
+  }
+  const preview = buildRecordPreview("generic", { grid: "Schedule", paid: true });
+  assert.deepEqual(preview?.fields?.map(field => field.name), ["grid", "paid"]);
+});
+
+
+test("row names reject raw UUID and structured fallbacks but retain an authored kind name", () => {
+  assert.equal(rowPrimary(null, "12345678-1234-1234-1234-123456789abc"), "Record");
+  assert.equal(rowPrimary(null, '{"internal":"value"}'), "Record");
+  assert.equal(rowPrimary(null, '["pop","rock"]'), "Record");
+  assert.equal(rowPrimary(null, "Saved post"), "Saved post");
+  assert.equal(rowPrimary({kind: "titled", title: "Declared name"}, "Saved post"), "Declared name");
 });
