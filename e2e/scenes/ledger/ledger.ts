@@ -1,0 +1,186 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The ledger: one entry per fault, kept OUTSIDE the repository (`--ledger <path>`). An entry's
+ * identity is the page route (ids folded), the world state that matters (world and failing dials),
+ * the defect kind and the element, so the same fault found twice, by any layer, is one entry.
+ * Statuses: open; fixed (re-proven by a recorded run); owner's call; not a fault. `verify` re-runs
+ * exactly the world, dials and page of each open or fixed entry and checks whether the quoted
+ * evidence is still on screen.
+ */
+
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+
+export type Status = "open" | "fixed" | "owner's call" | "not a fault"
+export type Grounded = "yes" | "partly" | "no" | "not a fault" | "not checked"
+
+export interface Recheck {
+  /** Scene or generated world id. */
+  readonly world: string
+  readonly dials: readonly string[]
+  readonly page: string
+  /** Words that are on screen while the fault is there. */
+  readonly quote: string
+}
+
+export interface LedgerEntry {
+  readonly id: string
+  readonly identity: { readonly route: string; readonly state: string; readonly kind: string; readonly element: string }
+  title: string
+  layers: string[]
+  severity: string
+  evidence: string[]
+  groundedBy: Grounded
+  status: Status
+  fixedBy: { readonly run: string; readonly head: string; readonly at: string } | null
+  firstSeen: string
+  lastSeen: string
+  seen: number
+  recheck: Recheck | null
+  history: { readonly at: string; readonly head: string; readonly event: string }[]
+}
+
+export interface Ledger {
+  readonly version: 1
+  entries: LedgerEntry[]
+}
+
+export interface NewFinding {
+  readonly page: string
+  readonly world: string
+  readonly dials?: string
+  readonly kind: string
+  readonly element: string
+  readonly title: string
+  readonly layer: string
+  readonly severity?: string
+  readonly evidence?: string
+  readonly quote?: string
+  readonly groundedBy?: Grounded
+}
+
+/** A route with ids folded, so /sources/cin_ab12 and /sources/cin_cd34 are one page. */
+export function routeOf(page: string): string {
+  return (
+    page
+      .split("?")[0]!
+      .replace(/\/(cin|run|grt|appr|trc|cli|dc)_[\w-]+/g, "/[id]")
+      .replace(/\/run_[\w-]+/g, "/[id]")
+      .replace(/\{[^}]+\}/g, "[id]") || "/"
+  )
+}
+
+/** The world state that matters: the world and its failing dials, sorted. */
+export function stateOf(world: string, dials = ""): string {
+  const failing = dials
+    .split(/[,\s]+/)
+    .filter(item => /=/.test(item) && !/=(ok|env|scene|real|absent|unconfigured|none)$/.test(item))
+    .sort()
+  return [world, ...failing].join(" ")
+}
+
+const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+
+export function identityOf(finding: Pick<NewFinding, "page" | "world" | "dials" | "kind" | "element">) {
+  const identity = { element: norm(finding.element), kind: norm(finding.kind), route: routeOf(finding.page), state: stateOf(finding.world, finding.dials) }
+  const id = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 12)
+  return { id, identity }
+}
+
+export function readLedger(path: string): Ledger {
+  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Ledger) : { entries: [], version: 1 }
+}
+
+export function writeLedger(path: string, ledger: Ledger): void {
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(ledger, null, 2)}\n`)
+  renameSync(`${path}.tmp`, path)
+}
+
+/** Add findings; one already in the ledger is seen again, not added twice. Returns what happened. */
+export function addFindings(ledger: Ledger, findings: readonly NewFinding[], head: string, at = new Date().toISOString()): { added: number; seenAgain: number } {
+  let added = 0
+  let seenAgain = 0
+  for (const finding of findings) {
+    const { id, identity } = identityOf(finding)
+    const existing = ledger.entries.find(entry => entry.id === id)
+    if (existing) {
+      seenAgain++
+      existing.seen++
+      existing.lastSeen = head
+      if (!existing.layers.includes(finding.layer)) existing.layers.push(finding.layer)
+      if (finding.evidence && !existing.evidence.includes(finding.evidence)) existing.evidence.push(finding.evidence)
+      existing.history.push({ at, event: `seen again by ${finding.layer}`, head })
+      continue
+    }
+    added++
+    ledger.entries.push({
+      evidence: finding.evidence ? [finding.evidence] : [],
+      firstSeen: head,
+      fixedBy: null,
+      groundedBy: finding.groundedBy ?? "not checked",
+      history: [{ at, event: `found by ${finding.layer}`, head }],
+      id,
+      identity,
+      lastSeen: head,
+      layers: [finding.layer],
+      recheck: finding.quote ? { dials: (finding.dials ?? "").split(/[,\s]+/).filter(item => /=/.test(item)), page: finding.page, quote: finding.quote, world: finding.world } : null,
+      seen: 1,
+      severity: finding.severity ?? "medium",
+      status: "open",
+      title: finding.title,
+    })
+  }
+  return { added, seenAgain }
+}
+
+/** Apply one re-run of an entry's world: is its quoted evidence still on screen? */
+export function applyRecheck(entry: LedgerEntry, stillThere: boolean, run: string, head: string, at = new Date().toISOString()): string {
+  if (stillThere) {
+    entry.lastSeen = head
+    if (entry.status === "fixed") {
+      entry.status = "open"
+      entry.fixedBy = null
+      entry.history.push({ at, event: `back: the evidence is on screen again (run ${run})`, head })
+      return "reopened"
+    }
+    entry.history.push({ at, event: `still there (run ${run})`, head })
+    return "still open"
+  }
+  if (entry.status === "open") {
+    entry.status = "fixed"
+    entry.fixedBy = { at, head, run }
+    entry.history.push({ at, event: `fixed: the evidence is gone (run ${run})`, head })
+    return "fixed"
+  }
+  entry.history.push({ at, event: `still fixed (run ${run})`, head })
+  return "still fixed"
+}
+
+export function ledgerReport(ledger: Ledger): string {
+  const open = ledger.entries.filter(entry => entry.status === "open")
+  const lines = [`# Ledger: ${ledger.entries.length} entries, ${open.length} open`, ""]
+  const bySeverity = ["high", "medium", "low"].map(severity => open.filter(entry => entry.severity === severity))
+  lines.push("## Open by severity", "")
+  ;["high", "medium", "low"].forEach((severity, index) => {
+    lines.push(`### ${severity} (${bySeverity[index]!.length})`)
+    for (const entry of bySeverity[index]!) lines.push(`- \`${entry.id}\` ${entry.identity.route} [${entry.identity.state}] ${entry.identity.kind}: ${entry.title} (layers: ${entry.layers.join(", ")}; grounded: ${entry.groundedBy}; seen ${entry.seen})`)
+    lines.push("")
+  })
+  const layers = new Map<string, number>()
+  for (const entry of open) for (const layer of entry.layers) layers.set(layer, (layers.get(layer) ?? 0) + 1)
+  lines.push("## Open by layer", "", ...[...layers].map(([layer, count]) => `- ${layer}: ${count}`), "")
+  // Trend: for each head that appears in any history, how many entries were open after it.
+  const heads = [...new Set(ledger.entries.flatMap(entry => entry.history.map(event => event.head)))]
+  lines.push("## Trend across heads (entries open after the last event at that head)", "")
+  for (const head of heads) {
+    const openAt = ledger.entries.filter(entry => {
+      const events = entry.history.filter(event => heads.indexOf(event.head) <= heads.indexOf(head))
+      const last = events[events.length - 1]
+      return last && !/^fixed|still fixed/.test(last.event)
+    }).length
+    lines.push(`- ${head}: ${openAt} open`)
+  }
+  return lines.join("\n")
+}
