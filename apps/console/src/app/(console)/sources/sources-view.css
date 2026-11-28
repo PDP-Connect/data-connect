@@ -500,3 +500,10 @@
     display: none;
   }
 }
+
+/* The list uses the same row as Home; optional actions sit at its foot. */
+.rr-s-shared-row { position: relative; padding-right: 40px; list-style: none; border-bottom: 1px solid var(--border); }
+.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: 12px; right: 0; margin: 0; }
+.rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
+.rr-s-shared-row .rr-s-row__status-parts { display: inline; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 8px 8px 0; }

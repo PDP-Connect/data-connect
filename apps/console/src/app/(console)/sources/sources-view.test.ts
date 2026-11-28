@@ -120,7 +120,7 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
   ]);
   assert.match(
     src,
-    /<Link aria-label=\{`Open \$\{instance\.displayName\}`\} className="rr-s-row__link" href=\{instance\.detailHref\}>/
+    /<Row href=\{instance\.detailHref\}/
   );
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
   assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
@@ -273,7 +273,7 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
   assert.ok(renamed, "the mixed sample must hold a renamed row");
   assert.equal(renamed.listKind, "Signal");
   const html = renderSourcesView([renamed]);
-  assert.match(html, /<span class="[^"]*rr-s-row__kind[^"]*"[^>]*>Signal<\/span>/);
+  assert.match(html, /Signal · /);
   const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);

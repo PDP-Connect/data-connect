@@ -782,3 +782,6 @@ button.rr-g-chip:focus-visible {
 .rr-g-record-day { color: var(--muted-foreground); font-size: var(--text-label); padding-block: var(--row-gap); }
 
 .rr-g-state--sentence[data-tone="attention"] { font-weight: var(--weight-plain); }
+
+/* Record fields read as text, including multi-paragraph source content. */
+.rr-g-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }

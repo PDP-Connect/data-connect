@@ -16,7 +16,7 @@ const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
 test("the sources page renders one list and no selected-source panel", async () => {
   const [view, css] = await Promise.all([readFile(VIEW_FILE, "utf8"), readFile(CSS_FILE, "utf8")]);
   assert.match(view, /aria-label="Data sources"[\s\S]*<ul className="rr-s-list">/);
-  assert.match(view, /className="rr-s-row__link" href=\{instance\.detailHref\}/);
+  assert.match(view, /<Row href=\{instance\.detailHref\}/);
   assert.doesNotMatch(view, /SourcePassport|rr-s-passport|Streams on this source/);
   assert.doesNotMatch(css, /\.rr-s-(?:item|passport|detail)\b/);
 });

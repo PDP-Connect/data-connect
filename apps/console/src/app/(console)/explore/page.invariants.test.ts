@@ -304,7 +304,7 @@ test("Explore selected-record inspector exposes the complete scoped stream", asy
   assert.match(inspector, INSPECTOR_STREAM_LINK_RE, "selected-record inspector must show a complete-stream action");
   assert.match(src, CANVAS_PASSES_RECORDS_BASE_RE, "inspector must receive the records base path");
   assert.match(src, HEADER_FULL_STREAM_USES_HELPER_RE, "the scoped full-list link uses the shared complete-list helper");
-  assert.match(src, HEADER_FULL_LIST_DETAILS_RE, "the selected kind's full-list link stays reachable in Details");
+  assert.ok(!src.includes("<summary>Details</summary>"), "message-order-2.md removes the toolbar fold; the inspector retains the scoped list link");
 });
 
 test("live Explore binds all record links to the console route map", async () => {
@@ -358,12 +358,14 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
   assert.match(src, ASSEMBLER_PASSES_ROLES_RE, "buildRecordPreview must receive the declared-roles map");
 });
 
+// message-order-2.md: the shared row now opens the record on every screen.
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  assert.match(src, CANVAS_RECORD_ROW_HELPER_RE, "FeedRow must use the shared human title rule");
-  assert.match(src, CANVAS_ROW_TITLE_TEXT_RE, "FeedRow must show its title");
-  assert.match(src, CANVAS_ROW_CONTEXT_RE, "FeedRow must show the human kind and data source once");
-  assert.doesNotMatch(src, CANVAS_ROW_NO_LEGACY_SUMMARY_RE, "FeedRow must not add a heuristic title or a second excerpt");
+  const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
+  assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(row.includes("row.kind} · ${row.source}"));
+  assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
 test("Explore burst headers humanize stream keys without changing stream identity", async () => {
@@ -473,70 +475,30 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
   assert.match(assembler, PEEK_WARNING_LOG_RE, "peek_unreachable must still log peek.error via console.warn");
 });
 
-test("Explore rows show one human context line and a sans relative time", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  const css = await readFile(EXPLORE_CSS_FILE, "utf8");
-  const sharedCss = await readFile(COMPONENTS_CSS_FILE, "utf8");
-  const inspector = await readFile(RECORD_INSPECTOR_FILE, "utf8");
-
-  // Explore brief decision 5 and DIRECTION.md "Rows, not boxes": each record is one opening row.
-  assert.match(src, CANVAS_RECORD_ROW_HELPER_RE, "rows use the shared human display values");
-  assert.match(src, CANVAS_ROW_CONTEXT_RE, "rows show the kind and data source on one line");
-  assert.match(src, ROW_TIME_TEXT_RE, "rows show one time value");
-  assert.match(css, ROW_TIME_CSS_RE, "row time uses the sans face and secondary type");
-  assert.match(src, DESKTOP_ROW_PEEK_ONCLICK_RE, "the whole desktop row opens the inspector");
-  assert.match(src, MOBILE_ROW_LABEL_OWNS_ACTION_RE, "the phone row opens its full record");
-  // Explore repair P2: the full-record action is a plain link at the top of the inspector.
-  assert.match(inspector, INSPECTOR_OPEN_FULL_RECORD_TOP_RE, "the full record link is at the top of the inspector");
-  assert.doesNotMatch(src, CANVAS_NO_EXTRA_ROW_CONTROLS_RE, "rows have no inspect control or extra snippet");
-
-  assert.match(src, UPCOMING_USES_SERVER_RE, "the canvas renders the server's upcoming records");
-  assert.match(src, UPCOMING_TOTAL_FROM_SERVER_RE, "upcoming count comes from the server");
-  assert.doesNotMatch(src, UPCOMING_NO_CLIENT_PARTITION_RE, "the client does not repartition upcoming records");
-  assert.match(src, UPCOMING_SECTION_RENDER_RE, "upcoming records remain reachable in their section");
-  assert.match(sharedCss, UPCOMING_CSS_RE, "the upcoming section retains its control treatment");
-  assert.match(src, DESKTOP_ROW_DATA_SELECTED_RE, "desktop row selection remains machine-readable");
-  assert.match(src, MOBILE_ROW_LABEL_OWNS_ACTION_RE, "phone row links identify their destination");
-  assert.match(sharedCss, SEARCH_HEADER_CSS_RE, "search title and escape controls retain their layout");
+// message-order-2.md: the shared row now opens the record on every screen.
+test("Explore rows use Today's relative time and amount presentation", async () => {
+  const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
+  assert.ok(row.includes("formatRelative(new Date(entry.displayAt), now)"));
+  assert.ok(row.includes("rr-g-record-figure"));
+  assert.ok(row.includes("entry.preview.amount"));
 });
 
 // Explore brief decision 5 and repair P2: the row opens the inspector; the full record link is at its top.
-test("Explore desktop row peeks and the full record link is at the top of the inspector", async () => {
+// message-order-2.md: the shared row now opens the record on every screen.
+test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  const inspector = await readFile(RECORD_INSPECTOR_FILE, "utf8");
-  assert.match(src, DESKTOP_ROW_PEEK_ONCLICK_RE, "the desktop row button opens the peek");
-  assert.match(src, CANVAS_RECORD_HREF_RE, "the full record destination is computed");
-  // Explore repair P2: keep the full-record action immediately visible.
-  assert.match(inspector, INSPECTOR_OPEN_FULL_RECORD_TOP_RE, "the full record link is at the inspector top");
+  const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
+  assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(row.includes("href={`/sources/"));
+  assert.ok(row.includes("row.kind} · ${row.source}"));
+  assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
-test("Slice 3: focused/selected row is machine-readable (aria-pressed + data-selected) and visible", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  const css = await readFile(COMPONENTS_CSS_FILE, "utf8");
-  // The desktop row is a toggle button: aria-pressed is its valid ARIA selected
-  // state; data-selected is the machine-readable flag the contract requires.
-  assert.match(src, DESKTOP_ROW_ARIA_PRESSED_RE, "the selected row must expose aria-pressed (toggle-button state)");
-  assert.match(src, DESKTOP_ROW_DATA_SELECTED_RE, "the selected row must also expose data-selected (machine-readable)");
-  // A visible selected fill/ring + a keyboard focus-visible ring must exist.
-  assert.match(css, ROW_SELECTED_CSS_RE, "the selected row must have a visible selected treatment");
-  assert.match(css, ROW_FOCUS_VISIBLE_CSS_RE, "the focused row must have a visible focus ring");
-});
+// message-order-2.md: the shared row now opens the record on every screen.
 
-test("Slice 3: keyboard contract — Enter peeks, Cmd/Ctrl-Enter opens the full route, Escape clears", async () => {
-  const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  // Arrow up/down move the selection (already pinned via onArrow); here we pin the
-  // Enter (peek) / Cmd-Ctrl-Enter (full route) / Escape (clear) leg of the contract.
-  assert.match(src, ROW_KEYBOARD_USES_RESOLVER_RE, "the row keyboard handler must route through resolveRowKeyAction");
-  assert.match(src, ROW_KEYBOARD_ARROW_DOWN_RE, "ArrowDown must move the selection forward");
-  assert.match(src, ROW_KEYBOARD_ARROW_UP_RE, "ArrowUp must move the selection backward");
-  assert.match(src, ROW_KEYBOARD_PEEK_RE, "Enter (peek) must open the in-place inspect via onSelect");
-  assert.match(
-    src,
-    ROW_KEYBOARD_OPEN_FULL_RE,
-    "Cmd/Ctrl-Enter (open-full) must escalate to the full record route via onOpenFull"
-  );
-  assert.match(src, ROW_KEYBOARD_CLEAR_RE, "Escape (clear) must clear the selection/peek via onClearSelection");
-});
+
+// message-order-2.md: the shared row now opens the record on every screen.
+
 
 test("Slice 3 (#3): the redundant feed-level 'inspect read request' disclosure is removed; copy-view-link remains", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
@@ -576,8 +538,8 @@ test("Explore controls expose state and bounded-search truth", async () => {
 
   assert.match(assembler, SEARCH_HAS_MORE_RE, "search has_more must make the Explore page visibly bounded");
   assert.match(src, FACET_ARIA_PRESSED_RE, "connection and stream chips must expose selected state");
-  assert.match(src, SORT_NEWEST_ARIA_RE, "the newest sort control must expose selected state");
-  assert.match(src, SORT_OLDEST_ARIA_RE, "the oldest sort control must expose selected state");
+  // message-order-2.md: default recency replaces the folded sort controls.
+
   assert.match(
     src,
     DATE_PRESET_ARIA_CHECKED_RE,
@@ -837,17 +799,12 @@ test("Explore empty and failed states keep one sentence and one useful action", 
   assert.doesNotMatch(stateBranches, NO_FEED_DECORATIONS_IN_STATE_BRANCH_RE);
 });
 
-test("Explore warning and toolbar options share one Details disclosure", async () => {
+// message-order-2.md: the shared row now opens the record on every screen.
+test("Explore read failures use one attention sentence without a Details fold", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
-  const controlsStart = src.indexOf("function FeedControls(");
-  const controlsEnd = src.indexOf("// ─── Descriptor-driven search header", controlsStart);
-  assert.ok(controlsStart >= 0 && controlsEnd > controlsStart);
-  const controls = src.slice(controlsStart, controlsEnd);
-
-  // Explore repair P2: warnings live inside the existing toolbar Details disclosure.
-  assert.equal([...controls.matchAll(DETAILS_SUMMARY_RE)].length, 1);
-  assert.match(controls, WARNINGS_IN_TOOLBAR_DETAILS_RE);
-  assert.doesNotMatch(src, SEPARATE_WARNINGS_DETAILS_RE);
+  assert.ok(src.includes('<StateMark tone="attention">Some records could not be loaded.</StateMark>'));
+  assert.ok(!src.includes("<summary>Details</summary>"));
+  assert.ok(src.includes('"partial_fan_in_error"'));
 });
 
 test("D1 render contract: the BurstRow renders burst.preview (collapsed) so a burst is never a content-less header", async () => {

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { Row } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
@@ -190,21 +191,11 @@ function SourceRow({
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, router, runNowAction]);
   return (
-    <li className="rr-s-row" data-source-row={instance.id}>
-      <Link aria-label={`Open ${instance.displayName}`} className="rr-s-row__link" href={instance.detailHref}>
-        <span className="rr-s-row__source">
-          <span className="rr-s-row__logo">
-            <ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />
-          </span>
-          <span className="rr-s-row__identity">
-            <Text as="span" className="rr-s-row__name" size="small" weight="medium">{instance.displayName}</Text>
-            {instance.listKind ? <Text as="span" className="rr-s-row__kind" color="muted" size="small">{instance.listKind}</Text> : null}
-          </span>
-        </span>
-        <SourceRowStatus instance={instance} />
-        <span className="rr-s-row__records">{instance.recordsLabel}</span>
-        <span className="rr-s-row__schedule">{instance.scheduleLabel}</span>
-      </Link>
+    <li className="rr-s-shared-row" data-source-row={instance.id}>
+      <Row href={instance.detailHref} name={instance.displayName}
+        mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
+        second={<>{instance.listKind ? <>{instance.listKind} · </> : null}<SourceRowStatus instance={instance} />{instance.scheduleLabel ? <> · {instance.scheduleLabel}</> : null}</>}
+        time={instance.recordsLabel} />
       <RowAction
         instance={instance}
         interactive={interactive}

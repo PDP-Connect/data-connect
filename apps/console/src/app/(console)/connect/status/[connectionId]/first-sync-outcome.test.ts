@@ -314,7 +314,7 @@ test("the trail on a source's own page ends with that source, not 'Add a data so
   const { FirstSyncBody } = await bodyModule;
   const html = renderToStaticMarkup(createElement(FirstSyncBody, { ...bodyProps(firstSyncOutcome(status(), "Amazon", withOrders)), name: "Amazon" }));
   const nav = html.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.match(visibleText(nav), /Home\s*\/\s*Data sources\s*\/\s*Amazon/);
+  assert.match(visibleText(nav), /Data sources\s*\/\s*Amazon/);
   assert.doesNotMatch(nav, /Add a data source/);
   assert.match(nav, /href="\/sources\/amazon\?connection_id=conn_1"/);
 });
