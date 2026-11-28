@@ -564,13 +564,15 @@ export const jobs: readonly Job[] = [
     id: "deny-request",
     kind: "change",
     outcome: checked((before, after) => {
-      const pending = (facts: WorldFacts) => (need(facts.serverPendingApprovals, "the pending approvals") as readonly { client: string | null; id: string }[]).filter(item => item.client === "Scene Assistant")
+      // The facts name the asking app by client id only: the one waiting request is the target.
+      const pending = (facts: WorldFacts) => need(facts.serverPendingApprovals, "the pending approvals") as readonly { client: string | null; id: string }[]
       const was = pending(before)
-      precondition(was.length === 1, "one request from Scene Assistant waiting")
-      if (pending(after).some(item => item.id === was[0]!.id)) return failed("the request is still waiting")
-      const apps = need(after.apps, "the apps") as readonly { name: unknown; grants: readonly { status: string }[] }[]
-      const granted = apps.some(app => app.name === "Scene Assistant" && app.grants.some(grant => grant.status === "active"))
-      return granted ? failed("Scene Assistant was given access") : pass("the request is gone and Scene Assistant got no access")
+      precondition(was.length === 1, "one request waiting")
+      const target = was[0]!
+      if (pending(after).some(item => item.id === target.id)) return failed("the request is still waiting")
+      const apps = need(after.apps, "the apps") as readonly { client?: string; name: unknown; grants: readonly { status: string }[] }[]
+      const granted = apps.some(app => app.client === target.client && app.grants.some(grant => grant.status === "active"))
+      return granted ? failed("the asking app was given access") : pass("the request is gone and the asking app got no access")
     }),
     sentence: "An app asked to read my Steam data. I don't want it to.",
     shortestPath: ["Open navigation", "Apps", "Scene Assistant", "Don't allow"],

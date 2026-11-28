@@ -281,3 +281,11 @@ test("silent-faults: a scene page with a placeholder and the seeded page it open
   assert.equal(routeKey("http://h/sources/cin_abc123?x=1"), "/sources/[id]")
   assert.equal(routeKey("/syncs/{run:a}/stream?auto_open=1"), "/syncs/[id]/stream")
 })
+
+test("deny-request: the waiting request is the target, named by its client id in the facts", () => {
+  const before = facts({ apps: [], serverPendingApprovals: [{ client: "cli_1", id: "appr_1" }] })
+  assert.equal(run("deny-request", before, facts({ apps: [], serverPendingApprovals: [] })).passed, true)
+  assert.equal(run("deny-request", before, facts({ apps: [{ client: "cli_1", grants: [{ status: "active" }], name: "Scene Assistant" }], serverPendingApprovals: [] })).passed, false, "approved, not denied")
+  assert.equal(run("deny-request", before, before).passed, false, "still waiting")
+  assert.equal(run("deny-request", facts({ apps: [], serverPendingApprovals: [] }), facts({ apps: [], serverPendingApprovals: [] })).passed, null)
+})
