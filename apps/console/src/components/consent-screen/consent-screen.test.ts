@@ -154,7 +154,8 @@ test("the consent screen uses the real @pdpp/brand-react component modules", () 
     assert.ok(new RegExp(`\\b${component}\\b`).test(CLIENT_SOURCE), `must use the real ${component}`);
   }
   // Consent brief: the decision page stays calm and keeps the purpose under a disclosure.
-  assert.match(CLIENT_SOURCE, /<details className=\{styles\.requestDetails\}>/);
+  // GRAMMAR.md 7: the raw request is folded at the foot under "Technical details", the page kind's one fold.
+  assert.match(CLIENT_SOURCE, /technicalFold=\{<pre>\{JSON\.stringify\(model, null, 2\)\}<\/pre>\}/);
 });
 
 test("the consent screen draws no theme toggle of its own", () => {

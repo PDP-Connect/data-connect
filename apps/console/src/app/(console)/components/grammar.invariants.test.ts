@@ -49,7 +49,6 @@ const NOT_YET_MOVED = new Set<string>([
   "(console)/sources/[connector]/[stream]/page.tsx",
   "(console)/sources/page.tsx",
   "(console)/sources/technical/history/page.tsx",
-  "consent/page.tsx",
 ]);
 
 /**
@@ -110,7 +109,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/[runId]/technical/page.tsx": [124, 65, 2, 1, 4],
   "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 1],
   "(console)/syncs/page.tsx": [9, 1, 0, 0, 1],
-  "consent/page.tsx": [2, 30, 0, 3, 3],
+  "consent/page.tsx": [2, 17, 0, 2, 3],
   "design-system/page.tsx": [0, 1, 1, 0, 10],
 };
 

@@ -39,6 +39,8 @@ type FrameProps = {
   action?: ReactNode;
   /** A Task's buttons, last: one filled, any outlined beside it. */
   submit?: ReactNode;
+  /** Keep the Task's buttons in view at the bottom of the window while a long page scrolls. */
+  stickySubmit?: boolean;
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
   /**
@@ -66,7 +68,7 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, technical, technicalFold, id, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, children }: FrameProps) {
   return (
     <div className="rr-g-page" data-page-kind={kind} id={id}>
       <header className="rr-g-page__head">
@@ -82,7 +84,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, tec
         {state ? <div className="rr-g-page__state">{state}</div> : null}
       </header>
       {children ? <div className="rr-g-page__body">{children}</div> : null}
-      {submit ? <div className="rr-g-page__submit">{submit}</div> : null}
+      {submit ? <div className="rr-g-page__submit" data-sticky={stickySubmit ? "" : undefined}>{submit}</div> : null}
       {technical || technicalFold ? (
         <footer className="rr-g-page__foot">
           {technical ? <TechnicalDetailsLink href={technical} /> : null}
@@ -98,7 +100,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, tec
   );
 }
 
-type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit">;
+type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
 export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode }) {
@@ -112,8 +114,8 @@ export function ThingPage({ mark, state, count, title, ...rest }: Common & { mar
 }
 
 /** Add a source, a setup step, connect an app, approve a request. */
-export function TaskPage({ submit, mark, ...rest }: Common & { submit?: ReactNode; mark?: ReactNode }) {
-  return <PageFrame kind="task" {...rest} mark={mark} submit={submit} />;
+export function TaskPage({ submit, mark, stickySubmit, ...rest }: Common & { submit?: ReactNode; mark?: ReactNode; stickySubmit?: boolean }) {
+  return <PageFrame kind="task" {...rest} mark={mark} stickySubmit={stickySubmit} submit={submit} />;
 }
 
 /** Server, a failed sync, any "what went wrong". */
