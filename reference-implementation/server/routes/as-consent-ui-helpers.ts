@@ -1171,16 +1171,18 @@ export function createConsentSourceNameLookup(
           manifest = match.manifest;
         }
       } catch {
-        return null;
+        return connectionId ? { name: null, showAccountId: true } : null;
       }
     }
-    if (!manifest) return null;
+    if (!manifest) return connectionId ? { name: null, showAccountId: true } : null;
 
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
     const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
     if (connectionId) {
+      let showAccountId = true;
       try {
         const bindings = await caps.listActiveBindingsForGrant({ connectorId: displayConnectorId, ownerSubjectId });
+        showAccountId = bindings.length > 1;
         const binding = bindings.find((candidate) => {
           const projected = caps.projectBindingForWire(candidate);
           return (projected?.connection_id || candidate.connectorInstanceId || null) === connectionId;
@@ -1193,13 +1195,18 @@ export function createConsentSourceNameLookup(
             connectorLabel,
           });
           // Like the picker row, keep the service beside the owner's connection name.
-          if (connectionName) return `${connectorLabel} · ${connectionName}`;
+          if (connectionName) {
+            const name = `${connectorLabel} · ${connectionName}`;
+            return showAccountId ? { name, showAccountId } : name;
+          }
         }
       } catch {
         // A failed connection-name read falls back to the known connector label.
       }
+      const name = matchSourceDeclaration ? `${connectorLabel} · Account ${connectionId}` : connectorLabel || null;
+      return showAccountId ? { name, showAccountId } : name;
     }
-    return matchSourceDeclaration && connectionId ? `${connectorLabel} · Account ${connectionId}` : connectorLabel || null;
+    return connectorLabel || null;
   };
 }
 
@@ -1633,22 +1640,24 @@ export interface PendingGrant {
   userCode?: string | null;
 }
 
+export type ConsentSourceName = string | { name: string | null; showAccountId: boolean } | null;
+
 export type ConsentSourceNameLookup = (source: {
   matchSourceDeclaration?: boolean;
   connectorId: string;
   connectionId: string | null;
-}) => Promise<string | null>;
+}) => Promise<ConsentSourceName>;
 
 /** Resolves owner-facing names from the source and connection ids on a pending request. */
 export async function resolvePendingSourceNames(
   pending: PendingGrant,
   resolve: ConsentSourceNameLookup
-): Promise<Array<string | null>> {
+): Promise<ConsentSourceName[]> {
   const resolveSource = async (
     source: { id?: string | null } | null | undefined,
     streams: Array<{ instance_ids?: string[] | null }> | null | undefined,
     matchSourceDeclaration = false
-  ): Promise<string | null> => {
+  ): Promise<ConsentSourceName> => {
     const connectorId = typeof source?.id === "string" ? source.id : "";
     if (!connectorId) return null;
     const connectionIds = [...new Set((streams ?? []).flatMap((stream) =>
@@ -1659,7 +1668,7 @@ export async function resolvePendingSourceNames(
     try {
       return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}) });
     } catch {
-      return null;
+      return connectionIds.length ? { name: null, showAccountId: true } : null;
     }
   };
 
@@ -2134,15 +2143,17 @@ ${ui.renderKeyValueList(items)}`,
   });
 }
 
-function sourceNameOrFallback(sourceNames: Array<string | null> | undefined, index: number, fallback: string): string {
-  return sourceNames?.[index]?.trim() || fallback;
+function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, index: number, fallback: string): string {
+  const source = sourceNames?.[index];
+  const name = typeof source === "object" && source !== null ? source.name : source;
+  return name?.trim() || fallback;
 }
 
 function buildBatchSourceCards(
   cards: PendingConsentCard[],
   ui: ConsentUiRenderer,
   selectionFormId?: string,
-  sourceNames?: Array<string | null>
+  sourceNames?: ConsentSourceName[]
 ): string {
   return cards
     .map((card, position) => {
@@ -2290,7 +2301,7 @@ function buildApproveAllForm(
   csrfToken: string | null,
   csrfFieldName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: ConsentSourceName[]
 ): string {
   const csrfInput = csrfToken
     ? `<input type="hidden" name="${ui.escapeHtml(csrfFieldName)}" value="${ui.escapeHtml(csrfToken)}" />`
@@ -2337,7 +2348,7 @@ function buildFinalBatchReviewForm(
   csrfToken: string | null,
   csrfFieldName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: ConsentSourceName[]
 ): string {
   const csrfInput = csrfToken
     ? `<input type="hidden" name="${ui.escapeHtml(csrfFieldName)}" value="${ui.escapeHtml(csrfToken)}" />`
@@ -2362,7 +2373,7 @@ function renderReviewedBatchConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: ConsentSourceName[]
 ): string {
   if (!pending.reviewRevision) {
     throw new Error("Reviewed batch consent is missing its approval revision");
@@ -2450,7 +2461,7 @@ function renderBatchConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>
+  sourceNames?: ConsentSourceName[]
 ): string {
   if (pending.review?.version === "reference.batch-approval-review.v1") {
     return renderReviewedBatchConsentHtml(
@@ -2694,7 +2705,7 @@ function renderReviewedSingleConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>,
+  sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
   const actions = buildSingleConsentActions({
@@ -2713,7 +2724,9 @@ function renderReviewedSingleConsentHtml(
     const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
     const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids));
     const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
-    return { accountId, evidence, name, streams };
+    const display = sourceNames?.[index];
+    const showAccountId = accountId !== null || (typeof display === "object" && display !== null && display.showAccountId);
+    return { accountId: showAccountId ? ids[0] : null, evidence, name, streams };
   });
   const sourceName = groups.map(group => group.name).join("; ");
   const body = [
@@ -2786,7 +2799,7 @@ export function renderPendingGrantConsentHtml(
   csrfFieldName: string,
   providerName: string,
   ui: ConsentUiRenderer,
-  sourceNames?: Array<string | null>,
+  sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
   if (pending.batch) {
@@ -2817,6 +2830,11 @@ export function renderPendingGrantConsentHtml(
 
   const requestedStreams = Array.isArray(selection.streams) ? selection.streams : [];
   const manifestStreamNames = Array.isArray(pending.manifestStreamNames) ? pending.manifestStreamNames : null;
+  const accountIds = [...new Set(requestedStreams.flatMap(stream => stream.instance_ids ?? []))];
+  const display = sourceNames?.[0];
+  const showAccountId = accountIds.length > 1 || (typeof display === "object" && display !== null && display.showAccountId);
+  const accountId = showAccountId ? accountIds.join(", ") : null;
+  const sourceName = sourceNameOrFallback(sourceNames, 0, accountId ? (URL.canParse(sourceLabel) ? sourceLabel : humanizeStreamLabel(sourceLabel)) : "") || null;
 
   const streamsBlock = buildStreamsBlock(
     requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ name })) : [stream]),
@@ -2885,7 +2903,7 @@ export function renderPendingGrantConsentHtml(
     }),
     renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
     codeBlock,
-    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceNames?.[0], requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : ""),
+    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceName, requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : "", "", "", accountId),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({

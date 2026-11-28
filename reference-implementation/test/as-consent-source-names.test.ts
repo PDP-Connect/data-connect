@@ -496,3 +496,66 @@ test("multi-account final groups visibly identify whitespace look-alike names on
 	assert.match(second, /Playlists/);
 	assert.doesNotMatch(second, /Saved tracks|Account first-account/);
 });
+
+test("one requested account shows its id on both default steps when the connector has multiple connections or counting fails", async () => {
+	for (const scenario of ["same", "lookalike", "one", "throws"]) {
+		const caps = {
+			canonicalConnectorKey: (id: string) => id,
+			getConnectorManifest: async () => ({
+				display_name: "Spotify",
+				source_declaration: { source: { id: "spotify" } },
+			}),
+			listActiveBindingsForGrant: async () => {
+				if (scenario === "throws")
+					throw new Error("connection count unavailable");
+				const first = {
+					connectorInstanceId: "cin_spotify_1",
+					display_name: "Work Listening",
+				};
+				return scenario === "one"
+					? [first]
+					: [
+							first,
+							{
+								connectorInstanceId: "cin_spotify_2",
+								display_name:
+									scenario === "lookalike"
+										? "Work  Listening"
+										: "Work Listening",
+							},
+						];
+			},
+			projectBindingForWire: (binding: {
+				connectorInstanceId: string;
+				display_name: string;
+			}) => ({
+				connection_id: binding.connectorInstanceId,
+				display_name: binding.display_name,
+			}),
+		} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+		const lookup = createConsentSourceNameLookup(caps, "owner_local");
+		for (const pending of [SINGLE_PENDING, PENDING]) {
+			const response = await invoke(
+				mount(lookup, pending),
+				"GET /consent",
+				"html",
+			);
+			assert.equal(response.statusCode, 200);
+			const html = String(response.body);
+			if (scenario === "one") {
+				assert.match(html, /Spotify · Work Listening/);
+				assert.doesNotMatch(html, /<p class="pdpp-caption">Account/);
+			} else {
+				assert.match(
+					html,
+					/<p class="pdpp-caption">Account cin_spotify_1<\/p>/,
+					scenario,
+				);
+				assert.doesNotMatch(
+					html,
+					/<p class="pdpp-caption">Account cin_spotify_2<\/p>/,
+				);
+			}
+		}
+	}
+});

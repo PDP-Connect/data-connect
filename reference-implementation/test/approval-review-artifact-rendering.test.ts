@@ -284,7 +284,7 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
-    assert.equal(withoutSourceDisplayName(html), withoutSourceDisplayName(beforeDrift), "only the display name of the frozen source may change with the catalog");
+    assert.equal(withoutLiveSourceDisplay(html), withoutLiveSourceDisplay(beforeDrift), "only server display text and count-driven caption visibility may change; grant facts stay frozen");
     assert.match(html, /FROZEN SINGLE PURPOSE/);
     const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
     const technicalHtml = await technical.text();
@@ -461,12 +461,13 @@ test("client claims are frozen in final review evidence without becoming grant r
   }
 });
 
-function withoutSourceDisplayName(html: string): string {
-  const name = html.match(/data-source-id="[^"]*" data-account-ids="[^"]*"><span>([^<]*)<\/span>/)?.[1];
-  assert.ok(name, "server-authored display name is present beside frozen identity evidence");
+function withoutLiveSourceDisplay(html: string): string {
+  const row = html.match(/(data-source-id="[^"]*" data-account-ids="([^"]*)">)(?:<div>)?<span>([^<]*)<\/span>(?:<p class="pdpp-caption">Account ([^<]*)<\/p><\/div>)?/);
+  assert.ok(row, "server-authored display is present beside frozen identity evidence");
+  if (row[4] !== undefined) assert.equal(row[4], row[2], "a count-driven caption must show the frozen account ID");
   return html
     .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2")
-    .replace(/(data-source-id="[^"]*" data-account-ids="[^"]*"><span>)[^<]*(<\/span>)/, "$1SERVER DISPLAY NAME$2");
+    .replace(row[0], `${row[1]}<span>SERVER DISPLAY NAME</span>`);
 }
 
 async function defaultPage(asUrl: string, requestUri: string): Promise<string> {
@@ -505,7 +506,7 @@ test("final default approval distinguishes two accounts of the same provider and
       await store.upsert({ ...account, displayName: "Renamed same account" });
       const renamed = await defaultPage(asUrl, requestUri);
       assert.match(renamed, /Renamed same account/);
-      assert.equal(withoutSourceDisplayName(renamed), withoutSourceDisplayName(html));
+      assert.equal(withoutLiveSourceDisplay(renamed), withoutLiveSourceDisplay(html));
     }
   } finally { await closeServer(server); }
 });
@@ -559,7 +560,7 @@ test("a changed live catalog cannot name a different source on the frozen final 
     assert.doesNotMatch(after, /DIFFERENT SOURCE|different\.example\.test/);
     assert.ok(after.includes(`data-source-id="${SOURCE_ID}"`));
     assert.ok(after.includes(`data-account-ids="${INSTANCE_ID}"`));
-    assert.equal(withoutSourceDisplayName(after), withoutSourceDisplayName(before));
+    assert.equal(withoutLiveSourceDisplay(after), withoutLiveSourceDisplay(before));
     assert.deepEqual((await finalizeJsonReview(asUrl, requestUri)).artifact, reviewed.artifact);
   } finally { await closeServer(server); }
 });
