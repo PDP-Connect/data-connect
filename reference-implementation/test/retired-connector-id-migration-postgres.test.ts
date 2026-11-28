@@ -128,7 +128,7 @@ if (POSTGRES_URL) {
       await pool.query("INSERT INTO unexpected_bindings VALUES ($1, $2), ($3, $4)", ["old", "claude_code", "new", "claude-code"]);
       await seedConnector(pool, "claude_code");
       await rearm(pool);
-      await assert.rejects(bootstrapPostgresSchema(), /renamed_connector_ids_v2.*unexpected_bindings/);
+      await assert.rejects(bootstrapPostgresSchema(), /renamed_connector_ids_v3.*unexpected_bindings/);
       assert.equal(await receiptStatus(pool), "blocked");
       assert.deepEqual(await ids(pool, "unexpected_bindings"), ["claude-code", "claude_code"]);
       assert.deepEqual(await ids(pool, "connectors"), ["claude_code"]);

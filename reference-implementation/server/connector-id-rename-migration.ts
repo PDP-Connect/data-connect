@@ -27,7 +27,8 @@ export function connectorObservationSpellings(connectorId: string): string[] {
 }
 
 /** Postgres migration receipt id. Versioned: a behavior change ships as a new id. */
-export const CONNECTOR_ID_RENAME_MIGRATION_ID = "renamed_connector_ids_v2";
+// v3 rebases retired observation history below current history; a store that completed v2 runs it once more.
+export const CONNECTOR_ID_RENAME_MIGRATION_ID = "renamed_connector_ids_v3";
 
 const ID_COLUMN_NAMES = ["connector_id", "connector_key"] as const;
 

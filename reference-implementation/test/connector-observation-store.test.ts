@@ -901,7 +901,7 @@ async function retainedRenameHistory(harness: Harness, postgres: boolean): Promi
 test("SQLite connector observation store: retained rename history reads and prunes across spellings", () => withSqlite(h => retainedRenameHistory(h, false)));
 test("Postgres connector observation store: retained rename history reads and prunes across spellings", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(h => retainedRenameHistory(h, true)));
 
-async function highRetiredRenameHistory(harness: Harness, postgres: boolean, migrate = true): Promise<void> {
+async function highRetiredRenameHistory(harness: Harness, postgres: boolean, migrate = true, fromV2Receipt = false): Promise<void> {
   const instance = uniq("high-retired-history");
   await harness.seedConnection("claude-code", instance);
   await harness.seedConnection("claude_code", instance);
@@ -915,8 +915,17 @@ async function highRetiredRenameHistory(harness: Harness, postgres: boolean, mig
     }
   }
   if (migrate) {
-    if (postgres) await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id = $1", [CONNECTOR_ID_RENAME_MIGRATION_ID]);
+    if (postgres && fromV2Receipt) {
+      // A store that completed v2 kept this shape: its receipt names v2, so only the v3 id makes it run again.
+      await postgresQuery("UPDATE storage_migration_ledger SET migration_id = 'renamed_connector_ids_v2' WHERE migration_id = $1", [CONNECTOR_ID_RENAME_MIGRATION_ID]);
+    } else if (postgres) {
+      await postgresQuery("DELETE FROM storage_migration_ledger WHERE migration_id = $1", [CONNECTOR_ID_RENAME_MIGRATION_ID]);
+    }
     await harness.reopen();
+    if (postgres && fromV2Receipt) {
+      const receipts = await postgresQuery("SELECT migration_id, status FROM storage_migration_ledger WHERE migration_id LIKE 'renamed_connector_ids_%' ORDER BY migration_id");
+      assert.deepEqual(receipts.rows, [{ migration_id: "renamed_connector_ids_v2", status: "complete" }, { migration_id: CONNECTOR_ID_RENAME_MIGRATION_ID, status: "complete" }]);
+    }
     for (let i = 1; i <= CAP; i++) {
       const current = runInput("claude-code", instance, `shared-${i}`);
       assert.deepEqual((await storeOf().get(current))?.doneBasis, current.doneBasis, "current payload wins over high retired history");
@@ -934,6 +943,7 @@ async function highRetiredRenameHistory(harness: Harness, postgres: boolean, mig
 
 test("SQLite connector observation store: high retired history stays older after rename", () => withSqlite(h => highRetiredRenameHistory(h, false)));
 test("Postgres connector observation store: high retired history stays older after rename", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(h => highRetiredRenameHistory(h, true)));
+test("Postgres connector observation store: a store that completed the v2 rename re-runs once and ends rebased", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(h => highRetiredRenameHistory(h, true, true, true)));
 test("SQLite connector observation store: allocation follows high retired history without migration", () => withSqlite(h => highRetiredRenameHistory(h, false, false)));
 test("Postgres connector observation store: allocation follows high retired history without migration", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, () => withPostgres(h => highRetiredRenameHistory(h, true, false)));
 

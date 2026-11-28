@@ -350,7 +350,7 @@ test("unexpected unique collisions roll back and identify the migration, table a
     const db = initDb(path);
     db.exec("CREATE TABLE unexpected_bindings (id TEXT PRIMARY KEY, connector_id TEXT UNIQUE)");
     db.exec("INSERT INTO unexpected_bindings VALUES ('old', 'claude_code'), ('new', 'claude-code')");
-    assert.throws(() => migrateRenamedConnectorIdsSqlite(db), /renamed_connector_ids_v2.*unexpected_bindings/);
+    assert.throws(() => migrateRenamedConnectorIdsSqlite(db), /renamed_connector_ids_v3.*unexpected_bindings/);
     assert.deepEqual(ids(db, "unexpected_bindings"), ["claude-code", "claude_code"]);
     closeDb();
     assert.throws(
@@ -358,7 +358,7 @@ test("unexpected unique collisions roll back and identify the migration, table a
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.ok(error.message.includes(path));
-        assert.match(error.message, /renamed_connector_ids_v2.*unexpected_bindings/);
+        assert.match(error.message, /renamed_connector_ids_v3.*unexpected_bindings/);
         return true;
       }
     );
