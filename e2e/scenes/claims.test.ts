@@ -44,7 +44,9 @@ test("of many processes racing for one claim, exactly one wins, and its claim go
   const dir = scratch()
   try {
     const file = join(dir, "18702")
-    const racer = `import { claim } from ${JSON.stringify(join(import.meta.dirname, "claims.ts"))}\nconst won = claim(${JSON.stringify(file)}, "race")\nprocess.stdout.write(won ? "won" : "lost")\nawait new Promise(done => setTimeout(done, 300))\n`
+    // Held until all six have decided (see the takeover race below for why).
+    const decided = join(dir, "decided")
+    const racer = `import { claim } from ${JSON.stringify(join(import.meta.dirname, "claims.ts"))}\nimport { appendFileSync, readFileSync } from "node:fs"\nconst won = claim(${JSON.stringify(file)}, "race")\nprocess.stdout.write(won ? "won" : "lost")\nappendFileSync(${JSON.stringify(decided)}, "x")\nconst until = Date.now() + 60000\nwhile (Date.now() < until && readFileSync(${JSON.stringify(decided)}, "utf8").length < 6) await new Promise(done => setTimeout(done, 50))\n`
     const script = join(dir, "racer.mts")
     writeFileSync(script, racer)
     const runs = execFileSync(
@@ -77,7 +79,10 @@ test("of many processes taking over a dead owner's claim, exactly one wins", () 
     const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" })
     const file = join(dir, "18703")
     writeFileSync(file, JSON.stringify({ pid: Number(dead.stdout), what: "port" }))
-    const racer = `import { claim } from ${JSON.stringify(join(import.meta.dirname, "claims.ts"))}\nconst won = claim(${JSON.stringify(file)}, "race")\nprocess.stdout.write(won ? "won" : "lost")\nawait new Promise(done => setTimeout(done, 400))\n`
+    // Each racer holds its result until all eight have decided: a winner that exits early releases the
+    // claim, and a racer still starting up (slow on a loaded machine) would then win it fairly.
+    const decided = join(dir, "decided")
+    const racer = `import { claim } from ${JSON.stringify(join(import.meta.dirname, "claims.ts"))}\nimport { appendFileSync, readFileSync } from "node:fs"\nconst won = claim(${JSON.stringify(file)}, "race")\nprocess.stdout.write(won ? "won" : "lost")\nappendFileSync(${JSON.stringify(decided)}, "x")\nconst until = Date.now() + 60000\nwhile (Date.now() < until && readFileSync(${JSON.stringify(decided)}, "utf8").length < 8) await new Promise(done => setTimeout(done, 50))\n`
     const script = join(dir, "racer.mts")
     writeFileSync(script, racer)
     const runs = execFileSync("bash", ["-c", `for i in 1 2 3 4 5 6 7 8; do ${JSON.stringify(process.execPath)} --import tsx ${JSON.stringify(script)} & done; wait`], { encoding: "utf8" })
