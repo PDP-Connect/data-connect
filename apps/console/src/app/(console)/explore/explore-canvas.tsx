@@ -1423,7 +1423,6 @@ function FeedControls({
         </div>
       </div>
 
-      <ActiveFilterChips chips={chips} onClearAll={onClearAll} />
       {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
 
     </div>

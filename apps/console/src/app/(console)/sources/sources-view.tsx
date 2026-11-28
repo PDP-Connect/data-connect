@@ -112,9 +112,7 @@ export function SourcesView({
           </div>
         ) : null}
 
-        <div className="rr-s-columns" aria-hidden="true">
-          <span>Data source</span><span>Status</span><span className="rr-s-columns__records">Records</span><span>Schedule</span><span /><span />
-        </div>
+
         <ul className="rr-s-list">
           {filteredRows.map((instance) => (
             <SourceRow
