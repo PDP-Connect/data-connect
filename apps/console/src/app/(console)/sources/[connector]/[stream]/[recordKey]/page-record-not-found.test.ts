@@ -50,7 +50,8 @@ const DETECTS_HTTP_404_410 =
 const CALLS_NOT_FOUND = /notFound\(\)/;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
 const BRITTLE_REGEX = /\/\\\(404\\\)\//;
-const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
+// Round-6: the shared row projection owns the human kind and declared secondary.
+const HUMAN_KIND_RE = /exploreRecordSecond\(\{stream: streamName/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const KIND_TITLE_FALLBACK_RE = /const detailPreview = recordTitlePreview\(/;
 const OMITS_REDUNDANT_KIND_CRUMB_RE = /\.\.\.\(recordCrumb \? \[\{ label: recordCrumb \}\] : \[\]\)/;
@@ -98,7 +99,9 @@ test("the record page humanizes the kind breadcrumb and uses the kind name when 
   // Round 3 item 2: all console surfaces use the shared connection-name rule.
   assert.match(src, SHARED_CONNECTION_NAME_RE);
   // message-order-2.md: the source is on the same second line as its record row.
-  assert.ok(src.includes(" · {sourceLabel} · {updatedAt}"));
+  // Round-6: the record head uses the same declared secondary/source rule as its row.
+  assert.ok(src.includes("exploreRecordSecond({stream: streamName"));
+  assert.ok(src.includes("connectionDisplayName: sourceLabel"));
   // DIRECTION.md, “What must stay true” #4: keep the existing detail address and align its title with the kind row.
   assert.match(src, KIND_TITLE_FALLBACK_RE);
   assert.ok(src.includes("title={detailPreview.title}"));
