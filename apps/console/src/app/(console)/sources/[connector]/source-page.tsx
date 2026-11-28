@@ -1,3 +1,5 @@
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
@@ -179,6 +181,7 @@ function manualUploadHrefForConnection(
 }
 
 export interface ConnectorPageModel {
+  newestRecords?: ExplorerFeedEntry[];
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -476,6 +479,20 @@ export default async function ConnectorPage({
   // its stall watchdog against real time. This page is `force-dynamic`, so the
   // instant is fresh on every request.
   const now = new Date().toISOString();
+  if (!practiceModel) {
+    try {
+      // Defer the shared assembler until the real route loads; renderer tests
+      // and practice models keep their own data boundary.
+      const [{ assembleExplorerData }, { liveDashboardDataSource }] = await Promise.all([
+        import("@pdpp/operator-ui/explore/explore-data-assembler"),
+        import("../../lib/data-source.ts"),
+      ]);
+      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
+      model.newestRecords = records.feed.slice(0, 3);
+    } catch {
+      model.newestRecords = undefined;
+    }
+  }
   const updates = practiceModel
     ? undefined
     : buildSourceUpdateModel(
@@ -904,6 +921,7 @@ function ConnectorPageView({
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
       </RowGroup> : null}
+      {!neverConnected && model.newestRecords?.length ? <RowGroup label="Newest records">{model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />)}</RowGroup> : null}
       {!neverConnected ? apps : null}
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={[...recentRuns.filter(isRunningSync), ...recentRuns.filter((run) => !isRunningSync(run))]} /> : null}
