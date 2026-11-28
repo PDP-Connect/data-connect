@@ -13,6 +13,7 @@ import { disableSubscriptionAction } from "./disable-action.ts"
 import { webhookHost, webhookNotice, type WebhookScope, webhookState } from "./webhook-model.ts"
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx"
 import { StateMark } from "../components/state-mark.tsx"
+import { Field } from "../components/field.tsx"
 export function WebhookList({
   rows,
   names,
@@ -78,7 +79,7 @@ export function WebhookDetail({
             {confirm ? (
               <form
                 action={disableSubscriptionAction}
-                className="rr-g-stack"
+                className="rr-g-form"
                 aria-label="Stop messages"
               >
                 <input
@@ -87,14 +88,10 @@ export function WebhookDetail({
                   value={row.subscription_id}
                 />
                 <input name="return_to" type="hidden" value={returnTo} />
-                <label className="rr-g-stack">
-                  Reason (optional)
-                  <IcInput name="reason" />
-                  <span className="rr-g-second">
-                    Keep the reason short.
-                  </span>
-                </label>
-                <label className="rr-g-buttons">
+                <Field help="Keep the reason short." id={`reason-${row.subscription_id}`} label="Reason (optional)">
+                  <IcInput id={`reason-${row.subscription_id}`} name="reason" />
+                </Field>
+                <label className="rr-g-check">
                   <input
                     type="checkbox"
                     name="confirm_disable"
@@ -104,7 +101,7 @@ export function WebhookDetail({
                   I understand this stops messages to this address. The app can turn
                   them back on.
                 </label>
-                <div className="rr-g-buttons">
+                <div className="rr-g-form__submit">
                   <IcButton disabled={practice} type="submit">
                     Stop
                   </IcButton>

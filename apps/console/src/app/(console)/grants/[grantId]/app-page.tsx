@@ -121,8 +121,8 @@ export function AppPage({
             return (
               <Row
                 action={canRead ? (
-                  <IcButton onClick={() => removal.setQuestion(key)} variant="ghost">
-                    Remove {name}
+                  <IcButton aria-label={`Remove ${name}`} onClick={() => removal.setQuestion(key)} variant="ghost">
+                    Remove
                   </IcButton>
                 ) : undefined}
                 key={key}

@@ -84,7 +84,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/deployment/technical/page.tsx": [53, 29, 2, 1, 3],
   "(console)/deployment/tokens/page.tsx": [1, 0, 0, 0, 5],
   "(console)/deployment/tokens/technical/page.tsx": [41, 24, 0, 0, 0],
-  "(console)/device-exporters/page.tsx": [49, 26, 0, 0, 1],
+  "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [7, 4, 0, 8, 0],

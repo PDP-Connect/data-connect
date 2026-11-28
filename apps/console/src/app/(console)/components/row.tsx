@@ -16,7 +16,7 @@
  * something passes `onClick` from a client component.
  */
 
-import { ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -35,6 +35,10 @@ export type RowProps = Trailing & {
    * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
    */
   href?: string | undefined;
+  /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
+  external?: boolean | undefined;
+  /** The list's add row ("+ Create a token"): the name in the accent colour after a plus. */
+  add?: boolean | undefined;
   /** The row opens something on this page (a confirm, a field): the whole row is a button. */
   onClick?: (() => void) | undefined;
   /** Only for removal and a failure that lost something. */
@@ -64,22 +68,29 @@ function Inner({ mark, name, second, trail }: { mark?: ReactNode; name: ReactNod
 }
 
 const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" />;
+const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, mark, href, onClick, tone, children, id, label, expanded, htmlFor, time, action, control } = props;
+  const { name, second, mark, href, external, add, onClick, tone, children, id, label, expanded, htmlFor, time, action, control } = props;
   const pressable = Boolean(href || onClick);
-  const trail = time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (pressable ? chevron : null);
+  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable ? chevron : null);
   const common = {
-    className: "rr-g-row",
+    className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
     "data-row": label,
     "data-tone": tone,
   };
-  const inner = <Inner mark={mark} name={name} second={second} trail={trail} />;
+  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
   // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
-  if (href) {
+  if (href && external) {
+    row = (
+      <a {...common} href={href} id={id}>
+        {inner}
+      </a>
+    );
+  } else if (href) {
     row = (
       <Link {...common} href={href} id={id}>
         {inner}
@@ -156,17 +167,7 @@ export function EmptyRows({
   return (
     <>
       <p className="rr-g-empty">{note}</p>
-      {add ? (
-        add.href ? (
-          <Link className="rr-g-row rr-g-row--add" data-row="add" href={add.href}>
-            <Inner name={`+ ${add.label}`} trail={null} />
-          </Link>
-        ) : (
-          <button className="rr-g-row rr-g-row--add" data-row="add" onClick={add.onClick} type="button">
-            <Inner name={`+ ${add.label}`} trail={null} />
-          </button>
-        )
-      ) : null}
+      {add ? <Row add href={add.href} label="add" name={add.label} onClick={add.href ? undefined : add.onClick} /> : null}
     </>
   );
 }

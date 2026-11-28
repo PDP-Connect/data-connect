@@ -1,0 +1,26 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * One form field (GRAMMAR, round 2): the label (13px/500) above, the control (40px), one help line
+ * (13px) under it. Fields stack in a `.rr-g-form`; the form's submit sits directly under the last
+ * field at the regular button size, so the group reads as one unit:
+ *
+ *   form.rr-g-form
+ *     Field (id "token-name", label "Name") around the input with id "token-name"
+ *     div.rr-g-form__submit around the submit button
+ *
+ * `id` ties the label to the control; the control carries the same id.
+ */
+
+import type { ReactNode } from "react";
+
+export function Field({ id, label, help, children }: { id?: string | undefined; label: ReactNode; help?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="rr-g-field">
+      {id ? <label className="rr-g-field__label" htmlFor={id}>{label}</label> : <span className="rr-g-field__label">{label}</span>}
+      {children}
+      {help ? <p className="rr-g-field__help">{help}</p> : null}
+    </div>
+  );
+}

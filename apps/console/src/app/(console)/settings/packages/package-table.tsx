@@ -42,14 +42,22 @@ function PackageRowView({ row }: { row: PackageRow }) {
       Uninstall
     </IcButton>
   ) : null;
+  // GRAMMAR.md 3: one trailing button. A package that can be both updated and uninstalled opens
+  // its two actions as rows.
+  const [open, setOpen] = useState(false);
+  const both = Boolean(update && uninstall);
   return (
     <div data-testid={`package-row-${row.connectorKey}`}>
       <Row
-        action={update || uninstall ? <span className="rr-g-buttons">{update}{uninstall}</span> : undefined}
+        action={both ? undefined : (update ?? uninstall ?? undefined)}
+        expanded={both ? open : undefined}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+        label="package"
         name={row.displayName}
+        onClick={both ? () => setOpen(!open) : undefined}
         second={row.version ?? undefined}
       >
+        {both && open ? <div className="rr-g-buttons">{update}{uninstall}</div> : null}
         {error ? (
           <div className="rr-g-stack" role="alert">
             <StateMark tone="attention">{packagesCopy.couldNot}</StateMark>

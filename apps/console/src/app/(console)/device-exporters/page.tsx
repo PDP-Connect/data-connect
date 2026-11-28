@@ -49,8 +49,7 @@ export default async function DeviceExportersPage({
     return (
       <RecordroomShellWithPalette>
         <CollectorPage>
-          <CollectorList devices={practice} practice />
-          <CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />
+          <CollectorList add={<CollectorSetup collectorConnectorIds={["sample"]} referenceBaseUrl="https://maple.example.test" practice />} devices={practice} practice />
         </CollectorPage>
       </RecordroomShellWithPalette>
     )
@@ -132,12 +131,18 @@ export default async function DeviceExportersPage({
           />
         ) : null}
 
-        <CollectorSetup
+        <CollectorList
+          add={
+            <CollectorSetup
+              collectorConnectorIds={collectorConnectorIds}
+              defaultConnectorId={defaultConnectorId}
+              referenceBaseUrl={referenceBaseUrl}
+            />
+          }
           collectorConnectorIds={collectorConnectorIds}
-          defaultConnectorId={defaultConnectorId}
+          devices={devices}
           referenceBaseUrl={referenceBaseUrl}
         />
-        <CollectorList devices={devices} collectorConnectorIds={collectorConnectorIds} referenceBaseUrl={referenceBaseUrl} />
       </CollectorPage>
     </RecordroomShellWithPalette>
   )

@@ -99,7 +99,7 @@ test("enrollment action only mints packaged local collector enrollment codes", a
 test("device setup uses plain labels and keeps technical steps in Details", async () => {
   const src = await read(FORM_PATH);
   // DIRECTION.md §What the look is for: use plain words and keep technical instructions folded under Details.
-  assert.match(src, /ToolbarField label="Data source"/);
+  assert.match(src, /<Field id="collector-connector" label="Data source">/);
   // DIRECTION.md §What the look is for: the setup form names its next action in familiar words.
   assert.match(src, /Create setup code/);
   // DIRECTION.md §What the look is for: machine commands stay in a folded Details section.

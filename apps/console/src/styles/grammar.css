@@ -305,18 +305,21 @@
 .rr-g-row[data-mark] + .rr-g-row__more {
   padding-left: calc(var(--row-mark) + var(--row-gap));
 }
-/* Flex, not grid: when the name and a long button do not both fit (a phone), the button moves
-   under the text instead of squeezing the name to a few words a line. */
+/* The trailing item sits on the row's first line, at the right; the name takes the rest. A row never
+   gets a second line holding only a button: an action whose label does not fit beside the name is a
+   link row (the action lives on the page it opens) or has a shorter label (GRAMMAR.md 3). */
 .rr-g-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--row-gap);
-  row-gap: 8px;
   min-height: var(--row-min);
   padding-block: 8px;
   color: inherit;
   text-decoration: none;
+}
+.rr-g-row[data-mark] {
+  grid-template-columns: var(--row-mark) minmax(0, 1fr) auto;
 }
 a.rr-g-row:hover,
 button.rr-g-row:hover {
@@ -336,7 +339,6 @@ button.rr-g-row {
   cursor: pointer;
 }
 .rr-g-row__mark {
-  flex: none;
   display: inline-flex;
   width: var(--row-mark);
   height: var(--row-mark);
@@ -347,7 +349,6 @@ button.rr-g-row {
 }
 .rr-g-row__text {
   display: grid;
-  flex: 1 1 12rem;
   min-width: 0;
 }
 .rr-g-row__name {
@@ -367,9 +368,6 @@ button.rr-g-row {
   color: var(--muted-foreground);
 }
 .rr-g-row__trail {
-  flex: none;
-  max-width: 100%;
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -396,8 +394,64 @@ button.rr-g-row {
   align-items: center;
   min-height: var(--row-min);
   margin: 0;
+  padding-block: 0;
+  line-height: 22px;
   font-size: var(--text-row);
   color: var(--muted-foreground);
+}
+
+/* ─── Form: fields, then the submit right under them ─────────────────── */
+.rr-g-form {
+  display: grid;
+  gap: 16px;
+  max-width: 28rem;
+  min-width: 0;
+}
+.rr-g-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.rr-g-field__label {
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--foreground);
+}
+.rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select) {
+  width: 100%;
+  min-height: var(--field-height);
+  font-size: var(--text-row);
+}
+.rr-g-field textarea {
+  width: 100%;
+  font-size: var(--text-row);
+}
+/* A field cannot carry the invisible 44px hit area a button has, so on a touch screen it is drawn 44px. */
+@media (pointer: coarse) {
+  .rr-g-field :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), select) {
+    min-height: 44px;
+  }
+}
+.rr-g-field__help {
+  margin: 0;
+  font-size: var(--text-second);
+  line-height: 20px;
+  color: var(--muted-foreground);
+}
+.rr-g-form__submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -4px;
+}
+/* A checkbox field: the box and its sentence on one line. */
+.rr-g-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: var(--text-row);
 }
 
 /* ─── State mark: a dot, then the words ─────────────────────────────── */
@@ -497,7 +551,14 @@ button.rr-g-row {
   font-weight: 500;
   border-radius: var(--radius-control);
 }
-.pdpp-btn--lg {
+/* A button that asked for the old 44px floor (`min-h-11`) draws the regular size; its press area is the
+   hit area (globals.css). */
+.pdpp-btn.min-h-11,
+[data-slot="button"].min-h-11 {
+  min-height: var(--button-regular);
+}
+.pdpp-btn--lg,
+.pdpp-btn--lg.min-h-11 {
   min-height: var(--button-large);
   padding: 0 18px;
   font-size: var(--text-button-large);

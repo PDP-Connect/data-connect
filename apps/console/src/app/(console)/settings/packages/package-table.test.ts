@@ -47,7 +47,9 @@ test("Update shows only when a newer version exists; Uninstall only when no data
 // Design banned list 2: package, version, update, uninstall (and version numbers) are allowed on this page only.
 test("the packages table uses only the allowed words, no badges, and no fold", async () => {
   const { PackageTable } = await tableModule;
-  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
+  // GRAMMAR.md 3: a row has one trailing button, so each action is checked on a row that has only it.
+  const single = rows.flatMap((row) => row.updateTo && row.canUninstall ? [{ ...row, canUninstall: false }, { ...row, connectorKey: `${row.connectorKey}-2`, updateTo: null }] : [row]);
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows: single }));
   assert.deepEqual(bannedCopyProblems(html, { allowWords: ["package", "version number"] }), []);
   assert.match(html, />Update</);
   assert.match(html, />Uninstall</);

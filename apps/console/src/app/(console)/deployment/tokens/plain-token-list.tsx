@@ -12,20 +12,25 @@ import {
 } from "./actions.ts"
 import { madeDate, type TokenGroup, type TokenRemoval } from "./token-model.ts"
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx"
+import { Field } from "../../components/field.tsx"
 export function PlainTokenList({
   groups,
   practice = false,
+  add,
 }: {
   groups: TokenGroup[]
   practice?: boolean
+  /** The list's add row, last (GRAMMAR.md 8). */
+  add?: React.ReactNode
 }) {
   return (
-    <RowGroup>
+    <RowGroup label="Tokens">
       {groups.length ? (
         groups.map(group => <TokenRow key={group.key} group={group} practice={practice} />)
       ) : (
         <EmptyRows note="No tokens yet." />
       )}
+      {add}
     </RowGroup>
   )
 }
@@ -141,15 +146,19 @@ function TokenRow({
           {group.clientId ? (
             <Row name="Rename" onClick={() => setRename(!rename)} second="The name shown in DataConnect" expanded={rename}>
               {rename ? (
-                <form action={renameOwnerTokenAction} className="rr-g-buttons">
+                <form action={renameOwnerTokenAction} className="rr-g-form">
                   <input type="hidden" name="client_id" value={group.clientId} />
-                  <IcInput aria-label={`Name for ${group.name}`} name="client_name" defaultValue={group.name} required />
-                  <IcButton disabled={practice} type="submit">
-                    Save name
-                  </IcButton>
-                  <IcButton variant="ghost" onClick={() => setRename(false)}>
-                    Cancel
-                  </IcButton>
+                  <Field id={`rename-${group.key}`} label={`Name for ${group.name}`}>
+                    <IcInput id={`rename-${group.key}`} name="client_name" defaultValue={group.name} required />
+                  </Field>
+                  <div className="rr-g-form__submit">
+                    <IcButton disabled={practice} type="submit">
+                      Save name
+                    </IcButton>
+                    <IcButton variant="ghost" onClick={() => setRename(false)}>
+                      Cancel
+                    </IcButton>
+                  </div>
                 </form>
               ) : null}
             </Row>

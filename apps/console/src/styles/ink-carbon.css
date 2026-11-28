@@ -160,6 +160,8 @@
   --text-button: 14px;
   --text-button-large: 15px;
   --chip: 32px;
+  /* Forms: one field height. */
+  --field-height: 40px;
   --state-dot: 8px;
 
   /* ─── Legacy aliases (explorer/labs compatibility) ──────────── */

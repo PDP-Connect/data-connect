@@ -15,5 +15,5 @@ test("the app page puts the warning before Remove access, and says 'not read yet
   const page = await read("./[grantId]/app-page.tsx");
   assert.ok(page.indexOf("could not confirm who runs this app") < page.indexOf('name="Remove access"'));
   assert.match(page, /source\.neverRead && app\.lastRead/);
-  assert.match(page, /Remove \{name\}/);
+  assert.match(page, /aria-label=\{`Remove \$\{name\}`\}/);
 });

@@ -38,30 +38,28 @@ export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
       <RowGroup label="Checks">
         {rows.map((row) => {
           const needsYou = row.status === "error" || row.status === "warn";
-          const action = row.action
-            ? row.href
-              ? <Link className={buttonVariants({ variant: "ghost" })} href={row.href}>{row.action}</Link>
-              : row.action === "Restart DataConnect."
-                ? <IcButton variant="ghost" onClick={() => setRestart(!restart)}>How to restart DataConnect</IcButton>
-                : null
-            : null;
+          const second = needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence;
+          // GRAMMAR.md 3: a check's fix is the row itself (a link to where it is done, or the
+          // instruction it opens), never a button on a line of its own.
+          if (row.action && row.href) return <Row href={row.href} key={row.name} label="check" name={row.name} second={second} />;
+          if (row.action === "Restart DataConnect.") {
+            return (
+              <Row expanded={restart} key={row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second}>
+                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
+              </Row>
+            );
+          }
           return (
-            <Row
-              action={action ?? undefined}
-              key={row.name}
-              label="check"
-              name={row.name}
-              second={needsYou ? <StateMark tone="attention">{row.sentence}</StateMark> : row.sentence}
-            >
-              {row.action && !action ? <p className="rr-g-second">{row.action}</p> : null}
+            <Row key={row.name} label="check" name={row.name} second={second}>
+              {row.action ? <p className="rr-g-second">{row.action}</p> : null}
             </Row>
           );
         })}
       </RowGroup>
-      {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
     </>
   );
 }
+
 function TechnicalServerChecks({ inputs }: { inputs: ServerInputs }) {
   const browserOrigin = useBrowserOrigin();
   const refreshProbe = useRefreshTokenProbe();

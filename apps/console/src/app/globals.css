@@ -141,26 +141,18 @@ textarea::placeholder {
   opacity: 1 !important;
 }
 
-/* Round 11 (F3): a button that draws its own box is drawn 44px high on a touch screen, not only given an
-   invisible hit area. Unlayered, so it also beats `.pdpp-btn--sm { min-height: 0 }` and the operator-ui
-   size variants (`h-7`, `h-8`), which carry their own heights. One rule for every button. */
+/* Round 11 (F3) drew every button 44px high on a touch screen. Round 2 of the grammar (owner's
+   decision): a button is drawn at one of the two sizes (36px regular, 44px large, grammar.css) and its
+   press area is at least 44px through the invisible hit area in the base layer above, which every
+   `button`, `a[href]` and `[role="button"]` gets on a coarse pointer. These controls carry their own
+   position, so they get the same hit area here, outside any layer. */
 @media (pointer: coarse) {
-  .pdpp-btn,
-  [data-slot="button"],
-  [class~="group/button"],
   .rr-lens,
   .rr-x-queryinput__chevron,
   .rr-x-queryinput__jump,
   .rr-x-toolbar-button,
   .rr-x-chip__x,
   .rr-x-datechip__x {
-    /* !important: several of these carry their own min-height or height from page sheets of equal weight. */
-    min-height: 44px !important;
+    position: relative;
   }
-}
-
-/* The brand sheet gives `.pdpp-btn--sm` min-height: 0 outside any layer, which beats the `min-h-11`
-   utility. A small button that asks for the touch floor gets it here, once. */
-.pdpp-btn--sm.min-h-11 {
-  min-height: 44px;
 }

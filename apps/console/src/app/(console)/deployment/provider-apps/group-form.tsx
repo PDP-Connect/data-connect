@@ -3,7 +3,8 @@
 
 import { IcButton, IcInput } from "@pdpp/brand-react";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
-import { Row, RowGroup } from "../../components/row.tsx";
+import { Field } from "../../components/field.tsx";
+import { RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 
 // One field within a group's single form. Only `label` is ever rendered — the
@@ -16,10 +17,10 @@ import { StateMark } from "../../components/state-mark.tsx";
 // the DOM for the owner (or anyone reading a page source dump) to see.
 function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number] }) {
   return (
-    <Row
-      htmlFor={`field-${field.logical_key}`}
-      name={field.label}
-      second={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+    <Field
+      help={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+      id={`field-${field.logical_key}`}
+      label={field.label}
     >
       <IcInput
         autoComplete="off"
@@ -28,7 +29,7 @@ function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number]
         placeholder={field.configured ? "Leave blank to keep the current value" : "Enter value"}
         type={field.secret ? "password" : "text"}
       />
-    </Row>
+    </Field>
   );
 }
 
@@ -59,20 +60,18 @@ export function GroupForm({
 }) {
   const allConfigured = group.fields.every((field) => field.configured);
   return (
-    <form action={action}>
-      <input name="identity_group" type="hidden" value={group.identity_group} />
-      <RowGroup label={group.provider_identity_label}>
+    <RowGroup label={group.provider_identity_label}>
+      <form action={action} className="rr-g-form">
+        <input name="identity_group" type="hidden" value={group.identity_group} />
         {group.fields.map((field) => (
           <FieldInput field={field} key={field.logical_key} />
         ))}
-        <div className="rr-g-stack">
-          <div>
-            <IcButton type="submit" variant="ghost">
-              {allConfigured ? "Update" : "Save"}
-            </IcButton>
-          </div>
+        <div className="rr-g-form__submit">
+          <IcButton type="submit" variant="ghost">
+            {allConfigured ? "Update" : "Save"}
+          </IcButton>
         </div>
-      </RowGroup>
-    </form>
+      </form>
+    </RowGroup>
   );
 }

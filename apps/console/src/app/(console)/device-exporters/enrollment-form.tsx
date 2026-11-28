@@ -7,7 +7,7 @@ import { SupportCopy } from "../components/support-copy.tsx";
 import { IcButton, IcInput } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
-import { Callout, ToolbarField } from "@pdpp/operator-ui/components/primitives";
+import { Field } from "../components/field.tsx";
 import { useActionState, useState } from "react";
 import { pdppLocalCollectorEnrollCommand, pdppLocalCollectorRunCommand } from "@/lib/pdpp-cli-command.ts";
 import { createEnrollmentCodeAction } from "./actions.ts";
@@ -71,25 +71,24 @@ export function EnrollmentForm({
   }
 
   return (
-    <Callout
-      description="Create a short-lived code to set up a collector on another device."
-      surface="human"
-      title="Set up a collector"
-    >
-      <form action={formAction} className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_auto] lg:items-end">
-        <ToolbarField label="Data source">
-          <IcInput defaultValue={defaultConnectorId} name="connector_id" placeholder="claude-code" required />
-        </ToolbarField>
-        <ToolbarField label="Name on device">
-          <IcInput name="local_binding_name" placeholder="personal-laptop" required />
-        </ToolbarField>
-        <ToolbarField label="Device name">
-          <IcInput name="display_name" placeholder="the owner's laptop" />
-        </ToolbarField>
+    <div className="rr-g-stack">
+      <p className="rr-g-second">Create a short-lived code to set up a collector on another device.</p>
+      <form action={formAction} className="rr-g-form">
+        <Field id="collector-connector" label="Data source">
+          <IcInput defaultValue={defaultConnectorId} id="collector-connector" name="connector_id" placeholder="claude-code" required />
+        </Field>
+        <Field id="collector-binding" label="Name on device">
+          <IcInput id="collector-binding" name="local_binding_name" placeholder="personal-laptop" required />
+        </Field>
+        <Field id="collector-display" label="Device name">
+          <IcInput id="collector-display" name="display_name" placeholder="the owner's laptop" />
+        </Field>
         <input name="expires_in_seconds" type="hidden" value="900" />
-        <IcButton disabled={pending || practice} type="submit">
-          {pending ? "Creating…" : "Create setup code"}
-        </IcButton>
+        <div className="rr-g-form__submit">
+          <IcButton disabled={pending || practice} type="submit">
+            {pending ? "Creating…" : "Create setup code"}
+          </IcButton>
+        </div>
       </form>
 
       {state.ok === false ? (
@@ -266,6 +265,6 @@ export function EnrollmentForm({
           </div>
         </div>
       ) : null}
-    </Callout>
+    </div>
   );
 }

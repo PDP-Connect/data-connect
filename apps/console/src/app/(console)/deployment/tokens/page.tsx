@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { SupportCopy } from "../../components/support-copy.tsx";
-import { IcButton, IcInput } from "@pdpp/brand-react"
 import { buttonClass } from "../../components/button-class.ts"
 import { CopyField } from "../../components/copy-field.tsx"
 import { ListPage } from "../../components/page-kinds.tsx"
@@ -13,6 +12,7 @@ import { takeOwnerBootstrapFlow } from "../../lib/operator-bootstrap.ts"
 import { issueOwnerTokenAction } from "./actions.ts"
 import { loadTokenGroups } from "./token-data.ts"
 import { PlainTokenList } from "./plain-token-list.tsx"
+import { CreateTokenRow } from "./create-token-row.tsx"
 import {
   buildTokenPractice,
   tokenGroups,
@@ -90,23 +90,8 @@ export default async function TokensPage({
               </Link>
             </div>
           </RowGroup>
-        ) : (
-          <form action={issueOwnerTokenAction} className="rr-g-stack">
-            <label htmlFor="token-name">Name</label>
-            <div className="rr-g-buttons">
-              <IcInput
-                id="token-name"
-                name="name"
-                placeholder="Backup script"
-                required
-              />
-              <IcButton disabled={Boolean(practice)} type="submit">
-                Create a token
-              </IcButton>
-            </div>
-          </form>
-        )}
-        <PlainTokenList groups={groups} practice={Boolean(practice)} />
+        ) : null}
+        <PlainTokenList add={created ? undefined : <CreateTokenRow action={issueOwnerTokenAction} practice={Boolean(practice)} />} groups={groups} practice={Boolean(practice)} />
       </ListPage>
     </RecordroomShellWithPalette>
   )

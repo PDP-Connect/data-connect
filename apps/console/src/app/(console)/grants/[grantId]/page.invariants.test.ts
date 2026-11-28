@@ -19,11 +19,12 @@ test("the app page asks before removing all registrations or one source", () => 
 });
 test("the per-row Remove control on an app's page is 44px tall on a coarse pointer", () => {
   const source = read("./app-page.tsx");
-  const at = source.indexOf("Remove {name}");
+  // GRAMMAR.md 3 (round 2): the row's button says "Remove"; its name is for a screen reader.
+  const at = source.indexOf("aria-label={`Remove ${name}`}");
   assert.ok(at > 0);
   // GRAMMAR.md 5: it is the row's one outlined button, an IcButton; the coarse-pointer rule in
   // globals.css draws every .pdpp-btn 44px tall on a touch screen.
-  const button = source.slice(source.lastIndexOf("<IcButton", at), at);
+  const button = source.slice(at, source.indexOf(">", at));
   assert.match(button, /variant="ghost"/);
 });
 // Round 8 B2: a source the owner just removed leaves "What it can read" at once; the rule is deriveAppReadingView (app-access.test.ts).

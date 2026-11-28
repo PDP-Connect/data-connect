@@ -15,7 +15,10 @@ export function CollectorList({
   practice = false,
   collectorConnectorIds = [],
   referenceBaseUrl,
+  add,
 }: {
+  /** The list's add row ("+ Set up a collector"), after the empty line or the first group's rows. */
+  add?: React.ReactNode
   devices: DeviceExporter[]
   practice?: boolean
   collectorConnectorIds?: readonly string[]
@@ -26,8 +29,9 @@ export function CollectorList({
   const groups = collectorGroups(devices)
   if (groups.every(group => group.devices.length === 0))
     return (
-      <RowGroup>
+      <RowGroup label="Collectors">
         <EmptyRows note="No collectors yet." />
+        {add}
       </RowGroup>
     )
   return (
@@ -121,6 +125,7 @@ export function CollectorList({
             {index === 2 && group.devices.length > 5 && !showAll ? (
               <Row name={`Show all ${group.devices.length}`} onClick={() => setShowAll(true)} />
             ) : null}
+            {group === groups.find(candidate => candidate.devices.length) ? add : null}
           </RowGroup>
         ) : null
       )}

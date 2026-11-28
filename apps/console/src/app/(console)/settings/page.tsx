@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next"
-import { buttonClass } from "../components/button-class.ts"
 import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
 import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
-import { OpenExternalLink } from "../components/open-external-link.tsx"
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
@@ -54,10 +52,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <NotificationsRow practice={!!practice} />
         </RowGroup>
         <RowGroup label="Updates">
-          <Row
-            action={<OpenExternalLink className={buttonClass()} href="https://github.com/PDP-Connect/data-connect/releases">See the latest version</OpenExternalLink>}
-            name={`DataConnect ${identity.version}`}
-          />
+          <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
         </RowGroup>
         <RowGroup label="Advanced" note="For scripts, other devices, and people who run DataConnect on a server.">

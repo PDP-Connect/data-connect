@@ -26,16 +26,15 @@ test("the row menu trigger is 44px on a coarse pointer", () => {
   assert.match(coarse, /\.rr-s-menu-trigger[^{}]*\{[^}]*(height|min-height):\s*44px/);
 });
 
-// Round 7 (F30, F47): `.pdpp-btn--sm` sets min-height: 0 outside any layer, so the Tailwind class
-// `min-h-11` on a small button lost and the button drew 33px tall.
-test("a small button that asks for min-h-11 gets it, whatever the brand sheet says", () => {
-  assert.match(globals, /\.pdpp-btn--sm\.min-h-11\s*\{[^}]*min-height:\s*44px/);
-});
-
-// Round 11 (F3): the drawn box of a button is 44px on a touch screen; the invisible hit area is not enough.
-test("buttons that draw a box get a 44px min-height under a coarse pointer, outside any layer", () => {
-  const rule = /@media \(pointer: coarse\) \{\s*\.pdpp-btn,\s*\[data-slot="button"\],\s*\[class~="group\/button"\],[^{]*\{[^}]*min-height: 44px !important;/.exec(globals);
-  assert.ok(rule, "one unlayered coarse-pointer rule for every button");
+// Round 11 (F3) drew every button 44px tall on a touch screen. The grammar (round 2, owner's decision):
+// the drawn button is 36px or 44px; the press area is at least 44px through an invisible hit area.
+test("every button's press area is at least 44px on a coarse pointer, without drawing it 44px", () => {
+  const hitArea = /@media \(pointer: coarse\) \{\s*@layer base \{\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\) \{\s*position: relative;\s*\}\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\)::after \{[^}]*width: max\(100%, 44px\);\s*height: max\(100%, 44px\);/;
+  assert.match(globals, hitArea);
+  assert.doesNotMatch(globals, /min-height: 44px !important/);
+  assert.doesNotMatch(globals, /\.pdpp-btn--sm\.min-h-11/);
+  const grammar = readFileSync(join(here, "..", "..", "styles", "grammar.css"), "utf8");
+  assert.match(grammar, /\.pdpp-btn\.min-h-11,\s*\[data-slot="button"\]\.min-h-11 \{\s*min-height: var\(--button-regular\);/);
 });
 
 // Round 11 (F27): an outlined button has one size, in the brand sheet and in operator-ui.
@@ -47,7 +46,7 @@ test("every button draws one of the two sizes whatever size it asks for", () => 
   assert.match(tokens, /--button-regular: 36px;/);
   assert.match(tokens, /--button-large: 44px;/);
   assert.match(grammar, /\.pdpp-btn,\s*\.pdpp-btn--sm,\s*\.pdpp-btn--ghost\.pdpp-btn--sm \{\s*min-height: var\(--button-regular\);/);
-  assert.match(grammar, /\.pdpp-btn--lg \{\s*min-height: var\(--button-large\);/);
+  assert.match(grammar, /\.pdpp-btn--lg,\s*\.pdpp-btn--lg\.min-h-11 \{\s*min-height: var\(--button-large\);/);
   const sizes = read("operator-ui/src/ui/button.tsx");
   for (const size of ["default", "sm", "xs"]) assert.match(sizes, new RegExp(`\\n\\s+${size}: "h-9 `), size);
   assert.match(sizes, /\n\s+lg: "h-11 /);

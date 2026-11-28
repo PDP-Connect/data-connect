@@ -19,6 +19,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test, { mock } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -117,7 +118,9 @@ test("tokens show truthful permissions, made date and a one-time secret", async 
   assert.match(page, /Copy it now\. You won’t see it again\./);
   assert.match(page, /takeOwnerBootstrapFlow\(params\.flow\)/);
   assert.doesNotMatch(page, /getOwnerBootstrapFlow\(params\.flow\)/);
-  assert.match(page, /Create a token/);
+  // GRAMMAR.md 8 (round 2): "Create a token" is the list's add row, which opens its one field.
+  assert.match(page, /<CreateTokenRow action=\{issueOwnerTokenAction\}/);
+  assert.match(readFileSync(`${HERE}create-token-row.tsx`, "utf8"), /name="Create a token"/);
   assert.match(list, /Can read everything/);
   assert.match(list, /madeDate/);
   assert.doesNotMatch(list, /Last used/);
