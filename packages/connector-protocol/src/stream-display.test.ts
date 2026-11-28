@@ -21,3 +21,26 @@ test("placement defaults use declared containment only, and explicit roles win",
   }
   assert.throws(() => parseFeedRole("hidden"), /feed_role/);
 });
+
+test("self references and pure cycles remain rows, while a cycle with a parent is a part", () => {
+  const self = {
+    name: "messages",
+    parent_streams: ["messages"],
+    query: { expand: [{ name: "same" }] },
+    relationships: [{ name: "same", stream: "messages" }],
+  };
+  assert.equal(streamFeedRole(self, [self]), "row");
+  const a = { name: "a", parent_streams: ["b"] };
+  const b = { name: "b", parent_streams: ["a"] };
+  assert.equal(streamFeedRole(a, [a, b]), "row");
+  assert.equal(streamFeedRole(b, [a, b]), "row");
+  const rooted = { ...b, parent_streams: ["a", "root"] };
+  assert.equal(streamFeedRole(a, [a, rooted, { name: "root" }]), "part");
+  assert.equal(streamFeedRole(rooted, [a, rooted]), "part");
+  assert.equal(streamFeedRole({ ...a, display: { feed_role: "row" } }, [a, rooted]), "row");
+  const x = { name: "x", query: { expand: [{ name: "y" }] }, relationships: [{ name: "y", stream: "y" }] };
+  const y = { name: "y", query: { expand: [{ name: "x" }] }, relationships: [{ name: "x", stream: "x" }] };
+  assert.equal(streamFeedRole(x, [x, y]), "row");
+  assert.equal(streamFeedRole(y, [x, y]), "row");
+  assert.equal(streamFeedRole({ name: "child", parent_streams: ["a"] }, [a, b]), "part");
+});

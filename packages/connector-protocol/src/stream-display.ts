@@ -27,11 +27,48 @@ export function streamFeedRole(stream: FeedStream, streams: readonly FeedStream[
   if (explicit) {
     return explicit;
   }
-  const parentDeclared = Array.isArray(stream.parent_streams) && stream.parent_streams.length > 0;
-  const expandedByParent = streams.some((parent) =>
-    parent.query?.expand?.some((expand) =>
-      parent.relationships?.some((relation) => relation.name === expand.name && relation.stream === stream.name)
-    )
-  );
-  return parentDeclared || expandedByParent ? "part" : "row";
+  const parents = declaredParents([...streams, stream]);
+  const ancestors = (name: string): Set<string> => {
+    const seen = new Set<string>();
+    const pending = [name];
+    while (pending.length) {
+      const current = pending.pop();
+      if (current === undefined || seen.has(current)) {
+        continue;
+      }
+      seen.add(current);
+      pending.push(...(parents.get(current) ?? []));
+    }
+    return seen;
+  };
+  // A cycle alone has no containing record. An ancestor outside it supplies one.
+  for (const parent of ancestors(stream.name)) {
+    if (parent !== stream.name && !ancestors(parent).has(stream.name)) {
+      return "part";
+    }
+  }
+  return "row";
+}
+
+/** Normalize both declaration forms into child-to-parent edges. */
+function declaredParents(streams: readonly FeedStream[]): Map<string, Set<string>> {
+  const parents = new Map<string, Set<string>>();
+  for (const item of streams) {
+    const declared = parents.get(item.name) ?? new Set<string>();
+    for (const name of Array.isArray(item.parent_streams) ? item.parent_streams : []) {
+      if (typeof name === "string" && name !== item.name) {
+        declared.add(name);
+      }
+    }
+    parents.set(item.name, declared);
+    for (const expand of item.query?.expand ?? []) {
+      const target = item.relationships?.find((relation) => relation.name === expand.name)?.stream;
+      if (target && target !== item.name) {
+        const childParents = parents.get(target) ?? new Set<string>();
+        childParents.add(item.name);
+        parents.set(target, childParents);
+      }
+    }
+  }
+  return parents;
 }
