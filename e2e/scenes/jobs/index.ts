@@ -178,7 +178,10 @@ export const jobs: readonly Job[] = [
     shortestPath: ["Open navigation", "Settings", "Server"],
     start: "/",
     uses: ["search"],
-    validFirstSteps: ["Open navigation"],
+    // Added after the first walks (2026-11-28): all six walkers tested search by searching (a source,
+    // Browse records, the search box) instead of reading the Server page. The first six walks were
+    // scored against the set without it.
+    validFirstSteps: ["Open navigation", "Synced", "Browse records"],
     worlds: ["sources-one", "deployment-search-stale"],
   },
   {
