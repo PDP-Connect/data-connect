@@ -23,7 +23,8 @@ import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataR
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
 import { CopyField } from "../(console)/components/copy-field.tsx";
-import { CheckPage, ListPage, TaskPage, ThingPage } from "../(console)/components/page-kinds.tsx";
+import { CheckPage, DocumentPage, ListPage, TaskPage, TechnicalPage, ThingPage } from "../(console)/components/page-kinds.tsx";
+import { Field } from "../(console)/components/field.tsx";
 import { EmptyRows, Row, RowGroup } from "../(console)/components/row.tsx";
 import { StateMark } from "../(console)/components/state-mark.tsx";
 import { Button } from "../(console)/components/button.tsx";
@@ -78,67 +79,157 @@ const Tile = ({ letter }: { letter: string }) => (
   </span>
 );
 
+/** One specimen: what it is, when to use it, then the shape itself. */
+function Spec({ name, use, children }: { name: string; use: string; children: React.ReactNode }) {
+  return (
+    <RowGroup label={name} note={use}>
+      <div className="rr-g-stack">{children}</div>
+    </RowGroup>
+  );
+}
+
 function GrammarSpecimens() {
   return (
     <div style={{ display: "grid", gap: "3rem" }}>
-      <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
-        <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing">
-          <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
-          <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
-          <Row action={<a className={buttonClass()} href="#pause">Pause</a>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
-          <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
-          <Row name="Plain row" second="No trailing" />
-        </RowGroup>
-        <RowGroup label="Empty list">
-          <EmptyRows add={{ href: "#create", label: "Create a token" }} note="Tokens you create appear here." />
-        </RowGroup>
-      </ListPage>
-      <ThingPage
-        mark={<Tile letter="V" />}
-        state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
-        technical="#technical"
-        title="Thing page"
-        trail={[{ href: "#sources", label: "Data sources" }, { label: "Venmo" }]}
-      >
-        <RowGroup label="Manage">
-          <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
-          <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
-        </RowGroup>
-        <RowGroup label="Remove">
-          <Row href="#remove" name="Remove Venmo" second="Deletes its records from this computer." tone="danger" />
-        </RowGroup>
-      </ThingPage>
-      <TaskPage
-        intro="One sentence about the task."
-        submit={<><button className={buttonClass({ size: "large", tone: "filled" })} type="button">Allow</button><button className={buttonClass({ size: "large" })} type="button">Don't allow</button></>}
-        title="Task page"
-        trail={[{ href: "#apps", label: "Apps" }]}
-      >
-        <RowGroup label="What will be shared">
-          <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />
-        </RowGroup>
-        <RowGroup label="Copy field">
-          <CopyField label="Server address" value="https://x.example" />
-        </RowGroup>
-      </TaskPage>
-      <CheckPage technical="#technical" title="Check page" verdict="One thing needs you: the background service is stopped.">
-        <RowGroup label="Checks">
-          <Row name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} action={<a className={buttonClass()} href="#start">Start it</a>} />
-          <Row name="Database" second={<StateMark>Fine</StateMark>} />
-        </RowGroup>
-      </CheckPage>
-      <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: 12 }}>
-        <button className={buttonClass({ size: "large", tone: "filled" })} type="button">Large filled</button>
-        <button className={buttonClass({ size: "large" })} type="button">Large outlined</button>
-        <button className={buttonClass({ tone: "filled" })} type="button">Regular filled</button>
-        <button className={buttonClass()} type="button">Regular outlined</button>
-        <button className={buttonClass({ tone: "danger" })} type="button">Remove</button>
-        <span className="rr-g-chip">Chip</span>
-        <StateMark tone="attention">Attention</StateMark>
-        <StateMark tone="accent">Accent</StateMark>
-        <StateMark tone="danger">Danger</StateMark>
-        <StateMark>None</StateMark>
-      </div>
+      <Spec name="ListPage" use="A page that lists things (Data sources, Apps, Tokens, Settings). At most one head button: the add.">
+        <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary="3 sources, 1 needs you" technical="#technical" title="List page">
+          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
+            <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
+            <Row href="#time" name="Link row with a time" second="Second line" time="2 hours ago" />
+            <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
+            <Row control={<input aria-label="Switch" type="checkbox" />} name="Row with a switch" second="Stored in this browser" />
+            <Row external href="#release" name="DataConnect 0.7.63" second="See the latest version" />
+            <Row name="Plain row" second="No trailing" />
+          </RowGroup>
+          <RowGroup label="Empty list, with its add row">
+            <EmptyRows add={{ href: "#create", label: "Create a token" }} note="Tokens you create appear here." />
+          </RowGroup>
+          <RowGroup label="Empty list, nothing to add here">
+            <EmptyRows note="No app has read your data yet." />
+          </RowGroup>
+        </ListPage>
+      </Spec>
+      <Spec name="ThingPage" use="One thing (a source, an app, a sync, a record). Its mark and name, a state line with its one action, then groups; actions are rows, Remove is the last group.">
+        <ThingPage
+          mark={<Tile letter="V" />}
+          state={<><StateMark tone="attention">Needs you: sign in again</StateMark><a className={buttonClass({ tone: "filled" })} href="#sign-in">Sign in again</a></>}
+          technical="#technical"
+          title="Thing page"
+          trail={[{ href: "#sources", label: "Data sources" }, { label: "Venmo" }]}
+        >
+          <RowGroup label="Manage">
+            <Row href="#rename" name="Rename" second="The name shown in DataConnect" />
+            <Row href="#again" name="Copy everything again" second="Starts over. Your records and sign-in are kept while it runs." />
+          </RowGroup>
+          <RowGroup label="Remove">
+            <Row href="#keep" name="Disconnect" second="Syncing stops. Your records stay." />
+            <Row href="#remove" name="Delete Venmo" second="Deletes its records from this computer." tone="danger" />
+          </RowGroup>
+        </ThingPage>
+      </Spec>
+      <Spec name="TaskPage" use="Something the person does once (add a source, a setup step, approve a request). The facts to decide are on the page, never folded; one filled button, last; full width only on a phone.">
+        <TaskPage
+          intro="One sentence about the task."
+          submit={<><Button size="large" tone="filled">Allow</Button><Button size="large" tone="outlined">Don't allow</Button></>}
+          title="Task page"
+          trail={[{ href: "#apps", label: "Apps" }]}
+        >
+          <RowGroup label="What will be shared">
+            <Row mark={<Tile letter="G" />} name="Gmail" second="Messages, labels" />
+          </RowGroup>
+          <RowGroup label="Copy field">
+            <CopyField label="Server address" value="https://x.example" />
+          </RowGroup>
+        </TaskPage>
+      </Spec>
+      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row's action.">
+        <CheckPage technical="#technical" title="Check page" verdict="One thing needs you: the background service is stopped.">
+          <RowGroup label="Checks">
+            <Row action={<Button tone="outlined">Start it</Button>} name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} />
+            <Row name="Database" second={<StateMark>Fine</StateMark>} />
+          </RowGroup>
+        </CheckPage>
+      </Spec>
+      <Spec name="TechnicalPage" use="The page Technical details opens: ids, raw answers and logs. The one kind that sets raw values in monospace and may fold.">
+        <TechnicalPage title="Technical details" trail={[{ href: "#settings", label: "Settings" }, { label: "Technical details" }]}>
+          <RowGroup label="Ids">
+            <Row name="Connection" second={<code>conn_8f2a91</code>} />
+          </RowGroup>
+          <RowGroup label="Last answer">
+            <pre>{'{ "status": "ok", "records": 1204 }'}</pre>
+          </RowGroup>
+        </TechnicalPage>
+      </Spec>
+      <Spec name="DocumentPage" use="Something to read (Privacy): headings and paragraphs at reading width.">
+        <DocumentPage title="Document page">
+          <h2>What leaves this computer</h2>
+          <p>Only what you choose to share, with the apps you choose.</p>
+        </DocumentPage>
+      </Spec>
+      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task's one filled button and the action of a needs-you row. Tone: filled is the page's one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label's. A link drawn as a button takes buttonClass({ size, tone }).">
+        <div className="rr-g-buttons">
+          <Button size="large" tone="filled">Large filled</Button>
+          <Button size="large" tone="outlined">Large outlined</Button>
+          <Button size="large" tone="danger">Large danger</Button>
+        </div>
+        <div className="rr-g-buttons">
+          <Button tone="filled">Regular filled</Button>
+          <Button tone="outlined">Regular outlined</Button>
+          <Button tone="danger">Remove</Button>
+          <Button tone="quiet">Show all 12</Button>
+          <Button tone="link">Limit what it sees</Button>
+          <Button disabled tone="outlined">Disabled</Button>
+        </div>
+        <div className="rr-g-buttons">
+          <a className={buttonClass({ tone: "filled" })} href="#link">A link drawn filled</a>
+          <a className={buttonClass()} href="#link">A link drawn outlined</a>
+        </div>
+      </Spec>
+      <Spec name="Field" use="Every form: label above, a 40px control, one help line under, the submit right under the fields at the regular size.">
+        <form className="rr-g-form">
+          <Field help="The name shown in DataConnect." id="ds-name" label="Name">
+            <input defaultValue="Venmo personal" id="ds-name" />
+          </Field>
+          <Field id="ds-password" label="Password">
+            <input id="ds-password" placeholder="At least 15 characters" type="password" />
+          </Field>
+          <Field id="ds-select" label="How often">
+            <select defaultValue="hour" id="ds-select"><option value="hour">Every hour</option><option value="day">Every day</option></select>
+          </Field>
+          <Field help="A number is drawn narrow." id="ds-number" label="Days to copy">
+            <input defaultValue={30} id="ds-number" type="number" />
+          </Field>
+          <Field id="ds-text" label="Why are you changing this?">
+            <textarea id="ds-text" rows={2} />
+          </Field>
+          <label className="rr-g-check" htmlFor="ds-check">
+            <input id="ds-check" type="checkbox" />
+            <span>A choice is a box and its sentence on one line.</span>
+          </label>
+          <div className="rr-g-form__submit">
+            <Button tone="filled" type="button">Save</Button>
+            <Button tone="outlined" type="button">Cancel</Button>
+          </div>
+        </form>
+      </Spec>
+      <Spec name="CopyField" use="A value the person copies (an address, a command): the value in tabular type and a small Copy inside the field.">
+        <CopyField label="Server address" value="https://dataconnect.example" />
+      </Spec>
+      <Spec name="StateMark" use="One way to say state: attention (needs you), accent (happening now), danger (only a failure that lost something, and removal), none. Never a typed ! or a bordered box.">
+        <div className="rr-g-buttons">
+          <StateMark tone="attention">Attention</StateMark>
+          <StateMark tone="accent">Accent</StateMark>
+          <StateMark tone="danger">Danger</StateMark>
+          <StateMark>None</StateMark>
+        </div>
+      </Spec>
+      <Spec name="Small marks" use="A filter chip (32px, one height), the page tag above a title, a value shown once to be kept.">
+        <div className="rr-g-buttons">
+          <span className="rr-g-chip">Last 7 days</span>
+          <span className="rr-g-tag">Experimental</span>
+        </div>
+        <pre className="rr-g-code">ABCD-EFGH-IJKL-MNOP</pre>
+      </Spec>
     </div>
   );
 }
@@ -205,29 +296,6 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
           <Tag>identity</Tag>
           <Tag>read-only</Tag>
           <Tag>v1.2.0</Tag>
-        </div>
-      </Section>
-
-      {/* ─── Buttons ─── */}
-      <Section title="Buttons">
-        <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <Button tone="filled">Default</Button>
-          <Button tone="filled">Approve 3 streams</Button>
-          <Button tone="outlined">Cancel</Button>
-          <Button tone="danger">Revoke</Button>
-        </div>
-        <div style={{ alignItems: "center", display: "flex", flexWrap: "wrap", gap: "0.75rem" }}>
-          <Button tone="filled">Default sm</Button>
-          <Button tone="filled">
-            Approve
-          </Button>
-          <Button tone="outlined">
-            Keep
-          </Button>
-          <Button tone="danger">
-            Revoke
-          </Button>
-          <Button tone="filled" disabled>Disabled</Button>
         </div>
       </Section>
 

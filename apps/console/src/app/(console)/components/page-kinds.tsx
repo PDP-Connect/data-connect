@@ -14,7 +14,7 @@
  *                  kind where raw values are set in monospace and folds are allowed
  *   DocumentPage   something to read (Privacy): the head, then prose at reading width
  *
- * Sizes come from the Grammar tokens in styles/ink-carbon.css, drawn by styles/grammar.css.
+ * Sizes come from the role tokens in styles/grammar-tokens.css, drawn by styles/grammar.css.
  */
 
 import Link from "next/link";

@@ -15,7 +15,8 @@
      .rr-g-state   StateMark (state-mark.tsx)
      .rr-g-copy    CopyField (copy-field.tsx)
      .pdpp-btn     the two button sizes, for every button in the console
-   Every size here is a token from ink-carbon.css ("Grammar" block).
+   Every size here is a role token from grammar-tokens.css; this sheet holds no
+   raw size, weight or colour of its own (grammar.invariants.test.ts).
    Unlayered on purpose: it must win over page utilities and the brand sheet.
    ═══════════════════════════════════════════════════════════════════════════ */
 

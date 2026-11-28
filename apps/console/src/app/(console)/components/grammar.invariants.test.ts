@@ -99,7 +99,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/day/page.tsx": [9, 1, 0, 0, 4],
   "(console)/syncs/page.tsx": [9, 1, 0, 0, 3],
   "consent/page.tsx": [2, 17, 0, 2, 2],
-  "design-system/page.tsx": [0, 1, 1, 0, 10],
+  "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 
 const KEYS = ["ownSpacing", "ownFontSize", "listWithoutRow", "fold", "filledButtons"] as const;
