@@ -30,7 +30,10 @@ export type RowProps = Trailing & {
   name: ReactNode;
   second?: ReactNode;
   mark?: ReactNode;
-  /** The row is a link: the whole row is the press target, with a chevron unless it shows a time. */
+  /**
+   * The row is a link: the whole row is the press target, with a chevron unless it shows a time.
+   * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
+   */
   href?: string | undefined;
   /** The row opens something on this page (a confirm, a field): the whole row is a button. */
   onClick?: (() => void) | undefined;
