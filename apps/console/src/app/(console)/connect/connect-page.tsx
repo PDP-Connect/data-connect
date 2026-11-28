@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { TaskPage } from "../components/page-kinds.tsx";
 import { EmptyRows, Row, RowGroup } from "../components/row.tsx";
+import { buttonClass } from "../components/button.tsx";
 import Link from "next/link";
 import type { AppAccess } from "../grants/app-access.ts";
 import { assistantInstructions, claudeCodeCommand } from "./assistant-instructions.ts";
@@ -45,33 +46,40 @@ export function ConnectView({ origin, apps }: { origin: string; apps: AppAccess[
         <CopyAddress address={mcpEndpoint(origin)} />
       </RowGroup>
       <RowGroup label="2. Add it to your assistant">
-        {assistantInstructions.map((assistant) => (
-          <section className="min-w-0" key={assistant.name}>
-            <div className="rr-g-stack">
-              <p className="rr-g-value">{assistant.name}</p>
-              {needsRemote && REMOTE_ONLY_ASSISTANTS.has(assistant.name) ? (
-                <p className="rr-g-second">
+        {assistantInstructions.map((assistant) => {
+          const remoteOnly = needsRemote && REMOTE_ONLY_ASSISTANTS.has(assistant.name);
+          return (
+            <Row
+              action={assistant.help ? (
+                <a aria-label={`${assistant.name}'s help`} className={buttonClass()} href={assistant.help} rel="noreferrer" target="_blank">
+                  Help
+                </a>
+              ) : undefined}
+              key={assistant.name}
+              label="assistant"
+              name={assistant.name}
+              second={remoteOnly ? (
+                <>
                   Not available until remote access is on.{" "}
                   <Link className="underline underline-offset-4" href="/settings/remote-access">
                     Set up remote access
                   </Link>
-                </p>
-              ) : (
-                <ol className="rr-g-steps">
-                  {assistant.steps.map((step) => (
-                    <li key={step}>{step}</li>
-                  ))}
-                </ol>
+                </>
+              ) : undefined}
+            >
+              {remoteOnly ? null : (
+                <div className="rr-g-stack">
+                  <ol className="rr-g-steps">
+                    {assistant.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                  {assistant.name === "Claude Code" ? <CopyAddress address={claudeCodeCommand(origin)} command /> : null}
+                </div>
               )}
-              {assistant.name === "Claude Code" ? <CopyAddress address={claudeCodeCommand(origin)} command /> : null}
-              {assistant.help ? (
-                <a className="rr-g-second" href={assistant.help} rel="noreferrer" target="_blank">
-                  {assistant.name}'s help
-                </a>
-              ) : null}
-            </div>
-          </section>
-        ))}
+            </Row>
+          );
+        })}
       </RowGroup>
       <RowGroup label="3. Say what it may read">
         <p>Your assistant opens a DataConnect page. Tick what it may read and press Allow.</p>

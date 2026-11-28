@@ -700,6 +700,25 @@ code.rr-g-copy__value {
   font-size: var(--text-button-large);
   font-weight: var(--weight-button-large);
 }
+/* A line of filters over a list: selects, a date and a checkbox, each the regular button's height. */
+.rr-g-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-inline) var(--gap-stack);
+  min-width: 0;
+}
+.rr-g-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-tight);
+  min-height: var(--button-regular);
+  font-size: var(--text-button);
+  color: var(--foreground);
+}
+.rr-g-filters .rr-g-select {
+  max-width: 100%;
+}
 /* A select beside a filter's Apply: the regular button's height. */
 .rr-g-select {
   min-height: var(--button-regular);

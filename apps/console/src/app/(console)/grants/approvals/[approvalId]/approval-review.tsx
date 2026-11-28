@@ -387,7 +387,7 @@ export function ApprovalReview({
             ))}
           </RowGroup>
           <RowGroup label="For how long">
-            <Row name={howLong} />
+            <p>{howLong}</p>
           </RowGroup>
         </>
       ) : (

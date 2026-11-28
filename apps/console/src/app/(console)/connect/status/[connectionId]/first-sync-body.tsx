@@ -3,7 +3,7 @@
 
 import { TechnicalDetailsLink } from "../../../components/technical-details-link.tsx";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
-import { DataList } from "@pdpp/operator-ui/components/primitives";
+import { Row, RowGroup } from "../../../components/row.tsx";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
@@ -51,32 +51,28 @@ function ArrivedList({
 	missing?: Extract<FirstSyncOutcome, { kind: "partial" }>["missing"];
 }) {
 	if (collected.length === 0 && missing.length === 0) return null;
+	const label = missing.length > 0 ? "What arrived and what did not" : "What arrived";
 	return (
-		<div data-testid="collected-kinds">
-			<DataList ariaLabel={missing.length > 0 ? "What arrived and what did not" : "What arrived"}>
+		<div className="rr-g-contents" data-testid="collected-kinds">
+			<RowGroup label={label}>
 				{collected.map((kind) => (
-					<li key={kind.stream}>
-						<Link
-							className="flex flex-col gap-1 px-3 py-3 transition-colors hover:bg-muted/40"
-							href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(kind.stream)}`}
-						>
-							<span className="text-foreground">{kind.label}</span>
-							<span className="pdpp-caption tabular-nums text-muted-foreground">
-								{recordsLine(kind.count)}
-							</span>
-						</Link>
-					</li>
+					<Row
+						href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(kind.stream)}`}
+						key={kind.stream}
+						label="arrived"
+						name={kind.label}
+						second={<span className="rr-g-value">{recordsLine(kind.count)}</span>}
+					/>
 				))}
 				{missing.map((gap) => (
-					<li className="flex flex-col gap-1 px-3 py-3" key={`missing:${gap.label}`}>
-						<span className="text-foreground">{gap.label}</span>
-						<span className="pdpp-caption text-muted-foreground">
-							Not copied. {gap.message}
-							{gap.retryNote ? ` ${gap.retryNote}` : ""}
-						</span>
-					</li>
+					<Row
+						key={`missing:${gap.label}`}
+						label="missing"
+						name={gap.label}
+						second={`Not copied. ${gap.message}${gap.retryNote ? ` ${gap.retryNote}` : ""}`}
+					/>
 				))}
-			</DataList>
+			</RowGroup>
 		</div>
 	);
 }
@@ -108,7 +104,7 @@ function Body({
 					{outcome.schedule ? (
 						<p className="text-muted-foreground">{outcome.schedule}</p>
 					) : null}
-					<div className="flex flex-wrap gap-2">
+					<div className="rr-g-buttons">
 						<LinkButton link={outcome.primary} primary />
 						<LinkButton link={outcome.secondary} primary={false} />
 					</div>
@@ -130,7 +126,7 @@ function Body({
 						DataConnect keeps going.
 					</p>
 					<ConnectWorkingMark label="Copying" />
-					<div className="flex flex-wrap gap-2">
+					<div className="rr-g-buttons">
 						<LinkButton link={outcome.addAnother} primary={false} />
 					</div>
 					{outcome.runId ? (
@@ -146,7 +142,7 @@ function Body({
 						connectionId={connectionId}
 						missing={outcome.missing}
 					/>
-					<div className="flex flex-wrap gap-2">
+					<div className="rr-g-buttons">
 						{outcome.retry ? (
 							<>
 								<LinkButton link={outcome.retry} primary />
@@ -169,7 +165,7 @@ function Body({
 					{outcome.reason ? (
 						<p className="text-muted-foreground">{outcome.reason}</p>
 					) : null}
-					<div className="flex flex-wrap gap-2">
+					<div className="rr-g-buttons">
 						<LinkButton link={outcome.retry} primary />
 						{outcome.secondary ? (
 							<LinkButton link={outcome.secondary} primary={false} />
@@ -186,7 +182,7 @@ function Body({
 			return (
 				<>
 				<p className="text-muted-foreground">{outcome.kept}</p>
-				<div className="flex flex-wrap gap-2">
+				<div className="rr-g-buttons">
 					<form action={resumeAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
 						<Button tone="filled"
@@ -203,7 +199,7 @@ function Body({
 			return (
 				<>
 					<p className="text-muted-foreground">{outcome.note}</p>
-					<div className="flex flex-wrap gap-2">
+					<div className="rr-g-buttons">
 						<LinkButton link={outcome.open} primary />
 						<LinkButton link={outcome.connectAgain} primary={false} />
 					</div>

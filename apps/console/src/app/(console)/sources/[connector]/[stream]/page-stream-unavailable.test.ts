@@ -57,9 +57,9 @@ const RS_CLIENT_THROWS_TYPED_HTTP_ERROR = /throw\s+new\s+ResourceServerHttpError
 const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
 const HUMAN_PAGE_TITLE_RE = /title=\{humanizeFieldLabel\(streamName\)\}/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
-const DETAILS_WRAP_EVIDENCE_RE = /<details[\s\S]*?<StreamEvidenceSection[\s\S]*?<\/details>/;
+const DETAILS_WRAP_EVIDENCE_RE = /const evidence = \([\s\S]*?<StreamEvidenceSection[\s\S]*?technicalFold=\{evidence\}/;
 const REMOVED_DUPLICATE_SOURCE_LINK_RE = /value="Open source"/;
-const KIND_MAIN_COPY_RE = /<ThingPage state=[\s\S]*?(?=<details)/;
+const KIND_MAIN_COPY_RE = /<ThingPage state=[\s\S]*?(?=\{partialReadMessage)/;
 const BANNED_VISIBLE_KIND_WORDS_RE = /\b(?:stream|run|connector|manifest|cursor|grant|trace|projection)\b|Raw JSON|Source-scoped Syncs/i;
 const BULLET_RE = /•/;
 const PARTIAL_WARNING_USE_RE = /partialReadSentence\(page\.warnings\)/;
@@ -221,7 +221,7 @@ test("the page keeps warning details folded and renders Explore-style links as t
 test("the kind page keeps Columns at list level and relationships on the record page", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   assert.equal(src.match(/<ColumnsMenu/g)?.length, 1);
-  const controls = src.slice(src.indexOf('<div className="mb-5'), src.indexOf('<details className="mb-6'));
+  const controls = src.slice(src.indexOf('<div className="rr-g-filters">'), src.indexOf("{partialReadMessage"));
   assert.match(controls, /<ColumnsMenu/);
   assert.doesNotMatch(src, /<details className="px-3 pb-2">/);
   assert.doesNotMatch(src, /parentLinkForCell|ReverseChildLinks/);

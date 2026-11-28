@@ -67,7 +67,9 @@ test("two connected apps use the singular and offer a first question", () => {
 // A command that scrolls sideways must not widen the page: every grid cell can shrink below its content.
 test("each assistant's cell can shrink, so a long command scrolls inside its box instead of widening the page", () => {
   const html = renderToStaticMarkup(React.createElement(ConnectView, { origin: "http://127.0.0.1:18708", apps: [] }));
-  assert.match(html, /<section class="min-w-0">/);
+  // Each assistant is a Row; its steps sit in the row's opened part, which grammar.css lets shrink
+  // (.rr-g-row__more { min-width: 0 }).
+  assert.match(html, /<div class="rr-g-row__more"><div class="rr-g-stack"><ol class="rr-g-steps">/);
 });
 
 test("a loopback address says it only works on this computer; a private one says your own network", () => {

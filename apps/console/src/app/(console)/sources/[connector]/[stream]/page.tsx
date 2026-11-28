@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../../../components/button.tsx";
+import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
@@ -292,6 +293,24 @@ export default async function StreamPage({
 
   const partialReadMessage = partialReadSentence(page.warnings);
 
+  // GRAMMAR.md 7: how the records were collected is for checking, not acting: it folds at the foot.
+  const evidence = (
+    <>
+      <WarningsBanner warnings={page.warnings} />
+      <StreamEvidenceSection
+        filtered={filtered}
+        filters={exactFilters}
+        hasMore={page.has_more}
+        latestSourceRun={latestSourceRun}
+        pageNumber={trail.length + 1}
+        shown={page.data.length}
+        streamCollectionFacts={streamCollectionFacts}
+        syncsHref={`/syncs?connection_id=${encodeURIComponent(connectionId)}`}
+        totalHeld={streamRecordTotal}
+      />
+    </>
+  );
+
   return (
     <RecordroomShellWithPalette>
       <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
@@ -308,11 +327,11 @@ export default async function StreamPage({
               · <span className="text-foreground">{sourceLabel}</span>
             </span>
           </span>
-        }>
+        } technicalFold={evidence}>
 
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        {pageCount ? <p className="pdpp-caption text-muted-foreground">{pageCount}</p> : <span />}
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="rr-g-filters">
+        {pageCount ? <p className="rr-g-second">{pageCount}</p> : null}
+        <div className="rr-g-buttons">
           {tableView ? (
             <Link
               className={buttonClass({ tone: "outlined" })}
@@ -340,27 +359,9 @@ export default async function StreamPage({
         </div>
       </div>
 
-      <details className="mb-6 border-border/70 border-y py-3">
-        <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
-        <div className="pt-3">
-          <WarningsBanner warnings={page.warnings} />
-          <StreamEvidenceSection
-            filtered={filtered}
-            filters={exactFilters}
-            hasMore={page.has_more}
-            latestSourceRun={latestSourceRun}
-            pageNumber={trail.length + 1}
-            shown={page.data.length}
-            streamCollectionFacts={streamCollectionFacts}
-            syncsHref={`/syncs?connection_id=${encodeURIComponent(connectionId)}`}
-            totalHeld={streamRecordTotal}
-          />
-        </div>
-      </details>
-
-      {partialReadMessage ? <p className="pdpp-caption mb-3 text-muted-foreground">{partialReadMessage}</p> : null}
+      {partialReadMessage ? <p className="rr-g-second">{partialReadMessage}</p> : null}
       {page.data.length === 0 ? (
-        <p className="pdpp-caption text-muted-foreground italic">No records.</p>
+        <EmptyRows note="No records." />
       ) : (
         <ul className="divide-y divide-border/70 border-border/70 border-y">
           {page.data.map((r) => {
