@@ -1435,13 +1435,13 @@ ${rows}
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
 export function consentAccessWords(accessMode: unknown, expiresAt?: string | null): string {
   if (expiresAt) return `Access lasts until ${expiresAt}.`;
-  if (accessMode === "single_use") return "One-time access.";
+  if ((accessMode === "single_use" || accessMode === "one_time")) return "One-time access.";
   if (accessMode === "continuous") return expiresAt === null ? "Access lasts until you remove it." : "Ongoing access.";
   return "Access duration is not known yet.";
 }
 
 function renderConsentKinds(names: string[], ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-kinds" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("")}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -2634,7 +2634,7 @@ function renderReviewedSingleConsentHtml(
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
     review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "",
     renderConsentKinds(review.resolved_streams.map(stream => stream.name), ui),
-    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p></section>`,
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -2807,9 +2807,9 @@ export function renderPendingGrantConsentHtml(
       title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
     }),
     renderConsentSummary(clientDisplay, [sourceNameOrFallback(sourceNames, 0, "this data source")], recordCount, ui),
-    clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "",
+    selection.purpose_description ? `<p>${ui.escapeHtml(selection.purpose_description)}</p>` : "",
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui),
-    `<section class="hosted-ui-consent-duration"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p></section>`,
+    `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2><p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p></section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Consent request",
@@ -3800,7 +3800,7 @@ export async function renderHostedMcpSourceSelection(
     }
     if (reviewDuration) {
       reviewDuration.textContent =
-        decision.accessMode === "single_use"
+        decision.(accessMode === "single_use" || accessMode === "one_time")
           ? "One-time access — one retrieval, then no more without your approval."
           : "Ongoing access — including new matching records, until you revoke it.";
     }
