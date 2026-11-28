@@ -9,7 +9,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { call, type Cli, startWorld, stopWorld } from "../hands/commands.ts"
 import { jobs as allJobs } from "../jobs/index.ts"
@@ -21,6 +21,8 @@ import { BATTERY_VERSION, batteryRequest, DEFAULT_THRESHOLDS, propertyScores, ty
 import { costOf, type JevConfig, jevConfig, type JevReply, type Question, reorder, systemOne } from "./client.ts"
 import { type FactsByTopic, factsByTopic } from "./facts-now.ts"
 import { type PageState, pageState } from "./page-state.ts"
+import { addFindings, type NewFinding, readLedger, writeLedger } from "../ledger/ledger.ts"
+import { hashOf, stableText } from "../reveal.ts"
 
 export interface JevContext {
   readonly cli: Cli
@@ -138,6 +140,7 @@ async function battery(context: JevContext) {
         answers: result.reply.answers,
         cached: result.reply.cached,
         facts,
+        factsFile: shot.facts ? join(runDir, shot.facts) : null,
         findings: result.findings,
         hash: shot.hash,
         index: result.index,
@@ -156,10 +159,10 @@ async function battery(context: JevContext) {
       const file = join(at(out), "states", `${basename(shot.picture, ".png")}.battery.json`)
       writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`)
       process.stderr.write(`${result.reply.cached ? "cached" : `${result.reply.ms}ms`} ${result.findings.length} findings ${basename(file)}\n`)
-      return { file, findings: result.findings.length, shot }
+      return { file, findings: result.findings.length, found: result.findings, shot }
     } catch (error) {
       process.stderr.write(`FAILED ${shot.picture}: ${(error as Error).message}\n`)
-      return { error: (error as Error).message, file: null, findings: 0, shot }
+      return { error: (error as Error).message, file: null, findings: 0, found: [], shot }
     }
   })
   const summary = {
@@ -174,6 +177,33 @@ async function battery(context: JevContext) {
     thresholds,
   }
   writeFileSync(join(at(out), "battery.json"), `${JSON.stringify(summary, null, 2)}\n`)
+  const ledgerPath = cli.flag("ledger")
+  if (ledgerPath) {
+    // Every finding is a candidate: the battery is a pre-filter, never the last word.
+    const findings: NewFinding[] = results.flatMap(item =>
+      item.file
+        ? item.found.map(found => {
+            const [scene, variant] = item.shot.scene.split("~") as [string, string | undefined]
+            return {
+              dials: variant ? variant.split("~")[0]!.replace("-", "=") : "",
+              element: found.element,
+              evidence: item.file!,
+              kind: found.property,
+              layer: "jev",
+              page: item.shot.page,
+              quote: found.quote,
+              severity: found.property === "jargon" || found.property === "confusable-controls" ? "low" : "medium",
+              title: `${found.property}: "${found.quote.slice(0, 120)}" (score ${found.score.toFixed(2)})`,
+              world: scene,
+            }
+          })
+        : []
+    )
+    const book = readLedger(at(ledgerPath))
+    const added = addFindings(book, findings, cli.flag("head") ?? manifest.codeRev)
+    writeLedger(at(ledgerPath), book)
+    process.stderr.write(`ledger: ${added.added} added, ${added.seenAgain} seen again\n`)
+  }
   if (cli.flags.has("record") && changedFile) {
     // The states just judged become the judged head: their hashes are what a judge has now seen.
     const now = judged ?? {}
@@ -282,6 +312,12 @@ async function firstPress(context: JevContext) {
   const cli: Cli = context.cli
   const out = cli.flag("out")
   if (!out) cli.fail("usage", "jev first-press needs --out <dir>", "Example: jev first-press --out ~/.tmp/jev-first --job update-one")
+  const from = cli.flag("from")
+  if (from) {
+    // Ingest an earlier run's rows into the ledger without starting a world.
+    const earlier = JSON.parse(readFileSync(at(from), "utf8")) as { rows: Record<string, unknown>[] }
+    return firstPressLedger(cli, earlier.rows, at(from))
+  }
   const wanted = cli.flags.get("job")
   const skip = cli.flags.get("skip-job") ?? []
   const chosen = allJobs.filter(job => !job.blocked && job.worlds.length && (!wanted || wanted.includes(job.id)) && !skip.includes(job.id))
@@ -331,16 +367,88 @@ async function firstPress(context: JevContext) {
   mkdirSync(at(out), { recursive: true })
   const summary = { low, model: config.model, rows, spend: spendReport(spend) }
   writeFileSync(join(at(out), "first-press.json"), `${JSON.stringify(summary, null, 2)}\n`)
+  firstPressLedger(cli, rows, join(at(out), "first-press.json"))
   cli.emit(summary, () => rows.map(row => `${row.job} ${row.step ?? ""} ${row.page ?? ""} pValid=${row.pValid ?? "-"} ${row.candidate ?? row.note ?? row.error ?? ""}`).join("\n"))
+}
+
+/** First-press candidates into the ledger (`--ledger`), each a candidate: the valid-step lists are hand-made and can be incomplete. */
+function firstPressLedger(cli: Cli, rows: readonly Record<string, unknown>[], evidence: string) {
+  const ledgerPath = cli.flag("ledger")
+  if (ledgerPath) {
+    const findings: NewFinding[] = rows
+      .filter(row => row.candidate)
+      .map(row => ({
+        dials: "",
+        element: `next step for "${row.job}"`,
+        evidence,
+        kind: String(row.candidate).startsWith("no control") ? "no control for the job" : "first press misleads",
+        layer: "first-press",
+        page: String(row.page),
+        quote: (row.competitor as { says?: string } | null)?.says ?? String(row.page),
+        severity: "medium",
+        title: `"${row.sentence}": on ${row.page}, ${row.candidate} (probability on a right step ${row.pValid}, spread ${row.spread})`,
+        world: String(row.world),
+      }))
+    const book = readLedger(at(ledgerPath))
+    const added = addFindings(book, findings, cli.flag("head") ?? "unknown")
+    writeLedger(at(ledgerPath), book)
+    process.stderr.write(`ledger: ${added.added} added, ${added.seenAgain} seen again\n`)
+  }
+}
+
+/**
+ * `jev walk-states --walks <dir> --out <dir>`: the screens walks reached (after each act), as a
+ * manifest the battery reads. States reached by doing a job (a failed Update, a confirm) are states
+ * too; one per distinct screen.
+ */
+function walkStates(context: JevContext) {
+  const cli: Cli = context.cli
+  const walks = cli.flag("walks")
+  const out = cli.flag("out")
+  if (!(walks && out)) cli.fail("usage", "jev walk-states needs --walks <dir> and --out <dir>", "Example: jev walk-states --walks ~/.tmp/walks --out ~/.tmp/walk-states")
+  mkdirSync(join(at(out), "screens"), { recursive: true })
+  const shots: Record<string, unknown>[] = []
+  const seen = new Set<string>()
+  const visit = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const here = join(dir, entry.name)
+      if (entry.isDirectory()) visit(here)
+      else if (entry.name === "walk.json") {
+        const walk = JSON.parse(readFileSync(here, "utf8")) as { world: string; fault?: { dials: string[] } | null; trace: { screen: string | null; url: string | null }[] }
+        const dials = walk.fault?.dials ?? []
+        for (const step of walk.trace) {
+          if (!step.screen) continue
+          const text = hashOf(stableText(step.screen))
+          const key = `${walk.world}|${dials.join(",")}|${text}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          const name = `walk-${sha(key).slice(0, 12)}`
+          writeFileSync(join(at(out), "screens", `${name}.see.txt`), step.screen)
+          const path = (() => {
+            try {
+              return new URL(step.url ?? "/", "http://x").pathname
+            } catch {
+              return step.url ?? "/"
+            }
+          })()
+          shots.push({ hash: { picture: "", text }, loading: false, page: path, picture: `screens/${name}.png`, scene: dials.length ? `${walk.world}~${dials[0]!.replace("=", "-")}~walk` : walk.world, see: `screens/${name}.see.txt`, size: { name: "phone" }, theme: "light", walk: here })
+        }
+      }
+    }
+  }
+  visit(at(walks))
+  writeFileSync(join(at(out), "manifest.json"), `${JSON.stringify({ codeRev: "walks", shots }, null, 2)}\n`)
+  cli.emit({ out: at(out), states: shots.length }, () => `${shots.length} distinct screens from walks in ${out}/manifest.json`)
 }
 
 export async function jevCommand(context: JevContext) {
   const sub = context.cli.positional[0]
+  if (sub === "walk-states") return walkStates(context)
   if (sub === "battery") return battery(context)
   if (sub === "first-press") return firstPress(context)
   if (sub === "calibrate") {
     const { calibrate } = await import("./calibrate.ts")
     return calibrate(context.cli)
   }
-  context.cli.fail("usage", `Unknown jev command: ${sub ?? "(none)"}`, "Use: jev battery | first-press | calibrate")
+  context.cli.fail("usage", `Unknown jev command: ${sub ?? "(none)"}`, "Use: jev battery | first-press | calibrate | walk-states")
 }

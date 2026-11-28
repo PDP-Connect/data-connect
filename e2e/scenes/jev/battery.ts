@@ -18,7 +18,7 @@ import type { Question } from "./client.ts"
 import type { FactsByTopic } from "./facts-now.ts"
 import type { PageState } from "./page-state.ts"
 
-export const BATTERY_VERSION = "battery-2"
+export const BATTERY_VERSION = "battery-3"
 
 /** Caps that keep one request inside Jev's context and away from irrelevant state. */
 export const MAX_LINES = 60
@@ -26,6 +26,9 @@ export const MAX_BUTTONS = 12
 export const MAX_PAIRS = 10
 
 const PERSON = "A person who uses DataConnect, a personal data app, on a phone. Not an engineer. They know only what the page shows."
+
+/** Pages for ids, raw answers and logs: technical words belong there. */
+const TECHNICAL = /\/technical(\/|$)|^\/audit\/|^\/deployment\/technical/
 
 const SHELL = /^(DataConnect|Open navigation|Close|Menu|Search or jump to.*)$/i
 const STOP = new Set(["your", "this", "that", "with", "from", "data", "dataconnect", "have", "more", "about", "what", "which"])
@@ -104,7 +107,20 @@ export function batteryRequest(page: PageState, facts: FactsByTopic | null) {
       type: "score",
     },
   }
+  // Which line states the problem: the page-level answer says whether there is one; this says where,
+  // so a finding names the element a person sees, not the page title.
   for (const { index } of lines)
+    questions[`problem_${index}`] = {
+      criteria: {
+        false: { what: "A heading, a label, a name, or a line that says things are fine" },
+        true: { examples: ["Couldn't complete this. Try again.", "Needs installing again", "The search index needs attention."], what: "The line itself says something failed, is missing, or needs the person's attention" },
+      },
+      instructions: `Does \`page.lines[${index}]\` itself say that something is wrong, failed, or needs the person's attention?`,
+      type: "noul",
+    }
+  // A technical page may use technical words (GRAMMAR.md section 7): its lines are not asked about them.
+  const technical = TECHNICAL.test(page.address.split("?")[0] ?? page.address)
+  for (const { index } of technical ? [] : lines)
     questions[`jargon_${index}`] = {
       criteria: {
         false: { examples: ["Your Venmo transactions", "Sign in again", "Data source updates", "Remote access", "0.2.27"], what: "Everyday words, names of services or apps, version numbers, or the app's plain labels" },
@@ -175,13 +191,20 @@ export function propertyScores(page: PageState, index: BatteryIndex, answers: Ra
   const noul = (id: string) => answers[id]?.noul ?? 0
   const out: Scored[] = []
   const problem = noul("states_problem")
-  const problemLine = page.lines.find(line => /fail|could ?n.t|can.t|needs|error|wrong|stopped|missing|(not|n't) (be )?(available|installed|running)|attention/i.test(line)) ?? page.title ?? page.address
+  // The line most likely to state the problem (per-line answers), else the first line that reads like one.
+  const ranked = index.lines.map(i => ({ i, p: noul(`problem_${i}`) })).sort((a, b) => b.p - a.p)
+  const problemLine =
+    (ranked[0] && ranked[0].p >= 0.5 ? page.lines[ranked[0].i] : undefined) ??
+    page.lines.find(line => /fail|could ?n.t|can.t|needs|error|wrong|stopped|missing|(not|n't) (be )?(available|installed|running)|attention/i.test(line)) ??
+    page.title ??
+    page.address
   // A problem with no cause: it states a problem AND does not say why (two answers, multiplied).
-  out.push({ element: "the problem the page states", evidence: { says_cause: noul("says_cause"), states_problem: problem }, property: "no-cause", quote: problemLine, score: problem * (1 - noul("says_cause")) })
+  // The element is the line that states the problem, so a different problem on the same page is a different entry.
+  out.push({ element: problemLine.slice(0, 80), evidence: { says_cause: noul("says_cause"), states_problem: problem }, property: "no-cause", quote: problemLine, score: problem * (1 - noul("says_cause")) })
   const next = answers.next_step?.score ?? 0
-  out.push({ element: "the way forward", evidence: { next_step: next, says_next: noul("says_next"), states_problem: problem }, property: "no-next-step", quote: problemLine, score: problem * (1 - Math.min(next, 2) / 2) })
+  out.push({ element: problemLine.slice(0, 80), evidence: { next_step: next, says_next: noul("says_next"), states_problem: problem }, property: "no-next-step", quote: problemLine, score: problem * (1 - Math.min(next, 2) / 2) })
   for (const i of index.lines) {
-    out.push({ element: page.lines[i]!.slice(0, 80), evidence: { [`jargon_${i}`]: noul(`jargon_${i}`) }, property: "jargon", quote: page.lines[i]!, score: noul(`jargon_${i}`) })
+    if (answers[`jargon_${i}`]) out.push({ element: page.lines[i]!.slice(0, 80), evidence: { [`jargon_${i}`]: noul(`jargon_${i}`) }, property: "jargon", quote: page.lines[i]!, score: noul(`jargon_${i}`) })
     if (index.withFacts) out.push({ element: page.lines[i]!.slice(0, 80), evidence: { [`untrue_${i}`]: noul(`untrue_${i}`) }, property: "contradicts-facts", quote: page.lines[i]!, score: noul(`untrue_${i}`) })
   }
   if (index.withFacts) for (const i of index.buttons) out.push({ element: page.controls[i]!.says, evidence: { [`doomed_${i}`]: noul(`doomed_${i}`) }, property: "offers-doomed-action", quote: page.controls[i]!.says, score: noul(`doomed_${i}`) })

@@ -26,6 +26,15 @@ export function evidenceFiles(entry: LedgerEntry): string[] {
     const dir = statSync(path).isDirectory() ? path : dirname(path)
     if (!statSync(path).isDirectory()) files.add(path)
     for (const name of EVIDENCE_NAMES) if (existsSync(join(dir, name))) files.add(join(dir, name))
+    // A judge's record that names its inputs (a battery state: `see`, `picture`, `factsFile`) brings them along.
+    if (path.endsWith(".json") && !statSync(path).isDirectory()) {
+      try {
+        const record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
+        for (const key of ["see", "picture", "factsFile"]) if (typeof record[key] === "string" && existsSync(record[key] as string)) files.add(record[key] as string)
+      } catch {
+        // Not a record; the file itself is the evidence.
+      }
+    }
   }
   return [...files]
 }

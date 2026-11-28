@@ -160,6 +160,21 @@ export async function judge(context: JudgeContext) {
     const result = context.writeJudgeSet({ bar, includeLoading: !cli.flags.has("skip-loading"), out: at(cli, out), runDir: at(cli, run), size: cli.flag("size") ?? "phone", theme: cli.flag("theme") ?? "dark" })
     return cli.emit(result, () => `look judge set in ${out}`)
   }
+  if (kind === "mechanical") {
+    // No model: each check a shoot measured on a drawn page is a finding; one per page, rule and element.
+    const manifestPath = cli.flag("manifest")
+    if (!manifestPath) cli.fail("usage", "judge mechanical needs --manifest <shoot manifest.json>", "Example: judge mechanical --manifest ~/.tmp/shots/manifest.json --ledger ~/.tmp/ledger.json")
+    const { mechanicalFindings } = await import("./mechanical.ts")
+    const findings = mechanicalFindings(at(cli, manifestPath), { skip: cli.flags.get("skip-rule") ?? ["no-page-kind", "tap-target-phone"] })
+    const ledgerPath = cli.flag("ledger")
+    let ledger: ReturnType<typeof addFindings> | null = null
+    if (ledgerPath) {
+      const book = readLedger(at(cli, ledgerPath))
+      ledger = addFindings(book, findings, cli.flag("head") ?? "unknown")
+      writeLedger(at(cli, ledgerPath), book)
+    }
+    return cli.emit({ findings: findings.length, ledger }, () => `${findings.length} mechanical findings${ledger ? `; ledger: ${ledger.added} added, ${ledger.seenAgain} seen again` : ""}`)
+  }
   if (kind === "silent-faults") {
     const manifest = cli.flag("manifest")
     if (!manifest) cli.fail("usage", "judge silent-faults needs --manifest <a shoot --faults manifest>", "Example: judge silent-faults --manifest ~/.tmp/shots/manifest.json --traces ~/.tmp/dc-scenes-runs")
@@ -204,7 +219,7 @@ export async function judge(context: JudgeContext) {
   let result: { out: string; written: string[]; skipped?: { page: string; why: string }[] }
   if (kind === "truth" || kind === "alike") result = await pageCases(context, kind)
   else if (kind === "job") result = jobCases(context)
-  else return cli.fail("usage", `Unknown judge: ${kind ?? "(none)"}`, "Judges: truth, alike, job, look, silent-faults; then run, collect")
+  else return cli.fail("usage", `Unknown judge: ${kind ?? "(none)"}`, "Judges: truth, alike, job, look, silent-faults, mechanical; then run, collect")
   let ran: unknown = null
   if (cli.flags.has("run")) {
     const { modelConfig } = await import("../walk/model.ts")

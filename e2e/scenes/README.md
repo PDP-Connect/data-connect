@@ -140,6 +140,10 @@ that answered, tokens, dollars and seconds. Answers are cached by the hash of ex
   leans to the first option) and whether any control fits (a companion Noul). Reports the probability
   on a valid step, its spread across orders, whether it held, and the strongest wrong control. It
   never answers a browser confirm.
+- `jev walk-states --walks <dir> --out <dir>`: every distinct screen the walks under `<dir>` reached,
+  as a manifest `jev battery` reads (a failed Update, a confirm, a page only an action reaches).
+- `--ledger <file>` on `battery` and `first-press` adds their findings as candidates;
+  `first-press --from <first-press.json>` adds an earlier run's without starting a world.
 - `jev calibrate --labels <file> --out <dir>`: the battery on labelled pages (`jev/calibrate.ts` gives
   the label format); agreement per property and threshold, with denominators. A threshold moves only
   with at least 8 labels and two of each kind.
@@ -159,6 +163,9 @@ gathers every `findings.json`.
 - `alike --world <w> [--pages]`: a list page's rows side by side, plus facts.
 - `job --walks <dir>`: each walk's trace, without facts.
 - `look --run-dir <shoot dir>`: the anonymised picture set against BAR.md (judge-set).
+- `mechanical --manifest <shoot manifest> [--ledger <file>]`: no model. Every check a shoot measured on
+  a drawn page becomes a ledger finding (layer `mechanical`), open when found: a measurement needs no
+  grounding. Raw codes and sideways-scrolling code on technical pages are left out (they belong there).
 - `silent-faults --manifest <shoot --faults manifest> [--traces <dir>]`: no model. A page "says
   nothing when X is down" when its text with X down or slow equals the healthy text while it offers
   a control that, in some traced step (`~/.tmp/dc-scenes-runs`), made a call to X.
