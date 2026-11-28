@@ -162,7 +162,7 @@ export async function buildPeekRelationships(
 }
 
 /** Reuse only declared, parent-filtered links. No child reads and no guessed keys. */
-export function partLinksForRecord(streams: readonly FeedStream[], relationships: Pick<PeekRelationships, "relatedLinks" | "reverseChildListLinks">, connectionId: string) {
+export function partLinksForRecord(streams: readonly FeedStream[], relationships: Pick<PeekRelationships, "relatedLinks" | "reverseChildListLinks">) {
   const candidates = [...relationships.relatedLinks.filter(link => link.navigable && link.href).map(link => ({stream: link.targetStream, href: link.href!})),
     ...relationships.reverseChildListLinks.map(link => ({stream: link.childStream, href: link.href}))];
   const seen = new Set<string>();
@@ -173,7 +173,6 @@ export function partLinksForRecord(streams: readonly FeedStream[], relationships
     const filters = [...url.searchParams].filter(([name]) => name.startsWith("filter["));
     if (!filters.length) return [];
     seen.add(link.stream);
-    const query = filters.map(([name,value]) => `${name.slice(7,-1)}:${JSON.stringify(value)}`).join(" ");
-    return [{stream: link.stream, href: `/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(link.stream)}&q=${encodeURIComponent(query)}`}];
+    return [{stream: link.stream, href: link.href}];
   });
 }

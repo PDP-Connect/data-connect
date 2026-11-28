@@ -243,7 +243,7 @@ export default async function RecordDetailPage({
   // accounts) point at different parent records, so both must render.
   const allParentBackLinks = mergeParentBackLinks(parentBackLinkFromMeta, childHasOneLinks);
 
-  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks}, connectionId);
+  const partLinks = partLinksForRecord(connectorStreams as FeedStream[], {relatedLinks, reverseChildListLinks});
 
   return (
     <RecordroomShellWithPalette>

@@ -40,13 +40,12 @@ test("round-6: Gmail parts leave mixed feeds but remain in explicitly chosen kin
 test("round-6: a parent's part links retain the exact parent filter, including a has_one reverse link", async () => {
   const {partLinksForRecord} = await import("./explore-peek-relationships.ts");
   const streams = [{name: "messages"}, {name: "message_bodies", parent_streams: ["messages"]}];
-  const links = partLinksForRecord(streams, {relatedLinks: [], reverseChildListLinks: [{childStream: "message_bodies", foreignKey: "message_id", href: "/sources/mail/message_bodies?filter[message_id]=mail-1"}]}, "mail");
+  const links = partLinksForRecord(streams, {relatedLinks: [], reverseChildListLinks: [{childStream: "message_bodies", foreignKey: "message_id", href: "/sources/mail/message_bodies?filter[message_id]=Mail%20A%2F1"}]});
   assert.equal(links.length, 1);
   const url = new URL(links[0]!.href, "http://local");
-  assert.equal(url.pathname, "/explore");
-  assert.equal(url.searchParams.get("stream"), "message_bodies");
-  assert.equal(url.searchParams.get("q"), 'message_id:"mail-1"');
-  assert.deepEqual(partLinksForRecord(streams, {relatedLinks: [{targetStream: "message_bodies", relation: "body", cardinality: "has_one", navigable: false}], reverseChildListLinks: []}, "mail"), []);
+  assert.equal(url.pathname, "/sources/mail/message_bodies");
+  assert.equal(url.searchParams.get("filter[message_id]"), "Mail A/1");
+  assert.deepEqual(partLinksForRecord(streams, {relatedLinks: [{targetStream: "message_bodies", relation: "body", cardinality: "has_one", navigable: false}], reverseChildListLinks: []}), []);
 });
 
 test("round-6: Home fallback admits parts but never accounts or facets", async () => {
