@@ -289,3 +289,12 @@ test("deny-request: the waiting request is the target, named by its client id in
   assert.equal(run("deny-request", before, before).passed, false, "still waiting")
   assert.equal(run("deny-request", facts({ apps: [], serverPendingApprovals: [] }), facts({ apps: [], serverPendingApprovals: [] })).passed, null)
 })
+
+test("pause and stop: pausing the source stops it updating by itself and keeps its records", () => {
+  const steam = (status: string, enabled = true, records = 5) => facts({ sources: [{ connector: "steam", records, schedule: { enabled }, status }] })
+  assert.equal(run("pause-or-resume-schedule", steam("active"), steam("paused")).passed, true)
+  assert.equal(run("pause-or-resume-schedule", steam("active"), steam("active", false)).passed, true)
+  assert.equal(run("pause-or-resume-schedule", steam("active"), steam("active")).passed, false)
+  assert.equal(run("stop-collecting", steam("active"), steam("paused")).passed, true)
+  assert.equal(run("stop-collecting", steam("active"), steam("revoked", true, 4)).passed, false, "records lost")
+})

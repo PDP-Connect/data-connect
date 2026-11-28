@@ -539,7 +539,7 @@ async function walkCommand() {
   checkStaleOrExit(root)
   const { modelConfig, ModelError } = await import("./walk/model.ts")
   const { jobs, findJob } = await import("./jobs/index.ts")
-  const { runPlan, summaryTable } = await import("./walk/run.ts")
+  const { planDials, runPlan, summaryTable } = await import("./walk/run.ts")
   const { faultValues } = await import("./faults.ts")
   let config: ReturnType<typeof modelConfig>
   try {
@@ -559,12 +559,12 @@ async function walkCommand() {
       .filter(job => !job.blocked)
       .flatMap(job =>
         job.worlds.flatMap(world => [
-          { dialLabel: "", dials: DEFAULT_DIALS, job, world },
+          { dialLabel: "", dials: planDials(findScene(world, root)), job, world },
           // `--fault-values down` samples the fault worlds (e.g. down only, no slow) to fit a time budget.
           ...job.uses.flatMap(dependency =>
             faultValues(dependency as never)
               .filter(value => !flags.get("fault-values") || flags.get("fault-values")!.includes(value))
-              .map(value => ({ dialLabel: `${dependency}=${value}`, dials: withDials(DEFAULT_DIALS, [`${dependency}=${value}`]), job, world }))
+              .map(value => ({ dialLabel: `${dependency}=${value}`, dials: planDials(findScene(world, root), [`${dependency}=${value}`]), job, world }))
           ),
         ])
       )
@@ -576,7 +576,7 @@ async function walkCommand() {
     const dialList = flags.get("dial") ?? []
     let dials: Dials
     try {
-      dials = withDials(DEFAULT_DIALS, dialList)
+      dials = planDials(findScene(world, root), dialList)
     } catch (error) {
       if (error instanceof DialError) fail("usage", error.message, "Example: --dial catalogue=down")
       throw error

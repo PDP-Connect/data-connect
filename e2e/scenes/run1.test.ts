@@ -97,3 +97,13 @@ test("look cases send the picture as an image and hide the scene name from the j
     rmSync(run, { force: true, recursive: true })
   }
 })
+
+test("a walk uses the world's own dials, with fault dials over them", async () => {
+  const { planDials } = await import("./walk/run.ts")
+  const { scenes } = await import("./scenes/index.ts")
+  const desktop = scenes.find(scene => scene.id === "settings-password-desktop")!
+  assert.equal(planDials(desktop).password, "desktop")
+  assert.equal(planDials(desktop, ["catalogue=down"]).catalogue, "down")
+  assert.equal(planDials(desktop, ["catalogue=down"]).password, "desktop")
+  assert.equal(planDials(null).password, "env")
+})

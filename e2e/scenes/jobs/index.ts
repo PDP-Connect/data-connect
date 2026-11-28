@@ -447,8 +447,9 @@ export const jobs: readonly Job[] = [
       const was = source(before, "steam")
       precondition(!!was && was!.status === "active", "an active Steam source")
       const now = source(after, "steam")
-      if (now?.status !== "revoked") return failed(`Steam is ${now?.status ?? "gone"}`)
-      return (need(now.records, "Steam's records") as number) >= (need(was!.records, "Steam's records") as number) ? pass("Steam is stopped and its records are kept") : failed("Steam is stopped but records were lost")
+      // Disconnecting (revoked) and pausing both stop it updating; the sentence does not say "for good".
+      if (now?.status !== "revoked" && now?.status !== "paused") return failed(`Steam is ${now?.status ?? "gone"}`)
+      return (need(now.records, "Steam's records") as number) >= (need(was!.records, "Steam's records") as number) ? pass(`Steam is ${now.status === "revoked" ? "disconnected" : "paused"} and its records are kept`) : failed("Steam is stopped but records were lost")
     }),
     sentence: "I want Steam to stop updating, but keep what I already have.",
     shortestPath: ["Steam", "Disconnect and keep the records"],
@@ -495,8 +496,11 @@ export const jobs: readonly Job[] = [
         const steam = source(facts, "steam")
         return steam ? (need(steam.schedule, "Steam's schedule") as { enabled: boolean } | null)?.enabled ?? null : null
       }
-      precondition(enabled(before) === true, "Steam's schedule on")
-      return enabled(after) === false ? pass("Steam's schedule is paused") : failed(`Steam's schedule enabled: ${enabled(after)}`)
+      precondition(enabled(before) === true && source(before, "steam")?.status === "active", "Steam active with its schedule on")
+      if (enabled(after) === false) return pass("Steam's schedule is paused")
+      // Pausing the source also stops it updating by itself ("Not checked while paused"), for a while.
+      if (source(after, "steam")?.status === "paused") return pass("Steam is paused (its schedule is kept but not run)")
+      return failed(`Steam is ${source(after, "steam")?.status}; its schedule enabled: ${enabled(after)}`)
     }),
     sentence: "I want Steam to stop updating by itself for a while.",
     shortestPath: ["Open navigation", "Schedules", "Pause"],

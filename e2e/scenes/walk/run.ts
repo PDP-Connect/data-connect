@@ -10,7 +10,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Job } from "../jobs/types.ts"
-import type { Dials } from "../world/dials.ts"
+import { DEFAULT_DIALS, type Dials, withDials } from "../world/dials.ts"
 import type { ModelConfig } from "./model.ts"
 import { type StopClass, walk, type WalkResult } from "./walk.ts"
 
@@ -19,6 +19,14 @@ export interface WalkPlan {
   readonly world: string
   readonly dials: Dials
   readonly dialLabel: string
+}
+
+/**
+ * A walk's dials: the world's own (a scene may set them, e.g. password=desktop), then the plan's
+ * fault dials over them. Walking on the defaults instead would walk another world than the job names.
+ */
+export function planDials(scene: { readonly dials?: Partial<Dials> } | null, extra: readonly string[] = []): Dials {
+  return withDials(withDials(DEFAULT_DIALS, (scene?.dials ?? {}) as Partial<Dials>), [...extra])
 }
 
 export interface WalkSummary {
