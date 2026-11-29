@@ -340,11 +340,15 @@ function StreamRow({
 
 function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
   const accountLabel = sourceAccountLabel(source.name, source.account);
-  const duplicate = sources.filter(item =>
+  const peers = sources.filter(item =>
     (item.connectorId || item.name) === (source.connectorId || source.name) &&
     sourceAccountLabel(item.name, item.account) === accountLabel
-  ).length > 1;
-  return duplicate ? `${accountLabel || "Account"} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
+  );
+  if (peers.length < 2) return accountLabel;
+  const suffix = (source.connectionId || source.id).slice(-8);
+  const collisions = peers.filter(item => (item.connectionId || item.id).slice(-8) === suffix);
+  const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(source) + 1}` : "";
+  return `${accountLabel || "Account"} · ${suffix}${ordinal}`;
 }
 
 function SourceRow({
