@@ -90,8 +90,19 @@ export interface HistoryDates { first_day: string | null; before_day: string | n
 export async function historyDates(input: HistoryInput, backend: HistoryBackend, query: HistoryQuery | undefined,
   from: string, time: string, where: string, values: unknown[]): Promise<{ input: HistoryInput; dates: HistoryDates; empty: boolean }> {
   const day = historyDaySql(time,backend,input.offset);
-  const dates = await historyRows<{day:string}>(`SELECT DISTINCT ${day} AS day ${from} WHERE ${where} ORDER BY day DESC`,values,backend,query);
-  const first_day = dates.at(-1)?.day ?? null;
+  const [first, end] = historyBounds(input);
+  const dateValues = [...values, first, end];
+  let dateWhere = `${where} AND ${time} >= ? AND ${time} < ?`;
+  if (input.before) {
+    dateWhere += ` AND ${time} < ?`;
+    dateValues.push(new Date(Date.parse(input.before) - input.offset * 60_000).toISOString());
+  }
+  const [dates, oldest] = await Promise.all([
+    historyRows<{day:string}>(`SELECT DISTINCT ${day} AS day ${from} WHERE ${dateWhere} ORDER BY day DESC`,dateValues,backend,query),
+    historyRows<{first_at:string | null}>(`SELECT MIN(${time}) AS first_at ${from} WHERE ${where}`,values,backend,query),
+  ]);
+  const firstAt = oldest[0]?.first_at;
+  const first_day = firstAt ? new Date(Date.parse(firstAt) + input.offset * 60_000).toISOString().slice(0,10) : null;
   const eligible = dates.filter(row => row.day >= input.first && row.day <= input.last && (!input.before || row.day < input.before));
   const count = input.days ?? eligible.length;
   if (!Number.isInteger(count) || count < 0 || (input.days !== undefined && (count < 1 || count > 366))) throw new HistoryInputError("Invalid day page size");
