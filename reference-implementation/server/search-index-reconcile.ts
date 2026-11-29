@@ -25,12 +25,14 @@
  */
 
 import { getOne, transaction } from "../lib/db.ts";
+import { ConnectorInstanceAdmissionError } from "./connector-instance-write-coordinator.ts";
 import {
   assertConnectorManifestStreamAbsentSync,
   assertConnectorManifestStreamAbsentWithClient,
   assertConnectorManifestStreamSubsetSync,
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
+import { LocalTransformerExecutorError } from "./local-transformer-executor.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresBulkTransaction } from "./postgres-storage.ts";
 import { referenceQueries } from "./queries/index.ts";
 import { lexicalIndexBackfillForManifest } from "./search.ts";
@@ -48,6 +50,7 @@ import {
   countDirtySearchIndexScopes,
   type DirtySearchIndexScope,
   listDirtySearchIndexScopes,
+  recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
 } from "./stores/search-index-dirty-store.ts";
 
@@ -362,6 +365,13 @@ export async function reconcileConnectorSearchIndexScopes(connectorId: string): 
   return results;
 }
 
+function neverRanThisScopesWork(err: unknown): boolean {
+  return (
+    err instanceof ConnectorInstanceAdmissionError ||
+    (err instanceof LocalTransformerExecutorError && err.code === "transformer_session_restarted")
+  );
+}
+
 async function reconcileSearchIndexDirtyScopeOnce(
   scope: DirtySearchIndexScope,
   generation: number,
@@ -394,6 +404,17 @@ async function reconcileSearchIndexDirtyScopeOnce(
       return { connectorId, connectorInstanceId, outcome: "failed", stream };
     }
     const message = err instanceof Error ? err.message : String(err);
+    if (neverRanThisScopesWork(err)) {
+      // The scope's own work did not get its turn (its connection's writer
+      // queue was full, or the embedding child was torn down for another
+      // job's deadline). That is not evidence about the scope: leave attempts
+      // and the retry time alone and let the next round try it again. One
+      // attempt per scope per round, and rounds are paced by the sweep.
+      await recordSearchIndexDirtyEvidence({ connectorInstanceId, stream }, message).catch(() => {
+        // Best-effort diagnostics, as below.
+      });
+      return { connectorId, connectorInstanceId, outcome: "incomplete", stream };
+    }
     await recordSearchIndexDirtyFailure({ connectorInstanceId, stream }, scope.revision, message).catch(() => {
       // Evidence write is itself best-effort; never mask the original failure.
     });

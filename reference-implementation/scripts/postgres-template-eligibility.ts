@@ -202,6 +202,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-reconcile-g1-postgres.test.ts",
   // Semantic cleanup debt over seeded vectors; does not observe schema bootstrap.
   "test/search-reconcile-g2-postgres.test.ts",
+  // Dirty-scope bookkeeping over seeded rows; does not observe schema bootstrap.
+  "test/search-reconcile-not-the-scopes-fault.test.ts",
   "test/setup-binding-promotion.test.ts",
   "test/source-declaration-trust.test.ts",
   "test/source-field-name-records-parity.test.ts",

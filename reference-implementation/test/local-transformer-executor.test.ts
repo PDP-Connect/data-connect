@@ -784,7 +784,7 @@ test("a job the child never starts still times out, and the deadline log names q
   assert.ok(line, "one line per deadline firing");
   const detail = JSON.parse(line.slice(line.indexOf("{"))) as Record<string, number>;
   assert.equal(detail.text_chars, 12, "a length, never the text");
-  assert.ok(detail.queue_wait_ms >= 15, "never started: all of the wait was queue wait");
+  assert.ok((detail.queue_wait_ms ?? 0) >= 15, "never started: all of the wait was queue wait");
   assert.equal(detail.run_ms, 0);
   assert.ok(!line.includes("twelve chars"));
 });

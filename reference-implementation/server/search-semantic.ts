@@ -2839,16 +2839,24 @@ async function rebuildSemanticIndexForStream({
               },
               { lockConnectorInstanceId: connectorInstanceId }
             )
+          ,
+            undefined,
+            { phase: "semantic-backfill" }
           )
         );
       } else {
-        await withConnectorInstanceWrite(connectorInstanceId, async () => {
-          transaction(() => {
-            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-            assertSemanticRepairBackend(repairScope);
-            vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-          });
-        });
+        await withConnectorInstanceWrite(
+          connectorInstanceId,
+          async () => {
+            transaction(() => {
+              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+              assertSemanticRepairBackend(repairScope);
+              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
+            });
+          },
+          undefined,
+          { phase: "semantic-backfill" }
+        );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
     }
