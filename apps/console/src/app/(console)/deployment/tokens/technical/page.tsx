@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { buttonClass } from "../../../components/button.tsx";
 import {
   buttonVariants,
@@ -368,10 +369,7 @@ export default async function DeploymentTokensPage({
       <TechnicalPage
         intro="For scripts and tools that read your data without signing in."
         title="Tokens for scripts and tools"
-        trail={[
-          { href: "/deployment", label: "Server checks" },
-          { label: "Tokens for scripts and tools" },
-        ]}
+        trail={navTrail("/settings", { label: "Tokens for scripts and tools" })}
       >
       {error ? (
         <div className="mb-4">

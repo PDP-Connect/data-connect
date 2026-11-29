@@ -95,7 +95,7 @@ test("the helper's loading screen has no fixed black or white", async () => {
 // Round 11 (F4): the loading trail under Add a data source is the loaded trail without its data-named last crumb.
 test("Connect <service> loading draws the loaded trail minus the service's own crumb", () => {
   const loading = readFileSync(new URL("../sources/add/[connector]/loading.tsx", import.meta.url), "utf8");
-  assert.match(loading, /label: "Home" \}, \{ href: "\/sources", label: "Data sources" \}, \{ href: "\/sources\/add", label: "Add a data source" \}\]/);
+  assert.match(loading, /navTrail\("\/sources", \{ href: "\/sources\/add", label: "Add a data source" \}\)/);
   const header = readFileSync(new URL("../sources/add/connect-parts.tsx", import.meta.url), "utf8");
   assert.match(header, /Add a data source/);
 });

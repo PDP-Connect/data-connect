@@ -84,6 +84,6 @@ test("provider-app config page has one way back, the Settings trail, and no seco
   const src = await readFile(PAGE_FILE, "utf8");
   // RAISE-RULES.md 2 and 4: /deployment is "Server" in the menu and breadcrumb; no "Deployment overview".
   assert.doesNotMatch(src, /Deployment overview/);
-  assert.match(src, /settingsTrail\("Sign-in apps for data sources"\)/);
+  assert.match(src, /navTrail\("\/deployment", \{ label: "Sign-in apps for data sources" \}\)/);
   assert.doesNotMatch(src, /href="\/deployment">\s*Server\s*</);
 });

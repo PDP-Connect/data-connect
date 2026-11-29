@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { TitledDetailLoadingSkeleton } from "../../components/titled-detail-loading.tsx";
 
@@ -15,7 +16,7 @@ import { TitledDetailLoadingSkeleton } from "../../components/titled-detail-load
 export default function RunDetailLoading() {
   return (
     <RecordroomShellWithPalette>
-      <TitledDetailLoadingSkeleton breadcrumbs={[{ href: "/syncs", label: "Sync history" }]} label="the sync" mark />
+      <TitledDetailLoadingSkeleton breadcrumbs={navTrail("/syncs")} label="the sync" mark />
     </RecordroomShellWithPalette>
   );
 }

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { TimelineDetailView } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
@@ -36,7 +37,7 @@ export default async function AppTechnicalPage({
   ];
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro="Ids, records and logs for whoever is helping you with a problem." title={`Technical details for ${app.name}`} trail={[{ href: "/grants", label: "Apps" }, { href: `/grants/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" }]}>
+      <TechnicalPage intro="Ids, records and logs for whoever is helping you with a problem." title={`Technical details for ${app.name}`} trail={navTrail("/grants", { href: `/grants/${encodeURIComponent(grantId)}`, label: app.name }, { label: "Technical details" })}>
             <ul className="mb-6 flex flex-wrap gap-3">
         {app.grantIds.map((id) => (
           <li key={id}>
@@ -65,7 +66,7 @@ export default async function AppTechnicalPage({
                 <Link href={`/event-subscriptions?grant_id=${encodeURIComponent(id)}`}>Event subscriptions →</Link>
               </div>
             }
-            breadcrumbs={[{ href: "/grants", label: "Apps" }, { label: app.name }]}
+            breadcrumbs={navTrail("/grants", { label: app.name })}
             cliCommand={`pdpp ref grant timeline ${id}`}
             count={`${envelope.events.length} events`}
             envelope={envelope}

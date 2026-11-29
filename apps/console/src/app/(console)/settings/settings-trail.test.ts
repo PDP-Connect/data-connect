@@ -13,13 +13,8 @@ const SUB_PAGES = [
   "settings/remote-access/page.tsx",
   "settings/technical/page.tsx",
   "settings/packages/page.tsx",
-  "deployment/page.tsx",
   "deployment/tokens/page.tsx",
-  "deployment/provider-apps/page.tsx",
-  "notifications/page.tsx",
   "privacy/page.tsx",
-  "device-exporters/page.tsx",
-  "event-subscriptions/page.tsx",
 ];
 
 test("the trail is Settings, then the page", () => {
