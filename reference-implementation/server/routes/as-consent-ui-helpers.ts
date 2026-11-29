@@ -3091,7 +3091,7 @@ function renderStreamScopeControls(
             (field) =>
               `<label class="hosted-ui-scope-field hosted-ui-scope-field--required"><input type="checkbox" checked disabled /> <bdi>${ui.escapeHtml(
                 (stream ? consentFieldText(stream, field).label : humanizeStreamLabel(field))
-              )}</bdi> <span class="hosted-ui-scope-required-note">always included</span></label>`
+              )}</bdi> <span class="hosted-ui-scope-required-note">always included</span>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
           )
           .join("")}
         ${scope.optionalFields

@@ -1402,7 +1402,7 @@ test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  for(const sentence of ["until you ask it to delete it", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
 });
 test("N6 declaration field text wins and language maps fall back without guessing", async()=>{
- const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};
+ const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};
  const caps=makeCaps({listRegisteredConnectorIds:async()=>[SPOTIFY_ID],getConnectorManifest:async()=>manifest});
  const {buildHostedMcpConsentChallengeModel}=await import("../server/routes/as-consent-ui-helpers.ts");
  const m=await buildHostedMcpConsentChallengeModel("test","owner_local",caps,ui,null);
@@ -1411,7 +1411,7 @@ test("N6 declaration field text wins and language maps fall back without guessin
  assert.equal(stream.fields.find(f=>f.name==="when")?.description,"the day assigned in your local time");
  assert.equal(stream.fields.find(f=>f.name==="name")?.label,"Schema name");
  assert.equal(stream.timeMeaning,"the day assigned in your local time");
- const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi>the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.ok(!html.includes("Do not guess"));
+ const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi>the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
 });
 test("N7 HTML isolates connector and account names",async()=>{
  const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);
