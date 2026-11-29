@@ -522,6 +522,7 @@ test("default initial and final approval show retention separately from read dur
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
       const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
+      assert.match(html, /Hiding matching fields does not hide those details/);
       assert.match(html, /App promises to delete its copy after 30 days/);
       assert.match(html, /Ongoing access/);
       assert.match(html, /Verification code/);
@@ -670,4 +671,42 @@ test("wildcard breadth is frozen and disappears after narrowing the reviewed str
       assert.equal((batch ? reviewed.artifact.sources?.[0]?.resolved_streams : reviewed.artifact.resolved_streams)?.length, 1);
     }
   } finally { await closeServer(server); }
+});
+
+
+test("review omits optional streams but refuses dropping required streams after expansion", async (t) => {
+  for (const batch of [false, true]) {
+    for (const kind of ["required", "optional", "default", "wildcard-required", "wildcard-optional", "wildcard-default", "preset"] as const) {
+      await t.test(`${batch ? "batch" : "single"}: ${kind}`, async () => {
+        const { asUrl, server } = await setup();
+        try {
+          const manifest = sourceManifest();
+          manifest.source_declaration.streams.push({ ...manifest.source_declaration.streams[0]!, name: "more_artists" });
+          const declaration = manifest.source_declaration as Record<string, unknown>;
+          declaration.selection_presets = [{ id: "both", label: "Both artist types", streams: [{ name: "top_artists", fields: ["id", "name", "genres"] }, { name: "more_artists", fields: ["id", "name", "genres"] }] }];
+          await registerConnector(manifest);
+          const detail = selection("Recommendations");
+          const first = (detail.streams as Array<Record<string, unknown>>)[0]!;
+          if (kind === "preset") {
+            delete detail.streams;
+            detail.selection_preset = "both";
+          } else if (kind.startsWith("wildcard")) {
+            detail.streams = [{ name: "*", fields: ["id", "name", "genres"], instance_ids: [INSTANCE_ID], ...(kind === "wildcard-default" ? {} : { necessity: kind === "wildcard-required" ? "required" : "optional" }) }];
+          } else {
+            detail.streams = [{ ...first, ...(kind === "default" ? {} : { necessity: kind }) }, { ...first, name: "more_artists", necessity: "optional" }];
+          }
+          const uri = await stage(asUrl, batch ? [detail, { ...detail, purpose_description: "Other recommendations" }] : [detail]);
+          const response = await fetch(`${asUrl}/consent/review`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ request_uri: uri, subject_id: "owner_local", ...(batch ? { approved_source_indexes: [0] } : {}), source_narrowing: { 0: { streams: ["more_artists"] } } }),
+          });
+          const text = await response.text();
+          const optional = kind !== "required" && kind !== "wildcard-required";
+          assert.equal(response.status, optional ? 200 : 400, text);
+          if (!optional) assert.match(text, /required streams|requires the kinds of records you left out/);
+        } finally { await closeServer(server); }
+      });
+    }
+  }
 });

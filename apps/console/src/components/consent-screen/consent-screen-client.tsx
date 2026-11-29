@@ -1003,6 +1003,7 @@ export function ConsentScreen({
         </RowGroup>
         </fieldset>
         <div className={styles.endNotes}>      {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
+      {model.sources.length > 0 && model.recordIdentifiers ? <p><bdi>{model.recordIdentifiers}</bdi></p> : null}
       {model.sources.length > 0 && model.afterGrant ? <>
         {model.afterGrant.summary.map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
         <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>

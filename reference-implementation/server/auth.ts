@@ -7159,6 +7159,14 @@ function narrowResolvedStream(
   return narrowed;
 }
 
+function requiredReviewedStreamNames(selection: GrantSelection, resolved: readonly StreamSelection[]): string[] {
+  const required = (selection.streams ?? []).filter((stream) => stream.necessity === "required");
+  if (required.some((stream) => stream.name === "*")) {
+    return resolved.map((stream) => stream.name);
+  }
+  return required.filter((stream) => isNonEmptyString(stream.name)).map((stream) => stream.name as string);
+}
+
 function narrowResolvedSelectionForSource(
   baselineResolved: StreamSelection[],
   narrowing: Record<string, unknown> | null | undefined,
@@ -7176,7 +7184,7 @@ function narrowResolvedSelectionForSource(
   if (droppedRequired.length > 0) {
     throw bindingError(
       "invalid_request",
-      `Cannot drop required streams for '${sourceLabel}': ${droppedRequired.join(", ")}`
+      "This app requires the kinds of records you left out. Keep them selected, or choose Don’t allow."
     );
   }
   const fieldsNarrowing = isRecord(narrowing.fields) ? narrowing.fields : {};
@@ -7540,7 +7548,8 @@ async function buildReviewedBatchApprovalState(
         baselineStreams,
         isRecord(sourceNarrowing[stagedIndex]) ? sourceNarrowing[stagedIndex] : null,
         sourceBinding.id || `source ${stagedIndex + 1}`,
-        retainedDeclaration
+        retainedDeclaration,
+        requiredReviewedStreamNames(slice.selection, baselineStreams)
       );
       // biome-ignore lint/performance/noAwaitInLoops: Per-source eligibility is intentionally resolved in stable approval order before any package write.
       const resolvedStreams = await resolveSnapshotStreamsForApproval(
@@ -8102,9 +8111,7 @@ async function resolveSingleConsentReviewStreams(
   const sourceNarrowing = opts.sourceNarrowing && typeof opts.sourceNarrowing === "object" ? opts.sourceNarrowing : {};
   requireNumericObjectKeys(sourceNarrowing, "source_narrowing");
   requireApprovedSourceNarrowings(sourceNarrowing, [0]);
-  const requiredStreamNames = (request.selection.streams ?? [])
-    .filter((stream) => stream.necessity !== "optional" && isNonEmptyString(stream.name) && stream.name !== "*")
-    .map((stream) => stream.name as string);
+  const requiredStreamNames = requiredReviewedStreamNames(request.selection, baselineStreams);
   const narrowedStreams = narrowResolvedSelectionForSource(
     baselineStreams,
     isRecord(sourceNarrowing["0"]) ? sourceNarrowing["0"] : null,

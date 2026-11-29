@@ -1264,3 +1264,12 @@ test("N7 app, account, data and field text have bidirectional isolation",()=>{
  const m=buildConsentDemoModel("one");const v=pickerRegressionView(m);
  for(const text of [m.client.name,m.sources[0].account.replace("Spotify - ",""),m.sources[0].streams[0].label]) assert.ok([...v.container.querySelectorAll("bdi")].some(e=>e.textContent===text),text);
 });
+
+
+test("record identifiers stay disclosed outside collapsed field controls", () => {
+  assert.ok(model.recordIdentifiers);
+  const v = pickerRegressionView(model);
+  const notice = v.getByText(model.recordIdentifiers);
+  assert.equal(notice.closest("details"), null);
+  assert.equal(notice.closest("[hidden]"), null);
+});

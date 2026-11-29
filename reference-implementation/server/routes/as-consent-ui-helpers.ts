@@ -192,6 +192,12 @@ export const HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION =
 export const HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE = "continuous";
 export const HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES: ReadonlySet<string> = new Set(["single_use", "continuous"]);
 
+const RECORD_IDENTIFIER_DISCLOSURE = "Each record comes with its ID, its kind and the ID of its data source. Hiding matching fields does not hide those details. Leave out those records or choose Don’t allow if you do not want to share them.";
+
+function renderRecordIdentifierDisclosure(ui: ConsentUiRenderer): string {
+  return `<p class="pdpp-body"><bdi>${ui.escapeHtml(RECORD_IDENTIFIER_DISCLOSURE)}</bdi></p>`;
+}
+
 // Retention for hosted-MCP package grants: none, because none was declared.
 //
 // spec-core.md:951 classes retention as a policy commitment BY THE DATA
@@ -772,6 +778,7 @@ export interface HostedMcpConsentChallengeModel {
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
   readonly purpose: { readonly authorship?: "server"; readonly statement?: string; readonly declared?: boolean; readonly code: string; readonly description: string };
+  readonly recordIdentifiers?: string;
   readonly retention: string;
   readonly afterGrant?: { readonly summary: readonly string[]; readonly details: readonly string[] };
   readonly reviewDigest: string;
@@ -926,6 +933,7 @@ export async function buildHostedMcpConsentChallengeModel(
       })),
     },
     purpose: { code: HOSTED_MCP_PICKER_PURPOSE_CODE, description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION, statement: buildHostedMcpPurposeSentence(), authorship: "server" },
+    recordIdentifiers: RECORD_IDENTIFIER_DISCLOSURE,
     retention: buildHostedMcpRetentionSentence(clientName),
     afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
@@ -2486,6 +2494,7 @@ function renderReviewedBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, ui),
     renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join("")),
+    renderRecordIdentifierDisclosure(ui),
     renderConsentSummary(clientDisplay, summarySourceNames, recordCount, ui, { includeTrustLine: false }),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
@@ -2637,6 +2646,7 @@ function renderBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, ui),
     renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join("")),
+    renderRecordIdentifierDisclosure(ui),
     ...(sourceFormId ? [sourceSelection, summary] : [summary]),
     renderConsentDetails(batchDetails),
     actions,
@@ -2777,6 +2787,7 @@ function renderReviewedSingleConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, ui),
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(review.purpose_description)}</bdi></p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
+    renderRecordIdentifierDisclosure(ui),
     renderReviewedSourceProvenance(review, ui),
     ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, renderConsentBreadth(pending.consentDisplay, ui), renderReviewedScopeLimits(group.streams, ui, pending.consentDisplay), group.evidence, group.accountId, pending.consentDisplay)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p><bdi>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</bdi></p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
@@ -2941,6 +2952,7 @@ export function renderPendingGrantConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, ui),
     renderSingleConsentIdentity(clientDisplay, ui, (selection.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(selection.purpose_description)}</bdi></p>` : "") + clientClaimsBlock),
+    renderRecordIdentifierDisclosure(ui),
     codeBlock,
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? [] : [stream.name]), ui, sourceName, renderConsentBreadth(pending.consentDisplay, ui), "", "", accountId, pending.consentDisplay),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(undefined, ui) : `<p><bdi>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</bdi></p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
@@ -4146,7 +4158,7 @@ export async function renderHostedMcpSourceSelection(
               ${requestDetails}
               ${submit}
             </form>
-            ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
+            ${rows.length ? renderRecordIdentifierDisclosure(ui) + renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
             ${renderConsentPolicyLinks(clientDisplay, ui)}
             ${pickerBehaviorScript}
           `,

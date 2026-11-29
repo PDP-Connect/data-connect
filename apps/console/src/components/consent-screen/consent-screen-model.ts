@@ -108,6 +108,7 @@ export interface ConsentScreenModel {
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
   readonly purpose: { readonly authorship?: "server"; readonly statement?: string; readonly declared?: boolean; readonly code: string; readonly description: string };
+  readonly recordIdentifiers?: string;
   readonly retention: string;
   readonly afterGrant?: { readonly summary: readonly string[]; readonly details: readonly string[] };
   readonly reviewDigest: string;
