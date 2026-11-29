@@ -523,6 +523,46 @@ test("a kind checkbox names only its label and describes the full clamped senten
   assert.equal(description.textContent, sentence);
 });
 
+test("two accounts with the same kind keep unique accessibility targets within each row", async () => {
+  const { hostedMcpSourceKey } = await import("../../../../../reference-implementation/server/hosted-mcp-selection.ts");
+  const sample = await buildHostedMcpConsentChallengeModel("challenge", "owner", {
+    canonicalConnectorKey: () => "spotify",
+    encodeHostedMcpSelection: ({ connectionId }) => connectionId,
+    encodeHostedMcpStreamSelection: ({ connectionId, streamName }) => `${connectionId}:${streamName}`,
+    getConnectorManifest: async () => manifest,
+    hostedMcpSourceKey,
+    isInternalConnectorId: () => false,
+    listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
+    listRegisteredConnectorIds: async () => [manifest.connector_id],
+    listStreamsWithRecords: async () => [],
+    projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
+  }, {}, null);
+  sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
+  assert.equal(sample.sources.length, 2);
+  assert.equal(sample.sources[0].streams[0].name, sample.sources[1].streams[0].name);
+  const view = renderModel(sample);
+  const ticks = [...view.container.querySelectorAll('input[type="checkbox"][aria-labelledby]')];
+  assert.equal(ticks.length, 2);
+  for (const tick of ticks) {
+    const row = tick.parentElement;
+    const description = row.querySelector('[id$="-description"]');
+    await sizeKindDescription(description, 100, 500);
+    assert.equal(computeAccessibleName(tick), sample.sources[0].streams[0].label);
+    assert.equal(computeAccessibleDescription(tick), description.textContent);
+    assert.equal(document.getElementById(tick.getAttribute("aria-describedby")), description);
+    assert.ok(row.contains(document.getElementById(tick.getAttribute("aria-labelledby"))));
+    assert.equal(row.querySelector('button[aria-controls]').getAttribute("aria-controls"), description.id);
+  }
+  const elementsWithIds = [...document.querySelectorAll("[id]")];
+  for (const element of view.container.querySelectorAll("[aria-labelledby], [aria-describedby], [aria-controls]")) {
+    for (const attribute of ["aria-labelledby", "aria-describedby", "aria-controls"]) {
+      for (const id of (element.getAttribute(attribute) ?? "").split(/\s+/).filter(Boolean)) {
+        assert.equal(elementsWithIds.filter(target => target.id === id).length, 1, `${attribute} resolves uniquely: ${id}`);
+      }
+    }
+  }
+});
+
 test("More is a keyboard button that expands only its sentence without selecting or submitting", async () => {
   const { view, sentence, description, tick } = await kindAccessibilityFixture();
   await sizeKindDescription(description, 100, 500);
@@ -569,7 +609,7 @@ test("Less returns focus to the tick when an expanded sentence fits after resizi
   await act(async () => user.keyboard("{Enter}"));
   await sizeKindDescription(description, 600, 500);
   const less = view.getByRole("button", { name: "Less" });
-  less.focus();
+  assert.equal(document.activeElement, less);
   let submits = 0;
   less.closest("form").addEventListener("submit", event => { event.preventDefault(); submits++; });
   await act(async () => user.keyboard("{Enter}"));
@@ -596,7 +636,11 @@ test("font loading remeasures collapsed overflow while expanded and removes its 
     await act(async () => fireEvent.click(view.getByRole("button", { name: "More" })));
     const group = description.closest("label").parentElement;
     // A wrapping sentence reports its box width, while nowrap exposes its natural width.
-    Object.defineProperty(description, "scrollWidth", { configurable: true, get: () => description.style.whiteSpace === "nowrap" ? 500 : group.clientWidth });
+    let collapsedMeasurements = 0;
+    Object.defineProperty(description, "scrollWidth", { configurable: true, get: () => {
+      if (!description.hasAttribute("data-expanded")) collapsedMeasurements++;
+      return description.style.whiteSpace === "nowrap" ? 500 : group.clientWidth;
+    } });
     await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Less" })));
     assert.ok(view.getByRole("button", { name: "More" }));
@@ -605,10 +649,13 @@ test("font loading remeasures collapsed overflow while expanded and removes its 
     less.focus();
     Object.defineProperty(group, "clientWidth", { configurable: true, value: 600 });
     await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
-    assert.equal(document.activeElement === tick, true);
+    assert.equal(document.activeElement, less);
     assert.equal(description.style.whiteSpace, "");
     assert.equal(tick.checked, false);
+    const beforeCollapse = collapsedMeasurements;
     await act(async () => fireEvent.click(less));
+    assert.ok(collapsedMeasurements > beforeCollapse, "Collapsing remeasures with the current expanded state");
+    assert.equal(document.activeElement, tick, "Collapsing the fitting description returns focus to its tick");
     assert.equal(view.queryByRole("button", { name: "More" }), null);
     view.unmount();
     assert.equal(listeners, 0);

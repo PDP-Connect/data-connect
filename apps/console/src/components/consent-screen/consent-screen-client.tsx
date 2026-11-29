@@ -255,7 +255,7 @@ function StreamRow({
         description.style.whiteSpace = "nowrap";
         const clamped = description.scrollWidth > summary.clientWidth;
         description.style.whiteSpace = previousWhiteSpace;
-        if (!clamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+        if (!descriptionExpanded && !clamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
         setDescriptionClamped(clamped);
       }
     };
