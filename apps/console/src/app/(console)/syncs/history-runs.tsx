@@ -1,12 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { Timestamp } from "@pdpp/operator-ui/ui/timestamp"
 import { Row, RowGroup } from "../components/row.tsx"
 import { ConnectorMark } from "../components/connector-mark.tsx"
 import { StateMark } from "../components/state-mark.tsx"
 import {
   dayLabel,
   historyHref,
-  historyTime,
   personDay,
 } from "../history/day-cut.ts"
 import { sourceName, type HistorySource } from "../history/source-names.ts"
@@ -45,7 +45,7 @@ export function HistoryRuns({
     const source = sources.find(source => source.id === row.connection_id)
     const outcome =
       row.outcome === "finished"
-        ? copiedRecords(row.records)
+        ? copiedRecords(row.records).replace(/^c/, "C")
         : row.outcome === "failed"
           ? resolveSyncCause(
               row.evidence ?? { reason: row.cause },
@@ -96,7 +96,7 @@ export function HistoryRuns({
             outcome
           )
         }
-        time={historyTime(row.at, offset)}
+        time={<Timestamp value={row.at} mode="absolute" precision="time" />}
         label="sync"
       />
     )

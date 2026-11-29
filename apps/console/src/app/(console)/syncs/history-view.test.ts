@@ -103,7 +103,7 @@ test("history filters show the applied values on compact keyboard popovers", asy
   // GRAMMAR.md 5: a filter is a chip (32px, one height; its press area is the 44px hit area), and
   // grammar.css keeps a chip inside the screen (button.rr-g-chip: max-width 100%).
   assert.equal(sourceTrigger.className, "rr-g-chip");
-  const view = await readFile(new URL("syncs-view.tsx", import.meta.url), "utf8");
+  const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
   assert.match(view, /IcPopoverPopup[\s\S]{0,120}className="max-h-\[min\(24rem,calc\(100vh-2rem\)\)\] w-\[min\(20rem,calc\(100vw-2rem\)\)\]/);
 });
 
@@ -129,9 +129,9 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
     recentSyncsFilterHref(params, "connector_id", "github"),
     "/syncs?connector_id=github&page_cursor=p2&status=failed"
   );
-  const view = await readFile(new URL("syncs-view.tsx", import.meta.url), "utf8");
+  const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(view, /type="radio"/);
-  assert.match(view, /href=\{recentSyncsFilterHref\(params, name, option\.value\)\}/);
+  assert.match(view, /recentSyncsFilterHref\(params, name as "connector_id" \| "status", option\.value\)/);
 });
 
 test("failed History reads use a plain retry sentence without a technical fold", async () => {

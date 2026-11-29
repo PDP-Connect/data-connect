@@ -62,3 +62,12 @@ test("empty history offers adding a data source", async () => {
   const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0}));
   assert.match(html,/Nothing has synced yet/); assert.match(html,/href="\/sources\/add"/);
 });
+
+test("history data source filter uses the console popover instead of a native select", async () => {
+  const {DailySyncsView}=await import("./daily-syncs-view.tsx");
+  const {base, model}=fixture();
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0,params:{only_problems:"true",date:"2026-11-28"}}));
+  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /aria-haspopup="dialog"/);
+  assert.match(html, /name="connection_id"/);
+});

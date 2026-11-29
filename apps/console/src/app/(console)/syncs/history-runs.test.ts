@@ -41,3 +41,12 @@ test("round 5: current owner action leads history; recovered failures stay ordin
   assert.doesNotMatch(recovered, /Needs you|data-tone="attention"/)
   assert.equal((recovered.match(/data-row="sync"/g) ?? []).length, 3)
 })
+
+test("finished history sentences start with a capital and times use the shared client formatter", () => {
+  const history = syncDayPractice("three", 0);
+  if (history.mode !== "syncs") throw Error("mode");
+  const row = {...history.data[0]!, outcome:"finished" as const, records:5};
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, {rows:[row],sources:historyPracticeSources(),offset:0}));
+  assert.match(html, /Copied 5 records/);
+  assert.match(html, /<time[^>]*dateTime=/i);
+});
