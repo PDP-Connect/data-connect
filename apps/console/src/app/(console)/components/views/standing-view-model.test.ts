@@ -30,6 +30,7 @@ const SUCCESS = "2026-11-24T10:00:00.000Z";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
+  approval: (id) => `/grants/approvals/${id}`,
   connect: "/connect",
   deployment: "/deployment",
   deploymentTokens: "/deployment/tokens",
@@ -583,10 +584,46 @@ test("needs-you rows contain their source or request details and follow the requ
   assert.match(data.needs[0]?.syncNote ?? "", /^sync started /);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
   assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "The Amazon connection in DataConnect is no longer installed. It must be installed again before Amazon can sync.");
-  // DIRECTION.md, Home § Needs you: approval rows use the existing review destination.
-  assert.equal(data.needs.find((need) => need.kind === "approval")?.actionHref, HREFS.grants);
+  // Each waiting request opens its own review page, never the Apps list.
+  assert.deepEqual(
+    data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),
+    [HREFS.approval("a1"), HREFS.approval("a2")],
+  );
   // DIRECTION.md, Home § Needs you: source action links land on that source's detail page.
   assert.equal(data.needs.find((need) => need.name === "Amazon")?.actionHref, HREFS.source(oldOther.connection_id));
+});
+
+test("a waiting request from an app that gave no name says who it is, and Review opens that request", () => {
+  const nameless = {
+    ...approval("a9", "cli_unknown", "2026-11-24T11:57:00Z"),
+    client: {
+      display_name: null,
+      registered_at: "2026-11-24T11:57:00Z",
+      return_host: "tools.example",
+      verified_domain: null,
+    },
+  };
+  const verified = {
+    ...approval("a8", "https://claude.ai/client.json", "2026-11-24T11:58:00Z"),
+    client: {
+      display_name: null,
+      registered_at: "2026-11-24T11:58:00Z",
+      return_host: "claude.ai",
+      verified_domain: "claude.ai",
+    },
+  };
+  const named = {
+    ...approval("a7", "cli_named", "2026-11-24T11:59:00Z"),
+    client: { display_name: "Acme Notes", registered_at: null, return_host: null, verified_domain: null },
+  };
+  const rows = buildHomeViewModel(base({ approvals: [nameless, verified, named] })).needs;
+  const byId = (id: string) => rows.find((need) => need.id === `approval:${id}`);
+  assert.equal(byId("a9")?.name, "An app that gave no name");
+  assert.equal(byId("a9")?.href, "/grants/approvals/a9");
+  assert.equal(byId("a9")?.who, "Sends you back to tools.example · not verified · registered 3 minutes ago");
+  assert.equal(byId("a8")?.who, "claude.ai · verified domain · registered 2 minutes ago");
+  assert.equal(byId("a7")?.name, "Acme Notes");
+  assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
 });
 
 test("the needs-you box holds exactly the rows whose status says needs you", () => {

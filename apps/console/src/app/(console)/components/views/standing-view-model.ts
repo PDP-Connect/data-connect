@@ -3,7 +3,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../grants/app-access.ts";
+import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
+import { pendingClientLine } from "../../grants/app-access-words.ts";
 import type {
   AppAccess,
   DatasetSummary,
@@ -22,6 +23,8 @@ export const HOME_GRANT_LIMIT = 12;
 
 export interface HomeHrefs {
   addSource: string;
+  /** The review page for one waiting request. */
+  approval: (id: string) => string;
   connect: string;
   deployment: string;
   deploymentTokens: string;
@@ -80,6 +83,8 @@ export interface HomeNeedRow {
   nextStep?: string | null;
   /** "last synced <when>" or "sync started <when>"; null when the data source has neither. */
   syncNote: string | null;
+  /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
+  who?: string | null;
 }
 
 export interface HomeAppRow {
@@ -224,19 +229,21 @@ function approvalRow(
   hrefs: HomeHrefs,
   knownNames: ReadonlyMap<string, string>,
 ): HomeNeedRow {
-  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? ""));
+  const name = pendingApprovalAppName(knownNames.get(approval.client_id ?? "") ?? approval.client?.display_name);
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
+  const review = hrefs.approval(approval.approval_id);
   return {
-    actionHref: hrefs.grants,
+    actionHref: review,
     actionLabel: "Review",
     detail: `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
-    href: hrefs.grants,
+    href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
     kind: "approval",
     name,
     syncNote: null,
+    who: name === UNKNOWN_APP_NAME ? pendingClientLine(approval.client, now.getTime()) : null,
   };
 }
 

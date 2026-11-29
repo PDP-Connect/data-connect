@@ -32,6 +32,7 @@ function makeConsent(
   return {
     approval_id: approvalId,
     batch: false,
+    client: null,
     client_id: "client_x",
     created_at: createdAt,
     grant_preview: {
@@ -57,6 +58,7 @@ function makeOwnerDevice(
 ): RefApprovalOwnerDevice {
   return {
     approval_id: approvalId,
+    client: null,
     client_id: "client_y",
     created_at: createdAt,
     grant_preview: null,

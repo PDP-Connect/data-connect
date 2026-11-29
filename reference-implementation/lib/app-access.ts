@@ -72,6 +72,22 @@ export interface AppAccessInstanceRow {
   internal_id: string;
 }
 
+/**
+ * The host an app sends the owner back to: the first redirect address's host
+ * and nothing else (no path, query, code or state).
+ */
+export function redirectHost(redirectUris: unknown): string | null {
+  const redirect = Array.isArray(redirectUris) ? redirectUris[0] : null;
+  if (typeof redirect !== "string") {
+    return null;
+  }
+  try {
+    return new URL(redirect).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 export function jsonObject(value: unknown): Record<string, unknown> {
   if (typeof value === "string") {
     try {
@@ -164,16 +180,7 @@ export function projectAppAccess(
           /* not a web-address identity */
         }
       }
-      let host: string | null = null;
-      const redirect = Array.isArray(metadata.redirect_uris) ? metadata.redirect_uris[0] : null;
-      if (typeof redirect === "string") {
-        try {
-          host = new URL(redirect).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-        } catch {
-          /* absent host */
-        }
-      }
-      host ??= clientHost;
+      const host = redirectHost(metadata.redirect_uris) ?? clientHost;
       let nameSource: AppAccess["client_name_source"] = null;
       if (registeredName) {
         nameSource = "registration";

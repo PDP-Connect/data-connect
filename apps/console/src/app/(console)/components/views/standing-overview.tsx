@@ -74,6 +74,11 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
             {need.detail}
           </Text>
         ) : null}
+        {need.who ? (
+          <Text as="p" className={`${SECOND_LINE} mt-0.5`}>
+            {need.who}
+          </Text>
+        ) : null}
       </>
     );
   }

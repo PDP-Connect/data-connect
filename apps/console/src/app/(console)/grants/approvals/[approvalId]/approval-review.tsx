@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Fragment } from "react";
 import { Check } from "lucide-react";
 import { appSourceName } from "../../app-access.ts";
+import { pendingClientLine } from "../../app-access-words.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
@@ -18,6 +19,7 @@ import type {
   ApprovalReviewJson,
   BatchConsentApprovalArtifact,
   ConsentApprovalArtifact,
+  PendingApprovalClient,
   ReviewedStreamArtifact,
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
@@ -278,6 +280,7 @@ export function ApprovalReview({
   denyAction,
   detail,
   error,
+  client,
   connectorIcons = {},
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -285,6 +288,8 @@ export function ApprovalReview({
   denyAction: (formData: FormData) => void | Promise<void>;
   detail: ApprovalReviewData;
   error?: string;
+  /** Who is asking, from the approvals list; absent when that read failed. */
+  client?: PendingApprovalClient | null;
   connectorIcons?: ConnectorIconMap;
 }) {
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
@@ -308,7 +313,9 @@ export function ApprovalReview({
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
   const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
-  const askingLine = [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
+  const askingLine = client
+    ? pendingClientLine(client)
+    : [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
   const howLong = artifact
     ? artifact.expires_at
       ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>

@@ -38,6 +38,7 @@ export const dynamic = "force-dynamic";
 
 const HREFS: HomeHrefs = {
   addSource: "/sources/add",
+  approval: (id) => `/grants/approvals/${encodeURIComponent(id)}`,
   connect: "/connect",
   deployment: dashboardRoutes.section.deployment,
   deploymentTokens: dashboardRoutes.section.deploymentTokens,

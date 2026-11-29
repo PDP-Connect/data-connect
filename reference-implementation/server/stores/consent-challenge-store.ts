@@ -38,6 +38,13 @@ export interface ConsentChallengeStore {
     now?: number
   ) => Promise<ConsentChallengeRecord | null>;
   create: (record: ConsentChallengeRecord) => Promise<void>;
+  /**
+   * Marks up to `limit` pending challenges whose window has closed as
+   * `expired`, and returns how many it marked. An owner who never came back to
+   * an abandoned sign-in never reads or decides the row, so the lazy expiry in
+   * `readPending`/`consume` never runs for it; this is the bounded sweep that does.
+   */
+  expireDue: (now: number, limit: number) => Promise<number>;
   readPending: (id: string, ownerSubjectId: string, now?: number) => Promise<ConsentChallengeRecord | null>;
   /**
    * Returns a challenge this request consumed but could not issue against to
@@ -152,6 +159,24 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           .prepare(`INSERT INTO consent_challenges (id, owner_subject_id, authorization_request_json, client_json, render_model_inputs_json, created_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`)
           .run(...values)
+      );
+    },
+    async expireDue(now, limit) {
+      const nowIso = iso(now);
+      if (isPostgresStorageBackend()) {
+        const result = await postgresQuery(
+          `UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, $1)
+          WHERE id IN (SELECT id FROM consent_challenges WHERE status = 'pending' AND expires_at <= $1 LIMIT $2)`,
+          [nowIso, limit]
+        );
+        return result.rowCount ?? 0;
+      }
+      return await runWithSqliteBusyRetry(
+        () =>
+          getDb()
+            .prepare(`UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, ?)
+          WHERE id IN (SELECT id FROM consent_challenges WHERE status = 'pending' AND expires_at <= ? LIMIT ?)`)
+            .run(nowIso, nowIso, limit).changes
       );
     },
     async readPending(id, ownerSubjectId, now = Date.now()) {

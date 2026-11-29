@@ -31,6 +31,19 @@
  *   composes the consent-store and owner-device-auth-store sources).
  */
 
+/**
+ * Who is asking: the name the app gave, the domain this server verified (null
+ * unless it did), the host the app sends the owner back to, and when it
+ * registered. `null` when the client is no longer registered. Never the
+ * redirect path or query.
+ */
+export interface RefApprovalClient {
+  readonly display_name: string | null;
+  readonly registered_at: string | null;
+  readonly return_host: string | null;
+  readonly verified_domain: string | null;
+}
+
 export interface RefApprovalConsentGrantPreview {
   readonly access_mode: string | null;
   readonly connector_id: string | null;
@@ -44,6 +57,7 @@ export interface RefApprovalConsent {
   readonly approval_id: string;
   /** True when the hosted per-source batch ceremony is required. */
   readonly batch: boolean;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
   readonly grant_preview: RefApprovalConsentGrantPreview;
@@ -55,6 +69,7 @@ export interface RefApprovalConsent {
 
 export interface RefApprovalOwnerDevice {
   readonly approval_id: string;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string;
   readonly created_at: string;
   readonly grant_preview: null;
