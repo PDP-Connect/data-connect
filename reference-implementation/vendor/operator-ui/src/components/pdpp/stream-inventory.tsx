@@ -81,7 +81,7 @@ export function StreamInventory({ connectorName, connectorVersion, streams }: St
                     color: "var(--muted-foreground)",
                     display: "inline-block",
                     transform: expanded[name] ? "rotate(90deg)" : "rotate(0deg)",
-                    transition: "transform 150ms",
+
                   }}
                 >
                   &#x203A;

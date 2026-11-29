@@ -226,7 +226,7 @@ async function runConformance(
   // collector's "starting"/skip-scan heartbeats never resend `last_error` —
   // only its completion/corrective heartbeat does). Losing the detail here
   // hides the one lost record behind a bare "1 failed upload" count with no
-  // way to see what it was (2026-08-22 peregrine Claude Code investigation).
+  // way to see what it was (2026-08-22 workstation Claude Code investigation).
   await driver.call("markSourceInstanceHeartbeat", "dev_1", "src_1", {
     lastError: { kind: "dead_letter_backlog", top_dead_letter_classes: [{ count: 1, error_class: "schema_invalid" }] },
     outboxDiagnostics: { dead_letter: 1, succeeded: 10_000, total: 10_001 },
@@ -283,6 +283,7 @@ async function runConformance(
   const byConnectorFirst = asRecord(byConnector[0]);
   assert.equal(byConnectorFirst.sourceInstanceId, "src_1");
   assert.equal(byConnectorFirst.deviceStatus, "active");
+  assert.equal(byConnectorFirst.deviceName, "the owner MacBook");
   assert.equal(byConnectorFirst.sourceStatus, "active");
   assert.equal(byConnectorFirst.connectorInstanceId, "cin_local_files_dev_1");
   assert.equal(byConnectorFirst.lastIngestAt, NOW);

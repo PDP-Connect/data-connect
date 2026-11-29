@@ -198,3 +198,34 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
     request_uri: "urn:request:staged",
   });
 });
+
+test("listConnectorSummaries serializes scalar and large repeated connector scopes without a count cap", async (t) => {
+  const client = await loadRefClient();
+  const requests: URL[] = [];
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    requests.push(new URL(input instanceof Request ? input.url : input));
+    return Promise.resolve(Response.json({ data: [], has_more: false }));
+  });
+  const ids = Array.from({ length: 1001 }, (_, index) => index.toString(36));
+  await client.listConnectorSummaries({ connectorId: "goodreads", profile: "retained_count_summary" });
+  await client.listConnectorSummaries({ connectorId: ids, limit: 1, profile: "retained_count_summary" });
+  assert.deepEqual(requests[0]?.searchParams.getAll("connector_id"), ["goodreads"]);
+  assert.deepEqual(requests[1]?.searchParams.getAll("connector_id"), ids);
+  assert.equal(requests[1]?.searchParams.get("limit"), "1");
+  assert.equal(requests[1]?.searchParams.get("profile"), "retained_count_summary");
+});
+
+test("owner client inventory rejects unexpected pagination and malformed envelopes", async (t) => {
+  const client = await loadRefClient();
+  let body: unknown = { object: "list", data: [], has_more: true, next_cursor: "ignored-by-owner-route" };
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  body = { object: "list", data: null };
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  for (const invalid of [null, { data: [], has_more: false }, { object: "other", data: [], has_more: false }, { object: "list", data: [] }, { object: "list", data: [], has_more: "false" }]) {
+    body = invalid;
+    await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  }
+  body = { object: "list", has_more: false, data: [{ client_id: "active", active_token_count: 1 }] };
+  assert.deepEqual((await client.listOwnerIssuedClients()).data, [{ client_id: "active", active_token_count: 1 }]);
+});

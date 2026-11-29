@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +57,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /top_artists/;
+const REGEXP_3 = /Your most-listened artists/;
 const REGEXP_4 = /Grant is malformed or no longer valid/;
 const REGEXP_5 = /Grant is malformed or no longer valid/;
 const REGEXP_6 = /Client identity/;
@@ -81,7 +82,7 @@ const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
 const REGEXP_27 = /malformed or no longer valid/;
 const REGEXP_28 = /malformed or no longer valid/;
-const REGEXP_29 = /Longview wants access to your data/;
+const REGEXP_29 = /Longview wants to read your data/;
 const REGEXP_30 = /Forged Display Name/;
 const REGEXP_31 = /Updated Longview/;
 const REGEXP_32 = /Persisted Forgery/;
@@ -92,7 +93,7 @@ const REGEXP_36 = /source_binding must include only kind and id/;
 const REGEXP_37 = /source_binding must include only kind and id/;
 const REGEXP_39 = /Unknown client_id/;
 const REGEXP_40 = /Unknown client_id/;
-const REGEXP_41 = /Access Denied/;
+const REGEXP_41 = /Nothing was shared/;
 const REGEXP_42 = /malformed or no longer valid/;
 const REGEXP_43 = /malformed or no longer valid/;
 const REGEXP_44 = /Unknown client_id/;
@@ -100,10 +101,11 @@ const REGEXP_45 = /malformed or no longer valid/;
 const REGEXP_46 = /denied the request/;
 const REGEXP_47 = /malformed or no longer valid/;
 const REGEXP_48 = /malformed or no longer valid/;
-const REGEXP_49 = /Approve owner access/i;
+// The approval form (not the empty code form) is the one that posts to /device/approve.
+const REGEXP_49 = /action="\/device\/approve"/;
 const REGEXP_50 = /Unknown client_id/;
 const REGEXP_51 = /Unknown client_id/;
-const REGEXP_52 = /Approve owner access/i;
+const REGEXP_52 = /action="\/device\/approve"/;
 const REGEXP_53 = /malformed or no longer valid/;
 const REGEXP_54 = /malformed or no longer valid/;
 const REGEXP_55 = /Invalid initial access token/;
@@ -132,13 +134,9 @@ const REGEXP_77 = /Unsupported pending request fields: redirect_uri/;
 const REGEXP_78 = /Unsupported pending request fields: redirect_uri/;
 const REGEXP_79 = /Unsupported pending stream selection fields on 'top_artists': expand/;
 const REGEXP_80 = /Unsupported pending stream selection fields on 'top_artists': expand/;
-const REGEXP_86 = /Access Denied/;
+const REGEXP_86 = /Nothing was shared/;
 const REGEXP_87 = /source\/id must match format "uri"/;
 const REGEXP_89 = /Grant is malformed or no longer valid/;
-const REGEXP_91 = /Grant is malformed or no longer valid/;
-const REGEXP_92 = /Grant is malformed or no longer valid/;
-const REGEXP_93 = /Grant is malformed or no longer valid/;
-const REGEXP_94 = /Grant is malformed or no longer valid/;
 const REGEXP_96 = /Grant is malformed or no longer valid/;
 const REGEXP_97 = /Grant is malformed or no longer valid/;
 const REGEXP_98 = /Stream 'missing_stream' is not declared by the current manifest/;
@@ -408,6 +406,7 @@ interface SourceDescriptor {
 
 interface TraceEventError {
   code: string | null | undefined;
+  http_status: number | undefined;
   message: string | null | undefined;
 }
 
@@ -814,6 +813,7 @@ function parseTraceEventError(value: unknown, description: string): TraceEventEr
   const error = requireJsonRecord(value, description);
   return {
     code: optionalString(error.code, `${description}.code`),
+    http_status: typeof error.http_status === "number" ? error.http_status : undefined,
     message: optionalString(error.message, `${description}.message`),
   };
 }
@@ -1902,7 +1902,7 @@ test("PDPP reference implementation integration", async (t) => {
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
-      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
+      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}&technical=1`);
       assert.equal(consentResp.status, 200);
       const consentHtml = await consentResp.text();
       assert.match(consentHtml, REGEXP_6);
@@ -1914,7 +1914,8 @@ test("PDPP reference implementation integration", async (t) => {
       const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
 
       assert.equal(approved.grant.client.client_id, clientId);
-      assert.equal(approved.grant.client.client_display, null);
+      // A CIMD grant keeps the name its metadata document gave, so owner pages can name the app later.
+      assert.equal(approved.grant.client.client_display?.name, "Codex");
       assert.equal(approved.grant.client.registration_mode, undefined);
       assert.ok(approved.token);
 
@@ -2752,7 +2753,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const consentResp = await fetch(
-          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
+          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}&technical=1`
         );
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
@@ -3627,7 +3628,7 @@ test("PDPP reference implementation integration", async (t) => {
         declaration_version: "time-range-test.v1",
         display: { name: "Time Range Test" },
         protocol_version: "0.1.0",
-        publisher: { id: "https://pdpp.dev/reference-implementation" },
+        publisher: { id: FIXTURE_PUBLISHER },
         source: { id: "https://registry.pdpp.dev/connectors/time_range_test", kind: "connector" },
         streams: [
           {
@@ -3944,7 +3945,7 @@ test("PDPP reference implementation integration", async (t) => {
           declaration_version: "time-range-test.v1",
           display: { name: "Time Range Test" },
           protocol_version: "0.1.0",
-          publisher: { id: "https://pdpp.dev/reference-implementation" },
+          publisher: { id: FIXTURE_PUBLISHER },
           source: { id: "https://registry.pdpp.dev/connectors/time_range_test", kind: "connector" },
           streams: [
             {
@@ -4917,29 +4918,29 @@ test("PDPP reference implementation integration", async (t) => {
       const streamsResp = await fetchJson(`${rsUrl}/v1/streams`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(streamsResp.status, 403);
+      assert.equal(streamsResp.status, 401);
       assert.ok(streamsResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(streamsResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(streamsResp.body.error.code, "grant_invalid");
-      assert.match(streamsResp.body.error.message, REGEXP_91);
+      assert.equal(streamsResp.body.error.code, "authentication_error");
+      assert.match(streamsResp.body.error.message, /Invalid or expired token/);
 
       const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(metadataResp.status, 403);
+      assert.equal(metadataResp.status, 401);
       assert.ok(metadataResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(metadataResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(metadataResp.body.error.code, "grant_invalid");
-      assert.match(metadataResp.body.error.message, REGEXP_92);
+      assert.equal(metadataResp.body.error.code, "authentication_error");
+      assert.match(metadataResp.body.error.message, /Invalid or expired token/);
 
       const recordResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements/records/ps_2026_04_15`, {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
-      assert.equal(recordResp.status, 403);
+      assert.equal(recordResp.status, 401);
       assert.ok(recordResp.headers["request-id"]?.startsWith("req_"));
       assert.ok(recordResp.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
-      assert.equal(recordResp.body.error.code, "grant_invalid");
-      assert.match(recordResp.body.error.message, REGEXP_93);
+      assert.equal(recordResp.body.error.code, "authentication_error");
+      assert.match(recordResp.body.error.message, /Invalid or expired token/);
     } finally {
       await closeServer(server);
       cleanup();
@@ -5036,14 +5037,14 @@ test("PDPP reference implementation integration", async (t) => {
           const rejectedResp = await fetch(`${rsUrl}${path}`, {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
-          assert.equal(rejectedResp.status, 403);
+          assert.equal(rejectedResp.status, 401);
           const rejectedRequestId = rejectedResp.headers.get("Request-Id");
           const rejectedTraceId = rejectedResp.headers.get("PDPP-Reference-Trace-Id");
           assert.ok(rejectedRequestId?.startsWith("req_"));
           assert.ok(rejectedTraceId?.startsWith("trc_"));
           const rejectedBody = parseErrorResponse(await rejectedResp.json());
-          assert.equal(rejectedBody.error.code, "grant_invalid");
-          assert.match(rejectedBody.error.message, REGEXP_94);
+          assert.equal(rejectedBody.error.code, "authentication_error");
+          assert.match(rejectedBody.error.message, /Invalid or expired token/);
 
           const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
           const queryReceivedEvent = timeline.data.find(
@@ -5462,9 +5463,9 @@ test("PDPP reference implementation integration", async (t) => {
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/top_artists`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
-        assert.equal(metadataResp.status, 403);
-        assert.equal(metadataResp.body.error.code, "grant_invalid");
-        assert.match(metadataResp.body.error.message, REGEXP_101);
+        assert.equal(metadataResp.status, 401);
+        assert.equal(metadataResp.body.error.code, "authentication_error");
+        assert.match(metadataResp.body.error.message, /Invalid or expired token/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -5598,9 +5599,9 @@ test("PDPP reference implementation integration", async (t) => {
         const metadataResp = await fetchJson(`${rsUrl}/v1/streams/pay_statements`, {
           headers: { Authorization: `Bearer ${approved.token}` },
         });
-        assert.equal(metadataResp.status, 403);
-        assert.equal(metadataResp.body.error.code, "grant_invalid");
-        assert.match(metadataResp.body.error.message, REGEXP_105);
+        assert.equal(metadataResp.status, 401);
+        assert.equal(metadataResp.body.error.code, "authentication_error");
+        assert.match(metadataResp.body.error.message, /Invalid or expired token/);
 
         const revokeResp = await fetchJson(`${asUrl}/grants/${approved.grant.grant_id}/revoke`, {
           headers: {
@@ -9233,7 +9234,7 @@ test("PDPP reference implementation integration", async (t) => {
             declaration_version: "cursor-expiry-fixture.v1",
             display: { name: "Cursor expiry fixture" },
             protocol_version: "0.1.0",
-            publisher: { id: "https://pdpp.dev/reference-implementation" },
+            publisher: { id: FIXTURE_PUBLISHER },
             source: { id: "https://registry.pdpp.dev/connectors/cursor-expiry-fixture", kind: "connector" },
             streams: [
               {
@@ -9376,7 +9377,7 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
 
-      assert.equal(revoked.status, 403);
+      assert.equal(revoked.status, 401);
       assert.equal(revoked.body.error.code, "grant_revoked");
       assert.ok(revoked.headers["request-id"]?.startsWith("req_"));
       assert.equal(revoked.headers["pdpp-reference-trace-id"], timeline.trace_id);
@@ -9410,12 +9411,66 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { Authorization: `Bearer ${approved.token}` },
       });
 
-      assert.equal(expired.status, 403);
+      assert.equal(expired.status, 401);
       assert.equal(expired.body.error.code, "grant_expired");
       assert.ok(expired.headers["request-id"]?.startsWith("req_"));
       assert.equal(expired.headers["pdpp-reference-trace-id"], timeline.trace_id);
     });
   });
+
+  await t.test(
+    "inactive malformed grants return authentication_error and record the actual auth-gate status",
+    async () => {
+      await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
+        await seedNorthstar(nativeManifest);
+        const approved = await approveGrant(asUrl, "employee_1", {
+          access_mode: "continuous",
+          client_id: "longview",
+          purpose_code: "https://pdpp.dev/purpose/financial_planning",
+          purpose_description: "Malformed grant auth-gate status test",
+          source: { id: nativeManifest.provider_id, kind: "provider_native" },
+          streams: [{ name: "pay_statements" }],
+        });
+
+        getDb()
+          .prepare(`
+          UPDATE grants
+          SET storage_binding_json = NULL
+          WHERE grant_id = ?
+        `)
+          .run(approved.grant.grant_id);
+
+        const rejected = await fetchJson(`${rsUrl}/v1/streams`, {
+          headers: { Authorization: `Bearer ${approved.token}` },
+        });
+        const { body: timeline } = await fetchGrantTimeline(asUrl, approved.grant.grant_id);
+        const rejectedEvent = (timeline.data || []).find(
+          (event) =>
+            event.event_type === "query.rejected" &&
+            event.object_id === rejected.headers["request-id"] &&
+            event.data?.auth_gate === true
+        );
+
+        assert.ok(rejectedEvent, "grant timeline should include the auth-gate rejection");
+        assert.deepEqual(
+          {
+            bodyCode: rejected.body.error.code,
+            bodyMessage: rejected.body.error.message,
+            eventCode: rejectedEvent.data?.error?.code,
+            eventStatus: requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status,
+            status: rejected.status,
+          },
+          {
+            bodyCode: "authentication_error",
+            bodyMessage: "Invalid or expired token",
+            eventCode: "grant_invalid",
+            eventStatus: 401,
+            status: 401,
+          }
+        );
+      });
+    }
+  );
 
   await t.test(
     "auth-gate client read failures emit correlated query.rejected artifacts on the grant timeline",
@@ -9479,8 +9534,15 @@ test("PDPP reference implementation integration", async (t) => {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
 
-          assert.equal(rejected.status, 403);
-          assert.equal(rejected.body.error.code, scenario.inactiveReason);
+          assert.equal(rejected.status, 401);
+          assert.equal(
+            rejected.body.error.code,
+            scenario.inactiveReason === "grant_invalid" ? "authentication_error" : scenario.inactiveReason
+          );
+          assert.equal(
+            rejected.headers["www-authenticate"],
+            `Bearer resource_metadata="${rsUrl}/.well-known/oauth-protected-resource", error="invalid_token"`
+          );
           assert.ok(rejected.headers["request-id"]?.startsWith("req_"));
           assert.ok(rejected.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
 
@@ -9500,6 +9562,7 @@ test("PDPP reference implementation integration", async (t) => {
           );
           assert.equal(rejectedEvent.trace_id, rejected.headers["pdpp-reference-trace-id"]);
           assert.equal(rejectedEvent.data?.error?.code, scenario.inactiveReason);
+          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 401);
         }
       });
     }
@@ -9564,8 +9627,8 @@ test("PDPP reference implementation integration", async (t) => {
             headers: { Authorization: `Bearer ${approved.token}` },
           });
 
-          assert.equal(rejected.status, 403);
-          assert.equal(rejected.body.error.code, "grant_invalid");
+          assert.equal(rejected.status, 401);
+          assert.equal(rejected.body.error.code, "authentication_error");
           assert.ok(rejected.headers["request-id"]?.startsWith("req_"));
           assert.ok(rejected.headers["pdpp-reference-trace-id"]?.startsWith("trc_"));
           observed.push({
@@ -9611,6 +9674,7 @@ test("PDPP reference implementation integration", async (t) => {
           assert.equal(rejectedEvent.data?.limit ?? null, route.limit ?? null);
           assert.equal(rejectedEvent.data?.requested_record_id ?? null, route.requestedRecordId ?? null);
           assert.equal(rejectedEvent.data?.error?.code, "grant_invalid");
+          assert.equal(requireJsonRecord(rejectedEvent.data?.error, "rejected event error").http_status, 401);
         }
       });
     }

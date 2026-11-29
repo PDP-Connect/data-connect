@@ -15,6 +15,10 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
+export type {
+  AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
+} from "pdpp-reference-implementation/app-access";
 
 export interface SourceObject {
   connection_id?: string | null;
@@ -82,6 +86,13 @@ export type RunHandleStatus =
   | "surface_failed"
   | "waiting_for_browser_surface";
 
+export interface RunRecordOutcomes {
+  /** Records the store rejected for good in the whole run; null when the server could not compute it. */
+  permanently_rejected: number | null;
+  /** Records the connector could not account for, by stream; streams with none are absent. */
+  unaccounted_by_stream: Record<string, number>;
+}
+
 export interface RunStatusEnvelope {
   completed_at: string | null;
   connector_id: string | null;
@@ -90,7 +101,6 @@ export interface RunStatusEnvelope {
     connector_error_message: string | null;
     message: string | null;
     origin: string | null;
-    recovery_hint?: { action: "refresh_credentials"; retryable: false } | null;
     reason: string | null;
   } | null;
   /**
@@ -104,6 +114,8 @@ export interface RunStatusEnvelope {
   known_gaps_summary?: unknown;
   links: { timeline: string };
   object: "run_status";
+  /** Whole-run record totals, computed by the server over every event of the run. */
+  record_outcomes: RunRecordOutcomes;
   run_id?: string | null;
   started_at: string | null;
   status: RunHandleStatus;
@@ -183,19 +195,11 @@ function normalizeRunFailure(value: unknown): RunStatusEnvelope["failure"] {
     return null;
   }
   const failure = value as Record<string, unknown>;
-  const recoveryHint =
-    failure.recovery_hint && typeof failure.recovery_hint === "object" && !Array.isArray(failure.recovery_hint)
-      ? (failure.recovery_hint as Record<string, unknown>)
-      : null;
   return {
     connector_error_message:
       typeof failure.connector_error_message === "string" ? failure.connector_error_message : null,
     message: typeof failure.message === "string" ? failure.message : null,
     origin: typeof failure.origin === "string" ? failure.origin : null,
-    recovery_hint:
-      recoveryHint?.action === "refresh_credentials" && recoveryHint.retryable === false
-        ? { action: "refresh_credentials", retryable: false }
-        : null,
     reason: typeof failure.reason === "string" ? failure.reason : null,
   };
 }
@@ -205,6 +209,28 @@ function normalizeRunLinks(value: unknown): RunStatusEnvelope["links"] {
     return { timeline: "" };
   }
   return { timeline: String((value as Record<string, unknown>).timeline ?? "") };
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function normalizeRecordOutcomes(raw: unknown): RunRecordOutcomes {
+  const r = (raw || {}) as { permanently_rejected?: unknown; unaccounted_by_stream?: unknown };
+  const byStream =
+    r.unaccounted_by_stream && typeof r.unaccounted_by_stream === "object"
+      ? (r.unaccounted_by_stream as Record<string, unknown>)
+      : {};
+  const unaccounted: Record<string, number> = {};
+  for (const [stream, count] of Object.entries(byStream)) {
+    if (isCount(count)) {
+      unaccounted[stream] = count;
+    }
+  }
+  return {
+    permanently_rejected: isCount(r.permanently_rejected) ? r.permanently_rejected : null,
+    unaccounted_by_stream: unaccounted,
+  };
 }
 
 function normalizeRunStatus(raw: unknown): RunStatusEnvelope {
@@ -217,6 +243,7 @@ function normalizeRunStatus(raw: unknown): RunStatusEnvelope {
     known_gaps_summary?: unknown;
     links?: unknown;
     object?: unknown;
+    record_outcomes?: unknown;
     run_id?: unknown;
     started_at?: unknown;
     status?: unknown;
@@ -233,6 +260,7 @@ function normalizeRunStatus(raw: unknown): RunStatusEnvelope {
     known_gaps_summary: r.known_gaps_summary,
     links: normalizeRunLinks(r.links),
     object: "run_status",
+    record_outcomes: normalizeRecordOutcomes(r.record_outcomes),
     run_id: typeof r.run_id === "string" ? r.run_id : "",
     started_at: typeof r.started_at === "string" ? r.started_at : null,
     status,
@@ -334,6 +362,9 @@ export interface RunSummary {
 }
 
 export interface RefConnectorRunSummary {
+  collection_facts?: {streams: readonly {stream:string;collected:number}[]} | null;
+  connector_error?: unknown;
+  terminal_reason?: string | null;
   event_count: number;
   failure_reason: string | null;
   finished_at: string | null;
@@ -416,6 +447,8 @@ export interface RefSchedule {
  * `reference-implementation/server/ref-control.ts`.
  */
 export interface RefLocalDeviceProgress {
+  device_name?: string | null;
+  source_instance_id?: string | null;
   last_heartbeat_at: string | null;
   last_heartbeat_status: string | null;
   last_ingest_at: string | null;
@@ -544,6 +577,12 @@ export interface RefCollectionReportEntry {
   considered: number | "unknown";
   /** Derived coverage condition, from the same vocabulary as the coverage axis. */
   coverage_condition: RefCoverageAxis;
+  /**
+   * True when `coverage_condition` is `unknown` only because the connector
+   * reported collecting this stream and the runtime did not enumerate the
+   * store. A labelled report, not missing evidence. Absent on older references.
+   */
+  coverage_reported_collected?: boolean;
   /** Manifest-declared coverage proof strategy, absent on older references. */
   coverage_strategy?:
     | "checkpoint_window"
@@ -632,6 +671,17 @@ export interface RefConnectorImplementation {
   state: "built_in" | "installed" | "local_source" | "not_installed" | "unknown";
 }
 
+/** See {@link RefConnectorSummary.coverage_as_of}. */
+export interface RefCoverageAsOf {
+  readonly artifact_digest: string;
+  readonly collection_revision: number;
+  readonly committed_at: string | null;
+  readonly evidence: "terminal_run";
+  readonly run_id: string;
+  /** The sequence the server issued to the run at its start; it decides which proof can be current. */
+  readonly run_sequence: number;
+}
+
 export interface RefConnectorSummary {
   /**
    * Owner/control-plane acquisition provenance for manual imports, device
@@ -669,6 +719,13 @@ export interface RefConnectorSummary {
    * renders no horizons rather than inventing a state. Pass-through from
    * `server/ref-control.ts#projectConnectorSummaryConnectionHealth`.
    */
+  /**
+   * What the local coverage on this row is a fact about (`LocalCoverageAsOf`
+   * in reference `server/ref-control.ts`): the run, its release digest, and the
+   * collection revision and time it was committed at. `null` or absent when no
+   * current local proof backs the coverage shown.
+   */
+  coverage_as_of?: RefCoverageAsOf | null;
   coverage_horizons?: readonly RefCoverageHorizon[];
   display_name: string;
   freshness: Record<string, unknown>;
@@ -950,6 +1007,7 @@ export interface RefVerdictPill {
     | "Archived"
     | "Can't collect"
     | "Checking"
+    | "Collected, not independently checked"
     | "Healthy"
     | "Import complete"
     | "Missing data"
@@ -1315,6 +1373,12 @@ export interface RefConnectionHealthSnapshot {
   collection_rate?: RefCollectionRateSnapshot | null;
   conditions?: readonly RefConnectionHealthCondition[];
   /**
+   * What `axes.coverage` is a fact about: the same value as the summary's
+   * top-level `coverage_as_of`. Optional on the mirror because a reference
+   * predating the field omits it.
+   */
+  coverage_as_of?: RefCoverageAsOf | null;
+  /**
    * Additive, nullable source-pressure detail-gap backlog rollup
    * ({@link RefDetailGapBacklog}). `null` when no backlog evidence was supplied
    * or the durable gap store was unreadable; a readable-but-drained backlog is a
@@ -1340,6 +1404,12 @@ export interface RefConnectionHealthSnapshot {
    */
   forward_disposition?: RefForwardDisposition;
   last_success_at: string | null;
+  /**
+   * Whether the expected sync happened, sized against this source's own
+   * interval. The server sets it on every snapshot (`runtime/connection-health.ts`,
+   * `ConnectionHealthSnapshot.lateness`); absent on older servers.
+   */
+  lateness?: { state: "late" | "on_time" | "overdue" | "unknown" } | null;
   /** Non-secret owner CTA, or null when no attention is required. */
   next_action: RefNextAction | null;
   next_attempt_at: string | null;
@@ -1374,6 +1444,7 @@ export interface WebPushSubscriptionSummary {
 }
 
 class RefNotFoundError extends Error {
+  readonly name = "RefNotFoundError";
   readonly status = 404;
 }
 
@@ -1652,6 +1723,18 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
   )) as ListResponse<GrantSummary>;
 }
 
+export async function listAppAccess(): Promise<ListResponse<AppAccess>> {
+  return (await refFetch("/_ref/app-access")) as ListResponse<AppAccess>;
+}
+
+export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
+  return (await refFetch("/_ref/app-access/remove", undefined, {
+    body: JSON.stringify(input),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })) as RemoveAppAccessResult;
+}
+
 export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSummary>> {
   return (await refFetch(
     "/_ref/runs",
@@ -1773,8 +1856,6 @@ export async function listExploreTimeline(
 /** Max page size the reference accepts (`CONNECTOR_SUMMARY_PAGE_LIMIT_MAX`). */
 export const CONNECTOR_SUMMARY_PAGE_LIMIT_MAX = 100;
 const CONNECTOR_SUMMARY_DEFAULT_PAGE_LIMIT = 100;
-/** Accepted maximum for a repeated `connector_id` SET scope (design doc add-source-perf-design-agy-0730.md "Minimal contract"). */
-export const CONNECTOR_SUMMARY_CONNECTOR_ID_SET_MAX = 100;
 
 /**
  * Named semantic profile on `GET /_ref/connectors` (Fable ruling §8, R8.1).
@@ -1813,7 +1894,7 @@ export interface RefConnectorRetainedCountSummariesResponse extends ListResponse
 
 export function listConnectorSummaries(options: {
   connectionRouteId?: string;
-  connectorId?: readonly string[];
+  connectorId?: string | readonly string[];
   cursor?: string;
   includeFleetHealth?: boolean;
   limit?: number;
@@ -1821,7 +1902,7 @@ export function listConnectorSummaries(options: {
 }): Promise<RefConnectorIdentitySummariesResponse>;
 export function listConnectorSummaries(options: {
   connectionRouteId?: string;
-  connectorId?: readonly string[];
+  connectorId?: string | readonly string[];
   cursor?: string;
   includeFleetHealth?: boolean;
   limit?: number;
@@ -1829,7 +1910,7 @@ export function listConnectorSummaries(options: {
 }): Promise<RefConnectorRetainedCountSummariesResponse>;
 export function listConnectorSummaries(options?: {
   connectionRouteId?: string;
-  connectorId?: readonly string[];
+  connectorId?: string | readonly string[];
   cursor?: string;
   includeFleetHealth?: boolean;
   limit?: number;
@@ -1840,12 +1921,10 @@ export async function listConnectorSummaries(
   options: {
     connectionRouteId?: string;
     /**
-     * Bounded repeated-value SET scope on the paged (non-`connectionRouteId`)
-     * form — design doc "Minimal contract": 1..
-     * {@link CONNECTOR_SUMMARY_CONNECTOR_ID_SET_MAX} canonical distinct ids,
-     * sent as repeated `connector_id` query values, never CSV-encoded.
+     * Optional connector scope, sent as repeated flat `connector_id` values.
+     * Omit to page through all owner-visible connections.
      */
-    connectorId?: readonly string[];
+    connectorId?: string | readonly string[];
     cursor?: string;
     includeFleetHealth?: boolean;
     limit?: number;
@@ -1959,10 +2038,12 @@ export async function getConnectorSchedule(
   options: { connectorInstanceId?: string | null } = {}
 ): Promise<RefSchedule | null> {
   try {
-    const path = options.connectorInstanceId
-      ? `/_ref/connections/${encodeURIComponent(options.connectorInstanceId)}/schedule`
-      : `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
-    return (await refFetch(path)) as RefSchedule;
+    // The server answers a schedule read on the connector route only; the connection route has no GET.
+    const path = `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
+    return (await refFetch(
+      path,
+      options.connectorInstanceId ? { connector_instance_id: options.connectorInstanceId } : undefined
+    )) as RefSchedule;
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
@@ -2309,6 +2390,7 @@ export type DeviceSourceInstanceHeartbeatHealth =
   | "unknown";
 
 export interface DeviceSourceInstance {
+  device_display_name?: string | null;
   accepted_record_count?: number;
   connector_id: string;
   connector_instance_id?: string | null;
@@ -2639,6 +2721,48 @@ export interface ConnectionSetupStatus {
 }
 
 export type StaticSecretSetupStatus = ConnectionSetupStatus;
+
+export interface RejectedRecordReceipt {
+  firstInputIndex: number | null;
+  payloadBytes: number | null;
+  reasonCode: string;
+  receiptId: string;
+  stream: string;
+}
+
+export interface RecordRejectionReceiptPage {
+  nextCursor: string | null;
+  receipts: RejectedRecordReceipt[];
+}
+
+const RUN_RECEIPT_PAGE_SIZE = 25;
+
+/** One page of a run's record-rejection receipts; the server filters by run and pages by cursor. */
+export async function listRunRecordRejectionReceipts(
+  connectionId: string,
+  runId: string,
+  cursor: string | null
+): Promise<RecordRejectionReceiptPage> {
+  const body = (await refFetch(`/_ref/connections/${encodeURIComponent(connectionId)}/record-rejections`, {
+    cursor: cursor ?? undefined,
+    limit: RUN_RECEIPT_PAGE_SIZE,
+    run_id: runId,
+  })) as { data?: unknown; next_cursor?: unknown } | null;
+  const receipts: RejectedRecordReceipt[] = [];
+  for (const item of (Array.isArray(body?.data) ? body.data : []) as Record<string, unknown>[]) {
+    if (typeof item.receipt_id !== "string" || typeof item.stream !== "string") {
+      continue;
+    }
+    receipts.push({
+      firstInputIndex: isCount(item.first_input_index) ? item.first_input_index : null,
+      payloadBytes: isCount(item.payload_bytes) ? item.payload_bytes : null,
+      reasonCode: typeof item.reason_code === "string" ? item.reason_code : "unknown",
+      receiptId: item.receipt_id,
+      stream: item.stream,
+    });
+  }
+  return { nextCursor: typeof body?.next_cursor === "string" ? body.next_cursor : null, receipts };
+}
 
 export async function getConnectionSetupStatus(
   connectionId: string,
@@ -3095,7 +3219,11 @@ export interface OwnerIssuedClient {
  *       reference-implementation-architecture/spec.md
  */
 export async function listOwnerIssuedClients(): Promise<ListResponse<OwnerIssuedClient>> {
-  return (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  const inventory = (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  if (!inventory || inventory.object !== "list" || inventory.has_more !== false || !Array.isArray(inventory.data)) {
+    throw new Error("Owner-issued client inventory is incomplete or invalid.");
+  }
+  return inventory;
 }
 
 export interface UpdatedOwnerClient {
@@ -3595,4 +3723,20 @@ export async function abandonBrowserEnrollmentShell(
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
+}
+
+export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AccessChange } from "pdpp-reference-implementation/app-history";
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+  return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
+}
+export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
+  return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+function historyQuery(input: object): string {
+  const params = new URLSearchParams();
+  for (const [key,value] of Object.entries(input)) {
+    if (value !== undefined) params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  return params.toString();
 }

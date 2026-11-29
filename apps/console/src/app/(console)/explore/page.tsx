@@ -39,12 +39,15 @@
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { ListPage } from "../components/page-kinds.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
+import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getRsInternalUrl, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
+import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
 
 /** Parse the peek body JSON the assembler attached, for child → parent links. */
@@ -67,6 +70,9 @@ export default async function RecordsExplorerPage({
 }: {
   searchParams: Promise<{
     demo?: string;
+    state?: string;
+    // Demo only: "date" or "data-sources" opens that control on first paint for pictures.
+    open?: string;
     q?: string;
     connection?: string | string[];
     // Opaque continuation for the connector-summary FACET page (Sources
@@ -104,15 +110,22 @@ export default async function RecordsExplorerPage({
   const params = await searchParams;
   if (process.env.NODE_ENV !== "production" && params.demo === "atlas") {
     const demo = await import("./explore-demo-data.ts");
+    const demoState = ["empty", "failed", "many-sources", "untitled"].includes(params.state ?? "")
+      ? (params.state as "empty" | "failed" | "many-sources" | "untitled")
+      : "results";
     return (
       <RecordroomShellWithPalette host="this server">
-        <ExploreCanvas
-          data={demo.buildExploreDemoData()}
-          explorePath={dashboardRoutes.section.explore}
-          order="newest"
-          peekRelationships={null}
-          recordsBasePath={dashboardRoutes.section.records}
-        />
+        <ListPage title="Explore" wide>
+          <ExploreCanvas
+            data={demo.buildExploreDemoData(demoState)}
+            demoOpen={params.open === "date" || params.open === "data-sources" ? params.open : undefined}
+            demoState={demoState}
+            explorePath={dashboardRoutes.section.explore}
+            order="newest"
+            peekRelationships={null}
+            recordsBasePath={dashboardRoutes.section.records}
+          />
+        </ListPage>
       </RecordroomShellWithPalette>
     );
   }
@@ -128,12 +141,8 @@ export default async function RecordsExplorerPage({
 
   try {
     const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
-    const connectorIcons = Object.fromEntries(
-      (await listConnectorManifests().catch(() => [])).flatMap((manifest) => [
-        [manifest.connector_id, manifest.icon] as const,
-        ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
-      ])
-    );
+    const manifests = await listConnectorManifests();
+    const connectorIcons = await buildConnectorIconMap(manifests, []);
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
@@ -154,14 +163,18 @@ export default async function RecordsExplorerPage({
     }
     return (
       <RecordroomShellWithPalette host="this server">
-        <ExploreCanvas
-          connectorIcons={connectorIcons}
-          data={data}
-          explorePath={dashboardRoutes.section.explore}
-          order={order}
-          peekRelationships={peekRelationships}
-          recordsBasePath={dashboardRoutes.section.records}
-        />
+        <ListPage title="Explore" wide>
+          <ExploreClock now={Date.now()}>
+            <ExploreCanvas
+              connectorIcons={connectorIcons}
+              data={data}
+              explorePath={dashboardRoutes.section.explore}
+              order={order}
+              peekRelationships={peekRelationships}
+              recordsBasePath={dashboardRoutes.section.records}
+            />
+          </ExploreClock>
+        </ListPage>
       </RecordroomShellWithPalette>
     );
   } catch (err) {

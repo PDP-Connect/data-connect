@@ -23,6 +23,8 @@ export type ConsentTrustTier = "unverified" | "domain" | "verified";
 
 /** Manifest-declared brand glyph, shaped for `ConnectorIcon`'s `icon` prop. */
 export interface ConsentSourceIcon {
+  /** Declared brand background; without it a light glyph can sit on a light tile. */
+  readonly backgroundColor?: string | null;
   readonly color?: string | null;
   readonly kind?: string | null;
   readonly svg?: string | null;
@@ -56,6 +58,9 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  readonly connectionId?: string | null;
+  /** Optional for compatibility with servers predating display identity. */
+  readonly connectorId?: string;
   readonly icon?: ConsentSourceIcon | null;
   readonly id: string;
   readonly name: string;
@@ -101,11 +106,15 @@ export interface ConsentScreenModel {
     readonly defaultId: string;
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
-  readonly purpose: { readonly code: string; readonly description: string };
+  readonly purpose: { readonly declared?: boolean; readonly code: string; readonly description: string };
   readonly retention: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSourceModel[];
 }
+
+export type ConsentActionResult =
+  | { readonly ok: true; readonly redirectUrl: string }
+  | { readonly ok: false; readonly message: string };
 
 /** One source's decision: the source, and which of its streams the owner chose. */
 export interface ConsentSelectedSource {

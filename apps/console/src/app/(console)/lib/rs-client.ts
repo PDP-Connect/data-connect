@@ -16,12 +16,11 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
 import { resolveInstalledConnectorManifestsDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
-import { resolveConnectorIconFromManifestPath } from "./resolve-connector-icon-path.ts";
-import { resolveConnectorIconFromSimpleIcons } from "./resolve-connector-icon-simple-icons.ts";
 import {
   getOwnerToken,
   getRsInternalUrl,
@@ -29,6 +28,7 @@ import {
   ResourceServerHttpError,
 } from "./owner-token.ts";
 import { type CanonicalReadWarning, extractReadWarnings } from "./read-envelope.ts";
+import { resolveManifestDisplayMark } from "./resolve-manifest-display-mark.ts";
 import type {
   RefAcquisitionCoverageSummary,
   RefCollectionReportEntry,
@@ -42,6 +42,7 @@ import { aggregateStreamRecordCounts } from "./stream-record-count-aggregate.ts"
 import { verifyDashboardSession } from "./verify-session.ts";
 
 export interface StreamSummary {
+  retained_record_count?: number | null;
   count_state?: "known" | "known_zero" | "unobserved" | "stale" | "unknown";
   /**
    * Orthogonal declaration/count state pair (`reconcile-active-summary-evidence`
@@ -69,6 +70,7 @@ export interface StreamRecord {
   emitted_at: string;
   id: string;
   object: "record";
+  expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
    * populated on the single-record-detail read (`getRecord()` below) — the
@@ -171,11 +173,9 @@ export interface ConnectorManifest {
   connector_key?: string;
   display_name?: string;
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
-  icon?: {
-    color?: string | null;
-    kind?: string | null;
-    svg?: string | null;
-  } | null;
+  icon?: ConnectorIconLike | null;
+  /** Server-side enrichment provenance; never read from or written to a manifest. */
+  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -184,6 +184,7 @@ export interface ConnectorManifest {
    * single `icon` (inline_svg) shape.
    */
   brand?: {
+    background_color?: string | null;
     icon?: string | null;
   } | null;
   name?: string;
@@ -259,7 +260,7 @@ async function manifestsDir(): Promise<string | null> {
 }
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | number | undefined | null>) {
+async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -268,7 +269,9 @@ async function authedFetch(path: string, params?: Record<string, string | number
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
+        for (const value of Array.isArray(v) ? v : [v]) {
+          url.searchParams.append(k, String(value));
+        }
       }
     }
   }
@@ -375,9 +378,10 @@ export async function queryRecords(
 
 /**
  * One time bucket from the `group_by_time` aggregate (the server's `groups[]`).
- * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month, `…THH:MM` for
- * hour) or null (the null/unparseable bucket). `count` is the TRUE total over
- * the filtered, grant-scoped corpus — not a loaded page.
+ * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month/quarter/year,
+ * `…THH:MM:SS±HH:MM` with the bucket's UTC offset for minute/hour) or null (the
+ * null/unparseable bucket). `count` is the TRUE total over the filtered,
+ * grant-scoped corpus — not a loaded page.
  */
 export interface AggregateTimeBucket {
   count: number;
@@ -533,9 +537,10 @@ export async function getRecord(
   connectorId: string,
   stream: string,
   recordId: string,
-  opts: ConnectionReadOptions = {}
+  opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
+    "expand[]": opts.expand,
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
@@ -817,21 +822,11 @@ export async function listConnectorManifests(): Promise<ConnectorManifest[]> {
       try {
         const raw = await readFile(join(dir, file), "utf8");
         const manifest = JSON.parse(raw) as ConnectorManifest;
-        // Three-layer icon resolution (first hit wins), so every reader
-        // downstream keeps consuming the single `icon` (inline_svg) shape it
-        // already knows:
-        //   1. Bundled: the manifest's own `brand.icon` relative path (e.g.
-        //      "icons/amazon.svg"), shipped with every connector today.
-        //   2. Vendored: a same-slug lookup into the offline simple-icons
-        //      corpus, for a connector added later with no bundled icon.
-        //   3. Deterministic Monogram — @pdpp/brand-react's ConnectorIcon
-        //      fallback when `icon` is left unset here.
-        if (!manifest.icon && manifest.brand?.icon) {
-          manifest.icon = await resolveConnectorIconFromManifestPath(dir, manifest.brand.icon);
-        }
-        if (!manifest.icon && manifest.connector_key) {
-          manifest.icon = await resolveConnectorIconFromSimpleIcons(manifest.connector_key);
-        }
+        // `icon` leaves here as the one display mark every surface renders
+        // (sanitized SVG, validated backdrop); see resolveManifestDisplayMark.
+        const mark = await resolveManifestDisplayMark(manifest, dir);
+        manifest.icon = mark.icon;
+        manifest.resolvedIconSource = mark.source;
         return manifest;
       } catch {
         return null;
@@ -1218,9 +1213,9 @@ async function resolveTotalRecords(
   try {
     const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
     return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch {
+  } catch (error) {
     // soft: health still works, just unknown total
-    return 0;
+    throw error;
   }
 }
 

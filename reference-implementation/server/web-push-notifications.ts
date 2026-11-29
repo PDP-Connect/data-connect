@@ -14,8 +14,6 @@ import {
 import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
 import type { DnsLookupAll } from "./ssrf-guard.ts";
 import { createPinnedHttpsAgent, resolveAllowedAddresses } from "./ssrf-guard.ts";
-import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
-import { loadOrCreateWebPushVapidKeys } from "./web-push-vapid-keys.ts";
 
 const DEFAULT_TTL_SECONDS = 10 * 60;
 
@@ -64,8 +62,6 @@ export interface WebPushSubscriptionRecord extends NormalizedWebPushPlatform {
   p256dh: string;
   revoked_at: string | null;
   updated_at: string;
-  /** The VAPID public key the browser subscribed against; null for rows from before it was recorded. */
-  vapid_public_key: string | null;
 }
 
 /** Owner-facing projection: never carries the raw `p256dh`/`auth` keys. */
@@ -119,7 +115,6 @@ export interface WebPushSubscriptionStore {
   upsert: (
     ownerSubjectId: string,
     subscription: WebPushSubscriptionInput,
-    vapidPublicKey: string,
     platform?: WebPushPlatformInput
   ) => PublicWebPushSubscription | null | Promise<PublicWebPushSubscription | null>;
 }
@@ -221,9 +216,6 @@ interface WebPushCodedError extends Error {
  */
 export const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
 
-/** `last_failure_reason` of a subscription created under a VAPID key other than the current one. */
-export const WEB_PUSH_STALE_VAPID_KEY_REASON = "vapid_key_changed";
-
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -232,54 +224,30 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** RFC 8292 §2.1 requires a contact URI; used only when the instance has no https public origin. */
-const FALLBACK_VAPID_SUBJECT = "mailto:pdpp-reference@example.invalid";
-
-/** The VAPID subject: the instance's public https origin, which RFC 8292 allows, else the fallback contact. */
-function vapidSubject(publicOrigin: string | null | undefined): string {
-  try {
-    const url = new URL(publicOrigin ?? "");
-    if (url.protocol === "https:") {
-      return url.origin;
-    }
-  } catch {
-    // Not a URL: no origin is configured.
+export function resolveWebPushConfig(env: NodeJS.ProcessEnv = process.env): WebPushConfig {
+  const publicKey = nonEmptyString(env.PDPP_WEB_PUSH_VAPID_PUBLIC_KEY);
+  const privateKey = nonEmptyString(env.PDPP_WEB_PUSH_VAPID_PRIVATE_KEY);
+  const subject = nonEmptyString(env.PDPP_WEB_PUSH_VAPID_SUBJECT) || "mailto:pdpp-reference@example.invalid";
+  // `publicKey && privateKey` is the same enabled predicate as before; testing
+  // the two keys directly (rather than a precomputed boolean) is what lets the
+  // compiler carry their non-null-ness into the `enabled: true` arm.
+  if (publicKey && privateKey) {
+    return {
+      enabled: true,
+      privateKey,
+      publicKey,
+      subject,
+      unavailableReason: null,
+    };
   }
-  return FALLBACK_VAPID_SUBJECT;
+  return {
+    enabled: false,
+    privateKey: privateKey || null,
+    publicKey: publicKey || null,
+    subject,
+    unavailableReason: "VAPID public/private keys are not configured",
+  };
 }
-
-/**
- * Resolve the server's Web Push configuration from its own stored key pair,
- * creating the pair on first use (see `web-push-vapid-keys.ts`). Nothing is
- * read from the environment. The only way this is unavailable is a missing or
- * mismatched credential encryption key, which is reported rather than
- * worked around with a plaintext key.
- */
-export async function resolveWebPushConfig({
-  publicOrigin = null,
-}: {
-  publicOrigin?: string | null;
-} = {}): Promise<WebPushConfig> {
-  const subject = vapidSubject(publicOrigin);
-  try {
-    const keys = await loadOrCreateWebPushVapidKeys();
-    return { enabled: true, privateKey: keys.privateKey, publicKey: keys.publicKey, subject, unavailableReason: null };
-  } catch (err) {
-    if (err instanceof CredentialEncryptionError) {
-      return { enabled: false, privateKey: null, publicKey: null, subject, unavailableReason: err.message };
-    }
-    throw err;
-  }
-}
-
-/** For callers that build a server without resolving keys (direct low-level use); never sends. */
-export const WEB_PUSH_UNRESOLVED: WebPushConfig = Object.freeze({
-  enabled: false,
-  privateKey: null,
-  publicKey: null,
-  subject: FALLBACK_VAPID_SUBJECT,
-  unavailableReason: "Web Push keys were not resolved for this server instance",
-});
 
 function redactEndpoint(endpoint: string | null | undefined): string | null {
   if (!endpoint) {
@@ -350,7 +318,6 @@ function rawSubscriptionRecord(record: WebPushSubscriptionRecord): RawWebPushSub
 function buildSubscriptionRecord(
   ownerSubjectId: string,
   subscription: WebPushSubscriptionInput,
-  vapidPublicKey: string,
   platform: WebPushPlatformInput = {}
 ): WebPushSubscriptionRecord {
   const normalized = normalizeSubscription(subscription);
@@ -369,7 +336,6 @@ function buildSubscriptionRecord(
     p256dh: normalized.keys.p256dh,
     revoked_at: null,
     updated_at: timestamp,
-    vapid_public_key: vapidPublicKey,
     ...metadata,
   };
 }
@@ -441,10 +407,9 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
     upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      vapidPublicKey: string,
       platform: WebPushPlatformInput = {}
     ): PublicWebPushSubscription | null {
-      const recordInput = buildSubscriptionRecord(ownerSubjectId, subscription, vapidPublicKey, platform);
+      const recordInput = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
       const existing = byEndpoint.get(recordInput.endpoint);
       const record = {
         ...recordInput,
@@ -536,10 +501,9 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
     upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      vapidPublicKey: string,
       platform: WebPushPlatformInput = {}
     ): PublicWebPushSubscription | null {
-      const record = buildSubscriptionRecord(ownerSubjectId, subscription, vapidPublicKey, platform);
+      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
       exec(referenceQueries.webPushUpsertSubscription, [
         record.id,
         record.owner_subject_id,
@@ -551,7 +515,6 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.user_agent,
         record.platform,
         record.device_label,
-        record.vapid_public_key,
       ]);
       return publicRecord(getByEndpoint(record.endpoint));
     },
@@ -561,7 +524,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
 export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
   async function getByEndpoint(endpoint: string): Promise<WebPushSubscriptionRecord | null> {
     const result = await postgresQuery(
-      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, vapid_public_key
+      `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
        FROM web_push_subscriptions
        WHERE endpoint = $1`,
       [endpoint]
@@ -578,7 +541,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       { activeOnly = true, includeEndpoint = true }: WebPushListOptions = {}
     ): Promise<(PublicWebPushSubscription | null)[]> {
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, vapid_public_key
+        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
          FROM web_push_subscriptions
          WHERE owner_subject_id = $1
            AND ($2::boolean = FALSE OR revoked_at IS NULL)
@@ -593,7 +556,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
         return [];
       }
       const result = await postgresQuery<WebPushSubscriptionRecord>(
-        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label, vapid_public_key
+        `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
          FROM web_push_subscriptions
          WHERE owner_subject_id = $1
            AND revoked_at IS NULL
@@ -667,15 +630,14 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
     async upsert(
       ownerSubjectId: string,
       subscription: WebPushSubscriptionInput,
-      vapidPublicKey: string,
       platform: WebPushPlatformInput = {}
     ): Promise<PublicWebPushSubscription | null> {
-      const record = buildSubscriptionRecord(ownerSubjectId, subscription, vapidPublicKey, platform);
+      const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
       await postgresQuery(
         `INSERT INTO web_push_subscriptions(
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
-           user_agent, platform, device_label, vapid_public_key
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11)
+           user_agent, platform, device_label
+         ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
          ON CONFLICT(endpoint) DO UPDATE SET
            owner_subject_id = EXCLUDED.owner_subject_id,
            p256dh = EXCLUDED.p256dh,
@@ -684,8 +646,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
            revoked_at = NULL,
            user_agent = EXCLUDED.user_agent,
            platform = EXCLUDED.platform,
-           device_label = EXCLUDED.device_label,
-           vapid_public_key = EXCLUDED.vapid_public_key`,
+           device_label = EXCLUDED.device_label`,
         [
           record.id,
           record.owner_subject_id,
@@ -697,7 +658,6 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.user_agent,
           record.platform,
           record.device_label,
-          record.vapid_public_key,
         ]
       );
       return publicRecord(await getByEndpoint(record.endpoint));
@@ -723,9 +683,9 @@ export function getDefaultWebPushSubscriptionStore(): WebPushSubscriptionStore {
 
 export function buildTestPushPayload({ now = nowIso() }: { now?: string } = {}) {
   return {
-    body: "Your dashboard browser can receive Web Push alerts.",
+    body: "This is a test. Notifications work on this device.",
     timestamp: now,
-    title: "PDPP test notification",
+    title: "DataConnect",
     type: "pdpp.test_notification",
     url: "/",
   };
@@ -817,14 +777,14 @@ export function resolveWebPushUrgency(payload: unknown): WebPushUrgency {
   return "high";
 }
 
-function interactionPushBody(sensitivity: InteractionSensitivity): string {
-  switch (sensitivity) {
-    case "external":
-      return "A connector needs you to take an action.";
-    case "informational":
-      return "A connector run is waiting for owner action.";
+function interactionPushBody(kind: string): string {
+  switch (kind) {
+    case "credentials":
+      return "Open DataConnect to finish signing in.";
+    case "otp":
+      return "Open DataConnect to continue this sync.";
     default:
-      return "A connector needs owner input.";
+      return "Open DataConnect to continue this sync.";
   }
 }
 
@@ -842,6 +802,18 @@ export interface PendingInteractionInput {
 }
 
 export type PushRouteTo = "interaction" | "run";
+
+/** Lock-screen text uses the service identity, never the owner's connection label. */
+export function buildSchedulerPushText(
+  source: { connector_display_name?: unknown; connector_id?: unknown; display_name?: unknown },
+  interaction?: PendingInteractionInput | null
+) {
+  const connectorDisplayName = nonEmptyString(source.connector_display_name) || nonEmptyString(source.connector_id) || "Connector";
+  const body = interaction
+    ? interactionPushBody(typeof interaction.kind === "string" ? interaction.kind : "interaction")
+    : "Open DataConnect to continue this sync.";
+  return { connectorDisplayName, title: `${connectorDisplayName} needs you`, body };
+}
 
 export interface BuildPendingInteractionPushPayloadArgs {
   connectorDisplayName: string;
@@ -865,18 +837,19 @@ export function buildPendingInteractionPushPayload({
       ? `/syncs/${encodedRunId}/stream?interaction_id=${encodedInteractionId}`
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
+  const text = buildSchedulerPushText({ connector_display_name: connectorDisplayName }, interaction ?? {});
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
   // `.data`) by spreading the interaction object in.
   return Object.freeze({
-    body: interactionPushBody(sensitivity),
+    body: text.body,
     connector_display_name: connectorDisplayName,
     interaction_id: interactionId,
     interaction_kind: kind,
     interaction_sensitivity: sensitivity,
     run_id: runId,
     timestamp: nowIso(),
-    title: `PDPP ${connectorDisplayName}: action needed`,
+    title: text.title,
     type: "pdpp.pending_interaction",
     url,
   });
@@ -932,14 +905,14 @@ export function buildAssistancePushPayload({
   // the assistance object in and pipe `.message`/`.data` through.
   return Object.freeze({
     assistance_request_id: assistanceRequestId,
-    body: "A connector needs you to act in another app.",
+    body: "Open DataConnect to continue this sync.",
     connector_display_name: connectorDisplayName,
     notification_tier: NOTIFICATION_TIERS.ACTION_REQUIRED,
     owner_action: typeof assistance?.owner_action === "string" ? assistance.owner_action : null,
     response_contract: "none",
     run_id: runId,
     timestamp: nowIso(),
-    title: `PDPP ${connectorDisplayName}: action needed`,
+    title: `${connectorDisplayName} needs you`,
     type: "pdpp.assistance_requested",
     url: `/syncs/${encodeURIComponent(runId)}`,
   });
@@ -1115,14 +1088,6 @@ async function sendPayloadToOwnerSubscriptions({
   const failures: string[] = [];
   await Promise.all(
     subscriptions.map(async (record) => {
-      // A push service rejects a send signed with a different VAPID key than
-      // the one the subscription was created against, so such a subscription
-      // is not deliverable until the browser registers again.
-      if (record.vapid_public_key !== config.publicKey) {
-        failures.push(WEB_PUSH_STALE_VAPID_KEY_REASON);
-        await store.markFailure(record.endpoint, WEB_PUSH_STALE_VAPID_KEY_REASON);
-        return;
-      }
       try {
         await sender({ endpoint: record.endpoint, keys: record.keys }, payload, config);
         await store.markSuccess(record.endpoint);
@@ -1190,7 +1155,7 @@ export function classifyPushFanoutOutcome(result: unknown): PushFanoutOutcome {
 export type RecordPushOutcome = (outcome: PushFanoutOutcome) => Promise<void>;
 
 export interface FanoutPendingInteractionWebPushArgs {
-  config?: WebPushConfig | undefined;
+  config?: WebPushConfig;
   connectorDisplayName: string;
   interaction: PendingInteractionInput | null | undefined;
   log?: WebPushLog;
@@ -1203,7 +1168,7 @@ export interface FanoutPendingInteractionWebPushArgs {
 }
 
 export async function fanoutPendingInteractionWebPush({
-  config: givenConfig,
+  config = resolveWebPushConfig(),
   store = getDefaultWebPushSubscriptionStore(),
   sender = defaultSendNotification,
   interaction,
@@ -1215,7 +1180,7 @@ export async function fanoutPendingInteractionWebPush({
   recordOutcome = null,
 }: FanoutPendingInteractionWebPushArgs): Promise<WebPushFanoutResult> {
   const result = await fanoutPendingInteractionWebPushImpl({
-    config: givenConfig ?? (await resolveWebPushConfig()),
+    config,
     connectorDisplayName,
     interaction,
     log,
@@ -1247,7 +1212,7 @@ async function fanoutPendingInteractionWebPushImpl({
   routeTo,
   runId,
   log,
-}: { config: WebPushConfig } & Required<Pick<FanoutPendingInteractionWebPushArgs, "store" | "sender" | "routeTo" | "log">> &
+}: Required<Pick<FanoutPendingInteractionWebPushArgs, "config" | "store" | "sender" | "routeTo" | "log">> &
   Pick<
     FanoutPendingInteractionWebPushArgs,
     "interaction" | "connectorDisplayName" | "ownerSubjectId" | "runId"
@@ -1282,7 +1247,7 @@ async function fanoutPendingInteractionWebPushImpl({
 
 export interface FanoutAssistanceWebPushArgs {
   assistance: AssistancePushInput | null | undefined;
-  config?: WebPushConfig | undefined;
+  config?: WebPushConfig;
   connectorDisplayName: string;
   log?: WebPushLog;
   ownerSubjectId: unknown;
@@ -1293,7 +1258,7 @@ export interface FanoutAssistanceWebPushArgs {
 }
 
 export async function fanoutAssistanceWebPush({
-  config: givenConfig,
+  config = resolveWebPushConfig(),
   store = getDefaultWebPushSubscriptionStore(),
   sender = defaultSendNotification,
   assistance,
@@ -1305,7 +1270,7 @@ export async function fanoutAssistanceWebPush({
 }: FanoutAssistanceWebPushArgs): Promise<WebPushFanoutResult> {
   const result = await fanoutAssistanceWebPushImpl({
     assistance,
-    config: givenConfig ?? (await resolveWebPushConfig()),
+    config,
     connectorDisplayName,
     log,
     ownerSubjectId,
@@ -1334,7 +1299,7 @@ async function fanoutAssistanceWebPushImpl({
   ownerSubjectId,
   runId,
   log,
-}: { config: WebPushConfig } & Required<Pick<FanoutAssistanceWebPushArgs, "store" | "sender" | "log">> &
+}: Required<Pick<FanoutAssistanceWebPushArgs, "config" | "store" | "sender" | "log">> &
   Pick<
     FanoutAssistanceWebPushArgs,
     "assistance" | "connectorDisplayName" | "ownerSubjectId" | "runId"
@@ -1361,7 +1326,7 @@ async function fanoutAssistanceWebPushImpl({
 }
 
 export interface FanoutTestWebPushArgs {
-  config?: WebPushConfig | undefined;
+  config?: WebPushConfig;
   log?: WebPushLog;
   ownerSubjectId: unknown;
   sender?: WebPushSender;
@@ -1369,13 +1334,13 @@ export interface FanoutTestWebPushArgs {
 }
 
 export async function fanoutTestWebPush({
-  config: givenConfig,
+  config = resolveWebPushConfig(),
   store = getDefaultWebPushSubscriptionStore(),
   sender = defaultSendNotification,
   ownerSubjectId,
   log = console,
 }: FanoutTestWebPushArgs): Promise<WebPushFanoutResult> {
-  const config = givenConfig ?? (await resolveWebPushConfig());
+  await Promise.resolve();
   if (!config.enabled) {
     return { attempted: 0, sent: 0, unavailable: true };
   }
@@ -1423,8 +1388,7 @@ export function buildEscalationPushPayload({
   // dead-but-429ing provider), the only actionable message is "check the
   // dashboard". Connector-specific copy must NOT appear in the body because
   // push bodies are visible on lock screens before the owner authenticates.
-  const body = "Your attention is required to continue syncing.";
-  const title = `PDPP ${connectorDisplayName}: action needed`;
+  const { body, title } = buildSchedulerPushText({ connector_display_name: connectorDisplayName });
   return Object.freeze({
     body,
     connector_display_name: connectorDisplayName,
@@ -1446,7 +1410,7 @@ export type EscalationRenderedVerdict = {
 } | null;
 
 export interface FanoutEscalationWebPushArgs {
-  config?: WebPushConfig | undefined;
+  config?: WebPushConfig;
   connectionUrl?: string;
   connectorDisplayName: string;
   log?: WebPushLog;
@@ -1464,7 +1428,7 @@ export interface FanoutEscalationWebPushArgs {
  * than in-run interaction prompts.
  */
 export async function fanoutEscalationWebPush({
-  config: givenConfig,
+  config = resolveWebPushConfig(),
   store = getDefaultWebPushSubscriptionStore(),
   sender = defaultSendNotification,
   connectorDisplayName,
@@ -1474,7 +1438,7 @@ export async function fanoutEscalationWebPush({
   renderedVerdict,
   log = console,
 }: FanoutEscalationWebPushArgs): Promise<WebPushFanoutResult> {
-  const config = givenConfig ?? (await resolveWebPushConfig());
+  await Promise.resolve();
   if (!config.enabled) {
     return { attempted: 0, sent: 0, unavailable: true };
   }

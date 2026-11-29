@@ -26,7 +26,7 @@ export function SpecCitation({ section, label, href }: SpecCitationProps) {
 
   if (href) {
     return (
-      <a className="transition-opacity hover:opacity-70" href={href}>
+      <a className="hover:opacity-70" href={href}>
         {content}
       </a>
     );

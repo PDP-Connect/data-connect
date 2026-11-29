@@ -25,7 +25,7 @@ const CLIENT_CLAIM_DISCLAIMER_RE = /not enforced by your server/i;
 const CONCERT_RECOMMENDATIONS_RE = /Only use this for concert recommendations/;
 const MUTABLE_CLAIM_DRIFT_RE = /MUTABLE CLAIM DRIFT/;
 const REGEXP_SPECIAL_CHARACTERS_RE = /[.*+?^${}()|[\]\\]/g;
-const SINGLE_DRIFT_RE = /MUTABLE REQUEST|MUTABLE CATALOG DRIFT|drift\.example\.test/;
+const SINGLE_DRIFT_RE = /MUTABLE REQUEST|drift\.example\.test/;
 const SINGLE_FROZEN_FIELDS_RE = /name="subject_id"|name="ai_training_consented"/;
 
 interface TestHttpServer {
@@ -110,7 +110,7 @@ function loadSpotifyManifest(): Record<string, unknown> & { connector_id: string
 
 function sourceManifest() {
   const manifest = loadSpotifyManifest();
-  const topArtists = (manifest.streams as Record<string, unknown>[]).find((stream) => stream.name === "top_artists");
+  const topArtists = (manifest.streams as Array<Record<string, unknown> & { name: string; description?: string }>).find((stream) => stream.name === "top_artists");
   assert.ok(topArtists);
   const {
     coverage_strategy: _coverageStrategy,
@@ -126,7 +126,7 @@ function sourceManifest() {
       protocol_version: "0.1.0",
       publisher: { id: "https://publishers.example.test/approval-artifact" },
       source: { id: SOURCE_ID, kind: "connector" },
-      streams: [declarationStream],
+      streams: [{ ...declarationStream, display: { label: "Reviewed artists" } }],
     },
   };
 }
@@ -134,7 +134,7 @@ function sourceManifest() {
 async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
   const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
-  const manifest = loadSpotifyManifest();
+  const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
   const registered = await fetch(`${asUrl}/connectors`, {
     body: JSON.stringify(manifest),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -273,6 +273,7 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     assert.ok(artifact.source);
     assert.ok(artifact.source_declaration);
 
+    const beforeDrift = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
     mutateStagedRequest(deviceCode, (request) => {
       request.client = { client_id: "MUTABLE REQUEST CLIENT", registration_mode: "pre_registered_public" };
       const requestSelection = request.selection as Record<string, unknown>;
@@ -283,6 +284,11 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
+    assert.equal(withoutLiveSourceDisplay(html), withoutLiveSourceDisplay(beforeDrift), "only server display text and count-driven caption visibility may change; grant facts stay frozen");
+    assert.match(html, /FROZEN SINGLE PURPOSE/);
+    const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+    const technicalHtml = await technical.text();
+    assert.equal(technical.status, 200, technicalHtml);
     for (const fact of [
       artifact.client.client_id,
       artifact.subject.id,
@@ -299,9 +305,10 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
       stream.time_constraint?.since,
       stream.time_constraint?.until,
     ]) {
-      assert.match(html, new RegExp(String(fact).replace(REGEXP_SPECIAL_CHARACTERS_RE, "\\$&")));
+      assert.match(technicalHtml, new RegExp(String(fact).replace(REGEXP_SPECIAL_CHARACTERS_RE, "\\$&")));
     }
     assert.doesNotMatch(html, SINGLE_DRIFT_RE);
+    assert.doesNotMatch(technicalHtml, SINGLE_DRIFT_RE);
     assert.doesNotMatch(html, SINGLE_FROZEN_FIELDS_RE);
   } finally {
     await closeServer(server);
@@ -425,6 +432,9 @@ test("client claims are frozen in final review evidence without becoming grant r
     const html = await resumed.text();
     assert.equal(resumed.status, 200, html);
     assert.match(html, CONCERT_RECOMMENDATIONS_RE);
+    const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
+    assert.ok(kinds);
+    assert.doesNotMatch(kinds, CONCERT_RECOMMENDATIONS_RE, "client commitments must not become allowed record kinds");
     assert.match(html, CLIENT_CLAIM_DISCLAIMER_RE);
     assert.doesNotMatch(html, MUTABLE_CLAIM_DRIFT_RE);
 
@@ -449,4 +459,227 @@ test("client claims are frozen in final review evidence without becoming grant r
   } finally {
     await closeServer(server);
   }
+});
+
+function withoutLiveSourceDisplay(html: string): string {
+  const row = html.match(/(data-source-id="[^"]*" data-account-ids="([^"]*)">)(?:<div>)?<span>([^<]*)<\/span>(?:<p class="pdpp-caption">Account ([^<]*)<\/p><\/div>)?/);
+  assert.ok(row, "server-authored display is present beside frozen identity evidence");
+  if (row[4] !== undefined) assert.equal(row[4], row[2]!.length > 20 ? row[2]!.slice(-8) : row[2], "a count-driven caption must show the short frozen account ID");
+  return html
+    .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2")
+    .replace(row[0], `${row[1]}<span>SERVER DISPLAY NAME</span>`);
+}
+
+async function defaultPage(asUrl: string, requestUri: string): Promise<string> {
+  const response = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+  const html = await response.text();
+  assert.equal(response.status, 200, html);
+  return html;
+}
+
+test("final default approval distinguishes two accounts of the same provider and states scope limits", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const store = createSqliteConnectorInstanceStore();
+    const original = await store.get(INSTANCE_ID);
+    assert.ok(original);
+    const secondId = "cin_approval_artifact_second";
+    await store.upsert({ ...original, connectorInstanceId: secondId, displayName: "Work listening", sourceBindingKey: secondId });
+    const accounts: Array<[string, string, string]> = [[INSTANCE_ID, "Frozen approval account", "Work listening"], [secondId, "Work listening", "Frozen approval account"]];
+    for (const [id, label, other] of accounts) {
+      const detail = selection("Recommendations");
+      const streams = detail.streams as Array<Record<string, unknown>>;
+      const stream = streams[0];
+      assert.ok(stream);
+      stream.instance_ids = [id];
+      const requestUri = await stage(asUrl, [detail]);
+      await finalizeJsonReview(asUrl, requestUri);
+      const html = await defaultPage(asUrl, requestUri);
+      assert.ok(html.includes(label));
+      assert.ok(!html.includes(other));
+      assert.match(html, /Fields:.*Name.*Genres/);
+      assert.match(html, /From 2026-01-01T00:00:00Z through 2026-07-01T00:00:00Z/);
+      assert.match(html, /Only these: artist-frozen-42/);
+      assert.match(html, /Reviewed artists[\s\S]*Only these: artist-frozen-42/);
+      const deviceCode = parsePendingConsentRequestUri(requestUri);
+      if (!deviceCode) throw new Error("staged request URI did not contain a device code");
+      mutateStagedRequest(deviceCode, () => {});
+      const account = await store.get(id);
+      assert.ok(account);
+      await store.upsert({ ...account, displayName: "Renamed same account" });
+      const renamed = await defaultPage(asUrl, requestUri);
+      assert.match(renamed, /Renamed same account/);
+      assert.equal(withoutLiveSourceDisplay(renamed), withoutLiveSourceDisplay(html));
+    }
+  } finally { await closeServer(server); }
+});
+
+test("final default approval states AI training and the earlier affirmation even with neutral purpose text", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const detail = { ...selection("Improve your experience"), purpose_code: "https://pdpp.dev/purpose/ai_training" };
+    const requestUri = await stage(asUrl, [detail]);
+    await finalizeJsonReview(asUrl, requestUri, { ai_training_consented: true });
+    const html = await defaultPage(asUrl, requestUri);
+    assert.match(html, /AI training/);
+    assert.match(html, /You agreed to this use at the earlier step/);
+    assert.doesNotMatch(html, /name="ai_training_consented"/);
+  } finally { await closeServer(server); }
+});
+
+test("default initial and final approval show retention separately from read duration and the device code", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("Recommendations")]);
+    for (const final of [false, true]) {
+      if (final) await finalizeJsonReview(asUrl, requestUri);
+      const html = await defaultPage(asUrl, requestUri);
+      assert.match(html, /App promises to delete its copy after 30 days/);
+      assert.match(html, /Ongoing access/);
+      assert.match(html, /Verification code/);
+      const deviceCode = parsePendingConsentRequestUri(requestUri);
+      const row = getDb().prepare("SELECT user_code FROM pending_consents WHERE device_code = ?").get<{ user_code: string }>(deviceCode);
+      assert.ok(row?.user_code);
+      assert.ok(html.includes(row.user_code));
+    }
+  } finally { await closeServer(server); }
+});
+
+
+test("a changed live catalog cannot name a different source on the frozen final approval", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const requestUri = await stage(asUrl, [selection("Recommendations")]);
+    const reviewed = await finalizeJsonReview(asUrl, requestUri);
+    const before = await defaultPage(asUrl, requestUri);
+    for (const row of getDb().prepare("SELECT manifest FROM connectors").all<{ manifest: string }>()) {
+      const manifest = JSON.parse(row.manifest);
+      manifest.name = "DIFFERENT SOURCE";
+      manifest.display_name = "DIFFERENT SOURCE";
+      manifest.source_declaration.source.id = "https://different.example.test/source";
+      getDb().prepare("UPDATE connectors SET manifest = ? WHERE manifest = ?").run(JSON.stringify(manifest), row.manifest);
+    }
+    const after = await defaultPage(asUrl, requestUri);
+    assert.doesNotMatch(after, /DIFFERENT SOURCE|different\.example\.test/);
+    assert.ok(after.includes(`data-source-id="${SOURCE_ID}"`));
+    assert.ok(after.includes(`data-account-ids="${INSTANCE_ID}"`));
+    assert.equal(withoutLiveSourceDisplay(after), withoutLiveSourceDisplay(before));
+    assert.deepEqual((await finalizeJsonReview(asUrl, requestUri)).artifact, reviewed.artifact);
+  } finally { await closeServer(server); }
+});
+
+test("consent uses retained source and stream display text on first and final single and batch pages", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const details of [[selection("One")], [selection("One"), selection("Two")]]) {
+      await registerConnector(sourceManifest());
+      const requestUri = await stage(asUrl, details);
+      for (const row of getDb().prepare("SELECT manifest FROM connectors").all<{ manifest: string }>()) {
+        const manifest = JSON.parse(row.manifest);
+        manifest.display_name = "LIVE CATALOG NAME";
+        manifest.source_declaration.display.name = "LIVE DECLARATION NAME";
+        manifest.source_declaration.streams[0].display = { label: "LIVE STREAM LABEL" };
+        getDb().prepare("UPDATE connectors SET manifest = ? WHERE manifest = ?").run(JSON.stringify(manifest), row.manifest);
+      }
+      const first = await defaultPage(asUrl, requestUri);
+      assert.match(first, /Approval artifact Spotify/);
+      assert.match(first, /Reviewed artists/);
+      assert.doesNotMatch(first, /LIVE CATALOG NAME|LIVE DECLARATION NAME|LIVE STREAM LABEL/);
+      assert.match(first, /All 1 kinds of records this source offers today. Kinds it adds later are not included./);
+      await finalizeJsonReview(asUrl, requestUri, details.length > 1 ? { approved_source_indexes: [0, 1] } : {});
+      const final = await defaultPage(asUrl, requestUri);
+      assert.match(final, /Approval artifact Spotify/);
+      assert.match(final, /Reviewed artists/);
+      assert.doesNotMatch(final, /LIVE CATALOG NAME|LIVE DECLARATION NAME|LIVE STREAM LABEL/);
+      assert.match(final, /Kinds it adds later are not included/);
+    }
+  } finally { await closeServer(server); }
+});
+
+test("missing, malformed and changed retained snapshots reject resumed pages and approval", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const batch of [false, true]) {
+      for (const fault of ["missing", "malformed", "digest"]) {
+        const requestUri = await stage(asUrl, batch ? [selection("One"), selection("Two")] : [selection("One")]);
+        const reviewed = await finalizeJsonReview(asUrl, requestUri, batch ? { approved_source_indexes: [0, 1] } : {});
+        const deviceCode = parsePendingConsentRequestUri(requestUri);
+        const row = getDb().prepare("SELECT params_json FROM pending_consents WHERE device_code = ?").get<{ params_json: string }>(deviceCode);
+        assert.ok(row);
+        const params = JSON.parse(row.params_json);
+        const target = batch ? params.entries[0] : params;
+        if (fault === "missing") delete target.source_declaration_snapshot;
+        else if (fault === "malformed") target.source_declaration_snapshot = {};
+        else target.source_declaration_snapshot.declaration.display.name = "Changed retained name";
+        getDb().prepare("UPDATE pending_consents SET params_json = ? WHERE device_code = ?").run(JSON.stringify(params), deviceCode);
+        const page = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
+        const html = await page.text();
+        assert.equal(page.status, 400, html);
+        assert.doesNotMatch(html, /action="\/consent\/approve"/);
+        const approval = await fetch(`${asUrl}/consent/approve`, {
+          body: JSON.stringify({ request_uri: requestUri, approval_review_revision: reviewed.revision }),
+          headers: { Accept: "application/json", "Content-Type": "application/json" }, method: "POST",
+        });
+        assert.equal(approval.status, 400, await approval.text());
+      }
+    }
+  } finally { await closeServer(server); }
+});
+
+test("snapshot stream descriptions use one short line, else humanised identifiers", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const description of ["Saved favorites", "x".repeat(60), "x".repeat(61), "Two\nlines"]) {
+      const manifest = sourceManifest();
+      const declared = manifest.source_declaration.streams[0];
+      assert.ok(declared);
+      Reflect.deleteProperty(declared, "display");
+      declared.description = description;
+      await registerConnector(manifest);
+      const requestUri = await stage(asUrl, [selection("Fallbacks")]);
+      const expected = description.length <= 60 && !description.includes("\n") ? description : "Top artists";
+      for (const final of [false, true]) {
+        if (final) await finalizeJsonReview(asUrl, requestUri);
+        const html = await defaultPage(asUrl, requestUri);
+        assert.ok(html.includes(expected));
+        assert.match(html, /Approval artifact Spotify/);
+      }
+    }
+  } finally { await closeServer(server); }
+});
+
+test("wildcard breadth is frozen and disappears after narrowing the reviewed stream list", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const manifest = sourceManifest();
+    const artist = manifest.source_declaration.streams[0];
+    assert.ok(artist);
+    manifest.source_declaration.streams.push({ ...artist, name: "saved_tracks", display: { label: "Saved favorites" } });
+    await registerConnector(manifest);
+    for (const batch of [false, true]) {
+      await registerConnector(manifest);
+      const detail = { ...selection("All today"), streams: [{ name: "*", instance_ids: [INSTANCE_ID] }] };
+      const requestUri = await stage(asUrl, batch ? [detail, detail] : [detail]);
+      await registerConnector({
+        ...manifest,
+        source_declaration: { ...manifest.source_declaration, streams: [
+          ...manifest.source_declaration.streams,
+          { ...artist, name: "future_records", display: { label: "Future records" } },
+        ] },
+      });
+      const first = await defaultPage(asUrl, requestUri);
+      assert.match(first, /All 2 kinds of records this source offers today/);
+      assert.doesNotMatch(first, /Future records/);
+      assert.match(first, /Reviewed artists/);
+      assert.match(first, /Saved favorites/);
+      const reviewed = await finalizeJsonReview(asUrl, requestUri, {
+        ...(batch ? { approved_source_indexes: [0] } : {}),
+        source_narrowing: { "0": { streams: ["top_artists"] } },
+      });
+      const final = await defaultPage(asUrl, requestUri);
+      assert.doesNotMatch(final, /Kinds it adds later are not included|Saved favorites/);
+      assert.match(final, /Reviewed artists/);
+      assert.equal((batch ? reviewed.artifact.sources?.[0]?.resolved_streams : reviewed.artifact.resolved_streams)?.length, 1);
+    }
+  } finally { await closeServer(server); }
 });

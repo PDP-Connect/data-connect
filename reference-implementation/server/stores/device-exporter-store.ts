@@ -20,6 +20,11 @@ import {
   postgresQuery,
   withPostgresTransaction,
 } from "../postgres-storage.ts";
+import {
+  type CollectionRevisionEventInput,
+  requirePostgresCollectionRevisionInTransaction,
+  requireSqliteCollectionRevisionInTransaction,
+} from "./collection-revision-store.ts";
 
 /** A raw database row (column-keyed) crossing the untyped storage boundary. */
 // biome-ignore lint/suspicious/noExplicitAny: raw db.js/postgres rows are untyped at this boundary.
@@ -214,6 +219,7 @@ function mapSourceInstanceHeartbeatRow(row: Row | null | undefined) {
     connectorId: row.connector_id,
     connectorInstanceId: row.connector_instance_id ?? null,
     deviceId: row.device_id,
+    deviceName: row.device_display_name ?? null,
     deviceRevokedAt: row.device_revoked_at ?? null,
     deviceStatus: row.device_status,
     lastError: parseJson(row.last_error_json, null),
@@ -296,7 +302,7 @@ export async function listSourceInstanceHeartbeatsByConnectionIds(connectorInsta
                          dsi.status AS source_status, dsi.last_error_json, dsi.last_heartbeat_at,
                          dsi.last_heartbeat_status, dsi.records_pending, dsi.outbox_diagnostics_json,
                          dsi.manifest_generation, dsi.updated_at, dio.last_ingest_at,
-                         de.status AS device_status, de.revoked_at AS device_revoked_at
+                         de.display_name AS device_display_name, de.status AS device_status, de.revoked_at AS device_revoked_at
                     FROM device_source_instances dsi
                     JOIN device_exporters de ON de.device_id = dsi.device_id`;
   // dio is scoped to dsi.device_id (via the requested connector_instance_id
@@ -524,6 +530,20 @@ function retryableReservationError(message = "device ingest reservation cannot b
   return err;
 }
 
+// A durable batch record is an observed collection event: it takes the next
+// collection revision in the record's own transaction, so no committed record
+// can sit behind a coverage proof it postdates.
+function batchRecordRevision(): CollectionRevisionEventInput {
+  return { at: new Date().toISOString(), event: "batch_record" };
+}
+
+// The accepted transition is the batch's replay decision. It takes its
+// revision in the same transaction.
+function batchAcceptedRevision(record: Row): CollectionRevisionEventInput {
+  return { at: record.acceptedAt ?? new Date().toISOString(), event: "batch_accepted" };
+}
+
+/** Advance the durable prefix and take the record's collection revision. Call on the record's open transaction. */
 export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number): void {
   const result = exec(referenceQueries.deviceExportersAdvanceProcessingPrefix, [
     ...reservationIdentityBinds(record),
@@ -534,6 +554,7 @@ export function advanceSqliteDeviceIngestPrefix(record: Row, inputIndex: number)
     (err as Error & { code?: string }).code = "device_ingest_retryable";
     throw err;
   }
+  requireSqliteCollectionRevisionInTransaction(getDb(), record.connectorInstanceId, batchRecordRevision());
 }
 
 interface PostgresTransactionClient {
@@ -559,6 +580,9 @@ export async function advancePostgresDeviceIngestPrefix(
     (err as Error & { code?: string }).code = "device_ingest_retryable";
     throw err;
   }
+  // The record transaction already holds the connection row lock (its
+  // admission check reads it FOR UPDATE), so this takes no new lock.
+  await requirePostgresCollectionRevisionInTransaction(client, record.connectorInstanceId, batchRecordRevision());
 }
 
 export function createSqliteDeviceExporterStore() {
@@ -584,6 +608,11 @@ export function createSqliteDeviceExporterStore() {
         if (result.changes !== 1) {
           throw retryableReservationError();
         }
+        requireSqliteCollectionRevisionInTransaction(
+          getDb(),
+          record.connectorInstanceId,
+          batchAcceptedRevision(record)
+        );
         return mapOutcome(sqliteOutcomeRow(record.deviceId, record.batchId));
       });
     },
@@ -949,6 +978,14 @@ export function createPostgresDeviceExporterStore() {
   return {
     completeProcessingBatch(record: Row) {
       return withPostgresTransaction(async (client: PostgresTransactionClient) => {
+        // The acceptance takes its collection revision first. That locks the
+        // connection row before the reservation row, the order every device
+        // record transaction already uses.
+        await requirePostgresCollectionRevisionInTransaction(
+          client,
+          record.connectorInstanceId,
+          batchAcceptedRevision(record)
+        );
         const reservation = await client.query(
           `SELECT manifest_fingerprint, semantic_capability_identity
              FROM device_ingest_batch_outcomes
@@ -1271,6 +1308,7 @@ export function createPostgresDeviceExporterStore() {
                 dsi.manifest_generation,
                 dsi.updated_at,
                 dio.last_ingest_at,
+                de.display_name AS device_display_name,
                 de.status AS device_status,
                 de.revoked_at AS device_revoked_at
            FROM device_source_instances dsi

@@ -307,6 +307,7 @@ test("runConnector: connector that exits before reading START does not crash the
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath: stubPath,
       // No server harness; supply an empty detail-gap store so the
@@ -325,6 +326,7 @@ test("runConnector: connector that exits before reading START does not crash the
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
@@ -494,6 +496,7 @@ main().catch(err => {
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath: stubPath,
       detailGapStore: {
@@ -510,6 +513,7 @@ main().catch(err => {
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
@@ -603,6 +607,7 @@ reader.once("line", () => {
     outcome = await runConnector({
       admitRunConnection: fakeAdmitRunConnection(),
       collectionMode: "full_refresh",
+      connectorConfigStore: { getActiveRevision: () => Promise.resolve(null) },
       connectorId: manifest.connector_id,
       connectorPath,
       detailGapStore: {
@@ -619,6 +624,7 @@ reader.once("line", () => {
           return null;
         },
       },
+      installedConnectorKeys: [],
       manifest,
       onInteraction: () => ({ status: "cancelled", type: "INTERACTION_RESPONSE" }),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: this regression asserts only the returned protocol outcome

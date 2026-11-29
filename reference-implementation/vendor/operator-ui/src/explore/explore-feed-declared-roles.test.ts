@@ -208,3 +208,19 @@ test("recent feed: an UNDECLARED stream still takes the honest generic card (no 
   assert.notEqual(entry?.preview?.title, "Here is the answer to your question about timelines.");
   assert.notEqual(entry?.preview?.kind, "message", "undeclared stream must not be guessed into a message card");
 });
+
+
+test("search names come from the attributed record body using the feed's roles", async () => {
+  const ds = makeDataSource(timelinePage([]));
+  ds.listConnectorSummaries = mockListConnectorSummaries([{ ...chatgptSummary(), connector_instance_id: "bound-instance" }]);
+  const reads: unknown[] = [];
+  ds.searchRecordsLexical = async () => ({ object: "list", has_more: false, data: [{ connector_id: "chatgpt", connection_id: "cin_chatgpt", stream: "messages", record_key: "message-1", emitted_at: SNAPSHOT_AT, snippet: { text: "a matched excerpt" } }] } as never);
+  ds.getRecord = async (...args) => {
+    reads.push(args);
+    return { data: { content: "A real message name", role: "assistant" }, emitted_at: SNAPSHOT_AT } as never;
+  };
+  const result = await assembleExplorerData({ q: "matched" }, ds, "http://localhost");
+  assert.equal(result.feed[0]?.preview?.title, "A real message name");
+  assert.equal(result.feed[0]?.snippet, "a matched excerpt");
+  assert.deepEqual(reads, [["chatgpt", "messages", "message-1", { connectorInstanceId: "bound-instance" }]]);
+});

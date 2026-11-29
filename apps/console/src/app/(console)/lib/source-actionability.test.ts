@@ -120,7 +120,7 @@ test("source actionability treats device-local owner recovery as owner-required 
       reason_code: "local_exporter_dead_letter_backlog",
       state: "degraded",
     }),
-    connector_id: "claude_code",
+    connector_id: "claude-code",
     rendered_verdict: verdict({
       forward_statement: "The local collector has saved records on its host that did not upload to this server.",
       required_actions: [
@@ -461,6 +461,18 @@ test("source actionability projects a draft connection as needs-you setup_in_pro
   assert.equal(actionability.work?.group, "needsOwner");
   assert.equal(actionability.work?.actionLabel, SETUP_IN_PROGRESS_CTA_LABEL);
   assert.equal(actionability.work?.statusLabel, "needs you");
+});
+
+test("source-work labels replace a saved connector key with its manifest name or the generic label", () => {
+  const named = projectSourceActionability(
+    connector({ connector_id: "reddit", connector_display_name: "Reddit", display_name: "REDDIT" })
+  );
+  const unnamed = projectSourceActionability(
+    connector({ connector_id: "new_source", connector_display_name: "", display_name: "NEW_SOURCE" })
+  );
+
+  assert.equal(named.work?.label, "Reddit");
+  assert.equal(unnamed.work?.label, "this data source");
 });
 
 test("terminal setup dispositions replace generic draft copy while staying inactive setup work", () => {

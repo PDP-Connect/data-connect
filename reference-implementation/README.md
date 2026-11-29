@@ -49,7 +49,7 @@ The current reference is centered on one architectural claim:
   - Collection Profile runner and related runtime helpers
 - `cli/`
   - `pdpp` CLI for owner login, export, provider inspection, grant staging, and trace/timeline inspection
-- `manifests/`
+- `fixtures/seed-manifests/`
   - sample connector manifests plus the native `northstar-hr` manifest
 - `test/`
   - black-box integration, metadata, CLI, event-spine, and Collection Profile conformance tests
@@ -166,6 +166,36 @@ it under Settings > Owner password. `POST /owner/logout` is listed under
 
 - `/v1/streams/...`
 - owner and client queries under the current reference contract
+
+### Change-history retention and `changes_since`
+
+A `changes_since` token says "I hold every change up to version V". The server
+answers it exactly or refuses it with `410 cursor_expired`; the client then
+re-syncs from `beginning`, which is always accepted.
+
+`PDPP_CHANGE_HISTORY_LIMIT` (default `0`, unbounded) bounds each stream's
+`record_changes` history. A write at version `V` prunes rows at or below the
+horizon `V - L`, keeping each live key's current row and its newest row at or
+below the horizon. The horizon is stored per stream as
+`version_counter.changes_floor`. A token below the floor, or a changes page
+cursor whose snapshot is below it, expires. A bulk stream reset expires earlier
+nonzero tokens: they carry the connection's `record_reset_generation`. A token
+past the stream's head, as after restoring an older backup, also expires. If
+writes after such a restore pass the old head before the client returns, its
+token looks valid again, so a restore must also advance
+`record_reset_generation` for every connection it rolls back.
+
+Each request reads from one database snapshot (one read transaction on SQLite,
+one `REPEATABLE READ` transaction on PostgreSQL), so a concurrent prune cannot
+remove a baseline mid-read.
+
+`scripts/compact-record-history.ts` raises the floor, in the same transaction as
+its deletes, to the newest version that superseded a row it removes. It takes the
+connection's write lock first. Run plan and apply back to back.
+
+The first start after the upgrade adds the column and seeds every stream's floor
+at its head: each stream's consumers re-sync once. Tokens issued before epochs
+existed read as generation `0`, so they expire after any earlier reset.
 
 ### Expandable records
 
@@ -353,7 +383,7 @@ generic resolver above. No provider-app-config key is platform-owned.
 This PR lands the rule, its generic form, and the platform-owned exception —
 it does not migrate additional env vars into the store. `PDPP_INSTANCE_NAME`,
 `PDPP_TRUSTED_HOSTS`/`PDPP_TRUSTED_PROXIES`, the `GOOGLE_DATAPORTABILITY_*`
-vars, operational limits
+vars, VAPID web-push keys, operational limits
 (`PDPP_MANUAL_UPLOAD_MAX_BYTES`, `PDPP_RECORD_REJECTION_*_QUOTA_BYTES`,
 `PDPP_CHANGE_HISTORY_LIMIT`), feature toggles
 (`PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION`, `PDPP_DCR_INITIAL_ACCESS_TOKENS`,

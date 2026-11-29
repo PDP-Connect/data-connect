@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -14,7 +15,7 @@ import {
 import type { DatasetSummaryProjectionMetadata, DeploymentDiagnostics } from "../../lib/ref-client.ts";
 import { buildSourceStorageModel, type SourceStorageInput } from "../../lib/source-storage.ts";
 import { buildDatasetSummaryProjectionStatusModel, buildStorageFootprintModel } from "../../lib/storage-footprint.ts";
-import { Button } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Timestamp } from "../../ui/timestamp.tsx";
 import { EmptyState } from "../empty-state.tsx";
 import { Callout, PageHeader, Section } from "../primitives.tsx";
@@ -104,7 +105,7 @@ function DeploymentSectionNav() {
     >
       {SECTION_NAV_ITEMS.map((item) => (
         <Link
-          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           href={`#${item.id}`}
           key={item.id}
         >
@@ -397,7 +398,7 @@ function BackfillProgress({
       ) : (
         <div className="mt-3">
           <div className="h-2 overflow-hidden rounded bg-background/80">
-            <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${percent}%` }} />
+            <div className="h-full bg-amber-500" style={{ width: `${percent}%` }} />
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
@@ -438,7 +439,7 @@ function ParticipationSection({
       ) : (
         <details className="group">
           <summary className="pdpp-caption flex cursor-pointer select-none list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex size-4 items-center justify-center rounded text-xs transition-transform group-open:rotate-90">
+            <span className="inline-flex size-4 items-center justify-center rounded text-xs group-open:rotate-90">
               ▶
             </span>
             <span>
@@ -458,9 +459,9 @@ function ParticipationSection({
               <tbody>
                 {participation.tuples.map((t) => (
                   <tr className="border-border/60 border-t" key={`${t.connector_id}::${t.stream}::${t.field}`}>
-                    <td className="px-2 py-1.5 font-mono text-xs">{formatConnectorKeyForDisplay(t.connector_id)}</td>
+                    <td className="px-2 py-1.5 text-xs">{formatConnectorKeyForDisplay(t.connector_id)}</td>
                     <td className="px-2 py-1.5">{t.stream}</td>
-                    <td className="px-2 py-1.5 font-mono text-xs">{t.field}</td>
+                    <td className="px-2 py-1.5 text-xs">{t.field}</td>
                     <td className="px-2 py-1.5 text-muted-foreground text-xs">{t.provenance}</td>
                   </tr>
                 ))}
@@ -494,7 +495,7 @@ function ManifestsSection({ manifests }: { manifests: DeploymentDiagnostics["man
           <tbody>
             {manifests.map((m) => (
               <tr className="border-border/60 border-t" key={m.connector_id}>
-                <td className="px-2 py-1.5 font-mono text-xs">{formatConnectorKeyForDisplay(m.connector_id)}</td>
+                <td className="px-2 py-1.5 text-xs">{formatConnectorKeyForDisplay(m.connector_id)}</td>
                 <td className="px-2 py-1.5">{m.display_name ?? "—"}</td>
                 <td className="px-2 py-1.5 text-muted-foreground text-xs">{m.provenance}</td>
                 <td className="px-2 py-1.5 tabular-nums">{m.semantic_stream_count}</td>
@@ -600,9 +601,9 @@ function DatasetSummaryProjectionStatus({
       action={
         rebuildAction ? (
           <form action={rebuildAction}>
-            <Button size="sm" type="submit" variant="outline">
+            <PendingSubmit className={buttonVariants({ size: "sm", variant: "outline" })} pendingLabel="Working…">
               Recompute now
-            </Button>
+            </PendingSubmit>
           </form>
         ) : undefined
       }
@@ -633,7 +634,7 @@ function DatabaseRelations({ relations }: { relations: ReturnType<typeof buildSt
         <tbody>
           {relations.map((relation) => (
             <tr className="border-border/60 border-t" key={relation.name}>
-              <td className="px-2 py-1.5 font-mono text-xs">{relation.name}</td>
+              <td className="px-2 py-1.5 text-xs">{relation.name}</td>
               <td className="px-2 py-1.5 text-right tabular-nums">{relation.label}</td>
             </tr>
           ))}
@@ -689,7 +690,7 @@ function SourceStorageSection({
               <td className="px-2 py-1.5">
                 <span className="text-foreground">{row.label}</span>
                 {row.breakdownLabel ? (
-                  <span className="block text-muted-foreground/70 text-xs" data-testid="retained-bytes-breakdown">
+                  <span className="block text-muted-foreground text-xs" data-testid="retained-bytes-breakdown">
                     {row.breakdownLabel}
                   </span>
                 ) : null}
@@ -760,7 +761,7 @@ function StreamSizeSection({
         <tbody>
           {model.rows.map((row) => (
             <tr className="border-border/60 border-t" key={row.key}>
-              <td className="px-2 py-1.5 font-mono text-xs">{row.label}</td>
+              <td className="px-2 py-1.5 text-xs">{row.label}</td>
               <td className={`px-2 py-1.5 text-right tabular-nums ${row.sizeMeasured ? "" : "text-muted-foreground"}`}>
                 {row.sizeLabel}
               </td>
@@ -823,7 +824,7 @@ function TopList({ title, rows }: { title: string; rows: ReturnType<typeof build
         <tbody>
           {rows.map((row) => (
             <tr className="border-border/60 border-t" key={row.key}>
-              <td className="truncate px-2 py-1.5 font-mono text-xs" title={row.label}>
+              <td className="truncate px-2 py-1.5 text-xs" title={row.label}>
                 {row.label}
               </td>
               <td className={`px-2 py-1.5 text-right tabular-nums ${row.sizeMeasured ? "" : "text-muted-foreground"}`}>
@@ -843,24 +844,27 @@ function EnvironmentSection({ environment }: { environment: DeploymentDiagnostic
       description="Relevant environment variables shaping reference behavior. Secrets are redacted by the server and never reach this page."
       title="Environment"
     >
-      <table className="w-full border-border/80 border-y text-left text-sm">
-        <thead>
-          <tr className="text-muted-foreground text-xs uppercase tracking-wide">
-            <th className="px-2 py-2 font-medium">Name</th>
-            <th className="px-2 py-2 font-medium">Value</th>
-            <th className="px-2 py-2 font-medium">Provenance</th>
-          </tr>
-        </thead>
-        <tbody>
-          {environment.map((entry) => (
-            <tr className="border-border/60 border-t" key={entry.name}>
-              <td className="px-2 py-1.5 font-mono text-xs">{entry.name}</td>
-              <td className="px-2 py-1.5 font-mono text-xs">{formatEnvValue(entry)}</td>
-              <td className="px-2 py-1.5 text-muted-foreground text-xs">{entry.provenance}</td>
+      {/* The table scrolls inside its own box on a phone; the page never scrolls sideways. */}
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-full border-border/80 border-y text-left text-sm">
+          <thead>
+            <tr className="text-muted-foreground text-xs">
+              <th className="px-2 py-2 font-medium">Name</th>
+              <th className="px-2 py-2 font-medium">Value</th>
+              <th className="px-2 py-2 font-medium">Provenance</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {environment.map((entry) => (
+              <tr className="border-border/60 border-t" key={entry.name}>
+                <td className="px-2 py-1.5 font-mono text-xs">{entry.name}</td>
+                <td className="px-2 py-1.5 font-mono text-xs">{formatEnvValue(entry)}</td>
+                <td className="px-2 py-1.5 text-muted-foreground text-xs">{entry.provenance}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </Section>
   );
 }

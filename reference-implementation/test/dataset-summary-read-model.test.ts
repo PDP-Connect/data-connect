@@ -8,9 +8,11 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  __resetDatasetSummaryAutoHealThrottleForTest,
   __setDatasetSummaryProjectionFaultHookForTest,
   applyDatasetSummaryBlobDelta,
   applyDatasetSummaryRecordDelta,
+  ensureDatasetSummaryProjectionHealthy,
   getDatasetSummaryProjection,
   listStreamProjections,
   markDatasetSummaryProjectionStale,
@@ -103,6 +105,7 @@ async function withTempDb<T>(fn: () => T | Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-summary-projection-"));
   try {
     initDb(join(dir, "pdpp.sqlite"));
+    __resetDatasetSummaryAutoHealThrottleForTest();
     return await fn();
   } finally {
     closeDb();
@@ -120,6 +123,36 @@ test("dataset summary projection reports rebuilding metadata when rows are missi
     assert.equal(projection.metadata.rebuild_status, "running");
     assert.ok(projection.metadata.stale_since);
     assert.match(projection.metadata.stale_since, ISO_TIMESTAMP);
+  }));
+
+test("unreadable persisted summary is not reported as a fresh empty result", () =>
+  withTempDb(() => {
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const metadata: DatasetSummaryMetadata = {
+      computed_at: timestamp,
+      last_error: null,
+      rebuild_status: "idle",
+      source_high_watermark: null,
+      stale_since: null,
+      state: "fresh",
+    };
+    getDb()
+      .prepare(
+        `INSERT INTO dataset_summary_projection
+         (projection_key, summary_json, metadata_json, updated_at, generation)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run("global", '{"fixture-private-fragment":', JSON.stringify(metadata), timestamp, 7);
+
+    const projection = getDatasetSummaryProjection();
+    assert.equal(projection.generation, 7);
+    assert.equal(projection.counts.record_count, 0);
+    assert.equal(projection.metadata.state, "failed");
+    assert.equal(projection.metadata.rebuild_status, "failed");
+    assert.equal(projection.metadata.computed_at, null);
+    assert.match(projection.metadata.stale_since ?? "", ISO_TIMESTAMP);
+    assert.equal(projection.metadata.last_error, "dataset summary projection summary is unreadable");
+    assert.doesNotMatch(JSON.stringify(projection), /fixture-private-fragment/);
   }));
 
 test("dataset summary projection rebuild persists bounded rows from canonical dependencies", async () =>
@@ -275,7 +308,15 @@ test("record-change pruning subtracts the inclusive retention boundary", async (
         key: "m1",
         stream: "messages",
       });
+      await ingestRecord("gmail", {
+        data: { id: "m1", subject: "v3" },
+        emitted_at: "2026-01-03T00:00:00.000Z",
+        key: "m1",
+        stream: "messages",
+      });
 
+      // v1 is pruned; v2 (the newest row at the horizon, kept for changes_since)
+      // and v3 (the current anchor) remain.
       const projection = getDatasetSummaryProjection();
       assert.equal(projection.retained_bytes.record_changes_json_bytes, recordChangeJsonBytes());
       assert.equal(
@@ -283,7 +324,7 @@ test("record-change pruning subtracts the inclusive retention boundary", async (
           getDb().prepare("SELECT COUNT(*) AS n FROM record_changes").get<{ n: number }>(),
           "record change count row must exist"
         ).n,
-        1
+        2
       );
     } finally {
       if (previousLimit === undefined) {
@@ -542,6 +583,98 @@ test("repairing dirty record-time bounds keeps a projection stale while a droppe
       getStreamRecordTimeBounds: getDatasetSummaryStreamRecordTimeBounds,
     });
     assert.equal(getDatasetSummaryProjection().metadata.state, "fresh", "after a full rebuild, a time repair clears stale state again");
+  }));
+
+async function seedTwoRecordsAndRebuild() {
+  await rebuildEmptyProjection();
+  for (const [key, createdAt] of [
+    ["m1", "2025-01-01T00:00:00.000Z"],
+    ["m2", "2025-02-01T00:00:00.000Z"],
+  ]) {
+    await ingestRecord("gmail", {
+      data: { created_at: createdAt, id: key },
+      emitted_at: "2026-01-01T00:00:00.000Z",
+      key,
+      stream: "messages",
+    });
+  }
+  registerConnectorManifest("gmail", {
+    connector_id: "gmail",
+    streams: [{ consent_time_field: "created_at", name: "messages" }],
+  });
+  await rebuildFromCurrentDb();
+}
+
+function applyHarmlessDelta() {
+  applyDatasetSummaryRecordDelta({
+    connectorId: "gmail",
+    consentTimeField: "created_at",
+    dirtyRecordTimeBounds: false,
+    emittedAt: "2026-01-02T00:00:00.000Z",
+    recordChangesJsonBytesDelta: 0,
+    recordCountDelta: 0,
+    recordJsonBytesDelta: 0,
+    stream: "messages",
+  });
+}
+
+function countingRebuildDependencies() {
+  const dependencies = currentDbRebuildDependencies();
+  let rebuilds = 0;
+  return {
+    dependencies: {
+      ...dependencies,
+      getCounts: () => {
+        rebuilds += 1;
+        return dependencies.getCounts();
+      },
+    },
+    rebuilds: () => rebuilds,
+  };
+}
+
+test("a read heals a projection that is stale for a reason only a full rebuild clears", async () =>
+  withTempDb(async () => {
+    await seedTwoRecordsAndRebuild();
+    assert.equal(await deleteRecord("gmail", "messages", "m1"), 1);
+    markDatasetSummaryProjectionStale("record delta arrived during projection rebuild");
+    await reconcileDirtyDatasetSummaryRecordTimeBounds({
+      getStreamRecordTimeBounds: getDatasetSummaryStreamRecordTimeBounds,
+    });
+    applyHarmlessDelta();
+    const stuck = getDatasetSummaryProjection();
+    assert.equal(stuck.metadata.state, "stale");
+    assert.match(stuck.metadata.last_error ?? "", DROPPED_DELTA_ERROR);
+    assert.notEqual(stuck.metadata.computed_at, null, "the stuck shape has converged before, so only the stale reason can trigger a heal");
+
+    const counting = countingRebuildDependencies();
+    const healed = await ensureDatasetSummaryProjectionHealthy(counting.dependencies);
+
+    assert.equal(counting.rebuilds(), 1);
+    assert.equal(healed.metadata.state, "fresh");
+    assert.equal(healed.counts.record_count, 1);
+    assert.equal(getDatasetSummaryProjection().metadata.state, "fresh");
+
+    await ensureDatasetSummaryProjectionHealthy(counting.dependencies);
+    assert.equal(counting.rebuilds(), 1, "a fresh projection is not rebuilt again");
+  }));
+
+test("a read does not rebuild a projection that is stale only for dirty record-time bounds", async () =>
+  withTempDb(async () => {
+    await seedTwoRecordsAndRebuild();
+    assert.equal(await deleteRecord("gmail", "messages", "m1"), 1);
+    markDatasetSummaryProjectionStale("dirty record-time bounds could not be safely reconciled");
+    applyHarmlessDelta();
+    const before = getDatasetSummaryProjection();
+    assert.equal(before.metadata.state, "stale");
+    assert.match(before.metadata.last_error ?? "", DIRTY_BOUNDS_ERROR);
+
+    const counting = countingRebuildDependencies();
+    const result = await ensureDatasetSummaryProjectionHealthy(counting.dependencies);
+
+    assert.equal(counting.rebuilds(), 0);
+    assert.equal(result.metadata.state, "stale");
+    assert.match(result.metadata.last_error ?? "", DIRTY_BOUNDS_ERROR);
   }));
 
 test("dirty record-time reconciliation defers unsafe rows instead of clearing stale state", async () =>
@@ -1056,7 +1189,11 @@ async function rebuildEmptyProjection() {
 }
 
 async function rebuildFromCurrentDb() {
-  await rebuildDatasetSummaryProjection({
+  await rebuildDatasetSummaryProjection(currentDbRebuildDependencies());
+}
+
+function currentDbRebuildDependencies() {
+  return {
     getCounts: () => {
       const agg = getSqliteDatasetRecordsAggregate();
       return {
@@ -1083,7 +1220,7 @@ async function rebuildFromCurrentDb() {
     },
     listStreamProjectionSeeds: () => listDatasetSummaryStreamProjectionSeeds(),
     listTopConnectorCandidates: () => getSqliteDatasetTopConnectorCandidates(),
-  });
+  };
 }
 
 interface ConnectorManifestFixture {

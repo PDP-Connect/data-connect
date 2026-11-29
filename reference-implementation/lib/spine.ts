@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomBytes } from "node:crypto";
+import {
+  type AppAccess, type AppAccessGrantRow, type AppAccessEventRow,
+  type AppAccessMemberRow, type AppAccessInstanceRow, projectAppAccess,
+} from "./app-access.ts";
 import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
@@ -22,12 +26,15 @@ import {
   deriveTokenAuditId,
   normalizeDeviceAuditFields,
   postgresEmitSpineEvent,
+  postgresGetRunRecordOutcomes,
   postgresGetRunStartedEvent,
   postgresGetRunTerminalEvent,
   postgresListRunSummariesByConnectorIds,
   postgresListSpineCorrelations,
+  postgresListAppAccess,
   postgresListSpineEventsPage,
   postgresSearchSpine,
+  type RunRecordOutcomesRow,
 } from "./postgres-spine.ts";
 
 /**
@@ -50,6 +57,42 @@ export const DEFAULT_SCENARIO_ID = "scn_reference_default";
 const SPINE_VERSION = "reference.spine.v1";
 
 export type SpineDatabase = BetterSqliteDatabase;
+
+export function listAppAccessSqlite(
+  subjectId: string,
+  now = new Date().toISOString(),
+  db: SpineDatabase = getDb()
+): AppAccess[] {
+  const grants = db
+    .prepare(`SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
+    g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
+    FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = ?`)
+    .all(subjectId) as AppAccessGrantRow[];
+  const events = db
+    .prepare(`SELECT e.grant_id, e.connector_instance_id,
+    MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
+    MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
+    SUM(CASE WHEN e.event_type = 'disclosure.served' AND e.occurred_at >= ? AND e.occurred_at <= ? THEN 1 ELSE 0 END) AS reads_last_7_days
+    FROM spine_events e WHERE e.grant_id IN (SELECT grant_id FROM grants WHERE subject_id = ?)
+    AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.grant_id, e.connector_instance_id`)
+    .all(new Date(Date.parse(now) - 7 * 86_400_000).toISOString(), now, subjectId) as AppAccessEventRow[];
+  const members = db
+    .prepare(`SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
+    JOIN grants g ON g.grant_id = m.grant_id
+    JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
+    WHERE g.subject_id = ?`)
+    .all(subjectId) as AppAccessMemberRow[];
+  const instances = db
+    .prepare(`SELECT client_id, handle, internal_id FROM pairwise_identity_handles
+    WHERE subject_id = ? AND kind = 'instance'`)
+    .all(subjectId) as AppAccessInstanceRow[];
+  const connections = db.prepare(`SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = ?`).all(subjectId) as { connector_id: string; connector_instance_id: string }[];
+  return projectAppAccess(grants, events, members, instances, now, connections);
+}
+
+export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {
+  return isPostgresStorageBackend() ? postgresListAppAccess(subjectId, now) : listAppAccessSqlite(subjectId, now);
+}
 
 export type SpineCorrelationKey = "trace" | "grant" | "run";
 
@@ -556,6 +599,7 @@ function toRunHistorySpineEvent(event: NormalizedSpineEvent, rawData: unknown): 
   const data =
     rawData && typeof rawData === "object" && !Array.isArray(rawData) ? (rawData as Record<string, unknown>) : {};
   return {
+    actorType: event.actor_type,
     connectorId: event.source_kind === "connector" ? event.source_id : null,
     connectorInstanceId: event.connector_instance_id,
     data,
@@ -907,6 +951,33 @@ export async function getRunStartedEvent(runId: string): Promise<RunLifecycleEve
     ? ((await postgresGetRunStartedEvent(runId)) as RunLifecycleEventRow | null | undefined)
     : getOne<RunLifecycleEventRow>(referenceQueries.spineGetRunStartedEvent, [runId]);
   return summarizeRunLifecycleRow(row);
+}
+
+/**
+ * Whole-run record outcomes the connector reported through spine events,
+ * summed over ALL of the run's events (never a timeline page).
+ *
+ * `rejected_in_batches` is the sum of `records_permanently_rejected` over the
+ * run's `run.batch_ingested` events, or `null` when some batch event carries
+ * no such count (events from before the field existed): that sum would be a
+ * guess, so it is absent rather than a smaller number. `unaccounted_by_stream`
+ * merges `run.stream_evidence_declared` `outcomes.unaccounted` per stream and
+ * lists only streams with a positive count.
+ */
+export interface RunRecordOutcomes {
+  readonly rejected_in_batches: number | null;
+  readonly unaccounted_by_stream: Readonly<Record<string, number>>;
+}
+
+export async function getRunRecordOutcomes(runId: string): Promise<RunRecordOutcomes> {
+  const row = isPostgresStorageBackend()
+    ? await postgresGetRunRecordOutcomes(runId)
+    : getOne<RunRecordOutcomesRow>(referenceQueries.spineGetRunRecordOutcomes, [runId, runId]);
+  const unaccounted = row?.unaccounted_json ? (JSON.parse(row.unaccounted_json) as Record<string, number>) : {};
+  return {
+    rejected_in_batches: Number(row?.unreported_batches ?? 0) > 0 ? null : Number(row?.rejected_in_batches ?? 0),
+    unaccounted_by_stream: unaccounted,
+  };
 }
 
 /**

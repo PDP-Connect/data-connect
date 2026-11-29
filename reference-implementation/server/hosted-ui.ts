@@ -19,6 +19,8 @@
  * (see `HOSTED_UI_CSS_PATH` and `HOSTED_UI_CSS`).
  */
 
+import { readFileSync } from "node:fs";
+
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
@@ -29,6 +31,7 @@ type HostedThemeChoice = "light" | "dark" | "system";
 
 interface HostedDocumentArgs {
   body: string;
+  consoleStyle?: boolean;
   providerName: unknown;
   themeChoice?: unknown;
   title: unknown;
@@ -161,6 +164,9 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // hosted UI is a security-sensitive first-party surface and does not load
 // third-party font CDNs; it falls back to the closest installed system
 // faces until (if ever) fonts are self-hosted.
+const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
+
 export const HOSTED_UI_CSS = `:root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
@@ -438,8 +444,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-footer-attribution-link:hover .hosted-ui-footer-attribution {
   text-decoration: underline;
+}
 }
 .hosted-ui-footer-attribution {
   font-size: 0.75rem;
@@ -543,8 +551,11 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .hosted-ui-option:hover {
   background: var(--muted);
+}
 }
 
 .hosted-ui-option:has(input:checked) {
@@ -592,7 +603,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-option-meta {
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.45;
   color: var(--muted-foreground);
@@ -618,14 +628,15 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-option-source {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.25rem 0.75rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0;
   margin: 0;
-  background: var(--card);
+  background: transparent;
 }
 .hosted-ui-option-source-legend {
-  padding: 0 0.25rem;
+  padding: 0;
   display: block;
   width: 100%;
 }
@@ -633,11 +644,13 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 0.5rem 0.25rem;
+  padding: 0.75rem 0;
   margin: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-option-source-legend .hosted-ui-option:hover {
   background: transparent;
+}
 }
 .hosted-ui-option-source-legend .hosted-ui-option:has(input:checked) {
   border: none;
@@ -648,7 +661,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   display: grid;
   gap: 0.375rem;
   padding: 0.5rem 0.25rem 0.25rem 1.75rem;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .hosted-ui-option-streams-empty {
@@ -679,28 +692,30 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 
 .hosted-ui-access-mode {
+  min-width: 0;
   display: grid;
   gap: 0.375rem;
-  margin: 0 0 1rem;
-  padding: 0.625rem 0.875rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--card);
+  margin: 0;
+  padding: 0.75rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }
 .hosted-ui-access-mode-legend {
-  padding: 0 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.025em;
-  text-transform: uppercase;
-  color: var(--muted-foreground);
+  padding: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--foreground);
 }
 .hosted-ui-access-mode-option {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 0.625rem;
   align-items: start;
-  padding: 0.375rem 0.25rem;
+  padding: 0.5rem 0;
   cursor: pointer;
   font-size: 0.8125rem;
 }
@@ -727,6 +742,41 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: 0.8125rem;
   color: var(--muted-foreground);
 }
+.hosted-ui-expiry {
+  min-width: 0;
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.75rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.hosted-ui-expiry-legend {
+  padding: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+.hosted-ui-expiry-hint {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.hosted-ui-expiry-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.625rem;
+  align-items: center;
+  padding: 0.375rem 0;
+  cursor: pointer;
+  font-size: 0.8125rem;
+}
+.hosted-ui-expiry-option input {
+  margin: 0;
+  accent-color: var(--primary);
+}
 
 .hosted-ui-actions {
   display: flex;
@@ -744,23 +794,24 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   line-height: 1.2;
   font-family: inherit;
   cursor: pointer;
+  min-height: 44px;
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
-  transition: background-color 150ms, border-color 150ms;
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }
-.hosted-ui-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 .hosted-ui-button[data-variant="primary"] {
   background: var(--human);
   color: var(--human-foreground);
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="primary"]:hover {
   filter: brightness(0.94);
+}
 }
 /* The refusal. Declining is not an error and is not dressed as one — but it
  * must not read as a second primary either. Copper (--human) is reserved for
@@ -770,16 +821,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="ghost"]:hover {
   background: var(--muted);
   color: var(--foreground);
+}
 }
 .hosted-ui-button[data-variant="danger"] {
   color: var(--destructive);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="danger"]:hover {
   background: color-mix(in oklch, var(--destructive) 8%, transparent);
+}
 }
 
 .hosted-ui-form { display: contents; }
@@ -803,8 +858,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--foreground);
 }
 .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+
+
   border-color: var(--primary);
 }
 
@@ -914,14 +969,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
   flex-shrink: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-disclosure:hover { color: var(--foreground); }
-.hosted-ui-disclosure:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
 }
 .hosted-ui-disclosure-chevron {
   display: block;
-  transition: transform 150ms;
+  transition: none;
 }
 .hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
   transform: rotate(90deg);
@@ -950,17 +1003,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   .hosted-ui-button,
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option {
+  .hosted-ui-access-mode-option,
+  .hosted-ui-expiry-option {
     min-height: 44px;
   }
   .hosted-ui-option,
   .hosted-ui-stream-option,
-  .hosted-ui-access-mode-option {
+  .hosted-ui-access-mode-option,
+  .hosted-ui-expiry-option {
     align-items: center;
   }
   .hosted-ui-option input,
   .hosted-ui-stream-option input,
-  .hosted-ui-access-mode-option input {
+  .hosted-ui-access-mode-option input,
+  .hosted-ui-expiry-option input {
     width: 20px;
     height: 20px;
     margin: 0;
@@ -1002,7 +1058,297 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
     margin-top: 0.625rem;
   }
 }
-`;
+
+/* ─── DataConnect server pages ────────────────────────────────────────
+   Shared by setup, sign-in, and device connection pages. Values follow
+   apps/console/src/styles/ink-carbon.css and stay scoped away from consent. */
+html[data-console-style="true"] {
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", sans-serif;
+  --background: oklch(0.995 0.001 90);
+  --foreground: oklch(0.21 0.006 60);
+  --card: oklch(0.995 0.001 90);
+  --primary: oklch(0.50 0.13 245);
+  --primary-foreground: oklch(0.995 0.001 90);
+  --muted: oklch(0.962 0.003 80);
+  --muted-foreground: oklch(0.46 0.008 60);
+  --destructive: oklch(0.52 0.17 27);
+  --border: oklch(0.93 0.004 75);
+  --input: oklch(0.87 0.005 75);
+  --radius: 8px;
+  --radius-control: 6px;
+  color-scheme: light;
+}
+
+html[data-theme="dark"][data-console-style="true"] {
+  --background: oklch(0.178 0.003 80);
+  --foreground: oklch(0.93 0.004 80);
+  --card: oklch(0.178 0.003 80);
+  --primary: oklch(0.76 0.11 238);
+  --primary-foreground: oklch(0.178 0.003 80);
+  --muted: oklch(0.225 0.004 80);
+  --muted-foreground: oklch(0.70 0.006 80);
+  --destructive: oklch(0.72 0.16 27);
+  --border: oklch(0.255 0.004 80);
+  --input: oklch(0.33 0.005 80);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"][data-console-style="true"] {
+    --background: oklch(0.178 0.003 80);
+    --foreground: oklch(0.93 0.004 80);
+    --card: oklch(0.178 0.003 80);
+    --primary: oklch(0.76 0.11 238);
+    --primary-foreground: oklch(0.178 0.003 80);
+    --muted: oklch(0.225 0.004 80);
+    --muted-foreground: oklch(0.70 0.006 80);
+    --destructive: oklch(0.72 0.16 27);
+    --border: oklch(0.255 0.004 80);
+    --input: oklch(0.33 0.005 80);
+    color-scheme: dark;
+  }
+}
+
+.hosted-ui-page.hosted-ui-console-page {
+  max-width: 400px;
+  min-height: 100vh;
+  padding: 2.5rem 1.25rem 3rem;
+  gap: 2rem;
+}
+.hosted-ui-console-page .hosted-ui-header {
+  justify-content: center;
+  gap: 0.625rem;
+  padding: 0;
+}
+.hosted-ui-console-page .hosted-ui-provider {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.hosted-ui-console-page .hosted-ui-mark {
+  width: 28px;
+  height: 28px;
+}
+.hosted-ui-console-page .hosted-ui-footer,
+.hosted-ui-console-page .pdpp-eyebrow {
+  display: none;
+}
+.hosted-ui-console-page .hosted-ui-intro {
+  gap: 0.625rem;
+}
+.hosted-ui-console-page .pdpp-display {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+.hosted-ui-console-page .pdpp-body-lg {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.hosted-ui-console-page .hosted-ui-surface {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.hosted-ui-console-page .hosted-ui-field {
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.hosted-ui-console-page .hosted-ui-field label {
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.hosted-ui-console-page .hosted-ui-field input {
+  width: 100%;
+  min-height: 42px;
+  border-radius: var(--radius-control);
+  background: var(--card);
+}
+.hosted-ui-console-page .hosted-ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border-radius: var(--radius-control);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.hosted-ui-console-page .hosted-ui-button[data-variant="primary"] {
+  background: var(--foreground);
+  color: var(--background);
+  border-color: var(--foreground);
+}
+.hosted-ui-console-page .hosted-ui-actions {
+  margin-top: 1.25rem;
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-actions > .hosted-ui-button {
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-actions {
+  margin-top: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+  width: 100%;
+}
+.hosted-ui-console-page .hosted-ui-error {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--destructive);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-kv {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.hosted-ui-console-page a.hosted-ui-button {
+  text-decoration: none;
+}
+.hosted-ui-console-page .hosted-ui-result-mark {
+  display: none;
+}
+.hosted-ui-console-page .hosted-ui-details {
+  margin-top: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-details > summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.hosted-ui-console-page .hosted-ui-details dd {
+  overflow-wrap: anywhere;
+}
+.hosted-ui-console-page .hosted-ui-consent-summary {
+  display: grid;
+  gap: 0.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-summary > p {
+  margin: 0.5rem 0 0;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.hosted-ui-console-page .hosted-ui-client-trust {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+}
+.hosted-ui-console-page .hosted-ui-trust-verified {
+  color: var(--success);
+  font-weight: 500;
+}
+.hosted-ui-console-page .hosted-ui-consent-source {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 44px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-source input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--foreground);
+}
+.hosted-ui-console-page .hosted-ui-batch-sources {
+  display: grid;
+  gap: 0.25rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row {
+  border-bottom: 1px solid var(--border);
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-consent-source {
+  border-bottom: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-details {
+  margin-top: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-source-row > .hosted-ui-details > summary {
+  padding-left: 2.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions {
+  margin: 0;
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
+  color: var(--foreground);
+  border-color: var(--border);
+}
+.hosted-ui-console-page .hosted-ui-code {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .hosted-ui-page.hosted-ui-console-page {
+    padding: 1.5rem 1rem 3rem;
+    gap: 1.75rem;
+  }
+  .hosted-ui-console-page .pdpp-display {
+    font-size: 23px;
+  }
+}
+
+@media (max-width: 480px) {
+  .hosted-ui-console-page .hosted-ui-consent-pair {
+    gap: 0.5rem;
+  }
+  .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+    padding-inline: 0.5rem;
+  }
+}
+/* Only approval surfaces reserve the fixed action pair. */
+html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) { padding-bottom: 160px; gap: 20px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(input,button,summary,a,label) { scroll-margin-bottom: 148px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,label) { font-size: 14px; }
+.hosted-ui-console-page .hosted-ui-consent-pair { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; max-width: 720px; margin-inline: auto; padding: 12px 16px; background: var(--background); border-top: 1px solid var(--border); }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggle { font-size: 14px; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-eyebrow { font-size: 13px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer) { font-size: 13px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
+.hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
+.hosted-ui-console-page .hosted-ui-consent-pair:has(#hosted-ui-final-review) { position: sticky; width: calc(100% + 32px); max-width: none; margin-inline: -16px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; font-size: 16px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
+.hosted-ui-reviewed-check { flex: 0 0 18px; }
+.hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
+.hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
+.hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
+.hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
+
+` + motionTokens + interactionRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────
 
@@ -1042,6 +1388,7 @@ export function renderHostedDocument({
   providerName,
   body,
   themeChoice = "system",
+  consoleStyle = false,
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
@@ -1051,7 +1398,7 @@ export function renderHostedDocument({
   // `light` both render the light mark (matches the pre-existing default).
   const markSurface = safeThemeChoice === "dark" ? "dark" : "light";
   return `<!DOCTYPE html>
-<html lang="en" data-theme="${safeThemeChoice}">
+<html lang="en" data-theme="${safeThemeChoice}"${consoleStyle ? ' data-console-style="true"' : ""}>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -1060,10 +1407,10 @@ export function renderHostedDocument({
 <link rel="stylesheet" href="${HOSTED_UI_CSS_PATH}" />
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
-<main class="hosted-ui-page" aria-labelledby="hosted-ui-page-title">
-${renderBrandHeader({ providerName })}
+<main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">
+${renderBrandHeader({ providerName, productBrand: consoleStyle })}
 ${body}
-${renderBrandFooter({ surface: markSurface })}
+${consoleStyle ? "" : renderBrandFooter({ surface: markSurface })}
 </main>
 </body>
 </html>`;
@@ -1091,8 +1438,17 @@ ${renderBrandFooter({ surface: markSurface })}
  * PDPP survives as a quiet footer attribution (`renderBrandFooter`) — where
  * Plaid puts its own wordmark on a bank-branded screen.
  */
-export function renderBrandHeader({ providerName }: { providerName: unknown }): string {
+export function renderBrandHeader({ providerName, productBrand = false }: {
+  providerName: unknown;
+  productBrand?: boolean;
+}): string {
   const safeProvider = escapeHtml(String(providerName ?? ""));
+  if (productBrand) {
+    return `<header class="hosted-ui-header">
+  ${renderDataConnectMark({ size: 28 })}
+  <span class="hosted-ui-provider" aria-label="DataConnect">DataConnect</span>
+</header>`;
+  }
   return `<header class="hosted-ui-header">
   <span class="hosted-ui-provider" aria-label="Provider">${safeProvider}</span>
 </header>`;
@@ -1184,12 +1540,13 @@ export function renderResultState({ tone = "neutral", glyph, title, body, footno
   const safeGlyph = escapeHtml(glyph ?? defaultGlyph);
   const safeTone = escapeHtml(tone);
   const safeTitle = escapeHtml(title ?? "");
+  const titleMarkup = safeTitle ? `<span class="pdpp-heading">${safeTitle}</span>` : "";
   const safeBody = body ? `<p class="pdpp-body">${escapeHtml(body)}</p>` : "";
   const safeFoot = footnote ? `<p class="hosted-ui-footnote">${escapeHtml(footnote)}</p>` : "";
   return `<div class="hosted-ui-result">
   <span class="hosted-ui-result-mark" data-tone="${safeTone}" aria-hidden="true">${safeGlyph}</span>
   <div class="hosted-ui-result-body">
-    <span class="pdpp-heading">${safeTitle}</span>
+    ${titleMarkup}
     ${safeBody}
     ${safeFoot}
   </div>
