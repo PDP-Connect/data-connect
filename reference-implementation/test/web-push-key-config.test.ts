@@ -59,22 +59,21 @@ test("notification key pair persists across store recreation and environment win
     rmSync(directory, { recursive: true, force: true })
   }
 })
-test("no encryption key leaves notifications unavailable without storing plaintext", async () => {
-  initDb(":memory:")
-  try {
-    assert.equal(
-      (
-        await resolvePersistentWebPushConfig({
-          env: {},
-          store: createSqliteProviderAppConfigStore({ env: {} }),
-        })
-      ).enabled,
-      false
-    )
-  } finally {
-    closeDb()
-  }
-})
+for (const [name, env, cause] of [
+  ["no encryption key", {}, "no_encryption_key"],
+  ["half an override pair", { PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key", PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: "explicit-public" }, "incomplete_override"],
+] as const) {
+  test(`${name} leaves notifications unavailable, names that cause, and stores nothing`, async () => {
+    let storeCalls = 0
+    const config = await resolvePersistentWebPushConfig({
+      env,
+      store: { getOrCreate: async () => { storeCalls++; return "" } },
+    })
+    assert.equal(config.enabled, false)
+    assert.equal(config.enabled ? null : config.unavailableCause, cause)
+    assert.equal(storeCalls, 0)
+  })
+}
 
 test("lock screen words contain no protocol or private interaction content", async () => {
   const { buildTestPushPayload, buildPendingInteractionPushPayload, buildEscalationPushPayload } = await import("../server/web-push-notifications.ts");
@@ -109,7 +108,7 @@ for (const [name, saved] of [
       },
     })
     assert.equal(config.enabled, false)
-    assert.equal(config.unavailableReason, "Invalid stored web push key pair")
+    assert.equal(config.enabled ? null : config.unavailableCause, "stored_keys_unreadable")
     assert.equal(config.publicKey, null)
     assert.equal(config.privateKey, null)
     assert.equal(stored, saved)
@@ -117,13 +116,13 @@ for (const [name, saved] of [
   })
 }
 
-test("an unavailable key store retains the existing startup fallback", async () => {
+test("an unavailable key store reports unreadable keys without failing startup", async () => {
   const config = await resolvePersistentWebPushConfig({
     env: { PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key" },
     store: { getOrCreate: async () => { throw new Error("store unavailable") } },
   })
   assert.equal(config.enabled, false)
-  assert.equal(config.unavailableReason, "VAPID public/private keys are not configured")
+  assert.equal(config.enabled ? null : config.unavailableCause, "stored_keys_unreadable")
 })
 
 
@@ -158,7 +157,7 @@ for (const invalidKey of ["zero", "mismatched"] as const) {
       store: { getOrCreate: async () => { calls++; return saved } },
     })
     assert.equal(config.enabled, false)
-    assert.equal(config.unavailableReason, "Invalid stored web push key pair")
+    assert.equal(config.enabled ? null : config.unavailableCause, "stored_keys_unreadable")
     assert.equal(config.privateKey, null)
     assert.equal(config.publicKey, null)
     assert.equal(calls, 1)
