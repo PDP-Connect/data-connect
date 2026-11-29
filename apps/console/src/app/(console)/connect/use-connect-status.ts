@@ -1,0 +1,44 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+"use client";
+import { useEffect, useState } from "react";
+import { selectedAssistant } from "./assistants.ts";
+import { type ConnectStatus, connectedRecordKinds, connectionApps } from "./connect-status.ts";
+import type { ConnectModel } from "./load-connect.ts";
+import { startConnectPolling } from "./poll-connect-status.ts";
+
+export async function readConnectStatus(appId: string, signal: AbortSignal): Promise<ConnectStatus> {
+  const response = await fetch(`/api/connect-status?app=${encodeURIComponent(appId)}`, {
+    signal,
+    cache: "no-store",
+    credentials: "same-origin",
+  });
+  if (!response.ok || response.redirected) {
+    throw new Error("Connection status unavailable");
+  }
+  return (await response.json()) as ConnectStatus;
+}
+
+export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false) {
+  const [model, setModel] = useState(initial);
+  const assistant = selectedAssistant(appId);
+  const connected = initial.apps.some(
+    (app) => app.state === "reading" && app.name.toLowerCase() === assistant?.name.toLowerCase()
+  );
+  useEffect(() => {
+    if (!(appId && selectedAssistant(appId)) || connected || practice) {
+      return;
+    }
+    return startConnectPolling({
+      visibility: document,
+      read: (signal) => readConnectStatus(appId, signal),
+      onStatus: (status) => {
+        const apps = connectionApps(status, initial.sourceNames);
+        setModel({ ...initial, apps, readFailed: false, heldKinds: connectedRecordKinds(apps, initial.heldSources) });
+        return !apps.some((app) => app.state === "reading");
+      },
+      onError: () => setModel((current) => ({ ...current, readFailed: true })),
+    });
+  }, [appId, connected, initial, practice]);
+  return model;
+}

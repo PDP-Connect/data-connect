@@ -1,0 +1,87 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+const INTERVAL_MS = 5000;
+const MAX_DELAY_MS = 30_000;
+const ATTEMPT_MS = 10 * 60 * 1000;
+const REQUEST_MS = 15_000;
+
+interface Visibility {
+  addEventListener: (type: string, listener: EventListener) => void;
+  removeEventListener: (type: string, listener: EventListener) => void;
+  visibilityState: string;
+}
+
+/** One awaited status read owns the next timeout; no tick can queue behind it. */
+export function startConnectPolling<T>({
+  read,
+  onStatus,
+  onError,
+  visibility,
+}: {
+  read: (signal: AbortSignal) => Promise<T>;
+  onStatus: (status: T) => boolean;
+  onError: () => void;
+  visibility: Visibility;
+}): () => void {
+  const started = Date.now();
+  let stopped = false;
+  let inFlight = false;
+  let delay = INTERVAL_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | undefined;
+
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    controller?.abort();
+    visibility.removeEventListener("visibilitychange", changed);
+  }
+  function schedule() {
+    if (!stopped && visibility.visibilityState === "visible") {
+      timer = setTimeout(poll, delay);
+    }
+  }
+  async function poll() {
+    if (stopped || inFlight || visibility.visibilityState !== "visible") {
+      return;
+    }
+    if (Date.now() - started >= ATTEMPT_MS) {
+      stop();
+      return;
+    }
+    inFlight = true;
+    const at = Date.now();
+    controller = new AbortController();
+    const deadline = setTimeout(() => controller?.abort(), REQUEST_MS);
+    try {
+      const status = await read(controller.signal);
+      if (stopped) {
+        return;
+      }
+      if (!onStatus(status)) {
+        stop();
+        return;
+      }
+      delay = Math.min(MAX_DELAY_MS, Math.max(INTERVAL_MS, (Date.now() - at) * 2));
+    } catch {
+      if (stopped) {
+        return;
+      }
+      onError();
+      delay = Math.min(MAX_DELAY_MS, Math.max(delay * 2, (Date.now() - at) * 2));
+    } finally {
+      clearTimeout(deadline);
+      inFlight = false;
+      schedule();
+    }
+  }
+  async function changed() {
+    clearTimeout(timer);
+    if (visibility.visibilityState === "visible") {
+      await poll();
+    }
+  }
+  visibility.addEventListener("visibilitychange", changed);
+  schedule();
+  return stop;
+}
