@@ -208,6 +208,7 @@ function WhoIsAsking({ client, purpose, retention }: { client: ConsentScreenMode
   const trustLabel = client.trust === "domain" ? "Verified domain" : client.trust === "verified" ? "Verified by this server" : "not verified";
   return (
     <div className={styles.identity}>
+      {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
       <p className="rr-g-second"><bdi>{client.trust === "domain" ? client.domain || "App website" : client.returnTo || client.domain || "App website"}</bdi> · {trustLabel}</p>
       {!verified ? <p className={styles.identityWarning}>DataConnect could not confirm who runs this app. Allow it only if you started this from <bdi>{client.returnTo || "the app"}</bdi> yourself.</p> : null}
       {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}

@@ -47,6 +47,7 @@ import {
 } from "../server/hosted-ui.ts";
 import {
   ActiveBindingLookupError,
+  buildConsentClientDisplay,
   type ConsentPickerBinding,
   type ConsentPickerCapabilities,
   type ConsentUiRenderer,
@@ -1419,4 +1420,18 @@ test("N7 HTML isolates connector and account names",async()=>{
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
  assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read your data<\/h1>/);
+});
+
+
+test("missing names are explained without attributing fallback IDs to the app", () => {
+  const missing = buildConsentClientDisplay({ client_id: "https://app.example/client.json", registration_mode: "client_id_metadata_document" }, ui);
+  assert.match(missing.nameNotice ?? "", /did not provide a name/);
+  assert.equal(missing.displayName, "https://app.example/client.json");
+  assert.equal(missing.selfDescribedName, null);
+  assert.deepEqual(missing.clientFacts, []);
+  const resolved = buildConsentClientDisplay({ client_id: "operator-app", registration_mode: "pre_registered_public" }, ui, {
+    logoHosts: [], trustedClients: [{ client_id: "operator-app", client_name: "Operator-resolved app" }],
+  });
+  assert.equal(resolved.nameNotice, null);
+  assert.equal(resolved.displayName, "Operator-resolved app");
 });

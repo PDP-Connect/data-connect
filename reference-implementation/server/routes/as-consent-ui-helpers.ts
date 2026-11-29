@@ -198,6 +198,10 @@ function renderRecordIdentifierDisclosure(ui: ConsentUiRenderer): string {
   return `<p class="pdpp-body"><bdi>${ui.escapeHtml(RECORD_IDENTIFIER_DISCLOSURE)}</bdi></p>`;
 }
 
+function renderClientNameNotice(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
+  return client.nameNotice ? `<p class="pdpp-body"><bdi>${ui.escapeHtml(client.nameNotice)}</bdi></p>` : "";
+}
+
 // Retention for hosted-MCP package grants: none, because none was declared.
 //
 // spec-core.md:951 classes retention as a policy commitment BY THE DATA
@@ -760,6 +764,7 @@ export interface HostedMcpConsentChallengeModel {
     /** Same-origin URL for a verified logo cached by the AS, or null for the monogram fallback. */
     readonly logo: string | null;
     readonly monogram: string;
+    readonly nameNotice?: string | null;
     readonly name: string;
     /** Policy/terms links the client's own identity document declared, if any. */
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
@@ -907,6 +912,7 @@ export async function buildHostedMcpConsentChallengeModel(
       id: client?.client_id ?? "",
       logo,
       monogram: clientDisplay?.monogram ?? "AP",
+      nameNotice: clientDisplay?.nameNotice ?? null,
       name: clientName,
       policyLinks: clientDisplay?.policyLinks ?? [],
       returnTo: hostLabelFromClientId(redirectUri) ?? null,
@@ -1490,7 +1496,7 @@ function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer)
 
 function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
   const host = client.verifiedDomain || client.domainLabel;
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${host ? `<bdi>${ui.escapeHtml(host)}</bdi> · ${client.isUnverified ? "not verified" : client.verifiedDomain ? "Verified domain" : "Verified by this server"}` : client.isUnverified ? "Not verified" : "Verified by this server"}</p>${client.isUnverified ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from <bdi>${ui.escapeHtml(client.domainLabel || "the app")}</bdi> yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${host ? `<bdi>${ui.escapeHtml(host)}</bdi> · ${client.isUnverified ? "not verified" : client.verifiedDomain ? "Verified domain" : "Verified by this server"}` : client.isUnverified ? "Not verified" : "Verified by this server"}</p>${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from <bdi>${ui.escapeHtml(client.domainLabel || "the app")}</bdi> yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
@@ -1835,6 +1841,7 @@ export interface ConsentClientDisplay {
   // (client-display:676) prohibits fetching/rendering a remote client-supplied
   // logo for an unverified client; this is the safe fallback, never a URL.
   monogram: string;
+  nameNotice?: string | null;
   // MAY-level secondary disclosures (client-display:674): the client's own
   // policy_uri/tos_uri, when the resolved metadata carries them.
   policyLinks: Array<{ href: string; label: string }>;
@@ -1929,7 +1936,8 @@ export function buildConsentClientDisplay(
   trustConfig: OperatorTrustConfig = EMPTY_OPERATOR_TRUST_CONFIG
 ): ConsentClientDisplay {
   const clientId = typeof client.client_id === "string" ? client.client_id : null;
-  const clientName = client.client_display?.name || clientId || "Client application";
+  const providedName = client.client_display?.name || null;
+  const clientName = providedName || clientId || "Client application";
   const policyLinks = buildClientPolicyLinks(client.client_display);
   // What this server actually verified, if anything. Domain control for a
   // CIMD client; an explicit operator decision otherwise (spec-core.md:672
@@ -1938,6 +1946,7 @@ export function buildConsentClientDisplay(
     { client_id: clientId, registration_mode: client.registration_mode ?? null },
     trustConfig
   );
+  const nameNotice = providedName || trust.operatorDisplayName ? null : "This app did not provide a name.";
   if (client.registration_mode !== "client_id_metadata_document") {
     // Pre-registered/public client: the "Requesting app" name is whatever the
     // client supplied at registration — a client-authored claim, not a fact.
@@ -1950,6 +1959,7 @@ export function buildConsentClientDisplay(
       domainLabel: null,
       isUnverified: !trust.isTrusted,
       monogram: buildClientMonogram(vouchedName),
+      nameNotice,
       policyLinks,
       protocolFacts: [],
       selfDescribedName: null,
@@ -1972,8 +1982,8 @@ export function buildConsentClientDisplay(
     { html: `<code><bdi>${ui.escapeHtml(identity)}</bdi></code>`, label: "Client identity" },
   ];
   const clientFacts: Array<{ label: string; value?: unknown; html?: string }> = [];
-  if (clientName && clientName !== identity) {
-    clientFacts.push({ label: "Self-described app name", value: clientName });
+  if (providedName && providedName !== identity) {
+    clientFacts.push({ label: "Self-described app name", value: providedName });
   }
   const resolvedDisplayName = clientName && clientName !== identity ? clientName : identity;
   return {
@@ -1986,9 +1996,10 @@ export function buildConsentClientDisplay(
     // Monogram from the name the owner actually reads, so "ChatGPT" yields
     // `CH`, not a `C` derived from the URL string.
     monogram: buildClientMonogram(resolvedDisplayName),
+    nameNotice,
     policyLinks,
     protocolFacts,
-    selfDescribedName: clientName && clientName !== identity ? clientName : null,
+    selfDescribedName: providedName && providedName !== identity ? providedName : null,
     titleName: identity,
     verifiedDomain: trust.verifiedDomain,
   };
@@ -3197,7 +3208,7 @@ function renderHostedMcpClientIdentityBlock(
     : "";
   return ui.renderSurface({
     ariaLabel: "Requesting app identity",
-    children: [header, clientBlock].filter(Boolean).join("\n"),
+    children: [header, renderClientNameNotice(clientDisplay, ui), clientBlock].filter(Boolean).join("\n"),
     surface: "human",
   });
 }

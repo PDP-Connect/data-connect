@@ -1273,3 +1273,19 @@ test("record identifiers stay disclosed outside collapsed field controls", () =>
   assert.equal(notice.closest("details"), null);
   assert.equal(notice.closest("[hidden]"), null);
 });
+
+
+test("an unnamed app shows its missing-name notice beside its client ID", () => {
+  const m = buildConsentDemoModel("one");
+  m.client = { ...m.client, id: "unnamed-client", name: "unnamed-client", nameNotice: "This app did not provide a name." };
+  const v = pickerRegressionView(m);
+  assert.ok(v.getByRole("heading", { name: "unnamed-client wants to read your data" }));
+  assert.equal(v.getByText(m.client.nameNotice).closest("details"), null);
+});
+
+test("a named app has no missing-name notice", () => {
+  const m = buildConsentDemoModel("one");
+  m.client = { ...m.client, nameNotice: null };
+  const v = pickerRegressionView(m);
+  assert.equal(v.queryByText(/did not provide a name/), null);
+});

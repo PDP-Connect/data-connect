@@ -97,6 +97,7 @@ export interface ConsentScreenModel {
     /** Same-origin URL for AS-cached approved logo bytes; null uses the monogram fallback. */
     readonly logo: string | null;
     readonly monogram: string;
+    readonly nameNotice?: string | null;
     readonly name: string;
     readonly policyLinks: ReadonlyArray<{ readonly href: string; readonly label: string }>;
     /** Host the owner will be sent back to. A different fact from `domain`. */

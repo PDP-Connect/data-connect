@@ -109,6 +109,32 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       assert.equal(fallback.status, 400);
       assert.match(await fallback.text(), /Hiding matching fields does not hide those details/);
     });
+    assert.equal((model.client as { nameNotice?: string | null }).nameNotice ?? null, null);
+    await t.test("an unnamed app keeps its client identity and explains the missing name", async () => {
+      const unnamedRegistration = await fetch(`${origin}/oauth/register`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ application_type: "web", grant_types: ["authorization_code"], redirect_uris: ["https://client.example/callback"], response_types: ["code"], token_endpoint_auth_method: "none" }),
+      });
+      assert.equal(unnamedRegistration.status, 201);
+      const unnamedClient = await unnamedRegistration.json() as { client_id: string };
+      const unnamedAuthorize = new URL(authorize);
+      unnamedAuthorize.searchParams.set("client_id", unnamedClient.client_id);
+      const unnamedHandoff = await fetch(unnamedAuthorize, { headers: { cookie: session }, redirect: "manual" });
+      assert.equal(unnamedHandoff.status, 302);
+      const unnamedChallenge = new URL(unnamedHandoff.headers.get("location")!).searchParams.get("challenge");
+      assert.ok(unnamedChallenge);
+      const unnamedResponse = await fetch(`${origin}/oauth/authorize/consent-challenges/${unnamedChallenge}`, { headers: { cookie: session } });
+      assert.equal(unnamedResponse.status, 200);
+      const unnamedModel = await unnamedResponse.json() as HostedMcpConsentChallengeModel;
+      assert.equal(unnamedModel.client.name, unnamedClient.client_id);
+      assert.match((unnamedModel.client as { nameNotice?: string | null }).nameNotice ?? "", /did not provide a name/);
+      const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
+        body: JSON.stringify({ ...Object.fromEntries(unnamedAuthorize.searchParams), consent_challenge: unnamedChallenge }),
+      });
+      assert.equal(fallback.status, 400);
+      assert.match(await fallback.text(), /did not provide a name/);
+    });
     const source = model.sources[0];
     assert.ok(source, "registered active source must appear in the real model");
     const stream = source.streams.find((candidate) => candidate.name === "saved_tracks");
