@@ -17,6 +17,7 @@
     "verify": "pnpm types:check && pnpm test && pnpm check && pnpm build"
   },
   "dependencies": {
+    "@assistant-ui/react": "^0.15.38",
     "@base-ui/react": "^1.9.0",
     "@demodesk/neko": "1.6.32",
     "@opendatalabs/remote-surface": "^1.6.0",

@@ -1,0 +1,676 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { Exchange } from "./exchange.ts";
+import { createAskHarness, type HarnessOptions } from "./harness.ts";
+import { createFakeMcp } from "./testing/fake-mcp.ts";
+import { realServerTransport } from "./testing/real-server.ts";
+import {
+	createScriptedModel,
+	type ScriptedPlan,
+} from "./testing/scripted-model.ts";
+import type { McpFetch, ModelSettings } from "./types.ts";
+
+const settings = (): ModelSettings => ({ thinking: false });
+const SECRET_IN_SERVER = "server-side-only-token";
+
+// A record server with two sources, answering what the real MCP server's search tool asks.
+const rsFetch = (async (input: string | URL | Request) => {
+	const url = new URL(input.toString());
+	const json = (body: unknown, status = 200) =>
+		new Response(JSON.stringify(body), {
+			headers: { "content-type": "application/json" },
+			status,
+		});
+	if (url.pathname === "/v1/search") {
+		return json({
+			hits: [
+				{
+					connection_id: "cin_a",
+					connector_key: "amazon",
+					display_name: "Amazon",
+					id: "o1",
+					stream: "orders",
+					title: "Melitta filters",
+				},
+				{
+					connection_id: "cin_a",
+					connector_key: "amazon",
+					display_name: "Amazon",
+					id: "o2",
+					stream: "orders",
+					title: "Chemex filters",
+				},
+			],
+			object: "list",
+		});
+	}
+	return json({ error: { code: "not_found", type: "not_found" } }, 404);
+}) as typeof fetch;
+
+const lookupTool = (
+	name: string,
+	annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean },
+) => ({
+	...(annotations ? { annotations } : {}),
+	description: `Tool ${name}`,
+	inputSchema: {
+		additionalProperties: false,
+		properties: {
+			q: { minLength: 1, type: "string" },
+			limit: { maximum: 100, minimum: 1, type: "integer" },
+		},
+		required: ["q"],
+		type: "object",
+	},
+	name,
+});
+
+function harnessFor(
+	plan: ScriptedPlan,
+	transportFetch: McpFetch,
+	extra: Partial<HarnessOptions> = {},
+) {
+	const scripted = createScriptedModel(plan);
+	const harness = createAskHarness({
+		model: scripted.model,
+		settings,
+		transport: { fetch: transportFetch, url: "/mcp" },
+		...extra,
+	});
+	return { ...scripted, harness };
+}
+
+async function ask(
+	harness: ReturnType<typeof createAskHarness>,
+	question: string,
+	signal?: AbortSignal,
+): Promise<Exchange> {
+	let last: Exchange | undefined;
+	for await (const exchange of harness.ask(question, signal)) {
+		last = exchange;
+	}
+	assert.ok(last, "the run produced no exchange");
+	return last;
+}
+
+const toolMessages = (messages: { role: string; content: string }[]) =>
+	messages.filter((m) => m.role === "tool");
+
+test("question -> real tools discovered -> tool call run on the real server -> answer", async () => {
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { q: "coffee filters" }, name: "search" }] },
+			{ text: ["You bought ", "two things."] },
+		],
+		realServerTransport(rsFetch),
+	);
+	const exchange = await ask(harness, "Which coffee filters did I buy?");
+
+	assert.equal(exchange.status, "answered", exchange.message ?? "");
+	assert.deepEqual(received[0]?.toolNames.sort(), [
+		"aggregate",
+		"fetch",
+		"query_records",
+		"read_record_field",
+		"schema",
+		"search",
+	]);
+	const step = exchange.parts.find((p) => p.type === "tool");
+	assert.ok(step && step.type === "tool");
+	assert.equal(step.name, "search");
+	assert.equal(step.isError, false);
+	assert.match(step.text ?? "", /Melitta filters/);
+	assert.ok((step.durationMs ?? -1) >= 0);
+	assert.equal(
+		exchange.parts.at(-1)?.type === "text" &&
+			exchange.parts.at(-1)?.type === "text"
+			? (exchange.parts.at(-1) as { text: string }).text
+			: "",
+		"You bought two things.",
+	);
+	assert.equal(exchange.details.steps, 2);
+	assert.equal(exchange.details.toolCalls, 1);
+	assert.equal(exchange.details.promptTokens, 40);
+	assert.equal(exchange.details.completionTokens, 10);
+	assert.ok(
+		exchange.details.timeToFirstTokenMs !== null &&
+			exchange.details.totalMs !== null,
+	);
+	// The model's second turn saw the tool result as a tool message.
+	assert.match(
+		toolMessages(received[1]?.messages ?? [])[0]?.content ?? "",
+		/Chemex filters/,
+	);
+});
+
+test("an invalid call goes back to the model as the tool result and the corrected call runs", async () => {
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { limit: 500 }, name: "search" }] },
+			{ calls: [{ arguments: { q: "filters", limit: 5 }, name: "search" }] },
+			{ text: ["Done."] },
+		],
+		realServerTransport(rsFetch),
+	);
+	const exchange = await ask(harness, "q");
+	const tools = exchange.parts.filter((p) => p.type === "tool");
+	assert.equal(tools.length, 2);
+	assert.equal(tools[0]?.type === "tool" && tools[0].isError, true);
+	const first = toolMessages(received[1]?.messages ?? [])[0]?.content ?? "";
+	assert.match(first, /Invalid arguments for search/);
+	assert.match(first, /arguments\.q is required/);
+	assert.match(first, /arguments\.limit must be at most 100/);
+	assert.equal(tools[1]?.type === "tool" && tools[1].isError, false);
+	assert.equal(exchange.status, "answered");
+	assert.equal(exchange.details.steps, 3);
+});
+
+test("a call for a tool that was not offered is refused to the model, not run", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: {}, name: "delete_everything" }] },
+			{ text: ["ok"] },
+		],
+		fake.fetch,
+	);
+	await ask(harness, "q");
+	assert.match(
+		toolMessages(received[1]?.messages ?? [])[0]?.content ?? "",
+		/Unknown tool "delete_everything".*lookup/,
+	);
+	assert.equal(fake.callsTo("delete_everything").length, 0);
+});
+
+test("only read-only tools are offered", async () => {
+	const fake = createFakeMcp({
+		tools: [
+			lookupTool("marked_read", { readOnlyHint: true }),
+			lookupTool("marked_write", { readOnlyHint: false }),
+			lookupTool("marked_destructive", {
+				destructiveHint: true,
+				readOnlyHint: true,
+			}),
+			lookupTool("unmarked_unlisted"),
+			lookupTool("unmarked_listed"),
+			lookupTool("listed_but_marked_write", { readOnlyHint: false }),
+		],
+	});
+	const { harness, received } = harnessFor([{ text: ["hi"] }], fake.fetch, {
+		fallbackReadToolNames: ["unmarked_listed", "listed_but_marked_write"],
+	});
+	await ask(harness, "q");
+	assert.deepEqual(received[0]?.toolNames, ["marked_read", "unmarked_listed"]);
+});
+
+test("a long result is shortened for the model with a visible note", async () => {
+	const fake = createFakeMcp({
+		call: () => ({ content: [{ text: "x".repeat(20_000), type: "text" }] }),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ calls: [{ arguments: { q: "a" }, name: "lookup" }] }, { text: ["ok"] }],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	const content = toolMessages(received[1]?.messages ?? [])[0]?.content ?? "";
+	assert.match(content, /result shortened: 6000 of 20000 characters shown/);
+	assert.ok(content.length < 6300);
+	const step = exchange.parts.find((p) => p.type === "tool");
+	assert.ok(
+		step?.type === "tool" &&
+			step.shownChars === 6000 &&
+			step.totalChars === 20_000,
+	);
+});
+
+test("the result limit is a setting", async () => {
+	const fake = createFakeMcp({
+		call: () => ({ content: [{ text: "y".repeat(500), type: "text" }] }),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ calls: [{ arguments: { q: "a" }, name: "lookup" }] }, { text: ["ok"] }],
+		fake.fetch,
+		{
+			limits: { maxResultChars: 100 },
+		},
+	);
+	await ask(harness, "q");
+	assert.match(
+		toolMessages(received[1]?.messages ?? [])[0]?.content ?? "",
+		/100 of 500 characters shown/,
+	);
+});
+
+test("a model that keeps calling tools stops at 12 steps with a clear message", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ calls: [{ arguments: { q: "again" }, name: "lookup" }] }],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.equal(received.length, 12);
+	assert.match(
+		exchange.message ?? "",
+		/Stopped after 12 steps without an answer/,
+	);
+	assert.equal(exchange.details.limits.maxSteps, 12);
+});
+
+test("an invalid call counts against the step cap", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ calls: [{ arguments: {}, name: "lookup" }] }],
+		fake.fetch,
+		{ limits: { maxSteps: 3 } },
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.equal(received.length, 3);
+	assert.equal(fake.callsTo("lookup").length, 0);
+});
+
+test("Stop mid-stream keeps the text already shown", async () => {
+	const { harness } = harnessFor(
+		[{ hang: true, text: ["Looking at ", "your orders"] }],
+		createFakeMcp({ tools: [] }).fetch,
+	);
+	const seen: Exchange[] = [];
+	const run = (async () => {
+		for await (const exchange of harness.ask("q")) {
+			seen.push(exchange);
+			if (
+				exchange.parts.some(
+					(p) => p.type === "text" && p.text.includes("your orders"),
+				)
+			) {
+				harness.stop();
+			}
+		}
+	})();
+	await run;
+	const last = seen.at(-1);
+	assert.equal(last?.status, "stopped");
+	assert.equal(
+		last?.parts[0]?.type === "text" ? last.parts[0].text : "",
+		"Looking at your orders",
+	);
+});
+
+test("Stop mid-request aborts the request and ends the run", async () => {
+	let sawAbort = false;
+	const fake = createFakeMcp({
+		call: (_name, _args, signal) =>
+			new Promise((_, reject) => {
+				signal.addEventListener("abort", () => {
+					sawAbort = true;
+					reject(new DOMException("Aborted", "AbortError"));
+				});
+			}),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness } = harnessFor(
+		[{ calls: [{ arguments: { q: "a" }, name: "lookup" }] }],
+		fake.fetch,
+	);
+	let last: Exchange | undefined;
+	for await (const exchange of harness.ask("q")) {
+		last = exchange;
+		if (
+			exchange.parts.some((p) => p.type === "tool" && p.status === "running")
+		) {
+			setTimeout(() => harness.stop(), 5);
+		}
+	}
+	assert.ok(sawAbort);
+	assert.equal(last?.status, "stopped");
+	const step = last?.parts.find((p) => p.type === "tool");
+	assert.ok(step?.type === "tool" && step.status === "done");
+});
+
+test("a stopped question leaves a conversation the next question can continue", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index === 0 ? { hang: true, text: ["partial"] } : { text: ["fine"] },
+		fake.fetch,
+	);
+	for await (const exchange of harness.ask("first")) {
+		if (exchange.parts.length > 0) {
+			harness.stop();
+		}
+	}
+	await ask(harness, "second");
+	const roles = (received[1]?.messages ?? []).map((m) => m.role);
+	assert.deepEqual(roles, ["system", "user", "assistant", "user"]);
+});
+
+test("reset discards a result that arrives late and clears everything", async () => {
+	let release: (() => void) | undefined;
+	const fake = createFakeMcp({
+		// Ignores the abort signal on purpose, like a stuck connection that answers after the reset.
+		call: () =>
+			new Promise((resolve) => {
+				release = () =>
+					resolve({ content: [{ text: "late answer", type: "text" }] });
+			}),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index === 0
+				? { calls: [{ arguments: { q: "a" }, name: "lookup" }] }
+				: { text: ["new"] },
+		fake.fetch,
+	);
+	const delivered: Exchange[] = [];
+	const run = (async () => {
+		for await (const exchange of harness.ask("old question")) {
+			delivered.push(exchange);
+			if (
+				exchange.parts.some((p) => p.type === "tool" && p.status === "running")
+			) {
+				setTimeout(() => {
+					harness.reset();
+					release?.();
+				}, 5);
+			}
+		}
+	})();
+	await run;
+	assert.ok(
+		delivered.every((e) => e.status === "running"),
+		"nothing after the reset is delivered",
+	);
+	assert.equal(harness.exchanges.length, 0);
+	await ask(harness, "new question");
+	assert.deepEqual(
+		(received.at(-1)?.messages ?? [])
+			.filter((m) => m.role !== "system")
+			.map((m) => m.content),
+		["new question"],
+	);
+	assert.ok(!JSON.stringify(received.at(-1)).includes("late answer"));
+});
+
+test("the conversation carries over to the next question", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ text: ["one"] }, { text: ["two"] }],
+		fake.fetch,
+	);
+	await ask(harness, "How many filters?");
+	await ask(harness, "How much were they?");
+	const contents = (received[1]?.messages ?? [])
+		.filter((m) => m.role !== "system")
+		.map((m) => m.content);
+	assert.deepEqual(contents, [
+		"How many filters?",
+		"one",
+		"How much were they?",
+	]);
+	assert.equal(harness.exchanges.length, 2);
+});
+
+test("neither the server's own credential nor the transport's headers reach the model or a report", async () => {
+	const realFetch = realServerTransport(rsFetch);
+	const withSession: McpFetch = (url, init) =>
+		realFetch(url, {
+			...init,
+			headers: {
+				...init.headers,
+				cookie: "session=SESSION-SECRET",
+				"x-csrf-token": "CSRF-SECRET",
+			},
+		});
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { q: "filters" }, name: "search" }] },
+			{ text: ["done"] },
+		],
+		withSession,
+	);
+	const exchange = await ask(harness, "q");
+	const everything = JSON.stringify([received, exchange, harness.exchanges]);
+	for (const secret of [SECRET_IN_SERVER, "SESSION-SECRET", "CSRF-SECRET"]) {
+		assert.ok(!everything.includes(secret), `${secret} leaked`);
+	}
+});
+
+test("the tool list comes from the server on every question and follows changes", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("one", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[{ text: ["a"] }, { text: ["b"] }],
+		fake.fetch,
+	);
+	await ask(harness, "first");
+	fake.setTools([
+		lookupTool("two", { readOnlyHint: true }),
+		lookupTool("three", { readOnlyHint: true }),
+	]);
+	await ask(harness, "second");
+	assert.deepEqual(received[0]?.toolNames, ["one"]);
+	// The model is always given tools sorted by name, whatever order the server listed them in.
+	assert.deepEqual(received[1]?.toolNames, ["three", "two"]);
+});
+
+test("another MCP server works with the same harness, unchanged", async () => {
+	const other = createFakeMcp({
+		call: (name, args) => ({
+			content: [
+				{ text: `${name} says hello to ${String(args.q)}`, type: "text" },
+			],
+		}),
+		tools: [
+			{
+				...lookupTool("greet", { readOnlyHint: true }),
+				description: "Greets someone",
+			},
+		],
+	});
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { q: "Ada" }, name: "greet" }] },
+			{ text: ["Said hello."] },
+		],
+		other.fetch,
+	);
+	const exchange = await ask(harness, "Say hello to Ada");
+	assert.equal(exchange.status, "answered");
+	assert.match(
+		toolMessages(received[1]?.messages ?? [])[0]?.content ?? "",
+		/greet says hello to Ada/,
+	);
+});
+
+test("a tool error from the server goes back to the model, which can recover", async () => {
+	const fake = createFakeMcp({
+		call: () => ({
+			content: [{ text: "stream not found", type: "text" }],
+			isError: true,
+		}),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { q: "a" }, name: "lookup" }] },
+			{ text: ["I could not find it."] },
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	const message = toolMessages(received[1]?.messages ?? [])[0] as {
+		content: string;
+		isError?: boolean;
+	};
+	assert.equal(message.isError, true);
+	assert.match(message.content, /stream not found/);
+});
+
+test("an ended session ends the run without telling the model", async () => {
+	const fake = createFakeMcp({ status: 401, tools: [] });
+	const { harness, received } = harnessFor([{ text: ["x"] }], fake.fetch);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "access-ended");
+	assert.equal(received.length, 0);
+});
+
+test("a server that does not answer is an error, never an empty answer", async () => {
+	const down: McpFetch = () => Promise.reject(new TypeError("network"));
+	const { harness } = harnessFor([{ text: ["x"] }], down);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "error");
+	assert.match(exchange.message ?? "", /did not answer/);
+});
+
+test("a model error ends the run with its message and keeps what was shown", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor(
+		[{ error: "out of memory", text: ["So far"] }],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "error");
+	assert.equal(exchange.message, "out of memory");
+	assert.equal(
+		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
+		"So far",
+	);
+});
+
+test("one question at a time", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([{ delayMs: 20, text: ["a"] }], fake.fetch);
+	const first = harness.ask("one");
+	const pending = first.next();
+	await assert.rejects(() => harness.ask("two").next(), /already running/);
+	await pending;
+	for await (const _ of first) {
+		// drain
+	}
+});
+
+test("Not right marks one exchange", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([{ text: ["a"] }], fake.fetch);
+	const exchange = await ask(harness, "q");
+	harness.mark(exchange.id, true);
+	assert.equal(harness.exchanges[0]?.marked, true);
+});
+
+// --- readTool: the host's own guarded reads ---------------------------------
+
+const readHarness = (
+	fake: ReturnType<typeof createFakeMcp>,
+	extra: Partial<HarnessOptions> = {},
+) =>
+	createAskHarness({
+		model: createScriptedModel([{ text: ["x"] }]).model,
+		settings,
+		transport: { fetch: fake.fetch, url: "/mcp" },
+		...extra,
+	});
+
+test("readTool: runs a read-only tool, checks arguments against the schema, caps the result", async () => {
+	const fake = createFakeMcp({
+		call: () => ({
+			content: [{ text: "y".repeat(500), type: "text" }],
+			structuredContent: { ok: true },
+		}),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const harness = readHarness(fake, { limits: { maxResultChars: 100 } });
+	const ok = await harness.readTool("lookup", { q: "a" });
+	assert.equal(ok.status, "ok");
+	if (ok.status === "ok") {
+		assert.equal(ok.shownChars, 100);
+		assert.equal(ok.totalChars, 500);
+		assert.match(ok.text, /result shortened: 100 of 500 characters shown/);
+		assert.deepEqual(ok.structured, { ok: true });
+	}
+	const bad = await harness.readTool("lookup", { limit: 1000 });
+	assert.equal(bad.status, "error");
+	assert.equal(
+		fake.requests.filter((r) => r.body.method === "tools/call").length,
+		1,
+		"the invalid call never reached the server",
+	);
+});
+
+test("readTool: only tools the server marks read-only; a destructive or unmarked tool is refused", async () => {
+	const fake = createFakeMcp({
+		tools: [
+			lookupTool("danger", { destructiveHint: true }),
+			lookupTool("unmarked"),
+		],
+	});
+	const harness = readHarness(fake);
+	assert.equal((await harness.readTool("danger", { q: "a" })).status, "error");
+	assert.equal((await harness.readTool("unmarked", { q: "a" })).status, "error");
+	assert.equal((await harness.readTool("missing", {})).status, "error");
+	assert.equal(
+		fake.requests.filter((r) => r.body.method === "tools/call").length,
+		0,
+	);
+});
+
+test("readTool: a refused session is reported as access ended", async () => {
+	const harness = readHarness(createFakeMcp({ status: 401, tools: [] }));
+	assert.deepEqual(await harness.readTool("lookup", { q: "a" }), {
+		status: "access-ended",
+	});
+});
+
+test("readTool: a tool's own error comes back as an error, a transport failure too", async () => {
+	const failing = createFakeMcp({
+		call: () => ({ content: [{ text: "Error: nope", type: "text" }], isError: true }),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	assert.equal((await readHarness(failing).readTool("lookup", { q: "a" })).status, "error");
+	const down = createFakeMcp({ status: 500, tools: [] });
+	assert.equal((await readHarness(down).readTool("lookup", { q: "a" })).status, "error");
+});
+
+test("readTool: reset() discards a result that arrives late; the caller's abort does too", async () => {
+	let release: (() => void) | undefined;
+	const fake = createFakeMcp({
+		call: () =>
+			new Promise((resolve) => {
+				release = () =>
+					resolve({ content: [{ text: "late", type: "text" }] });
+			}),
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const harness = readHarness(fake);
+	const pending = harness.readTool("lookup", { q: "a" });
+	await new Promise((r) => setTimeout(r, 20));
+	harness.reset();
+	release?.();
+	assert.deepEqual(await pending, { status: "discarded" });
+
+	const controller = new AbortController();
+	const aborted = harness.readTool("lookup", { q: "a" }, controller.signal);
+	await new Promise((r) => setTimeout(r, 20));
+	controller.abort();
+	release?.();
+	assert.deepEqual(await aborted, { status: "discarded" });
+});
