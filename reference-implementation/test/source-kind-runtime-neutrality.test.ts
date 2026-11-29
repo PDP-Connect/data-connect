@@ -14,6 +14,8 @@ import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 type SourceKind = "connector" | "provider_native";
@@ -134,6 +136,7 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       reconcilePolyfillManifests: false,
       rsPort: 0,
       startClientEventDeliveryWorker: false,
+      ...TEST_INTROSPECTION_SERVER_OPTS,
     })) as TestServer;
 
     await registerConnector(runtimeManifest(connectorKey));
@@ -259,6 +262,8 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
       updatedAt: revokedAt,
     });
 
+    // A client names the instance by its handle; the stored id never reaches it.
+    const handle = await instanceHandle(asUrl, approved.body.token, connectorInstanceId);
     const schema = await fetchJson(`${rsUrl}/v1/schema`, {
       headers: { Authorization: `Bearer ${approved.body.token}` },
     });
@@ -266,8 +271,8 @@ async function runConsentGrantRead(backend: Backend, kind: SourceKind): Promise<
     assert.deepEqual(schema.body.connectors[0].source, { id: sourceId, kind });
     assert.deepEqual(schema.body.connectors[0].streams[0].granted_connections, [
       {
-        connection_id: connectorInstanceId,
         display_name: `Runtime neutrality ${kind}`,
+        instance_id: handle,
       },
     ]);
     assert.equal(

@@ -66,6 +66,8 @@ import {
   semanticIndexDeleteByConnectorStream,
 } from "../server/search-semantic.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
@@ -1626,7 +1628,7 @@ test("semantic upsert with an empty field deletes only that record, not the whol
 });
 
 test("semantic index metadata isolates instances and client search fans in across granted active bindings", async () => {
-  await withHarness({}, async ({ asUrl, rsUrl }) => {
+  await withHarness(TEST_INTROSPECTION_SERVER_OPTS, async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
 
     await materializeSemanticConnection(MANIFEST_A.connector_id, "cin_semantic_work");
@@ -1693,8 +1695,14 @@ test("semantic index metadata isolates instances and client search fans in acros
     assert.equal(status, 200);
     const hits = asArray(asRecord(body).data);
     assert.equal(hits.length, 2, "fan-in returns one hit per granted active binding");
-    const cids = hits.map((h) => asRecord(h).connection_id).sort(compareStrings);
-    assert.deepEqual(cids, ["cin_semantic_personal", "cin_semantic_work"]);
+    // A client names each instance by its handle; the stored ids stay inside the server.
+    const handles = [
+      await instanceHandle(asUrl, String(approved.token), "cin_semantic_personal"),
+      await instanceHandle(asUrl, String(approved.token), "cin_semantic_work"),
+    ];
+    const cids = hits.map((h) => asRecord(h).instance_id).sort(compareStrings);
+    assert.deepEqual(cids, [...handles].sort(compareStrings));
+    assert.ok(hits.every((h) => asRecord(h).connection_id === undefined));
     const keys = hits.map((h) => asRecord(h).record_key).sort(compareStrings);
     assert.deepEqual(keys, ["personal-record-key", "work-record-key"]);
   });
