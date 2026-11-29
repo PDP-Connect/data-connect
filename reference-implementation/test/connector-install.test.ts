@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -21,6 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { validateConnectorManifest } from "../server/connector-manifest-validation.ts";
 
 import {
   type ConnectorCatalogEntry,
@@ -62,6 +64,7 @@ const RE_SYMBOLIC_LINK = /symbolic-link/;
 const RE_UPDATE_FAILED = /crashed while staging update/;
 const RE_UPDATE_TARGET_MISSING = /no verified update target/;
 const RE_REGISTRATION_FAILED = /manifest registration failed/;
+const RE_LOCAL_EXPAND_INVALID = /query\.expand.*must match a same-stream relationships\[\] entry/;
 const require = createRequire(import.meta.url);
 async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void> {
   const started = Date.now();
@@ -76,6 +79,12 @@ const installerCorePath = require.resolve("@opendatalabs/data-connectors-tools/i
 const { assertCatalog } = await import(
   pathToFileURL(join(dirname(installerCorePath), "catalog-schema.mjs")).href
 );
+// The install-route tests below never read readiness.
+const unusedReadinessResolver = {
+  resolve: () => assert.fail("unexpected readiness read"),
+  resolveMany: () => assert.fail("unexpected readiness read"),
+};
+
 const entry: ConnectorCatalogEntry = {
   bindings: { browser: "optional" },
   config_digest: configDigest,
@@ -85,6 +94,43 @@ const entry: ConnectorCatalogEntry = {
   tier: "supported",
   version: "1.0.0",
 };
+
+test("adding a developer source rejects invalid query.expand before publishing local source state", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-local-profile-validation-"));
+  const sourceRoot = join(dataDir, "candidate");
+  try {
+    const profile = JSON.parse(
+      readFileSync(new URL("./fixtures/collection-profiles/github.json", import.meta.url), "utf8")
+    ) as Record<string, unknown>;
+    // The authoritative validator accepts the unmodified profile. This test
+    // changes only the semantic contract that shallow local checks miss.
+    validateConnectorManifest(profile);
+    assert.ok(Array.isArray(profile.streams));
+    const firstStream = profile.streams[0] as Record<string, unknown>;
+    firstStream.query = { expand: [{ name: "missing_relationship" }] };
+    assert.throws(() => validateConnectorManifest(profile), RE_LOCAL_EXPAND_INVALID);
+
+    mkdirSync(join(sourceRoot, "profile"), { recursive: true });
+    mkdirSync(join(sourceRoot, "dist"));
+    writeFileSync(join(sourceRoot, "profile", "collection-profile.json"), JSON.stringify(profile));
+    writeFileSync(join(sourceRoot, "dist", "collection-profile.mjs"), "export {};\n");
+    const localSourceStore = createFileLocalConnectorSourceStore(dataDir);
+    const service = createConnectorInstallService({
+      dataDir,
+      localSourceStore,
+      registerManifest: async (manifest) => {
+        validateConnectorManifest(manifest);
+      },
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    const { addLocalSource } = service;
+    assert.ok(addLocalSource);
+    await assert.rejects(() => addLocalSource(sourceRoot), RE_LOCAL_EXPAND_INVALID);
+    assert.deepEqual(await localSourceStore.list(), [], "a rejected profile must not be published as a local source");
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
 
 test("pinned catalog schema accepts binding features and rejects unknown binding fields", () => {
   const catalog = {
@@ -148,16 +194,16 @@ test("owner local-source state lives in PDPP_DATA_DIR even when PDPP_CONNECTOR_P
   try {
     mkdirSync(join(sourceRoot, "profile"));
     mkdirSync(join(sourceRoot, "dist"));
+    const profile = JSON.parse(
+      readFileSync(new URL("./fixtures/collection-profiles/github.json", import.meta.url), "utf8")
+    ) as Record<string, unknown>;
+    profile.connector_id = "https://vendor.example/connectors/preload-split-fixture";
+    profile.manifest_uri = profile.connector_id;
+    profile.connector_key = "preload-split-fixture";
+    profile.version = "0.1.0";
     writeFileSync(
       join(sourceRoot, "profile", "collection-profile.json"),
-      JSON.stringify({
-        connector_id: "https://registry.pdpp.dev/connectors/preload-split-fixture",
-        connector_key: "preload-split-fixture",
-        display_name: "Preload split fixture",
-        runtime_requirements: { bindings: { network: { required: true } } },
-        streams: [{ name: "items" }],
-        version: "0.1.0",
-      })
+      JSON.stringify(profile)
     );
     writeFileSync(join(sourceRoot, "dist", "collection-profile.mjs"), "export default {};\n");
 
@@ -583,6 +629,74 @@ test("a second store handle cannot create a source while uninstall owns the data
   }
 });
 
+const DUPLICATE_BINDING_PROFILES = {
+  escaped:
+    '{"connector_id":"github","version":"1.0.0","runtime_requirements":{"bindings":{"network":{"required":true},"n\\u0065twork":{"required":false}}}}',
+  nested:
+    '{"connector_id":"github","version":"1.0.0","runtime_requirements":{"bindings":{"network":{"required":true,"required":false}}}}',
+  plain:
+    '{"connector_id":"github","version":"1.0.0","runtime_requirements":{"bindings":{"network":{"required":true},"network":{"required":false}}}}',
+} as const;
+const RE_PROFILE_REPEATS_KEY = /Connector profile repeats an object key\./;
+
+for (const [name, profileText] of Object.entries(DUPLICATE_BINDING_PROFILES)) {
+  test(`an installed profile with a repeated object key (${name}) is refused, as the HTTP and local paths refuse it`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+    try {
+      const store = createFileConnectorInstallStore(dataDir);
+      const registered: unknown[] = [];
+      const service = createConnectorInstallService({
+        catalogLoader: async () => [entry],
+        dataDir,
+        installArtifact: (root) => {
+          writeFixture(root);
+          writeFileSync(join(root, "profile", "collection-profile.json"), profileText);
+        },
+        registerManifest: (manifest) => {
+          registered.push(manifest);
+          return Promise.resolve();
+        },
+        store,
+      });
+      await assert.rejects(service.install("github", digest), RE_PROFILE_REPEATS_KEY);
+      assert.equal(await store.getActive("github"), null, "nothing became active");
+      assert.deepEqual(registered, [], "nothing was registered, so no last-wins value reached the registry");
+      assert.equal(existsSync(join(dataDir, "connectors", "github", digest)), false, "the published root is removed");
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true });
+    }
+  });
+}
+
+test("an active record whose profile bytes repeat an object key is not runnable", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  try {
+    const store = createFileConnectorInstallStore(dataDir);
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [entry],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      store,
+    });
+    const active = await service.install("github", digest);
+    // Re-record the altered profile under its own hash, so only the repeated key is wrong.
+    const profile = join(active.root, "profile", "collection-profile.json");
+    writeFileSync(profile, DUPLICATE_BINDING_PROFILES.plain);
+    const manifestSha256 = `sha256:${createHash("sha256").update(readFileSync(profile)).digest("hex")}`;
+    await store.activate({ ...active, manifestSha256 });
+
+    const inspected = await inspectActiveConnector(store, "github");
+    assert.equal(inspected.status, "invalid");
+    assert.match(inspected.status === "invalid" ? inspected.reason : "", RE_PROFILE_REPEATS_KEY);
+    assert.equal(await resolveActiveConnectorPath(store, "github"), null);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("a corrupted active entrypoint fails closed", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   try {
@@ -994,6 +1108,363 @@ test("concurrent catalog reads share one in-flight refresh", async () => {
     assert.equal(firstEntries[0]?.digest, digest);
   } finally {
     releaseRefresh?.();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+// The service default. Tests move the mocked clock past it instead of overriding it.
+const DEFAULT_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+test("catalog reads share one fetch and keep the verified copy until the TTL passes", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let loadCount = 0;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        return [entry];
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    const concurrent = await Promise.all(Array.from({ length: 5 }, () => service.catalog()));
+    assert.equal(loadCount, 1);
+    assert.deepEqual(concurrent, [[entry], [entry], [entry], [entry], [entry]]);
+
+    assert.deepEqual(await service.catalog(), [entry]);
+    assert.equal(loadCount, 1);
+
+    t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS);
+    assert.deepEqual(await service.catalog(), [entry]);
+    assert.equal(loadCount, 2);
+  } finally {
+    t.mock.timers.reset();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a failed catalog refresh keeps serving the last verified copy", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let loadCount = 0;
+  let unreachable = false;
+  const consoleError = t.mock.method(console, "error", () => undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        if (unreachable) {
+          throw new Error("ghcr.io is unreachable");
+        }
+        return [entry];
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    assert.deepEqual(await service.catalog(), [entry]);
+
+    unreachable = true;
+    t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS);
+    assert.deepEqual(await service.catalog(), [entry]);
+    assert.deepEqual(await service.catalog(), [entry]);
+    // One failed fetch per TTL window, not one per render.
+    assert.equal(loadCount, 2);
+    assert.equal(consoleError.mock.callCount(), 1);
+    assert.match(String(consoleError.mock.calls[0]?.arguments[0]), /catalog refresh failed; serving the last verified copy/);
+  } finally {
+    t.mock.timers.reset();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("concurrent readers of one failed refresh log once and keep the verified copy", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let loadCount = 0;
+  let unreachable = false;
+  let releaseFailure: (() => void) | undefined;
+  const failureReleased = new Promise<void>((resolve) => {
+    releaseFailure = resolve;
+  });
+  const consoleError = t.mock.method(console, "error", () => undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        if (!unreachable) {
+          return [entry];
+        }
+        await failureReleased;
+        throw new Error("ghcr.io is unreachable");
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    assert.deepEqual(await service.catalog(), [entry]);
+
+    unreachable = true;
+    t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS);
+    const readers = Array.from({ length: 5 }, () => service.catalog());
+    const updateRejected = assert.rejects(service.update("github"), { message: "ghcr.io is unreachable" });
+    releaseFailure?.();
+
+    assert.deepEqual(await Promise.all(readers), [[entry], [entry], [entry], [entry], [entry]]);
+    await updateRejected;
+    assert.equal(loadCount, 2);
+    assert.equal(consoleError.mock.callCount(), 1);
+    assert.deepEqual(await service.catalog(), [entry]);
+    assert.equal(loadCount, 2);
+  } finally {
+    t.mock.timers.reset();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a tampered catalog refresh is rejected and never replaces the verified copy", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let tampered = false;
+  t.mock.method(console, "error", () => undefined);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => (tampered ? [{ ...entry, connector_key: "impostor" }] : [entry]),
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    assert.deepEqual(await service.catalog(), [entry]);
+
+    tampered = true;
+    t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS);
+    assert.deepEqual(await service.catalog(), [entry]);
+    assert.deepEqual(await service.catalog(), [entry]);
+  } finally {
+    t.mock.timers.reset();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a catalog that fails verification is rejected and not cached", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let tampered = true;
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => (tampered ? [{ ...entry, connector_key: "impostor" }] : [entry]),
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await assert.rejects(() => service.catalog(), { message: "Catalog connector identity is invalid." });
+
+    tampered = false;
+    assert.deepEqual(await service.catalog(), [entry]);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("install resolves its digest from a fresh catalog, not the cached copy", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const published = {
+    ...entry,
+    config_digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    digest: "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    latest: true,
+    version: "2.0.0",
+  };
+  let current = entry;
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [current],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    assert.deepEqual(await service.catalog(), [entry]);
+
+    current = published;
+    const installed = await service.install("github", published.digest);
+    assert.equal(installed.digest, published.digest);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("the default catalog TTL holds until the full window passes", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  let loadCount = 0;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        return [entry];
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await service.catalog();
+    t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS - 1);
+    await service.catalog();
+    assert.equal(loadCount, 1);
+    t.mock.timers.tick(1);
+    await service.catalog();
+    assert.equal(loadCount, 2);
+  } finally {
+    t.mock.timers.reset();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a positive PDPP_CONNECTOR_CATALOG_TTL_MS replaces the default window", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const previous = process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+  let loadCount = 0;
+  process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = "1000";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        return [entry];
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await service.catalog();
+    t.mock.timers.tick(1000);
+    await service.catalog();
+    assert.equal(loadCount, 2);
+  } finally {
+    t.mock.timers.reset();
+    if (previous === undefined) {
+      delete process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+    } else {
+      process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = previous;
+    }
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("an unusable PDPP_CONNECTOR_CATALOG_TTL_MS falls back to the default window", async (t) => {
+  const previous = process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  try {
+    for (const unusable of ["0", "-5", "abc", "Infinity", ""]) {
+      const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+      let loadCount = 0;
+      process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = unusable;
+      try {
+        const service = createConnectorInstallService({
+          catalogLoader: async () => {
+            loadCount += 1;
+            return [entry];
+          },
+          dataDir,
+          registerManifest: () => Promise.resolve(),
+          store: createFileConnectorInstallStore(dataDir),
+        });
+        await service.catalog();
+        t.mock.timers.tick(DEFAULT_CATALOG_TTL_MS - 1);
+        await service.catalog();
+        assert.equal(loadCount, 1, `TTL ${JSON.stringify(unusable)} must keep the default window`);
+        t.mock.timers.tick(1);
+        await service.catalog();
+        assert.equal(loadCount, 2, `TTL ${JSON.stringify(unusable)} must still expire at the default window`);
+      } finally {
+        rmSync(dataDir, { force: true, recursive: true });
+      }
+    }
+  } finally {
+    t.mock.timers.reset();
+    if (previous === undefined) {
+      delete process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+    } else {
+      process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = previous;
+    }
+  }
+});
+
+test("install takes only the entry that names both the connector and the digest", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const otherDigest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  const other = { ...entry, connector_id: "gitlab", connector_key: "gitlab", digest: otherDigest };
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [entry, other],
+      dataDir,
+      installArtifact: (root) => {
+        writeFixture(root);
+      },
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    // Right connector, a digest only another connector publishes.
+    await assert.rejects(service.install("github", otherDigest), {
+      message: "Connector digest is not present in the verified catalog.",
+    });
+    // Right digest, a connector that does not publish it.
+    await assert.rejects(service.install("gitlab", digest), {
+      message: "Connector digest is not present in the verified catalog.",
+    });
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("update and manifest resolution ignore other connectors' latest entries", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const otherDigest = "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [
+        { ...entry, latest: false },
+        { ...entry, connector_id: "gitlab", connector_key: "gitlab", digest: otherDigest, latest: true },
+      ],
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await assert.rejects(service.update("github"), { message: "Connector has no verified update target." });
+    assert.equal(await service.resolveManifestFromCatalog?.("github"), null);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("PDPP_CONNECTOR_CATALOG_TTL_MS sets the default catalog TTL", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const previous = process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+  let loadCount = 0;
+  process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = "60000";
+  try {
+    const service = createConnectorInstallService({
+      catalogLoader: async () => {
+        loadCount += 1;
+        return [entry];
+      },
+      dataDir,
+      registerManifest: () => Promise.resolve(),
+      store: createFileConnectorInstallStore(dataDir),
+    });
+    await service.catalog();
+    await service.catalog();
+    assert.equal(loadCount, 1);
+  } finally {
+    if (previous === undefined) {
+      delete process.env.PDPP_CONNECTOR_CATALOG_TTL_MS;
+    } else {
+      process.env.PDPP_CONNECTOR_CATALOG_TTL_MS = previous;
+    }
     rmSync(dataDir, { force: true, recursive: true });
   }
 });
@@ -1800,6 +2271,7 @@ test("owner connector-install routes register both guards and reject missing ins
   const tokenGuard = () => undefined;
   const ownerGuard = () => undefined;
   mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
     pdppError: (_res, statusCode, code, message, param) => {
       status = statusCode;
@@ -1808,6 +2280,7 @@ test("owner connector-install routes register both guards and reject missing ins
     requireOwner: ownerGuard,
     requireToken: tokenGuard,
     service: {
+      inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [],
       install: async () => assert.fail("should not install"),
       uninstall: async () => assert.fail("should not uninstall"),
@@ -1815,7 +2288,7 @@ test("owner connector-install routes register both guards and reject missing ins
       update: async () => assert.fail("should not update"),
     },
   });
-  assert.equal(registrations.size, 10, "the complete owner connector-install route set is registered");
+  assert.equal(registrations.size, 11, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
     assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
     assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
@@ -1857,11 +2330,13 @@ test("owner uninstall route calls the service and returns the completed action",
     },
   };
   mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
     handleError: (_res, error) => assert.fail(String(error)),
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
+      inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [],
       install: async () => assert.fail("unexpected install"),
       uninstall: async (connectorId) => {
@@ -1907,6 +2382,7 @@ test("owner update route reports an implementation change only after the update 
     },
   };
   mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
     handleError: () => undefined,
     onImplementationChanged: () => {
       changes += 1;
@@ -1915,6 +2391,7 @@ test("owner update route reports an implementation change only after the update 
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
+      inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [],
       install: async () => assert.fail("unexpected install"),
       status: async () => [],
@@ -1958,6 +2435,7 @@ test("owner uninstall route returns the source count refusal", async () => {
     },
   };
   mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
     handleError: (_res, error) => {
       seenError = error;
     },
@@ -1965,6 +2443,7 @@ test("owner uninstall route returns the source count refusal", async () => {
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
+      inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [],
       install: async () => assert.fail("unexpected install"),
       uninstall: async () => {
@@ -2006,11 +2485,13 @@ test("owner catalog route returns the verified catalog projection", async () => 
     },
   };
   mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
     pdppError: () => assert.fail("unexpected error"),
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
+      inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [
         {
           ...entry,

@@ -1350,6 +1350,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "dotenvy",
+ "ed25519-dalek",
  "flate2",
  "fs2",
  "futures-util",
