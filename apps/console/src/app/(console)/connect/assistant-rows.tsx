@@ -12,6 +12,7 @@ export function AssistantRows() {
           href={`/connect?app=${app.id}`}
           name={app.name}
           mark={<ConnectorMark connectorId={app.icon} name={app.name} />}
+          prefetch={false}
         />
       ))}
     </>
