@@ -8374,19 +8374,51 @@ test("drainCollectorOutbox waits for checkpoint blocked by delayed predecessor",
   outbox.close();
 });
 
+async function waitForFile(path: string, budgetMs: number): Promise<string> {
+  const deadline = Date.now() + budgetMs;
+  for (;;) {
+    try {
+      return await readFile(path, "utf8");
+    } catch {
+      if (Date.now() > deadline) {
+        throw new Error(`fixture never wrote ${path}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A connector that ignores SIGTERM and writes its pid once that handler is installed. */
+async function writeSigtermIgnoringConnector(afterStart: string): Promise<{ fixture: string; pidFile: string }> {
+  const pidFile = join(await mkdtemp(join(tmpdir(), "pdpp-sigterm-")), "pid");
+  const fixture = await writeFixtureConnector({
+    script: `
+      process.on("SIGTERM", () => {});
+      await new Promise((resolve) => {
+        let input = "";
+        process.stdin.on("data", (chunk) => { input += chunk; if (input.includes("\\n")) resolve(); });
+      });
+      (await import("node:fs")).writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      ${afterStart}
+      setInterval(() => {}, 1000);
+    `,
+  });
+  return { fixture, pidFile };
+}
+
 test("cancelling a run force-stops a connector that ignores SIGTERM", async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   try {
-    const fixture = await writeFixtureConnector({
-      script: `
-        process.on("SIGTERM", () => {});
-        await new Promise((resolve) => {
-          let input = "";
-          process.stdin.on("data", (chunk) => { input += chunk; if (input.includes("\\n")) resolve(); });
-        });
-        setInterval(() => {}, 1000);
-      `,
-    });
+    const { fixture, pidFile } = await writeSigtermIgnoringConnector("");
     const controller = new AbortController();
     const run = runCollectorConnector({
       abortSignal: controller.signal,
@@ -8405,19 +8437,56 @@ test("cancelling a run force-stops a connector that ignores SIGTERM", async () =
       queuePath: await tempQueuePath(),
       sourceInstanceId: "src-ignores-sigterm",
     });
-    setTimeout(() => controller.abort(), 500).unref();
+    const settled = run.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof Error && error.name === "AbortError" ? "aborted" : `rejected: ${String(error)}`)
+    );
+    const pid = Number(await waitForFile(pidFile, 10_000));
+    controller.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const outcome = await Promise.race([
-      run.then(
-        () => "settled",
-        () => "settled"
-      ),
+      settled,
       new Promise<string>((resolve) => {
-        timer = setTimeout(() => resolve("still running"), 6000);
+        timer = setTimeout(() => resolve("still running"), 10_000);
       }),
     ]);
     clearTimeout(timer);
-    assert.equal(outcome, "settled", "the run must end after the SIGKILL escalation");
+    assert.equal(outcome, "aborted", "the run must end as cancelled after the SIGKILL escalation");
+    assert.equal(processIsAlive(pid), false);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("unreadable connector output stops a connector that ignores SIGTERM", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const { fixture, pidFile } = await writeSigtermIgnoringConnector('process.stdout.write("not a protocol line\\n");');
+    await assert.rejects(
+      runCollectorConnector({
+        baseUrl: harness.url,
+        connector: {
+          args: [fixture],
+          command: "node",
+          connector_id: "fixture-bad-output-ignores-sigterm",
+          protocol_capabilities: [],
+          runtime_requirements: { bindings: {} },
+          streams: ["messages"],
+        },
+        deviceId: "device-1",
+        deviceToken: "device-token",
+        executionRoot: TEST_EXECUTION_ROOT,
+        queuePath: await tempQueuePath(),
+        sourceInstanceId: "src-bad-output-ignores-sigterm",
+      }),
+      /failed to start or stream output/
+    );
+    const pid = Number(await waitForFile(pidFile, 10_000));
+    const deadline = Date.now() + 10_000;
+    while (processIsAlive(pid) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(processIsAlive(pid), false, "the connector process must not outlive the failed run");
   } finally {
     await harness.close();
   }
