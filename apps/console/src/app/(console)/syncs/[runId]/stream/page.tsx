@@ -3,7 +3,7 @@
 
 import { buttonClass } from "../../../components/button.tsx";
 import type { Viewport } from "next";
-import { notFound, redirect } from "next/navigation";
+import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import {
   getStaticSecretSetup,
@@ -100,7 +100,7 @@ async function resolveConnectorContext(
       connectionRouteId: resolveConnectorSummaryRouteId(connectorId, connectorInstanceId),
     });
     return buildConnectorContext(connectorId, match);
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return buildConnectorContext(connectorId, undefined);
   }
 }

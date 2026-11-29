@@ -23,7 +23,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { unstable_rethrow, notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
@@ -104,7 +104,7 @@ export default async function GrantPackageDetailPage({
   let cumulative: CumulativeClientAccess | null = null;
   try {
     cumulative = await getCumulativeClientAccess(packageId);
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     cumulative = null;
   }
   // Only render the lineage section when the package actually participates in a

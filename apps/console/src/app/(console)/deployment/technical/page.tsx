@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -84,7 +85,7 @@ export default async function DeploymentPage({
     const summary = await getDatasetSummary()
     retainedBytes = retainedBytesFromDatasetSummary(summary)
     projection = summary.projection ?? null
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     retainedBytes = null
     projection = null
   }
@@ -193,7 +194,7 @@ async function NotificationDiagnostics() {
   let state;
   try {
     state = await Promise.all([getWebPushConfig(), listWebPushSubscriptions()]);
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return <p>Notification diagnostics could not be loaded.</p>;
   }
   return <WebPushSettings config={state[0]} subscriptions={state[1].data} />;
