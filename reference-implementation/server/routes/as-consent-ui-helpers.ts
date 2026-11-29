@@ -2098,13 +2098,6 @@ function buildReviewedSourceFacts(
   ];
 }
 
-function displayAiTrainingDecision(value: boolean | null): string {
-  if (value === null) {
-    return "Not applicable";
-  }
-  return value ? "Agreed" : "Not agreed";
-}
-
 function renderReviewedNarrowing(
   narrowing: BatchApprovalReviewArtifact["source_narrowing"][string] | undefined,
   ui: ConsentUiRenderer
@@ -2670,14 +2663,12 @@ function hiddenInputs(fields: Array<{ name: string; value: string }>, ui: Consen
 function buildSingleConsentActions({
   csrfFieldName,
   csrfToken,
-  isAiTraining,
   pending,
   requestUri,
   ui,
 }: {
   csrfFieldName: string;
   csrfToken: string | null;
-  isAiTraining: boolean;
   pending: PendingGrant;
   requestUri: string;
   ui: ConsentUiRenderer;
@@ -2693,11 +2684,7 @@ ${hiddenInputs([...csrfHidden, ...reviewHidden, { name: "request_uri", value: re
 </form>`
     : `<form class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Finalize consent review">
 ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
-${
-  isAiTraining
-    ? '<label class="hosted-ui-source-toggle"><input type="checkbox" name="ai_training_consented" value="1" required /> I explicitly agree to AI training use</label>'
-    : ""
-}
+
 <button type="submit" class="hosted-ui-button" data-variant="primary">Allow</button>
 </form>`;
   const denyAction = ui.renderActionRow([
@@ -2767,7 +2754,6 @@ function renderReviewedSingleConsentHtml(
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    isAiTraining: false,
     pending,
     requestUri,
     ui,
@@ -2791,7 +2777,6 @@ function renderReviewedSingleConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, ui),
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: <bdi>${ui.escapeHtml(review.purpose_description)}</bdi></p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
-    review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
     renderReviewedSourceProvenance(review, ui),
     ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, renderConsentBreadth(pending.consentDisplay, ui), renderReviewedScopeLimits(group.streams, ui, pending.consentDisplay), group.evidence, group.accountId, pending.consentDisplay)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p><bdi>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</bdi></p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
@@ -2825,7 +2810,6 @@ function renderReviewedSingleConsentHtml(
           "protocol",
           "Reviewed approval conditions",
           ui.renderKeyValueList([
-            { label: "AI training consent", value: displayAiTrainingDecision(review.ai_training_consented) },
             { label: "Grant expiry", value: displayOptional(review.expires_at) },
           ]),
           ui
@@ -2949,7 +2933,6 @@ export function renderPendingGrantConsentHtml(
   const actions = buildSingleConsentActions({
     csrfFieldName,
     csrfToken,
-    isAiTraining: selection.purpose_code === "https://pdpp.dev/purpose/ai_training",
     pending,
     requestUri,
     ui,

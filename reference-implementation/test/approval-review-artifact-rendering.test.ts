@@ -514,18 +514,6 @@ test("final default approval distinguishes two accounts of the same provider and
   } finally { await closeServer(server); }
 });
 
-test("final default approval states AI training and the earlier affirmation even with neutral purpose text", async () => {
-  const { asUrl, server } = await setup();
-  try {
-    const detail = { ...selection("Improve your experience"), purpose_code: "https://pdpp.dev/purpose/ai_training" };
-    const requestUri = await stage(asUrl, [detail]);
-    await finalizeJsonReview(asUrl, requestUri, { ai_training_consented: true });
-    const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
-    assert.match(html, /AI training/);
-    assert.match(html, /You agreed to this use at the earlier step/);
-    assert.doesNotMatch(html, /name="ai_training_consented"/);
-  } finally { await closeServer(server); }
-});
 
 test("default initial and final approval show retention separately from read duration and the device code", async () => {
   const { asUrl, server } = await setup();

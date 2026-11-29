@@ -4446,11 +4446,11 @@ function coerceAiTrainingConsent(value: unknown): boolean | null {
   throw err;
 }
 
-function requireReviewedAiTrainingConsent(selection: GrantSelection, aiTrainingConsented: boolean | null): void {
-  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training" && aiTrainingConsented !== true) {
-    const err: AuthError = new Error("Explicit affirmative consent required for ai_training purpose");
+function rejectWithdrawnTrainingPurpose(selection: GrantSelection): void {
+  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
+    const err: AuthError = new Error("AI training is not supported by this server");
     err.code = "invalid_request";
-    err.param = "ai_training_consented";
+    err.param = "purpose_code";
     throw err;
   }
 }
@@ -8162,7 +8162,7 @@ export async function getPendingConsent(
       : null;
     if (opts.finalizeReview && opts.subjectId) {
       const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented);
-      requireReviewedAiTrainingConsent(request.selection, aiTrainingConsented);
+      rejectWithdrawnTrainingPurpose(request.selection);
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
@@ -8289,7 +8289,7 @@ export async function approveGrant(
   // A missing affirmation is a consent-policy rejection, not an internal failure;
   // surface it as a typed PDPP error envelope (status 400, code `invalid_request`)
   // so callers do not see it as a generic 500.
-  requireReviewedAiTrainingConsent(selection, aiTrainingConsented);
+  rejectWithdrawnTrainingPurpose(selection);
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();

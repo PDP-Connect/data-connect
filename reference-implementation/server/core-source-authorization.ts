@@ -355,6 +355,17 @@ export function resolveCoreSelection(
 
 export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
   const candidate = cloneJson(value);
+  // The pinned contract predates processing permissions. Empty is ordinary
+  // access; every non-empty permission set is unsupported until a profile exists.
+  if (isObject(candidate) && Object.hasOwn(candidate, "processing_permissions")) {
+    if (!Array.isArray(candidate.processing_permissions) || candidate.processing_permissions.length !== 0) {
+      fail("This server does not support processing permissions, including AI training");
+    }
+    delete candidate.processing_permissions;
+  }
+  if (isObject(candidate) && candidate.purpose_code === "https://pdpp.dev/purpose/ai_training") {
+    fail("AI training is not supported by this server. Request ordinary access for a supported purpose.");
+  }
   if (!validateSelectionRequestSchema(candidate)) {
     const details = (validateSelectionRequestSchema.errors ?? [])
       .map((error) => `${error.instancePath || "/"} ${error.message || "is invalid"}`)

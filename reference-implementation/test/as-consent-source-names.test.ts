@@ -797,3 +797,14 @@ test("single final approve requires browser confirmation while deny stays indepe
   assert.deepEqual([...allow.querySelectorAll('input[type="hidden"]')].map(e=>[e.getAttribute("name"),e.getAttribute("value")]),[["approval_review_revision","review-revision"],["request_uri","request-uri"]]);
  } finally {dom.window.close();}
 });
+
+
+test("legacy stored training affirmation loads without offering or claiming training authority", async () => {
+  const pending = structuredClone(PENDING);
+  assert.ok(pending.review);
+  if ("ai_training_consented" in pending.review) pending.review.ai_training_consented = true;
+  if ("purpose_code" in pending.review) pending.review.purpose_code = "https://pdpp.dev/purpose/ai_training";
+  const response = await invoke(mount(undefined, pending), "GET /consent", "html");
+  assert.equal(response.statusCode, 200);
+  assert.doesNotMatch(String(response.body), /I explicitly agree to AI training use|This app will use your data for AI training|AI training consent/);
+});
