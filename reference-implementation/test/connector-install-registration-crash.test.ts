@@ -35,6 +35,7 @@ import fs, {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -698,6 +699,44 @@ test("repairing a corrupted active root with a good artifact replaces the root a
   });
 });
 
+// On Windows a file held open in the old root makes removing the saved copy fail. The replacement is
+// already published and recorded by then, so the install is done and the leftover is cleaned next time.
+test("a repair whose saved copy cannot be removed still succeeds, and the next install cleans it up", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
+    const backup = repairBackupOf(first.root);
+    const realRm = fs.rmSync;
+    let injected = false;
+    fs.rmSync = ((path: string, options?: fs.RmOptions) => {
+      // The saved copy exists only after the repair moved the root aside; the cleanup before that must work.
+      if (String(path) === backup && existsSync(join(backup, "previous"))) {
+        injected = true;
+        throw Object.assign(new Error("EBUSY: injected"), { code: "EBUSY" });
+      }
+      return realRm(path, options);
+    }) as typeof fs.rmSync;
+    syncBuiltinESMExports();
+    let repaired: ConnectorInstallRecord;
+    try {
+      repaired = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    } finally {
+      fs.rmSync = realRm;
+      syncBuiltinESMExports();
+    }
+
+    assert.equal(injected, true);
+    assert.equal(repaired.root, first.root);
+    assert.equal(executableOf(first.root), "export {};\n", "the replacement is the published root");
+    assert.equal((await agreement()).agree, true, "pointer and registry agree");
+    assert.equal(installLeftovers(dataDir).length, 1, "the saved copy is left behind");
+
+    await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    assert.deepEqual(installLeftovers(dataDir), [], "the next install removes it");
+  });
+});
+
 // A retained record is trusted only as a regular file this process wrote. A symlink at that path
 // lets whoever planted it choose the hashes, so it must never vouch for altered orphan bytes.
 test("a symlinked retained record does not vouch for altered orphan bytes", async () => {
@@ -730,6 +769,43 @@ test("a symlinked retained record does not vouch for altered orphan bytes", asyn
 
     assert.equal(staged, 1, "the install went back to the verified artifact");
     assert.equal(readFileSync(join(rootB, "dist", "collection-profile.mjs"), "utf8"), "export {};\n");
+  });
+});
+
+// Going back to a digest whose root and retained record are both on disk needs no download: the bytes
+// are checked against the record, and the record becomes active again.
+test("returning to a retained digest reuses and verifies its root without downloading", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    await installService(dataDir, { digest: UPDATE_DIGEST, manifest: updatedGmail }).install("gmail", UPDATE_DIGEST);
+    await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    const rootB = rootOf(dataDir, UPDATE_DIGEST);
+    const entrypoint = join(rootB, "dist", "collection-profile.mjs");
+    const inodeBefore = statSync(entrypoint).ino;
+    let downloads = 0;
+
+    const back = await installService(dataDir, {
+      digest: UPDATE_DIGEST,
+      installArtifact: () => {
+        downloads += 1;
+        throw new Error("artifact download failed");
+      },
+      manifest: updatedGmail,
+    }).install("gmail", UPDATE_DIGEST);
+
+    assert.equal(downloads, 0, "the retained root needs no download");
+    assert.equal(back.root, rootB);
+    assert.equal(statSync(entrypoint).ino, inodeBefore, "the same bytes on disk, not a republished copy");
+    assert.equal(executableOf(rootB), "export {};\n");
+    const active = await activeRecord();
+    assert.equal(active?.digest, UPDATE_DIGEST);
+    assert.equal(active?.root, rootB);
+    assert.deepEqual(await agreement(), {
+      activeDigest: UPDATE_DIGEST,
+      activeVersion: UPDATE_VERSION,
+      agree: true,
+      registeredVersion: UPDATE_VERSION,
+    });
   });
 });
 

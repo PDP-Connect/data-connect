@@ -61,8 +61,10 @@ export async function replaceRoot<T>(root: string, publish: () => Promise<T>): P
       throw error;
     }
   } finally {
+    // The root is back or the replacement is published and recorded; either way the backup is redundant,
+    // and failing to remove it must not turn a finished install into an error or hide the real one.
     if (!keepBackup) {
-      rmSync(backup, { force: true, recursive: true });
+      discardRepairBackup(root);
     }
   }
 }
