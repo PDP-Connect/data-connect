@@ -14,6 +14,7 @@ import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/own
 import {
   getRunStatus,
   getRunTimeline,
+  listRunRecordRejectionReceipts,
   getStaticSecretSetup,
   type RunStatusEnvelope,
   type SpineEvent,
@@ -34,11 +35,13 @@ import {
   formatRecoveryHint,
   type KnownGap,
   type KnownGapSummary,
+  recoveryHintLabel,
   type SkippedStreamSummary,
   summarizeSkippedStreams,
 } from "../../lib/run-gaps.ts";
 import { CancelRunControl } from "./cancel-run-control.tsx";
 import { RunInteractionForm } from "./interaction-form.tsx";
+import { RejectedRecordsSection } from "./rejected-records-section.tsx";
 import { projectCredentialInteraction } from "./credential-interaction.ts";
 import {
   describeAssistanceOwnerAction,
@@ -48,6 +51,7 @@ import {
   describeInteractionStatLabel,
   describeProgressStatLabel,
   describeTerminalRunStatus,
+  resolveRunConnectionId,
 } from "./run-detail-labels.ts";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
 import {
@@ -70,10 +74,19 @@ interface LatestProgress {
   total: number | null;
 }
 
-type TimelineSearchParams = Promise<{ cursor?: string | string[] }>;
+type RunPageSearchParams = Promise<{ cursor?: string | string[]; receipts_cursor?: string | string[] }>;
 
-function getCursor(searchParams: { cursor?: string | string[] }): string | null {
-  return typeof searchParams.cursor === "string" && searchParams.cursor.length > 0 ? searchParams.cursor : null;
+function getCursor(value: string | string[] | undefined): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+// The receipt list pages on its own cursor; keep the timeline page the reader is on.
+function runReceiptsHref(runId: string, timelineCursor: string | null, receiptsCursor: string): string {
+  const query = new URLSearchParams({ receipts_cursor: receiptsCursor });
+  if (timelineCursor) {
+    query.set("cursor", timelineCursor);
+  }
+  return `/syncs/${encodeURIComponent(runId)}?${query.toString()}`;
 }
 
 function runTimelineHref(runId: string, cursor: string): string {
@@ -85,11 +98,13 @@ export default async function RunDetailPage({
   searchParams,
 }: {
   params: Promise<{ runId: string }>;
-  searchParams: TimelineSearchParams;
+  searchParams: RunPageSearchParams;
 }) {
   const { runId: raw } = await params;
   const runId = decodeURIComponent(raw);
-  const cursor = getCursor(await searchParams);
+  const query = await searchParams;
+  const cursor = getCursor(query.cursor);
+  const receiptsCursor = getCursor(query.receipts_cursor);
 
   let envelope: TimelineEnvelope | null;
   let runStatus: RunStatusEnvelope | null;
@@ -111,6 +126,8 @@ export default async function RunDetailPage({
   }
 
   const { events } = envelope;
+  const connectionId = resolveRunConnectionId(runStatus, events);
+  const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;
   const connectorId = events.find((e) => e.actor_type === "runtime")?.actor_id ?? null;
   const connectorManifests = await listConnectorManifests().catch(() => []);
   const connectorManifest = connectorId ? findManifestForConnectorId(connectorManifests, connectorId) : null;
@@ -137,6 +154,16 @@ export default async function RunDetailPage({
       ? await getStaticSecretSetup(connectorId).catch(() => null)
       : null;
   const latestProgress = getLatestProgress(events);
+  // The server totals the run's rejected and unaccounted records over every
+  // event, so the page only reads them. Receipts are filtered by run on the
+  // server and paged by their own cursor, separate from the timeline's. A run
+  // that reports no rejections has none to list; a failed read renders as an
+  // unavailable list rather than failing the page.
+  const recordOutcomes = runStatus?.record_outcomes ?? null;
+  const rejectionReceipts =
+    connectionId && recordOutcomes?.permanently_rejected !== 0
+      ? await listRunRecordRejectionReceipts(connectionId, runId, receiptsCursor).catch(() => null)
+      : null;
   const failure = events.find((e) => e.event_type === "run.failed");
   const terminalKnownGaps = extractTerminalKnownGaps(events);
   const gapClassification = classifyKnownGaps(terminalKnownGaps.gaps);
@@ -185,14 +212,6 @@ export default async function RunDetailPage({
         interactions={interactions}
         progress={progress}
       />
-      {runStatus?.failure?.recovery_hint?.action === "refresh_credentials" && connectorId ? (
-        <p className="pdpp-caption mb-8 text-muted-foreground">
-          Reconnect this source to sync again:{" "}
-          <Link className="text-foreground underline" href={`/sources/${encodeURIComponent(connectorId)}`}>
-            {connectorName}
-          </Link>
-        </p>
-      ) : null}
       <KnownGapsSection
         coverageGaps={gapClassification.coverageGaps}
         informationalGaps={gapClassification.informationalGaps}
@@ -200,29 +219,47 @@ export default async function RunDetailPage({
         skipped={summarizeSkippedStreams(events)}
         summary={terminalKnownGaps.summary ?? gapClassification.summary}
       />
+      <RejectedRecordsSection
+        moreReceiptsHref={
+          rejectionReceipts?.nextCursor ? runReceiptsHref(runId, cursor, rejectionReceipts.nextCursor) : null
+        }
+        outcomes={recordOutcomes}
+        receipts={rejectionReceipts}
+      />
       <ViolationDiagnosis failure={failure} />
       <ConnectorStderrTailSection failure={failure} />
+      <ConnectorDiagnosticLinesSection
+        event={events.find((e) => e.event_type === "run.connector_diagnostics_recorded")}
+      />
     </>
   );
-  // The connector name is the owner's route back to the thing this run belongs
-  // to. Rendered as inert text it was a dead end: from a run there was no way
-  // to reach its source at all — not via the breadcrumb, not here.
+  // A connector identifies the integration, not a specific source connection.
+  // Keep the label visible even when this timeline window has no connection id.
+  const connectorLabel = (
+    <>
+      {connectorId ? (
+        <ConnectorMark
+          spacing="after"
+          connectorId={connectorId}
+          icon={connectorManifest?.icon}
+          name={connectorName}
+        />
+      ) : null}
+      {connectorId}
+    </>
+  );
   const description = (
     <>
       {connectorId ? (
         <>
           connector{" "}
-          <Link
-            className="font-mono text-foreground underline underline-offset-2"
-            href={`/sources/${encodeURIComponent(connectorId)}`}
-          >
-            <ConnectorMark
-              className="mr-2 inline-block size-5 align-[-0.2em]"
-              icon={connectorManifest?.icon}
-              name={connectorName}
-            />
-            {connectorId}
-          </Link>
+          {sourceHref ? (
+            <Link className="font-mono text-foreground underline underline-offset-2" href={sourceHref}>
+              {connectorLabel}
+            </Link>
+          ) : (
+            <span className="font-mono text-foreground">{connectorLabel}</span>
+          )}
           {" · "}
         </>
       ) : null}
@@ -244,10 +281,10 @@ export default async function RunDetailPage({
       <TimelineDetailView
         beforeTimelineContent={beforeTimeline}
         breadcrumbs={
-          connectorId
+          sourceHref
             ? [
                 { href: dashboardRoutes.section.runs, label: "Syncs" },
-                { href: `/sources/${encodeURIComponent(connectorId)}`, label: connectorId },
+                { href: sourceHref, label: connectorName },
                 { label: "Sync" },
               ]
             : [{ href: dashboardRoutes.section.runs, label: "Syncs" }, { label: "Sync" }]
@@ -553,10 +590,7 @@ function KnownGapsSection({
                   </>
                 ) : null}
               </div>
-              <div className="pdpp-caption mt-1 text-muted-foreground">
-                recovery: <span className="text-foreground">{formatRecoveryHint(gap)}</span>
-                {gap.message ? ` · ${gap.message}` : ""}
-              </div>
+              <GapRecoveryLine gap={gap} />
               <GapDiagnosticsPanel diagnostics={gap.diagnostics} />
             </li>
           ))}
@@ -695,6 +729,27 @@ function GapDiagnosticsPanel({ diagnostics }: { diagnostics?: Record<string, unk
         {JSON.stringify(diagnostics, null, 2)}
       </pre>
     </details>
+  );
+}
+
+/**
+ * A gap's recovery hint and message. A connector's hint reads as its
+ * suggestion, not an instruction; see `recoveryHintLabel`.
+ */
+function GapRecoveryLine({ gap }: { gap: KnownGap }) {
+  const label = recoveryHintLabel(gap);
+  if (!(label || gap.message)) {
+    return null;
+  }
+  return (
+    <div className="pdpp-caption mt-1 text-muted-foreground">
+      {label ? (
+        <>
+          {label}: <span className="text-foreground">{formatRecoveryHint(gap)}</span>
+        </>
+      ) : null}
+      {gap.message ? `${label ? " · " : ""}${gap.message}` : ""}
+    </div>
   );
 }
 
@@ -858,6 +913,66 @@ function extractStderrTail(failure: SpineEvent | undefined): StderrTailDiagnosti
     text,
     truncated: candidate.truncated === true,
   };
+}
+
+/**
+ * Connector diagnostic lines (`[<source>-diagnostic] <event> {...}`) the
+ * runtime kept for this run, whatever its outcome. Owner-local and
+ * connector-authored, so labelled as untrusted like the stderr tail.
+ */
+interface ConnectorDiagnosticLinesData {
+  lines: string[];
+  linesObserved: number;
+  redacted: boolean;
+  truncated: boolean;
+}
+
+function extractDiagnosticLines(event: SpineEvent | undefined): ConnectorDiagnosticLinesData | null {
+  const data = event?.data as Record<string, unknown> | undefined;
+  if (!(data && Array.isArray(data.lines))) {
+    return null;
+  }
+  const lines = data.lines.filter((line): line is string => typeof line === "string");
+  if (lines.length === 0) {
+    return null;
+  }
+  return {
+    lines,
+    linesObserved: typeof data.lines_observed === "number" ? data.lines_observed : lines.length,
+    redacted: data.redacted === true,
+    truncated: data.truncated === true,
+  };
+}
+
+function ConnectorDiagnosticLinesSection({ event }: { event: SpineEvent | undefined }) {
+  const diagnostics = extractDiagnosticLines(event);
+  if (!diagnostics) {
+    return null;
+  }
+  const notes = [`${diagnostics.lines.length.toLocaleString()} of ${diagnostics.linesObserved.toLocaleString()} lines`];
+  if (diagnostics.truncated) {
+    notes.push("truncated");
+  }
+  if (diagnostics.redacted) {
+    notes.push("redacted");
+  }
+  return (
+    <section className="mb-8 rounded-md border border-border/70 bg-muted/20 px-4 py-3">
+      <details>
+        <summary className="cursor-pointer list-none">
+          <span className="pdpp-eyebrow mr-3">Connector diagnostics</span>
+          <span className="pdpp-caption text-muted-foreground">{notes.join(" · ")} · click to expand</span>
+        </summary>
+        <p className="pdpp-caption mt-3 text-muted-foreground">
+          Technical detail the connector wrote during this run. It is connector-authored and kept on this deployment
+          only. Use it to debug the connector, not as a verified PDPP result.
+        </p>
+        <pre className="pdpp-caption mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md border border-border/60 bg-background/70 p-3 font-mono text-foreground/90">
+          {diagnostics.lines.join("\n")}
+        </pre>
+      </details>
+    </section>
+  );
 }
 
 function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefined }) {
@@ -1033,9 +1148,6 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
       ];
     }
     if (runStatus?.failure) {
-      if (runStatus.failure.recovery_hint?.action === "refresh_credentials") {
-        return runStatus.failure.message ? [["message", runStatus.failure.message]] : [];
-      }
       return [
         ["reason", runStatus.failure.reason ?? runStatus.terminal_reason ?? "—"],
         ["origin", runStatus.failure.origin ?? "—"],
@@ -1049,11 +1161,16 @@ function summarizeFailure(failure: SpineEvent | undefined, runStatus: RunStatusE
   }
   const failureOrigin = typeof failure.data.failure_origin === "string" ? failure.data.failure_origin : null;
   const failureMessage = typeof failure.data.failure_message === "string" ? failure.data.failure_message : null;
+  // The connector's own error text always stays visible (Collection Profile
+  // 0.2.0, Section 5.11).
+  const connectorMessage =
+    typeof failure.data.connector_error_message === "string" ? failure.data.connector_error_message : null;
   return [
     ["reason", String(failure.data.reason ?? failure.data.failure_reason ?? "—")],
     ["retryable", String(failure.data.connector_error_retryable ?? "—")],
     ...(failureOrigin ? [["origin", failureOrigin] as [string, string]] : []),
     ...(failureMessage ? [["message", failureMessage] as [string, string]] : []),
+    ...(connectorMessage ? [["connector", connectorMessage] as [string, string]] : []),
   ];
 }
 

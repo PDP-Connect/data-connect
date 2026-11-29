@@ -8,6 +8,7 @@ import {
   loadOwnerConnectorInstanceGroupsSqlite,
   resolveCanonicalConnectorInstanceId,
 } from "../connector-instance-canonicalization.ts";
+import { assertRemoteControlSupported } from "../connector-instance-placement.ts";
 
 // Type definitions
 interface ConnectorInstance {
@@ -1204,7 +1205,7 @@ export async function resolveOwnerConnectorInstanceNamespace({
  * account. Keeping that policy here prevents run creators from treating a
  * connector type (or another owner's deterministic id) as a capability.
  */
-export function admitOwnerRunConnection({
+export async function admitOwnerRunConnection({
   allowDraft = false,
   ownerSubjectId,
   connectorId,
@@ -1222,7 +1223,7 @@ export function admitOwnerRunConnection({
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
-  return resolveOwnerConnectorInstanceNamespace({
+  const namespace = await resolveOwnerConnectorInstanceNamespace({
     // Explicit selectors never materialize or fall through. The broader
     // resolver still supports legacy read compatibility independently.
     allowDefaultAccount: !connectorInstanceId,
@@ -1234,6 +1235,8 @@ export function admitOwnerRunConnection({
     ownerSubjectId,
     ...(now === undefined ? {} : { now }),
   });
+  assertRemoteControlSupported(namespace);
+  return namespace;
 }
 
 /**
@@ -1269,6 +1272,7 @@ export async function admitOwnerBrowserEnrollmentRunConnection({
     connectorInstanceStore,
     ownerSubjectId,
   });
+  assertRemoteControlSupported(namespace);
   const binding = namespace.sourceBinding;
   const isBrowserEnrollmentShell =
     binding !== null &&
@@ -2021,7 +2025,9 @@ export function createSqliteConnectorInstanceStore() {
           normalized.revokedAt,
           normalized.connectorId,
         ]);
-        return this.get(normalized.connectorInstanceId);
+        // A rename preserves the stored id while changing the binding tuple.
+        // ON CONFLICT may therefore update a row with a different derived id.
+        return this.getByBinding(normalized);
       } catch (err) {
         if ((err as { code?: string } | null)?.code !== "SQLITE_CONSTRAINT_PRIMARYKEY") {
           throw err;
@@ -2991,7 +2997,7 @@ export function createPostgresConnectorInstanceStore() {
             // `record_identity_generation` is seeded from the connector's
             // currently persisted manifest, not left at the column default —
             // see the identical rationale in the SQLite arm's `insert.sql`.
-            await client.query(
+            const inserted = await client.query<{ connector_instance_id: string }>(
               `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at, record_identity_generation)
                VALUES($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11,
                  COALESCE(
@@ -3004,7 +3010,8 @@ export function createPostgresConnectorInstanceStore() {
                  status = excluded.status,
                  source_binding_json = excluded.source_binding_json,
                  updated_at = excluded.updated_at,
-                 revoked_at = excluded.revoked_at`,
+                 revoked_at = excluded.revoked_at
+               RETURNING connector_instance_id`,
               [
                 normalized.connectorInstanceId,
                 normalized.ownerSubjectId,
@@ -3020,7 +3027,7 @@ export function createPostgresConnectorInstanceStore() {
               ]
             );
             await client.query("RELEASE SAVEPOINT upsert_insert_attempt");
-            return normalized.connectorInstanceId;
+            return inserted.rows[0]!.connector_instance_id;
           } catch (err) {
             if ((err as { code?: string } | null)?.code !== "23505") {
               throw err;

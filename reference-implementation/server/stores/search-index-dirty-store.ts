@@ -22,8 +22,11 @@
  * for that scope.
  */
 
-import { exec, getOne, iterate, referenceQueries } from "../../lib/db.ts";
-import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import { exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
+import type { PostgresTransactionClient } from "../postgres-storage.ts";
+import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
+import { assertCurrentStorageGeneration } from "../storage-generation.ts";
 
 interface SqlClient {
   query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }>;
@@ -70,12 +73,14 @@ export async function markSearchIndexDirtyPostgres(
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
-    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision)
-     VALUES ($1, $2, $3, 1, $4, 1)
+    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
+     VALUES ($1, $2, $3, 1, $4, 1, 0)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
        marked_at = excluded.marked_at,
+       attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
+       next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
        revision = search_index_dirty.revision + 1`,
     [key.connectorInstanceId, key.connectorId, key.stream, nowIso]
   );
@@ -96,17 +101,25 @@ export async function markSearchIndexDirtyPostgres(
 export async function clearSearchIndexDirty(
   key: SearchIndexScopeKey,
   expectedRevision: number,
-  nowIso: string
+  nowIso: string,
+  client?: PostgresTransactionClient
 ): Promise<boolean> {
   if (isPostgresStorageBackend()) {
-    const result = await postgresQuery(
+    const query = client ? client.query.bind(client) : postgresQuery;
+    const result = await query(
       `UPDATE search_index_dirty
        SET dirty = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
-       WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3`,
+       WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3
+         AND dirty <> 0 AND operator_parked = 0`,
       [key.connectorInstanceId, key.stream, expectedRevision, nowIso]
     );
     return (result.rowCount ?? 0) > 0;
   }
+  return clearSearchIndexDirtySync(key, expectedRevision, nowIso);
+}
+
+/** SQLite completion gate can share its caller's manifest publication transaction. */
+export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevision: number, nowIso: string): boolean {
   const result = exec(referenceQueries.searchIndexDirtyClear, [
     nowIso,
     key.connectorInstanceId,
@@ -117,12 +130,9 @@ export async function clearSearchIndexDirty(
 }
 
 // Starvation-avoidance backoff schedule (I5/review): each successive
-// failure pushes next_attempt_at further out, capped so a scope is never
-// starved for longer than ~10 minutes between retries. Deliberately small
-// multipliers (not a full exponential-to-hours curve) because this backlog
-// is expected to be tiny in steady state (a crash/restart edge case, not
-// routine traffic) -- the goal is "a permanently-broken scope stops eating
-// every page's front slot," not "minimize retry cost of a large backlog."
+// failure pushes next_attempt_at further out, reaching a 24-hour bound for
+// persistent failures. New changed automatic input resets this state; explicit
+// parks and unclassified legacy delays survive changed ingest.
 // Values are whole seconds (never sub-second) because SQLite's relative
 // date modifiers ('+N seconds') only support whole-second granularity --
 // the SAME schedule is baked into both queries/search/index-dirty/
@@ -132,7 +142,13 @@ export async function clearSearchIndexDirty(
 // review finding #1 requires the whole increment+backoff computation to
 // happen in ONE atomic statement per backend, which rules out computing
 // the delay in JS and passing it as a parameter).
-const BACKOFF_SCHEDULE_SECONDS = [0, 5, 15, 30, 60, 120, 300, 600];
+//
+// The short head (<=10 min) keeps a transient blip cheap. A scope that keeps
+// failing past it is NOT transient (prod: 64k attempts at a 600s cap kept
+// rewriting the lexical index forever), so the tail climbs to 30m, 1h, 6h and
+// finally 24h; `rearmSearchIndexDirtyScope` is the explicit recovery lever and a
+// success (`clearSearchIndexDirty`) resets the streak.
+const BACKOFF_SCHEDULE_SECONDS = [0, 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 21_600, 86_400];
 
 // Postgres CASE expression mirroring record-failure.sql's SQLite ladder
 // exactly, keyed on the POST-increment attempts value. to_char(...) forces
@@ -162,23 +178,84 @@ const POSTGRES_BACKOFF_CASE = (() => {
  * permanently occupying the oldest-first queue's front slot (see
  * listDirtySearchIndexScopes).
  */
-export async function recordSearchIndexDirtyFailure(key: SearchIndexScopeKey, error: string): Promise<void> {
+export async function recordSearchIndexDirtyFailure(
+  key: SearchIndexScopeKey,
+  expectedRevision: number,
+  error: string
+): Promise<boolean> {
   const nowIso = new Date().toISOString();
   if (isPostgresStorageBackend()) {
-    await postgresQuery(
+    const result = await postgresQuery(
       `UPDATE search_index_dirty
        SET last_error = $3,
            attempts = attempts + 1,
-           next_attempt_at = to_char(
+           next_attempt_at = GREATEST(next_attempt_at, to_char(
              ($4::timestamptz + ${POSTGRES_BACKOFF_CASE} * interval '1 second') AT TIME ZONE 'UTC',
              'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
-           )
-       WHERE connector_instance_id = $1 AND stream = $2`,
-      [key.connectorInstanceId, key.stream, error, nowIso]
+           ))
+       WHERE connector_instance_id = $1 AND stream = $2 AND revision = $5
+         AND dirty <> 0 AND operator_parked = 0`,
+      [key.connectorInstanceId, key.stream, error, nowIso, expectedRevision]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+  const result = exec(referenceQueries.searchIndexDirtyRecordFailure, [
+    error,
+    nowIso,
+    key.connectorInstanceId,
+    key.stream,
+    expectedRevision,
+  ]);
+  return result.changes > 0;
+}
+
+/**
+ * Diagnostic-only failure message for write-path (non-reconcile) index
+ * maintenance failures. Touches `last_error` only: attempts/backoff belong to
+ * reconcile attempts, which are fenced on the dirty `revision`. The write path
+ * has no revision for its mark, so it must not advance retry state.
+ */
+export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, error: string): Promise<void> {
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(
+      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2",
+      [key.connectorInstanceId, key.stream, error]
     );
     return;
   }
-  exec(referenceQueries.searchIndexDirtyRecordFailure, [error, nowIso, key.connectorInstanceId, key.stream]);
+  exec(referenceQueries.searchIndexDirtyRecordEvidence, [error, key.connectorInstanceId, key.stream]);
+}
+
+/**
+ * Explicit recovery lever for a scope sitting in long backoff or an operator
+ * park: makes it eligible on the next round and resets the failure streak.
+ * Preserves `dirty` and advances `revision`, fencing old in-flight results
+ * that would otherwise be able to reinstate the pre-rearm failure delay.
+ *
+ * The internal owner-session action is mounted at
+ * `/_ref/connections/:id/search-index/:stream/{park,rearm}`; its route validates
+ * ownership and the connector's declared stream first.
+ */
+export async function rearmSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery(
+      "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL, operator_parked = 0, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      [key.connectorInstanceId, key.stream]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+  return exec(referenceQueries.searchIndexDirtyRearm, [key.connectorInstanceId, key.stream]).changes > 0;
+}
+
+export async function parkSearchIndexDirtyScope(key: SearchIndexScopeKey): Promise<boolean> {
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery(
+      "UPDATE search_index_dirty SET operator_parked = 1, revision = revision + 1 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0",
+      [key.connectorInstanceId, key.stream]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+  return exec(referenceQueries.searchIndexDirtyPark, [key.connectorInstanceId, key.stream]).changes > 0;
 }
 
 export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise<boolean> {
@@ -205,7 +282,10 @@ export async function isSearchIndexScopeDirty(key: SearchIndexScopeKey): Promise
  * marked_at), permanently starving every healthy scope behind it out of
  * every page. Re-queried fresh every sweep round.
  */
-export async function listDirtySearchIndexScopes(limit: number): Promise<DirtySearchIndexScope[]> {
+export async function listDirtySearchIndexScopes(
+  limit: number,
+  filter: { readonly connectorId?: string } = {}
+): Promise<DirtySearchIndexScope[]> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<{
       connector_id: string;
@@ -217,10 +297,12 @@ export async function listDirtySearchIndexScopes(limit: number): Promise<DirtySe
       `SELECT connector_instance_id, connector_id, stream, marked_at, revision
        FROM search_index_dirty
        WHERE dirty <> 0
+         AND operator_parked = 0
          AND (next_attempt_at IS NULL OR next_attempt_at <= $2)
+         AND ($3::text IS NULL OR connector_id = $3)
        ORDER BY marked_at ASC, connector_instance_id ASC, stream ASC
        LIMIT $1`,
-      [limit, new Date().toISOString()]
+      [limit, new Date().toISOString(), filter.connectorId ?? null]
     );
     return result.rows.map((row) => ({
       connectorId: row.connector_id,
@@ -238,6 +320,9 @@ export async function listDirtySearchIndexScopes(limit: number): Promise<DirtySe
     revision: number;
     stream: string;
   }>(referenceQueries.searchIndexDirtyListDirty, [new Date().toISOString()])) {
+    if (filter.connectorId !== undefined && row.connector_id !== filter.connectorId) {
+      continue;
+    }
     scopes.push({
       connectorId: row.connector_id,
       connectorInstanceId: row.connector_instance_id,
@@ -261,4 +346,144 @@ export async function countDirtySearchIndexScopes(): Promise<number> {
   }
   const row = getOne<{ n: number }>(referenceQueries.searchIndexDirtyCountDirty, []);
   return row?.n ?? 0;
+}
+
+/** The stream a canonical semantic scope key (`[stream, field]` JSON) names, or null for anything else. */
+function streamOfSemanticScopeKey(scopeKey: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(scopeKey);
+    return Array.isArray(parsed) && typeof parsed[0] === "string" ? parsed[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Startup failures preserve retry policy; ingest alone resets changed-input history.
+ * Discover extant streams inside the same instance fence as deletion. No instance
+ * row is required for legacy direct ingest, but retained/index state is required.
+ */
+export async function markStartupSearchIndexFailure({
+  connectorId,
+  connectorInstanceId,
+  generation,
+}: {
+  connectorId: string;
+  connectorInstanceId: string;
+  generation: number;
+}): Promise<void> {
+  await withConnectorInstanceControlPlaneWrite(connectorInstanceId, async () => {
+    assertCurrentStorageGeneration(generation);
+    const now = new Date().toISOString();
+    if (isPostgresStorageBackend()) {
+      await withPostgresTransaction(
+        async (client) => {
+          assertCurrentStorageGeneration(generation);
+          const extant = await client.query<{ stream: string }>(
+            `SELECT stream FROM records WHERE connector_instance_id = $1 AND connector_id = $2
+           UNION SELECT stream FROM lexical_search_meta WHERE connector_instance_id = $1 AND connector_id = $2
+           UNION SELECT stream FROM semantic_search_meta WHERE connector_instance_id = $1 AND connector_id = $2
+           UNION SELECT stream FROM semantic_search_backfill_progress WHERE connector_instance_id = $1 AND connector_id = $2
+           UNION SELECT stream FROM lexical_search_index WHERE connector_instance_id = $1 AND connector_id = $2`,
+            [connectorInstanceId, connectorId]
+          );
+          // Decode semantic keys here, not with a SQL jsonb cast: one malformed key
+          // must not fail the whole mark. Untrusted keys name no stream and are left
+          // for the repair that fails closed on them (same rule as the SQLite query).
+          const blobKeys = await client.query<{ scope_key: string }>(
+            "SELECT DISTINCT scope_key FROM semantic_search_blob WHERE connector_instance_id = $1 AND connector_id = $2",
+            [connectorInstanceId, connectorId]
+          );
+          const streams = new Set(extant.rows.map((row) => row.stream));
+          for (const { scope_key: scopeKey } of blobKeys.rows) {
+            const stream = streamOfSemanticScopeKey(scopeKey);
+            if (stream !== null) {
+              streams.add(stream);
+            }
+          }
+          for (const stream of streams) {
+            // Extant orphan streams must also be repaired even after manifest removal.
+            assertCurrentStorageGeneration(generation);
+            // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
+            await client.query(
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
+             SELECT $1, $2, $3, 1, $4, 1, 0
+             WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
+               AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
+             ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
+               connector_id = excluded.connector_id,
+               marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
+               attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
+               next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
+               dirty = 1, revision = search_index_dirty.revision + 1`,
+              [connectorInstanceId, connectorId, stream, now]
+            );
+          }
+          assertCurrentStorageGeneration(generation);
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
+      );
+      return;
+    }
+    writeTransaction(() => {
+      assertCurrentStorageGeneration(generation);
+      for (const { stream } of [
+        ...iterate<{ stream: string }>(
+          referenceQueries.searchIndexDirtyStartupStreams,
+          Array.from({ length: 7 }, () => [connectorInstanceId, connectorId]).flat()
+        ),
+      ]) {
+        exec(referenceQueries.searchIndexDirtyMarkStartupFailure, [
+          connectorInstanceId,
+          connectorId,
+          stream,
+          now,
+          connectorInstanceId,
+          connectorId,
+          connectorInstanceId,
+        ]);
+      }
+    });
+  });
+}
+
+/** Every instance that holds records or search-index state for a connector. Instances with neither cannot need a ticket. */
+export async function listStartupSearchIndexInstances(connectorId: string): Promise<string[]> {
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery<{ connector_instance_id: string }>(
+      `SELECT connector_instance_id FROM records WHERE connector_id = $1
+       UNION SELECT connector_instance_id FROM lexical_search_meta WHERE connector_id = $1
+       UNION SELECT connector_instance_id FROM lexical_search_index WHERE connector_id = $1
+       UNION SELECT connector_instance_id FROM semantic_search_meta WHERE connector_id = $1
+       UNION SELECT connector_instance_id FROM semantic_search_backfill_progress WHERE connector_id = $1
+       UNION SELECT connector_instance_id FROM semantic_search_blob WHERE connector_id = $1`,
+      [connectorId]
+    );
+    return result.rows.map((row) => row.connector_instance_id);
+  }
+  return [
+    ...iterate<{ connector_instance_id: string }>(
+      referenceQueries.searchIndexDirtyStartupIndexInstances,
+      Array.from({ length: 7 }, () => connectorId)
+    ),
+  ].map((row) => row.connector_instance_id);
+}
+
+/** True when any instance of the connector still holds semantic index state (meta, progress or vectors). */
+export async function connectorHasRetainedSemanticState(connectorId: string): Promise<boolean> {
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM semantic_search_meta WHERE connector_id = $1
+         UNION ALL SELECT 1 FROM semantic_search_backfill_progress WHERE connector_id = $1
+         UNION ALL SELECT 1 FROM semantic_search_blob WHERE connector_id = $1
+       ) AS present`,
+      [connectorId]
+    );
+    return result.rows[0]?.present === true;
+  }
+  const row = getOne<{ present: number }>(
+    referenceQueries.searchIndexDirtyStartupSemanticState,
+    Array.from({ length: 4 }, () => connectorId)
+  );
+  return row?.present === 1;
 }

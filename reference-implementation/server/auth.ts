@@ -10,7 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
   BATCH_CONSENT_STAGED_ENTRY_SOFT_CAP,
@@ -30,7 +30,7 @@ import {
   transaction,
   writeTransaction,
 } from "../lib/db.ts";
-import { postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
+import { deriveTokenAuditId, postgresEmitSpineEventInTransaction } from "../lib/postgres-spine.ts";
 import { createTraceContext, emitSpineEvent as emitRawSpineEvent, type SpineEventInput } from "../lib/spine.ts";
 import type { CimdFetchDependencies, CimdTransportFailureEvent } from "./cimd.ts";
 import {
@@ -38,14 +38,17 @@ import {
   clientAssertionIssuer,
   verifyPrivateKeyJwtClientAssertion,
 } from "./oauth-client-auth.ts";
+import { parseManifestJsonText } from "../runtime/binding-declarations.ts";
 import { listActiveBindingsForGrant, projectBindingForWire } from "./connection-identity.ts";
-import { canonicalConnectorKey, canonicalConnectorKeyFromManifest, legacyLocalAliasMap } from "./connector-key.ts";
+import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "./connector-key.ts";
 import {
   invalidConnectorManifest,
+  declaredLegacySourceIds,
   resolveManifestSensitivity,
   validateConnectorManifest,
 } from "./connector-manifest-validation.ts";
 import { lockConnectorManifestPublication } from "./connector-manifest-write-fence.ts";
+import { crashPoint } from "./crash-point.ts";
 import {
   projectResolvedCoreGrantStreams as coreProjectResolvedGrantStreams,
   coreSchemaRequiredFields,
@@ -70,15 +73,19 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./stores/owner-password-verifier-store.ts";
-import { type RetiredClientCleanup, retireFormerPreRegisteredClients } from "./stores/owner-session-store.ts";
 import { buildGrantedAuthorizationDetail } from "./source-approved-authorization.ts";
-import { snapshotSourceDeclaration } from "./source-declaration.ts";
-import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "./source-declaration-legacy-collection.ts";
+import { InvalidSourceDeclarationError, snapshotSourceDeclaration } from "./source-declaration.ts";
+import {
+  COLLECTION_PROFILE_URI,
+  retainCollectionSourceIdentity,
+  snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest,
+} from "./source-declaration-legacy-collection.ts";
 import {
   type AcceptedSourceDeclarationRevisionStore,
   acceptedRevisionEvidenceReference,
@@ -90,6 +97,11 @@ import {
   makeDefaultAccountConnectorInstanceId,
   resolveOwnerConnectorInstanceNamespace,
 } from "./stores/connector-instance-store.ts";
+import {
+  markRecordDerivedRepairPendingPostgres,
+  markRecordDerivedRepairPendingSqlite,
+} from "./stores/record-derived-repair-store.ts";
+import { markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite } from "./stores/search-index-dirty-store.ts";
 import {
   buildDomainControlTrustSignal,
   parseTrustSignal,
@@ -117,6 +129,8 @@ interface TraceContext {
 }
 
 interface InitiateGrantOptions {
+  /** Server-only provenance; never copied from the request body. */
+  deviceAuthorization?: boolean;
   acceptedProviderNativeRevision?: AcceptedProviderNativeRevisionForConsent;
   /** Internal handle produced by provider-native onboarding. It is evidence, never a grant right. */
   acceptedRevisionReference?: string;
@@ -181,6 +195,7 @@ interface PendingRequestClient {
 }
 
 interface PendingRequest {
+  device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   manifest_version?: string | undefined;
   request_kind: string;
@@ -201,6 +216,7 @@ interface BatchEntry {
 }
 
 interface StagedBatchRequest {
+  device_authorization?: "issued" | "consumed";
   client: PendingRequestClient;
   entries: BatchEntry[];
   entry_count: number;
@@ -900,11 +916,6 @@ async function pgExec(sql: string, params: unknown[] = []): Promise<{ changes: n
 }
 
 let configuredNativeManifest: DbRow | null = null;
-// Source of truth: connector-key.ts's legacyLocalAliasMap(). This used to be a
-// second, independently-maintained table here and had drifted (missing
-// google_takeout/apple_photos/google_messages) — see
-// docs/inbox/report-connector-knowledge-clusters-bc.md.
-const LEGACY_LOCAL_CONNECTOR_MANIFEST_ALIASES = new Map(Object.entries(legacyLocalAliasMap()));
 const PENDING_CONSENT_REQUEST_URI_PREFIX = "urn:pdpp:pending-consent:";
 const LEADING_SLASH_RE = /^\//;
 const TRAILING_SLASHES_RE = /\/+$/;
@@ -946,6 +957,7 @@ const SUPPORTED_STREAM_SELECTION_FIELDS = new Set([
   "view",
 ]);
 const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
+  "device_authorization",
   "client",
   "manifest_version",
   "request_kind",
@@ -3394,7 +3406,9 @@ function canonicalManifestJson(rawManifest: string): string {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
       return candidate;
     }
-    const sorted: Record<string, unknown> = {};
+    // Null prototype: an own "__proto__" key from JSON.parse must stay content
+    // rather than hit the inherited setter and vanish from the digest.
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(candidate).sort()) {
       sorted[key] = candidate[key];
     }
@@ -3402,9 +3416,217 @@ function canonicalManifestJson(rawManifest: string): string {
   });
 }
 
-async function persistManifestAndAdvanceGenerations(connectorId: string, manifestJson: string): Promise<boolean> {
+/** Digest of the parsed content of a stored-form manifest; key order is not content. */
+export function connectorDeclarationDigest(storedManifest: Record<string, unknown>): string {
+  return createHash("sha256").update(canonicalManifestJson(JSON.stringify(storedManifest))).digest("hex");
+}
+
+function declarationVersionOf(manifestJson: string): string | null {
+  const version = (JSON.parse(manifestJson) as { version?: unknown }).version;
+  return typeof version === "string" && version ? version : null;
+}
+
+/** Version and content digest of a stored manifest, or null when it holds neither (or does not parse). */
+function declarationDigestOf(manifest: unknown): { digest: string; version: string } | null {
+  try {
+    const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as Record<string, unknown>;
+    const version = parsed?.version;
+    return typeof version === "string" && version ? { digest: connectorDeclarationDigest(parsed), version } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The digest of the content first accepted under (connector, version), or
+ * null when none was recorded (for example a version accepted before digests
+ * were retained).
+ */
+export async function getAcceptedDeclarationDigest(connectorId: string, version: string): Promise<string | null> {
+  if (isPostgresStorageBackend()) {
+    const row = await pgOne(
+      "SELECT content_digest FROM connector_accepted_declarations WHERE connector_id = $1 AND declaration_version = $2",
+      [connectorId, version]
+    );
+    return (row?.content_digest as string | undefined) ?? null;
+  }
+  const row = getDb()
+    .prepare("SELECT content_digest FROM connector_accepted_declarations WHERE connector_id = ? AND declaration_version = ?")
+    .get<{ content_digest: string }>(connectorId, version);
+  return row?.content_digest ?? null;
+}
+
+/** Streams whose lexical or semantic index a manifest change can invalidate. */
+function retrievalIndexedStreamNames(manifest: unknown): string[] {
+  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+  const streams = (parsed as { streams?: unknown } | null)?.streams;
+  if (!Array.isArray(streams)) {
+    return [];
+  }
+  return streams.flatMap((stream: unknown) => {
+    const search = (stream as { query?: { search?: { lexical_fields?: unknown; semantic_fields?: unknown } } })?.query
+      ?.search;
+    const declares = (fields: unknown) => Array.isArray(fields) && fields.length > 0;
+    const name = (stream as { name?: unknown })?.name;
+    return typeof name === "string" && (declares(search?.lexical_fields) || declares(search?.semantic_fields))
+      ? [name]
+      : [];
+  });
+}
+
+function manifestStreamNames(manifest: unknown): string[] {
+  const parsed = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+  const streams = (parsed as { streams?: unknown } | null)?.streams;
+  return Array.isArray(streams)
+    ? streams.flatMap((stream: unknown) => {
+        const name = (stream as { name?: unknown } | null)?.name;
+        return typeof name === "string" && name ? [name] : [];
+      })
+    : [];
+}
+
+/**
+ * The durable repair a publication queues, in the same transaction as the
+ * manifest. Search-index scopes: every stream indexed by the old OR the new
+ * manifest, so a stream that lost its last search field still gets its stale
+ * index removed. Record-column repair: every stream of the new manifest.
+ * Queued even when the manifest is unchanged, because an earlier attempt may
+ * have persisted it and then failed its repair.
+ */
+function derivedRepairPlan(
+  previousManifest: unknown,
+  manifestJson: string
+): { readonly columnStreams: string[]; readonly searchStreams: string[] } {
+  return {
+    columnStreams: manifestStreamNames(manifestJson),
+    searchStreams: [
+      ...new Set([...retrievalIndexedStreamNames(previousManifest), ...retrievalIndexedStreamNames(manifestJson)]),
+    ],
+  };
+}
+
+/**
+ * Current source ids may be shared by multiple connectors. A legacy identity must belong to only one
+ * connector and cannot equal another connector's current identity, or historical records are ambiguous.
+ */
+function assertExclusiveLegacySourceOwnership(
+  incoming: Record<string, unknown>,
+  others: { manifest: unknown }[]
+): void {
+  const claimed = sourceIdentityClaims(incoming);
+  for (const { manifest } of others) {
+    const other = manifestRecordOf(manifest);
+    if (!other) continue;
+    const otherClaims = sourceIdentityClaims(other);
+    if (
+      [...claimed.legacy].some((id) => otherClaims.all.has(id)) ||
+      [...otherClaims.legacy].some((id) => claimed.all.has(id))
+    ) {
+      throw invalidConnectorManifest("Legacy source identity is already owned by another connector");
+    }
+  }
+}
+
+function sourceIdentityClaims(manifest: Record<string, unknown>): { all: Set<string>; legacy: Set<string> } {
+  const declaration = sourceDeclarationOf(manifest);
+  const source = sourceIdOfDeclaration(declaration);
+  const rawSource = isRecord(manifest.source) && typeof manifest.source.id === "string" ? manifest.source.id : undefined;
+  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
+  const collection =
+    extensions && isRecord(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : undefined;
+  const history = Array.isArray(collection?.legacy_source_ids)
+    ? collection.legacy_source_ids.filter((id): id is string => typeof id === "string")
+    : [];
+  const legacy = new Set([
+    ...declaredLegacySourceIds(manifest),
+    ...history,
+    ...(source !== undefined && isHistoricalSourceProjection(manifest) ? [source] : []),
+  ]);
+  return {
+    legacy,
+    all: new Set([...legacy, ...(source === undefined ? [] : [source]), ...(rawSource === undefined ? [] : [rawSource])]),
+  };
+}
+
+/** Retain durable current-id and legacy-membership facts, including when an id is also stated as current. */
+export function retainSourceIdentityFacts(manifestJson: string, previousManifest: unknown, movedFrom?: string): string {
+  const manifest = manifestRecordOf(manifestJson);
+  const declaration = sourceDeclarationOf(manifest);
+  if (!manifest || !declaration) {
+    return manifestJson;
+  }
+  const previousDeclaration = sourceDeclarationOf(previousManifest);
+  const previousExtensions = isRecord(previousDeclaration?.extensions) ? previousDeclaration.extensions : undefined;
+  const previousCollection =
+    previousExtensions && isRecord(previousExtensions[COLLECTION_PROFILE_URI])
+      ? previousExtensions[COLLECTION_PROFILE_URI]
+      : undefined;
+  const history = Array.isArray(previousCollection?.legacy_source_ids)
+    ? previousCollection.legacy_source_ids.filter((id): id is string => typeof id === "string")
+    : [];
+  const incomingClaims = sourceIdentityClaims(manifest);
+  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
+  // Keep legacy status when an id remains claimed as current; dropped ids still fail publication.
+  const legacyMembershipToRetain = [...previousClaims.legacy].filter((id) =>
+    incomingClaims.all.has(id) && !incomingClaims.legacy.has(id)
+  );
+  history.push(...legacyMembershipToRetain);
+  if (movedFrom) {
+    history.push(movedFrom);
+  }
+  const retainedDeclaredId = declaredCurrentSourceIdOf(manifestRecordOf(previousManifest));
+  const declaredSourceId = retainedDeclaredId === sourceIdOfDeclaration(declaration) ? retainedDeclaredId : undefined;
+  if (history.length === 0 && declaredSourceId === undefined) {
+    return manifestJson;
+  }
+  manifest.source_declaration = retainCollectionSourceIdentity(declaration, {
+    ...(declaredSourceId === undefined ? {} : { declaredSourceId }),
+    legacySourceIds: history,
+  });
+  return JSON.stringify(manifest);
+}
+
+export function assertRetainedSourceIdentities(
+  previousManifest: unknown,
+  incomingManifest: Record<string, unknown>
+): void {
+  const incomingClaims = sourceIdentityClaims(incomingManifest);
+  const previousClaims = sourceIdentityClaims(manifestRecordOf(previousManifest) ?? {});
+  const dropped = [...previousClaims.all].filter((id) => !incomingClaims.all.has(id));
+  if (dropped.length > 0) {
+    throw invalidConnectorManifest(`Connector update cannot drop previously claimed source identity ${dropped[0]}`);
+  }
+  const clearedLegacy = [...previousClaims.legacy].filter((id) => !incomingClaims.legacy.has(id));
+  if (clearedLegacy.length > 0) {
+    throw invalidConnectorManifest(`Connector update cannot clear previously claimed legacy source identity ${clearedLegacy[0]}`);
+  }
+}
+
+export async function assertExclusiveLegacySourceOwnershipPostgres(
+  client: PostgresTransactionClient,
+  key: string,
+  manifest: Record<string, unknown>
+): Promise<void> {
+  // Serialize identity claims across different connector keys, including first registrations.
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
+  const others = await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id <> $1", [key]);
+  assertExclusiveLegacySourceOwnership(manifest, others.rows);
+}
+
+export function assertExclusiveLegacySourceOwnershipSqlite(key: string, manifest: Record<string, unknown>): void {
+  assertExclusiveLegacySourceOwnership(manifest, getDb().prepare("SELECT manifest FROM connectors WHERE connector_id <> ?").all<{ manifest: string }>(key));
+}
+
+async function persistManifestAndAdvanceGenerations(
+  connectorId: string,
+  manifestJson: string,
+  options: { queueDerivedRepair?: boolean; replaceAcceptedDigest?: boolean; verifiedSourceDeclaration?: boolean } = {}
+): Promise<boolean> {
+  const markedAt = new Date().toISOString();
+  const identityOptions = { verifiedSourceDeclaration: options.verifiedSourceDeclaration === true };
   if (isPostgresStorageBackend()) {
     return await withPostgresTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('connector_source_ownership'))");
       await lockConnectorManifestPublication(client, connectorId);
       const activation = await client.query<{ state: string; canonical_manifest_json: string }>(
         "SELECT state, canonical_manifest_json FROM connector_activations WHERE connector_id=$1 FOR SHARE",
@@ -3413,14 +3635,60 @@ async function persistManifestAndAdvanceGenerations(connectorId: string, manifes
       if (activation.rows[0]?.state === "active") {
         assertActiveConnectorStreamShape(activation.rows[0].canonical_manifest_json, manifestJson);
       }
+      const previous = (
+        await client.query<{ manifest: unknown }>("SELECT manifest FROM connectors WHERE connector_id = $1 FOR UPDATE", [
+          connectorId,
+        ])
+      ).rows[0]?.manifest;
+      const identityMove = retainedSourceIdentityChange(connectorId, previous, manifestJson, identityOptions);
+      const persistedManifestJson = retainSourceIdentityFacts(manifestJson, previous, identityMove?.from);
+      assertRetainedSourceIdentities(previous, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+      if (identityMove) {
+        await moveSourceIdentityPostgres(client, identityMove);
+      }
+      await assertExclusiveLegacySourceOwnershipPostgres(client, connectorId, JSON.parse(persistedManifestJson));
+      // A manifest stored before digests were retained is the only record of
+      // its version's accepted content: keep it before it is replaced.
+      const previousDigest = previous ? declarationDigestOf(previous) : null;
+      if (previousDigest) {
+        await client.query(
+          `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+           VALUES($1, $2, $3) ON CONFLICT DO NOTHING`,
+          [connectorId, previousDigest.version, previousDigest.digest]
+        );
+      }
+      const acceptedVersion = declarationVersionOf(persistedManifestJson);
+      if (acceptedVersion) {
+        await client.query(
+          `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+           VALUES($1, $2, $3)
+           ON CONFLICT ${options.replaceAcceptedDigest ? "(connector_id, declaration_version) DO UPDATE SET content_digest = EXCLUDED.content_digest" : "DO NOTHING"}`,
+          [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(persistedManifestJson))]
+        );
+      }
       const changed = await client.query(
         `INSERT INTO connectors(connector_id, manifest)
          VALUES($1, $2::jsonb)
          ON CONFLICT (connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
            WHERE connectors.manifest IS DISTINCT FROM EXCLUDED.manifest
          RETURNING connector_id`,
-        [connectorId, manifestJson]
+        [connectorId, persistedManifestJson]
       );
+      if (options.queueDerivedRepair) {
+        const plan = derivedRepairPlan(previous, persistedManifestJson);
+        const instances = await client.query<{ connector_instance_id: string }>(
+          "SELECT connector_instance_id FROM connector_instances WHERE connector_id = $1 ORDER BY connector_instance_id",
+          [connectorId]
+        );
+        for (const { connector_instance_id: connectorInstanceId } of instances.rows) {
+          for (const stream of plan.searchStreams) {
+            await markSearchIndexDirtyPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
+          }
+          for (const stream of plan.columnStreams) {
+            await markRecordDerivedRepairPendingPostgres(client, { connectorId, connectorInstanceId, stream }, markedAt);
+          }
+        }
+      }
       if (changed.rowCount === 0) {
         return false;
       }
@@ -3450,13 +3718,51 @@ async function persistManifestAndAdvanceGenerations(connectorId: string, manifes
     const existing = db
       .prepare("SELECT manifest FROM connectors WHERE connector_id = ?")
       .get<{ manifest?: string }>(connectorId);
-    if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(manifestJson)) {
+    const identityMove = retainedSourceIdentityChange(connectorId, existing?.manifest, manifestJson, identityOptions);
+    const persistedManifestJson = retainSourceIdentityFacts(manifestJson, existing?.manifest, identityMove?.from);
+    assertRetainedSourceIdentities(existing?.manifest, JSON.parse(persistedManifestJson) as Record<string, unknown>);
+    if (identityMove) {
+      moveSourceIdentitySqlite(identityMove);
+    }
+    assertExclusiveLegacySourceOwnershipSqlite(connectorId, JSON.parse(persistedManifestJson));
+    if (options.queueDerivedRepair) {
+      const plan = derivedRepairPlan(existing?.manifest ?? null, persistedManifestJson);
+      const instances = db
+        .prepare("SELECT connector_instance_id FROM connector_instances WHERE connector_id = ? ORDER BY connector_instance_id")
+        .all<{ connector_instance_id: string }>(connectorId);
+      for (const { connector_instance_id: connectorInstanceId } of instances) {
+        for (const stream of plan.searchStreams) {
+          markSearchIndexDirtySqlite({ connectorId, connectorInstanceId, stream }, markedAt);
+        }
+        for (const stream of plan.columnStreams) {
+          markRecordDerivedRepairPendingSqlite({ connectorId, connectorInstanceId, stream }, markedAt);
+        }
+      }
+    }
+    const previousDigest = existing?.manifest ? declarationDigestOf(existing.manifest) : null;
+    if (previousDigest) {
+      execDynamicSqlAcknowledged(
+        `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+         VALUES(?, ?, ?) ON CONFLICT DO NOTHING`,
+        [connectorId, previousDigest.version, previousDigest.digest]
+      );
+    }
+    const acceptedVersion = declarationVersionOf(persistedManifestJson);
+    if (acceptedVersion) {
+      execDynamicSqlAcknowledged(
+        `INSERT INTO connector_accepted_declarations(connector_id, declaration_version, content_digest)
+         VALUES(?, ?, ?)
+         ON CONFLICT ${options.replaceAcceptedDigest ? "(connector_id, declaration_version) DO UPDATE SET content_digest = excluded.content_digest" : "DO NOTHING"}`,
+        [connectorId, acceptedVersion, connectorDeclarationDigest(JSON.parse(persistedManifestJson))]
+      );
+    }
+    if (existing?.manifest && canonicalManifestJson(existing.manifest) === canonicalManifestJson(persistedManifestJson)) {
       return false;
     }
     execDynamicSqlAcknowledged(
       `INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)
        ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest`,
-      [connectorId, manifestJson]
+      [connectorId, persistedManifestJson]
     );
     execDynamicSqlAcknowledged(
       "UPDATE connector_instances SET manifest_generation = manifest_generation + 1 WHERE connector_id = ?",
@@ -3644,14 +3950,14 @@ function buildTokenIssuedEventInput({
     },
     event_type: "token.issued",
     grant_id: grantId,
-    object_id: tokenId,
+    object_id: deriveTokenAuditId(tokenId),
     object_type: "token",
     request_id: traceContext.request_id,
     scenario_id: traceContext.scenario_id,
     status: "succeeded",
     subject_id: subjectId,
     subject_type: "subject",
-    token_id: tokenId,
+    token_id: deriveTokenAuditId(tokenId),
     trace_id: traceContext.trace_id,
   };
 }
@@ -3661,7 +3967,9 @@ function canonicalApprovalReviewJson(value: unknown): string {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
       return candidate;
     }
-    const sorted: Record<string, unknown> = {};
+    // Null prototype: an own "__proto__" key from JSON.parse must stay content
+    // rather than hit the inherited setter and vanish from the digest.
+    const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(candidate).sort()) {
       sorted[key] = candidate[key];
     }
@@ -4292,6 +4600,7 @@ async function persistApprovedSingleGrantAtomically({
         err.code = "approval_conflict";
         throw err;
       }
+      crashPoint("consent-approve:before-commit");
       return tokenId;
     });
   }
@@ -4355,6 +4664,7 @@ async function persistApprovedSingleGrantAtomically({
       err.code = "approval_conflict";
       throw err;
     }
+    crashPoint("consent-approve:before-commit");
     return tokenId;
   });
 }
@@ -4895,11 +5205,12 @@ export async function revokeOwnerClientTokenByPublicId(
         token_kind: match.token_kind,
       },
       event_type: "token.revoked",
-      object_id: "<redacted-token-id>",
+      object_id: deriveTokenAuditId(match.token_id),
       object_type: "token",
       status: "succeeded",
       subject_id: actingSubjectId,
       subject_type: "subject",
+      token_id: deriveTokenAuditId(match.token_id),
     });
   }
   return { revoked, token_id_public: tokenIdPublic };
@@ -5211,37 +5522,6 @@ async function emitClientDeletedEvent({
   });
 }
 
-/**
- * Retire the pre-registered clients earlier versions left
- * (`retireFormerPreRegisteredClients`), then finish each deletion it made the
- * way `deleteRegisteredClient` does: disable the client's event subscriptions
- * and write `client.deleted`.
- */
-export async function retireFormerPreRegisteredClientsAtStartup(
-  nowSeconds: number,
-  registeredClientIds: readonly string[]
-): Promise<RetiredClientCleanup> {
-  const cleanup = await retireFormerPreRegisteredClients(nowSeconds, registeredClientIds);
-  await forEachSequential(
-    Object.entries(cleanup.clients).filter(([, counts]) => counts.deregistered),
-    async ([clientId, counts]) => {
-      const disabledSubscriptionCount = await disableClientEventSubscriptionsForDeletedClient(clientId);
-      await emitClientDeletedEvent({
-        actorId: null,
-        clientId,
-        counts: {
-          disabledSubscriptionCount,
-          revokedGrantIds: [],
-          revokedOwnerTokenCount: counts.bearers,
-          revokedPackageIds: [],
-        },
-        registrationMode: "pre_registered_public",
-      });
-    }
-  );
-  return cleanup;
-}
-
 async function disableClientEventSubscriptionsForDeletedClient(
   clientId: string,
   disabledReason = "client_deleted"
@@ -5351,7 +5631,7 @@ export async function registerDynamicClient(
     client_name: registered.metadata.client_name || null,
     client_uri: registered.metadata.client_uri || (asBase ? asBase : undefined),
     grant_types: registered.metadata.grant_types || undefined,
-    logo_uri: registered.metadata.logo_uri || (asBase ? `${asBase}/icon.svg` : undefined),
+    logo_uri: registered.metadata.logo_uri || (asBase ? productIconUrl(asBase, PRODUCT_ICON_SVG) : undefined),
     policy_uri: registered.metadata.policy_uri || (asBase ? asBase : undefined),
     redirect_uris: registered.metadata.redirect_uris || undefined,
     response_types: registered.metadata.response_types || undefined,
@@ -5374,18 +5654,54 @@ async function maybeRegisterConnectorPhaseForTest(point: string, context: Record
 }
 
 /**
- * Register or update a connector manifest
+ * Register or update a connector manifest.
+ *
+ * Two phases: persist the manifest (one short transaction), then repair the
+ * derived state of records already stored under this connector (cursor,
+ * primary key, semantic time, lexical and semantic indexes). The repair is
+ * O(existing records). `skipDerivedRepair` runs only the first phase and
+ * `skipManifestPersistence` only the second, so a caller that holds a lock
+ * can persist under it and repair after it releases the lock.
  */
 export async function registerConnector(
   manifest: Record<string, unknown>,
-  options: { backfillRetrievalIndexes?: boolean; skipManifestPersistence?: boolean } = {}
+  options: {
+    backfillRetrievalIndexes?: boolean;
+    /** Queue the record-column and search-index repair durably with the manifest (see derivedRepairPlan). */
+    queueDerivedRepair?: boolean;
+    /**
+     * Trusted internal publication (startup reconcile, installer): replace the
+     * accepted digest for the version written instead of keeping the first.
+     * The HTTP registration path never sets it.
+     */
+    replaceAcceptedDigest?: boolean;
+    skipDerivedRepair?: boolean;
+    skipManifestPersistence?: boolean;
+    /**
+     * The installer verified the manifest's `source_declaration` against the package it installed.
+     * Only such a declaration may move a legacy projected source identity (retainedSourceIdentityChange).
+     */
+    verifiedSourceDeclaration?: boolean;
+  } = {}
 ): Promise<string> {
-  validateConnectorManifest(manifest);
-  const { connectorId, storedManifest } = normalizeConnectorManifestForStorage(manifest);
+  manifest = await normalizeIncomingConnectorManifest(manifest);
+  validateConnectorManifest(manifest, "invalid_request", { installedConnectorKeys: await listInstalledConnectorKeys() });
+  // The retained identity is read here and re-checked under the publication lock in
+  // persistManifestAndAdvanceGenerations, which is what makes the choice atomic.
+  const storageContext = await retainedStorageContextForConnector(storageConnectorIdOf(manifest));
+  const { connectorId, storedManifest } = normalizeConnectorManifestForStorage(manifest, storageContext);
   if (!options.skipManifestPersistence) {
-    await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest));
+    await maybeRegisterConnectorPhaseForTest("before-manifest-persisted", { connectorId, manifest: storedManifest });
+    await persistManifestAndAdvanceGenerations(connectorId, JSON.stringify(storedManifest), {
+      queueDerivedRepair: options.queueDerivedRepair === true,
+      replaceAcceptedDigest: options.replaceAcceptedDigest === true,
+      verifiedSourceDeclaration: options.verifiedSourceDeclaration === true,
+    });
   }
   await maybeRegisterConnectorPhaseForTest("after-manifest-persisted", { connectorId, manifest: storedManifest });
+  if (options.skipDerivedRepair) {
+    return connectorId;
+  }
 
   const postgresBackend = isPostgresStorageBackend();
 
@@ -5467,13 +5783,340 @@ export async function registerConnector(
  * authority. In particular, legacy manifest projection adds a durable source
  * declaration that is not present in the shipped JSON.
  */
-export function normalizeConnectorManifestForStorage(manifest: Record<string, unknown>): {
+/**
+ * Facts a caller reads under the same authority that will persist the result.
+ * Normalization stays a pure function of its arguments: it never looks anything up.
+ */
+export interface ConnectorManifestStorageContext {
+  /**
+   * The SourceDeclaration an earlier accepted registration retained under this
+   * connector key. When the incoming manifest carries no explicit declaration,
+   * the retained `source.id` is kept. Its projection is re-derived from the
+   * incoming content, so a legitimate content update yields a new
+   * `declaration_version` under the same source identity.
+   */
+  readonly retainedSourceDeclaration?: unknown;
+  readonly retainedConnectorId?: string;
+  /** A current source.id already admitted for this registration, retained in its declaration extension. */
+  readonly retainedDeclaredSourceId?: string;
+}
+
+function storageConnectorIdOf(manifest: Record<string, unknown>): unknown {
+  return canonicalConnectorKeyFromManifest(manifest) ?? manifest.connector_id;
+}
+
+/** The `source_declaration` of a stored or incoming manifest; undefined when absent or unparseable. */
+function sourceDeclarationOf(manifest: unknown): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+    return isRecord(parsed) && isRecord(parsed.source_declaration) ? parsed.source_declaration : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sourceIdOfDeclaration(declaration: Record<string, unknown> | undefined): string | undefined {
+  const source = declaration?.source;
+  return isRecord(source) && typeof source.id === "string" && source.id.length > 0 ? source.id : undefined;
+}
+
+/**
+ * Storage context for a writer that replaces `previousManifest`. Call it with the row read under the same
+ * lock or transaction that persists the result. A pre-projection row keeps its connector key,
+ * so an update without a declaration preserves the absence of a retained source identity.
+ */
+export function retainedStorageContext(previousManifest: unknown): ConnectorManifestStorageContext {
+  const declaration = sourceDeclarationOf(previousManifest);
+  const previous = manifestRecordOf(previousManifest);
+  const id = previous && storageConnectorIdOf(previous);
+  const declaredSourceId = declaredCurrentSourceIdOf(previous);
+  return {
+    ...(declaration === undefined ? {} : { retainedSourceDeclaration: declaration }),
+    ...(typeof id === "string" ? { retainedConnectorId: id } : {}),
+    ...(declaredSourceId === undefined ? {} : { retainedDeclaredSourceId: declaredSourceId }),
+  };
+}
+
+/** The declaration currently retained under a connector key, read before the registration transaction. */
+async function retainedStorageContextForConnector(connectorId: unknown): Promise<ConnectorManifestStorageContext> {
+  if (!isNonEmptyString(connectorId)) {
+    return {};
+  }
+  const row = await getConnectorCatalogStore().getManifestById(connectorId);
+  return retainedStorageContext(row?.manifest);
+}
+
+/** A retained source identity that a registration moves to the identity its verified declaration names. */
+export interface SourceIdentityMove {
+  readonly connectorId: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+function manifestRecordOf(manifest: unknown): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = typeof manifest === "string" ? JSON.parse(manifest) : manifest;
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The current-id fact is separate from document provenance and historical aliases. */
+function declaredCurrentSourceIdOf(manifest: Record<string, unknown> | undefined): string | undefined {
+  const declaration = sourceDeclarationOf(manifest);
+  const current = sourceIdOfDeclaration(declaration);
+  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
+  const collection = extensions && isRecord(extensions[COLLECTION_PROFILE_URI])
+    ? extensions[COLLECTION_PROFILE_URI]
+    : undefined;
+  const stated = isRecord(manifest?.source) ? manifest.source.id : undefined;
+  return current !== undefined && (collection?.declared_source_id === current || stated === current) ? current : undefined;
+}
+
+/** Recognize the server's historical projection from its retained declaration, never document provenance. */
+function isHistoricalSourceProjection(manifest: Record<string, unknown> | undefined): boolean {
+  const declaration = sourceDeclarationOf(manifest);
+  const extensions = isRecord(declaration?.extensions) ? declaration.extensions : undefined;
+  const collection = extensions && isRecord(extensions[COLLECTION_PROFILE_URI])
+    ? extensions[COLLECTION_PROFILE_URI]
+    : undefined;
+  return (
+    isRecord(declaration?.publisher) &&
+    declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
+    isRecord(declaration.source) && declaration.source.kind === "connector" &&
+    declaredCurrentSourceIdOf(manifest) === undefined &&
+    !(Array.isArray(collection?.legacy_source_ids) && collection.legacy_source_ids.length > 0)
+  );
+}
+
+/** A historical projection may move once under the same registration's admitted identity authority. */
+function legacyProjectionMove(
+  connectorId: string,
+  previousManifest: unknown,
+  incomingManifestJson: string,
+  verifiedSourceDeclaration: boolean
+): SourceIdentityMove | null {
+  const previous = manifestRecordOf(previousManifest);
+  const incoming = manifestRecordOf(incomingManifestJson);
+  const retained = sourceDeclarationOf(previous);
+  const declared = sourceDeclarationOf(incoming);
+  const from = sourceIdOfDeclaration(retained);
+  const to = sourceIdOfDeclaration(declared);
+  if (from === undefined || to === undefined || !isHistoricalSourceProjection(previous) || !incoming || storageConnectorIdOf(incoming) !== connectorId) {
+    return null;
+  }
+  if (declaredLegacySourceIds(incoming).includes(from)) {
+    return { connectorId, from, to };
+  }
+  const isPublishedDeclaration =
+    isRecord(declared?.publisher) &&
+    declared.publisher.id !== LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID &&
+    isRecord(declared.source) &&
+    declared.source.kind === "connector";
+  return verifiedSourceDeclaration && isPublishedDeclaration ? { connectorId, from, to } : null;
+}
+
+/**
+ * Core Section 5: a retained source identity is never replaced by a registration that names another one,
+ * except by `legacyProjectionMove`. Returns that move, or null when the identity is unchanged.
+ */
+export function retainedSourceIdentityChange(
+  connectorId: string,
+  previousManifest: unknown,
+  incomingManifestJson: string,
+  options: { verifiedSourceDeclaration?: boolean } = {}
+): SourceIdentityMove | null {
+  const retained = sourceIdOfDeclaration(sourceDeclarationOf(previousManifest));
+  if (retained === undefined) {
+    return null;
+  }
+  const incoming = sourceIdOfDeclaration(sourceDeclarationOf(incomingManifestJson));
+  if (incoming === retained) {
+    return null;
+  }
+  const move = legacyProjectionMove(
+    connectorId,
+    previousManifest,
+    incomingManifestJson,
+    options.verifiedSourceDeclaration === true
+  );
+  if (move) {
+    return move;
+  }
+  throw invalidConnectorManifest(
+    `Connector ${connectorId} is already bound to source ${retained}; this registration names ${incoming ?? "no source"}. A source identity change needs an explicit identity-change path.`
+  );
+}
+
+// Rows that name a connector source by id. Grants and grant package members keep the source a
+// consent was given for; pairwise instance handles keep the source a handle was issued under (the
+// handle value does not depend on it). They move with the retained identity in the same transaction.
+// The rows carry no connector key, so the move is refused when another connector retains the old id.
+// A handle already issued under the new id for the same instance is refused rather than overwritten.
+export async function moveSourceIdentityPostgres(client: PostgresTransactionClient, move: SourceIdentityMove) {
+  const sharing = await client.query<{ connector_id: string }>(
+    `SELECT connector_id FROM connectors
+      WHERE connector_id <> $1 AND manifest->'source_declaration'->'source'->>'id' = $2 LIMIT 1`,
+    [move.connectorId, move.from]
+  );
+  const collision = await client.query(`${HANDLE_COLLISION_SQL} WHERE a.source_id = $1 AND b.source_id = $2 LIMIT 1`, [
+    move.from,
+    move.to,
+  ]);
+  assertSourceIdentityMovable(move, sharing.rows[0]?.connector_id, collision.rows.length > 0);
+  await client.query(
+    `UPDATE grants SET grant_json = jsonb_set(grant_json, '{source,id}', to_jsonb($2::text))
+      WHERE grant_json->'source'->>'id' = $1 AND grant_json->'source'->>'kind' = 'connector'`,
+    [move.from, move.to]
+  );
+  await client.query(
+    `UPDATE grant_package_members SET source_json = jsonb_set(source_json, '{id}', to_jsonb($2::text))
+      WHERE source_json->>'id' = $1 AND source_json->>'kind' = 'connector'`,
+    [move.from, move.to]
+  );
+  await client.query("UPDATE pairwise_identity_handles SET source_id = $2 WHERE source_id = $1", [move.from, move.to]);
+}
+
+export function moveSourceIdentitySqlite(move: SourceIdentityMove) {
+  const db = getDb();
+  const sharing = db
+    .prepare(
+      `SELECT connector_id FROM connectors
+        WHERE connector_id <> ? AND json_extract(manifest, '$.source_declaration.source.id') = ? LIMIT 1`
+    )
+    .get<{ connector_id: string }>(move.connectorId, move.from);
+  const collision = db
+    .prepare(`${HANDLE_COLLISION_SQL} WHERE a.source_id = ? AND b.source_id = ? LIMIT 1`)
+    .get(move.from, move.to);
+  assertSourceIdentityMovable(move, sharing?.connector_id, collision !== undefined);
+  db.prepare(
+    `UPDATE grants SET grant_json = json_set(grant_json, '$.source.id', ?)
+      WHERE json_extract(grant_json, '$.source.id') = ? AND json_extract(grant_json, '$.source.kind') = 'connector'`
+  ).run(move.to, move.from);
+  db.prepare(
+    `UPDATE grant_package_members SET source_json = json_set(source_json, '$.id', ?)
+      WHERE json_extract(source_json, '$.id') = ? AND json_extract(source_json, '$.kind') = 'connector'`
+  ).run(move.to, move.from);
+  db.prepare("UPDATE pairwise_identity_handles SET source_id = ? WHERE source_id = ?").run(move.to, move.from);
+}
+
+const HANDLE_COLLISION_SQL = `SELECT 1 FROM pairwise_identity_handles a JOIN pairwise_identity_handles b
+  ON b.issuer = a.issuer AND b.subject_id = a.subject_id AND b.client_id = a.client_id AND b.kind = a.kind
+  AND b.internal_id = a.internal_id AND b.scheme = a.scheme`;
+
+function assertSourceIdentityMovable(
+  move: SourceIdentityMove,
+  sharedWith: string | undefined,
+  handleCollision: boolean
+) {
+  if (sharedWith !== undefined) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: connector ${sharedWith} also retains ${move.from}, so the grants and handles that name it cannot be attributed to one connector.`
+    );
+  }
+  if (handleCollision) {
+    throw invalidConnectorManifest(
+      `Connector ${move.connectorId} cannot move source ${move.from} to ${move.to}: a pairwise handle is already issued under ${move.to} for an instance that also has one under ${move.from}.`
+    );
+  }
+}
+
+/** A returned server projection is writeable only when omitting it regenerates the same declaration. */
+export async function normalizeIncomingConnectorManifest(
+  manifest: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const declaration = sourceDeclarationOf(manifest);
+  if (isRecord(declaration?.publisher) && declaration.publisher.id === LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID) {
+    const incoming = { ...manifest };
+    delete incoming.source_declaration;
+    const connectorId = storageConnectorIdOf(incoming);
+    const previous = isNonEmptyString(connectorId)
+      ? (await getConnectorCatalogStore().getManifestById(connectorId))?.manifest
+      : undefined;
+    const { storedManifest } = normalizeConnectorManifestForStorage(incoming, retainedStorageContext(previous));
+    // Use the same normalization and durable-history retention as both publication paths.
+    const regenerated = sourceDeclarationOf(retainSourceIdentityFacts(JSON.stringify(storedManifest), previous));
+    if (
+      regenerated !== undefined &&
+      canonicalManifestJson(JSON.stringify(declaration)) === canonicalManifestJson(JSON.stringify(regenerated))
+    ) {
+      return incoming;
+    }
+    throw invalidConnectorManifest(
+      "source_declaration publisher is reserved for server-generated projections; remove source_declaration, because the server generates it for this publisher"
+    );
+  }
+  return manifest;
+}
+
+/** Validate an explicit declaration through the Core boundary before it is retained. */
+function acceptedSourceDeclaration(value: unknown): Record<string, unknown> {
+  try {
+    return snapshotSourceDeclaration(value) as unknown as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof InvalidSourceDeclarationError) {
+      throw invalidConnectorManifest(error.message);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Project the legacy manifest under the source identity a retained declaration
+ * already holds. The projection's content is the incoming manifest's; the
+ * identity is the retained one, never the manifest's provenance.
+ */
+function projectRetainedSourceDeclaration(
+  storedManifest: Record<string, unknown>,
+  retainedValue: unknown
+): Record<string, unknown> {
+  const retained = acceptedSourceDeclaration(retainedValue);
+  const source = retained.source as { id: string; kind: string };
+  const publisher = retained.publisher as { id: string };
+  if (source.kind !== "connector") {
+    throw invalidConnectorManifest(
+      `Connector ${String(storedManifest.connector_key)} is bound to a ${source.kind} source; a connector registration cannot change its source kind`
+    );
+  }
+  return snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
+    connectorImplementationId: implementationIdOf(storedManifest, source.id),
+    publisherId: publisher.id,
+    sourceId: source.id,
+  }) as unknown as Record<string, unknown>;
+}
+
+/**
+ * The implementation id a legacy projection records: the manifest document's provenance URI when it
+ * is absolute, else the source id. The alias stamp in `normalizeConnectorManifestForStorage` can put a
+ * non-URI alias in `manifest_uri`; that value is not a provenance URI.
+ */
+function implementationIdOf(storedManifest: Record<string, unknown>, sourceId: string): string {
+  const provenance = storedManifest.manifest_uri;
+  return isNonEmptyString(provenance) && URL.canParse(provenance) ? provenance : sourceId;
+}
+
+export function normalizeConnectorManifestForStorage(
+  manifest: Record<string, unknown>,
+  context: ConnectorManifestStorageContext = {}
+): {
   connectorId: string;
   storedManifest: Record<string, unknown>;
 } {
-  const connectorId = canonicalConnectorKeyFromManifest(manifest) ?? manifest.connector_id;
+  declaredLegacySourceIds(manifest);
+  const connectorId = storageConnectorIdOf(manifest);
   if (!isNonEmptyString(connectorId)) {
     throw invalidConnectorManifest("connector_id is required");
+  }
+  if (URL.canParse(connectorId)) {
+    // Known aliases have already resolved to slugs. Any remaining URL is unsupported as an operational
+    // key, whether or not the manifest carries a source declaration.
+    throw invalidConnectorManifest(
+      `connector_id ${connectorId} is a URL with no connector_key; register a connector key, and keep the URL as manifest_uri`
+    );
+  }
+  if (context.retainedConnectorId !== undefined && context.retainedConnectorId !== connectorId) {
+    throw invalidConnectorManifest("Declared legacy identity does not match the retained connector key");
   }
   const storedManifest: Record<string, unknown> = {
     ...cloneJson(manifest),
@@ -5486,25 +6129,44 @@ export function normalizeConnectorManifestForStorage(manifest: Record<string, un
       storedManifest.manifest_uri = originalConnectorId;
     }
   }
-  if (!isRecord(storedManifest.source_declaration) && isNonEmptyString(manifest.connector_id)) {
-    // `connector_id` is the local storage key after canonicalization. When a
-    // legacy manifest carried a URL-shaped identity in `manifest_uri`, retain
-    // that explicit URI as the SourceDeclaration identity instead of asking
-    // the projection to materialize a non-URI storage key (for example the
-    // local `codex` catalog entry).
-    const sourceId = isNonEmptyString(manifest.manifest_uri)
-      ? manifest.manifest_uri.trim()
-      : manifest.connector_id.trim();
+  // This optional Core extension treats an absent or null declaration as unspecified. Any nonnull
+  // declaration must validate; it cannot fall back to a retained declaration or compatibility mapping.
+  if (storedManifest.source_declaration !== undefined && storedManifest.source_declaration !== null) {
+    storedManifest.source_declaration = acceptedSourceDeclaration(storedManifest.source_declaration);
+  } else if (isRecord(storedManifest.source) && storedManifest.source.id !== undefined) {
+    const sourceId = storedManifest.source.id;
+    if (typeof sourceId !== "string" || /\s/.test(sourceId) || !URL.canParse(sourceId)) {
+      throw invalidConnectorManifest("source.id must be an absolute URI");
+    }
+    storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(storedManifest, {
+      connectorImplementationId: implementationIdOf(storedManifest, sourceId),
+      publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
+      sourceId,
+    });
+  } else if (context.retainedSourceDeclaration !== undefined) {
+    storedManifest.source_declaration = projectRetainedSourceDeclaration(storedManifest, context.retainedSourceDeclaration);
+  } else {
+    const ids = declaredLegacySourceIds(storedManifest);
+    if (ids.length === 0) return { connectorId, storedManifest };
+    if (ids.length !== 1) {
+      throw invalidConnectorManifest(`Connector ${connectorId} has no source declaration; register an explicit source_declaration or one legacy_source_ids identity`);
+    }
+    const sourceId = ids[0]!;
     storedManifest.source_declaration = snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(
       storedManifest,
       {
-        connectorImplementationId: isNonEmptyString(storedManifest.manifest_uri)
-          ? storedManifest.manifest_uri
-          : sourceId,
+        connectorImplementationId: implementationIdOf(storedManifest, sourceId),
         publisherId: LEGACY_CONNECTOR_PROJECTION_PUBLISHER_ID,
         sourceId,
       }
     );
+  }
+  const current = sourceIdOfDeclaration(sourceDeclarationOf(storedManifest));
+  const stated = isRecord(storedManifest.source) ? storedManifest.source.id : undefined;
+  const declaredSourceId = current !== undefined &&
+    (stated === current || context.retainedDeclaredSourceId === current) ? current : undefined;
+  if (declaredSourceId !== undefined) {
+    storedManifest.source_declaration = retainCollectionSourceIdentity(storedManifest.source_declaration, { declaredSourceId });
   }
   return { connectorId, storedManifest };
 }
@@ -5520,6 +6182,16 @@ export async function listRegisteredConnectorIds(): Promise<string[]> {
 }
 
 /**
+ * Canonical keys of every installed connector (vendored, signed-catalog and
+ * local sources; all are registered in the connector catalog). Tuning-namespace
+ * ownership uses it to give a key to the connector with the longest namespace.
+ */
+export async function listInstalledConnectorKeys(): Promise<string[]> {
+  const ids = await listRegisteredConnectorIds();
+  return [...new Set(ids.map((id) => canonicalConnectorKey(id) ?? id))];
+}
+
+/**
  * Get manifest by connector_id
  */
 export async function getConnectorManifest(connectorId: unknown): Promise<DbRow | null> {
@@ -5531,15 +6203,7 @@ export async function getConnectorManifest(connectorId: unknown): Promise<DbRow 
   if (!row) {
     return null;
   }
-  try {
-    return parseAndValidateConnectorManifestRow(row, connectorId);
-  } catch (err) {
-    const legacyAlias = await getLegacyLocalConnectorAliasManifest(connectorId);
-    if (legacyAlias) {
-      return legacyAlias;
-    }
-    throw err;
-  }
+  return parseAndValidateConnectorManifestRow(row, connectorId);
 }
 
 async function getConnectorManifestRow(connectorId: string): Promise<DbRow | null> {
@@ -5560,15 +6224,21 @@ function parseAndValidateConnectorManifestRow(row: DbRow, connectorId: unknown):
     if (!isNonEmptyString(row.manifest)) {
       throw invalidConnectorManifest("Stored connector manifest is missing");
     }
-    const manifest: unknown = JSON.parse(row.manifest);
+    const manifest: unknown = parseManifestJsonText(row.manifest);
     if (!isRecord(manifest)) {
       throw invalidConnectorManifest("Stored connector manifest must be an object");
     }
     // Read-path validation: skip the reference cursor_field sort-compat check
     // so stale DB manifests (pre-guardrail) still flow through to the records
-    // module's in-memory fallback. Registration-time paths enforce the full
-    // check; see validateConnectorManifest.
-    validateConnectorManifest(manifest, "connector_invalid", { skipCursorFieldSortCheck: true });
+    // module's in-memory fallback. The Collection Profile version/capability
+    // check is skipped too: a stored manifest stays readable, and the runtime
+    // refuses an unknown or unsupported capability before spawn.
+    // Registration-time paths enforce the full check; see
+    // validateConnectorManifest.
+    validateConnectorManifest(manifest, "connector_invalid", {
+      skipCollectionProfileCheck: true,
+      skipCursorFieldSortCheck: true,
+    });
     return manifest;
   } catch (cause: unknown) {
     const err = invalidConnectorManifest(
@@ -5578,19 +6248,6 @@ function parseAndValidateConnectorManifestRow(row: DbRow, connectorId: unknown):
     err.cause = cause;
     throw err;
   }
-}
-
-async function getLegacyLocalConnectorAliasManifest(connectorId: string): Promise<DbRow | null> {
-  const canonicalConnectorId = LEGACY_LOCAL_CONNECTOR_MANIFEST_ALIASES.get(connectorId);
-  if (!canonicalConnectorId) {
-    return null;
-  }
-  const canonicalRow = await getConnectorManifestRow(canonicalConnectorId);
-  if (!canonicalRow) {
-    return null;
-  }
-  const manifest = parseAndValidateConnectorManifestRow(canonicalRow, canonicalConnectorId);
-  return cloneJson(manifest);
 }
 
 export async function getManifestForStorageBinding(
@@ -5963,6 +6620,9 @@ export async function initiateGrant(
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
+    if (preparedOpts.deviceAuthorization === true) {
+      normalized.device_authorization = "issued";
+    }
     await createPendingConsent(deviceCode, userCode, normalized, expiresAt);
     const requestEventData = {
       access_mode: normalized.selection.access_mode || null,
@@ -6095,6 +6755,9 @@ async function initiateStagedGrantBatch(
     const verificationBaseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
     const expiresAt = expiresInIso(300);
 
+    if (opts.deviceAuthorization === true) {
+      batch.device_authorization = "issued";
+    }
     await createPendingConsent(deviceCode, userCode, batch, expiresAt);
     await emitSpineEvent({
       actor_id: batch.client.client_id,
@@ -6982,7 +7645,7 @@ async function persistApprovedBatchGrantAtomically({
     status: "succeeded",
     subject_id: subjectId,
     subject_type: "subject",
-    token_id: issuedPackageToken,
+    token_id: deriveTokenAuditId(issuedPackageToken),
     trace_id: traceContext.trace_id,
   });
 
@@ -7663,6 +8326,7 @@ export async function approveGrant(
     traceContext,
   });
 
+  crashPoint("consent-approve:after-commit");
   return { grant, token };
 }
 
@@ -7831,13 +8495,36 @@ export async function exchangeGrantScopedDeviceCode({
   }
 
   const request = parsePendingConsentParams(row);
+  if (request.device_authorization !== "issued") {
+    throw buildGrantScopedDeviceExchangeError("invalid_grant", "Device code is not redeemable", row);
+  }
   const requestClientId = isRecord(request.client) ? request.client.client_id : null;
   if (requestClientId !== clientId) {
     throw buildGrantScopedDeviceExchangeError("invalid_client", "device_code is not bound to this client_id", row);
   }
 
   await requireApprovedGrantScopedDeviceCode(row, deviceCode);
-  return buildGrantScopedDeviceTokenPayload(row, clientId);
+  const payload = await buildGrantScopedDeviceTokenPayload(row, clientId);
+  const consumedParams = JSON.stringify({ ...request, device_authorization: "consumed" });
+  // Compare the exact persisted request and token binding. Concurrent exchanges
+  // can validate the same snapshot, but only one may return the bearer.
+  const consumed = isPostgresStorageBackend()
+    ? await pgExec(
+        `UPDATE pending_consents SET params_json = $1::jsonb
+         WHERE device_code = $2 AND status = 'approved'
+           AND params_json = $3::jsonb AND token_id = $4`,
+        [consumedParams, deviceCode, row.params_json, row.token_id]
+      )
+    : execDynamicSqlAcknowledged(
+        `UPDATE pending_consents SET params_json = ?
+         WHERE device_code = ? AND status = 'approved'
+           AND params_json = ? AND token_id = ?`,
+        [consumedParams, deviceCode, row.params_json, row.token_id]
+      );
+  if (consumed.changes !== 1) {
+    throw buildGrantScopedDeviceExchangeError("invalid_grant", "Device code is already used or invalid", row);
+  }
+  return payload;
 }
 
 function isUsableAuthorizationCodePkceChallenge(challenge: unknown, method: unknown): boolean {
@@ -8059,21 +8746,24 @@ const postgresGrantPackageStore: GrantPackageStore = {
        WHERE package_id = $2 AND grant_id = $3 AND status = 'active'`,
       [revokedAt, packageId, grantId]
     ),
-  markPackageRevokedCascade: async ({ packageId, revokedAt }) => {
-    await pgExec(
-      "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-      [revokedAt, packageId]
-    );
-    await pgExec("UPDATE tokens SET revoked = TRUE WHERE package_id = $1", [packageId]);
-    await pgExec(
-      "UPDATE grant_package_members SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-      [revokedAt, packageId]
-    );
-    await pgExec(
-      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
-      [revokedAt, packageId]
-    );
-  },
+  markPackageRevokedCascade: ({ packageId, revokedAt }) =>
+    withPostgresTransaction(async (client) => {
+      // Lock refresh rows, tokens, members, then the parent to match refresh and consent redemption.
+      await client.query(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
+        [revokedAt, packageId]
+      );
+      crashPoint("package-revoke:in-cascade");
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE package_id = $1", [packageId]);
+      await client.query(
+        "UPDATE grant_package_members SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
+        [revokedAt, packageId]
+      );
+      await client.query(
+        "UPDATE grant_packages SET status = 'revoked', revoked_at = $1 WHERE package_id = $2 AND status = 'active'",
+        [revokedAt, packageId]
+      );
+    }),
 };
 
 /**
@@ -8201,10 +8891,14 @@ const sqliteGrantPackageStore: GrantPackageStore = {
   markMemberRevoked: ({ packageId, grantId, revokedAt }) =>
     exec(referenceQueries.authGrantPackageMembersMarkRevokedByGrant, [revokedAt, packageId, grantId]),
   markPackageRevokedCascade: ({ packageId, revokedAt }) => {
-    exec(referenceQueries.authGrantPackagesMarkRevoked, [revokedAt, packageId]);
-    exec(referenceQueries.authTokensRevokeByPackage, [packageId]);
-    exec(referenceQueries.authGrantPackageMembersMarkRevokedByPackage, [revokedAt, packageId]);
-    exec(referenceQueries.authOauthRefreshTokensRevokeByPackage, [revokedAt, packageId]);
+    transaction(() => {
+      // Keep the dependent-first order used by Postgres to avoid refresh/consent deadlocks.
+      exec(referenceQueries.authOauthRefreshTokensRevokeByPackage, [revokedAt, packageId]);
+      crashPoint("package-revoke:in-cascade");
+      exec(referenceQueries.authTokensRevokeByPackage, [packageId]);
+      exec(referenceQueries.authGrantPackageMembersMarkRevokedByPackage, [revokedAt, packageId]);
+      exec(referenceQueries.authGrantPackagesMarkRevoked, [revokedAt, packageId]);
+    });
   },
 };
 
@@ -8306,7 +9000,8 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
          created_at = excluded.created_at,
          expires_at = excluded.expires_at,
          issued_at = NULL,
-         consumed_at = NULL`,
+         consumed_at = NULL
+       WHERE oauth_authorization_codes.status NOT IN ('issued', 'consumed')`,
       [id, deviceCode, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, createdAt, expiresAt]
     ),
 };
@@ -8482,53 +9177,6 @@ const sqliteTokenStore: TokenStore = {
 
 function getTokenStore() {
   return isPostgresStorageBackend() ? postgresTokenStore : sqliteTokenStore;
-}
-
-async function issuePackageToken(
-  packageId: string,
-  subjectId: string,
-  clientId: string,
-  expiresAt: string | null = null,
-  meta: { traceContext?: TraceContext | null; source?: string } = {}
-): Promise<string> {
-  const packageRow = await getGrantPackageStore().getPackageById(packageId);
-  const grantPackage = normalizePackageRow(packageRow);
-  if (
-    !grantPackage ||
-    grantPackage.package_id !== packageId ||
-    grantPackage.subject_id !== subjectId ||
-    grantPackage.client_id !== clientId
-  ) {
-    throw buildOAuthAuthorizationCodeError(
-      "invalid_grant",
-      "Grant package binding is invalid; fresh consent is required"
-    );
-  }
-  const tokenId = generateToken();
-  await getGrantPackageStore().insertPackageToken({ clientId, expiresAt, packageId, subjectId, tokenId });
-
-  await emitSpineEvent({
-    actor_id: "pdpp_as",
-    actor_type: "authorization_server",
-    client_id: clientId,
-    data: {
-      grant_package_id: packageId,
-      issuance_path: meta.source || "hosted_mcp_package",
-      token_kind: "mcp_package",
-    },
-    event_type: "token.issued",
-    object_id: tokenId,
-    object_type: "token",
-    request_id: meta.traceContext?.request_id || undefined,
-    scenario_id: meta.traceContext?.scenario_id || undefined,
-    status: "succeeded",
-    subject_id: subjectId,
-    subject_type: "subject",
-    token_id: tokenId,
-    trace_id: meta.traceContext?.trace_id || undefined,
-  });
-
-  return tokenId;
 }
 
 function parsePackageJson(raw: unknown): Record<string, unknown> | null {
@@ -8715,19 +9363,16 @@ async function normalizePersistedPackageMemberSource(
 }
 
 /**
- * Persist one source-bounded child grant + access token for a hosted MCP
- * grant package. Mirrors the durable steps in `approveGrant` for one
- * `authorization_details[]` entry, without the consent-row / pending-consent
- * coupling. Returns `{ grant, token, expiresAt }`.
+ * Prepare one source-bounded hosted MCP child grant and its issuance event.
+ * No authority is persisted until every child is prepared successfully.
  *
  * The package envelope is a transport convenience — it does NOT change the
  * Core invariant that each issued grant is source-bounded.
  */
-async function persistChildGrantForPackage({
+function prepareChildGrantForPackage({
   request,
   registeredClient,
   subjectId,
-  storageBinding,
   resolvedStreams,
   traceContext,
   reviewDigest = null,
@@ -8736,7 +9381,6 @@ async function persistChildGrantForPackage({
   request: PendingRequest;
   registeredClient: RegisteredClient;
   subjectId: string;
-  storageBinding: StorageBinding;
   resolvedStreams: ResolvedGrantStream[];
   traceContext: TraceContext;
   /**
@@ -8758,7 +9402,7 @@ async function persistChildGrantForPackage({
    * flow — see as-authorize.ts's `buildPackageAndRedirect`).
    */
   reviewDigest?: string | null;
-}): Promise<{ grant: GrantEnvelope; token: string; expiresAt: string | null }> {
+}): { grant: GrantEnvelope; expiresAt: string | null; grantIssuedEvent: AuthSpineEventInput } {
   const { selection } = request;
 
   // Hosted MCP packages never carry ai_training; reject if a client tries.
@@ -8781,7 +9425,6 @@ async function persistChildGrantForPackage({
       ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
       : grantExpiresAt;
 
-  const persistedStorageBinding = normalizeStorageBinding(storageBinding);
   const snapshot = readRetainedSourceDeclarationSnapshot(request);
 
   const grant = materializeCoreResolvedGrant({
@@ -8799,21 +9442,7 @@ async function persistChildGrantForPackage({
     subjectId,
   }) as GrantEnvelope;
 
-  await getGrantPackageStore().insertChildGrant({
-    accessMode: selection.access_mode,
-    clientId: registeredClient.client_id,
-    expiresAt,
-    grantId,
-    grantJson: JSON.stringify(grant),
-    issuedAt,
-    scenarioId: isNonEmptyString(traceContext.scenario_id) ? traceContext.scenario_id : null,
-    storageBindingJson: serializeStorageBinding(persistedStorageBinding),
-    subjectId,
-    traceId: traceContext.trace_id,
-    trustSignalJson: serializeTrustSignal(registeredClient.trust_signal),
-  });
-
-  await emitSpineEvent({
+  const grantIssuedEvent: AuthSpineEventInput = {
     actor_id: "pdpp_as",
     actor_type: "authorization_server",
     client_id: registeredClient.client_id,
@@ -8840,14 +9469,155 @@ async function persistChildGrantForPackage({
     subject_id: subjectId,
     subject_type: "subject",
     trace_id: traceContext.trace_id,
-  });
+  };
 
-  const token = await issueToken(grantId, subjectId, registeredClient.client_id, expiresAt, {
-    source: "hosted_mcp_package_child",
-    traceContext,
-  });
+  return { expiresAt, grant, grantIssuedEvent };
+}
 
-  return { expiresAt, grant, token };
+
+interface PreparedHostedPackageChild {
+  grant: GrantEnvelope;
+  grantIssuedEvent: AuthSpineEventInput;
+  storageBinding: StorageBinding;
+  trustSignal: TrustSignal | null;
+  source: Record<string, unknown> | null;
+  connection_id: string | null;
+  token: string;
+}
+
+async function persistHostedPackageAtomically(input: {
+  children: PreparedHostedPackageChild[];
+  clientId: string;
+  createdAt: string;
+  packageEnvelope: Record<string, unknown>;
+  packageId: string;
+  packageEvents: (token: string) => AuthSpineEventInput[];
+  subjectId: string;
+  traceContext: TraceContext;
+}): Promise<string> {
+  const packageParams = [
+    input.packageId,
+    input.subjectId,
+    input.clientId,
+    JSON.stringify(input.packageEnvelope),
+    null,
+    input.traceContext.trace_id,
+    input.traceContext.scenario_id ?? null,
+    input.createdAt,
+    input.createdAt,
+  ];
+  const childParams = (child: PreparedHostedPackageChild) => [
+    child.grant.grant_id,
+    input.subjectId,
+    input.clientId,
+    serializeStorageBinding(child.storageBinding),
+    JSON.stringify(child.grant),
+    serializeTrustSignal(child.trustSignal),
+    child.grant.access_mode,
+    child.grant.issued_at,
+    child.grant.expires_at ?? null,
+    input.traceContext.trace_id,
+    input.traceContext.scenario_id ?? null,
+  ];
+  const tokenInput = (child: PreparedHostedPackageChild) => ({
+    clientId: input.clientId,
+    expiresAt: child.grant.expires_at ?? null,
+    grantId: child.grant.grant_id,
+    subjectId: input.subjectId,
+  });
+  const memberParams = (child: PreparedHostedPackageChild) => [
+    input.packageId,
+    child.grant.grant_id,
+    child.token,
+    JSON.stringify(child.source),
+    input.createdAt,
+  ];
+  const childEvents = (child: PreparedHostedPackageChild): AuthSpineEventInput[] => {
+    const tokenEvent = buildTokenIssuedEventInput({
+      ...tokenInput(child),
+      grant: child.grant,
+      tokenId: child.token,
+      traceContext: input.traceContext,
+    });
+    return [
+      child.grantIssuedEvent,
+      {
+        ...tokenEvent,
+        data: {
+          issuance_path: "hosted_mcp_package_child",
+          source: describeGrantSource(child.grant),
+          token_kind: "client",
+        },
+      },
+    ];
+  };
+  if (isPostgresStorageBackend()) {
+    return withPostgresTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO grant_packages(
+           package_id, subject_id, client_id, status, package_json,
+           parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
+         ) VALUES($1, $2, $3, 'active', $4::jsonb, $5, $6, $7, $8, $9, NULL)`,
+        packageParams
+      );
+      await forEachSequential(input.children, async (child) => {
+        await client.query(
+          `INSERT INTO grants(
+             grant_id, subject_id, client_id, storage_binding_json, grant_json,
+             trust_signal_json, access_mode, issued_at, expires_at, trace_id, scenario_id
+           ) VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11)`,
+          childParams(child)
+        );
+        child.token = (await insertPostgresGrantToken(client, tokenInput(child))).tokenId;
+        await client.query(
+          `INSERT INTO grant_package_members(
+             package_id, grant_id, token_id, source_json, status, added_at, revoked_at
+           ) VALUES($1, $2, $3, $4::jsonb, 'active', $5, NULL)`,
+          memberParams(child)
+        );
+        await forEachSequential(childEvents(child), async (event) => {
+          await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
+        });
+      });
+      const packageToken = generateToken();
+      await client.query(
+        `INSERT INTO tokens(token_id, grant_id, package_id, subject_id, client_id, token_kind, expires_at)
+         VALUES($1, NULL, $2, $3, $4, 'mcp_package', NULL)`,
+        [packageToken, input.packageId, input.subjectId, input.clientId]
+      );
+      await forEachSequential(input.packageEvents(packageToken), async (event) => {
+        await postgresEmitSpineEventInTransaction(client, event as SpineEventInput);
+      });
+      crashPoint("package-create:before-commit");
+      return packageToken;
+    });
+  }
+  // SQLite transactions must remain synchronous, including every spine insert.
+  return transaction(() => {
+    const db = getDb();
+    exec(referenceQueries.authGrantPackagesInsert, packageParams);
+    for (const child of input.children) {
+      exec(referenceQueries.authGrantsInsert, childParams(child));
+      child.token = insertSqliteGrantTokenInCurrentTransaction(tokenInput(child)).tokenId;
+      exec(referenceQueries.authGrantPackageMembersInsert, memberParams(child));
+      for (const event of childEvents(child)) {
+        emitRawSpineEvent(event as SpineEventInput, db);
+      }
+    }
+    const packageToken = generateToken();
+    exec(referenceQueries.authTokensInsertMcpPackage, [
+      packageToken,
+      input.packageId,
+      input.subjectId,
+      input.clientId,
+      null,
+    ]);
+    for (const event of input.packageEvents(packageToken)) {
+      emitRawSpineEvent(event as SpineEventInput, db);
+    }
+    crashPoint("package-create:before-commit");
+    return packageToken;
+  });
 }
 
 /**
@@ -8958,77 +9728,89 @@ export async function createHostedMcpGrantPackage({
     resolvedSources.push({ childRegisteredClient, request, resolvedStreams, storageBinding });
   });
 
-  await getGrantPackageStore().insertPackage({
-    approvedAt: createdAt,
-    clientId,
-    createdAt,
-    packageId,
-    packageJson: JSON.stringify(packageEnvelope),
-    parentPackageId: null,
-    scenarioId: traceContext.scenario_id,
-    subjectId,
-    traceId: traceContext.trace_id,
-  });
-
-  const childGrants: {
-    connection_id: string | null;
-    grant: GrantEnvelope;
-    source: Record<string, unknown> | null;
-    token: string;
-  }[] = [];
-  await forEachSequential(resolvedSources, async (resolved, index) => {
+  // Prepare all children without writes, then commit authority and events together.
+  const childGrants: PreparedHostedPackageChild[] = resolvedSources.map((resolved, index) => {
     const { childRegisteredClient, request, resolvedStreams, storageBinding } = resolved;
-    const { grant, token } = await persistChildGrantForPackage({
+    const { grant, grantIssuedEvent } = prepareChildGrantForPackage({
       grantExpiresAt: opts.grantExpiresAt ?? null,
       registeredClient: childRegisteredClient,
       request,
       resolvedStreams,
       reviewDigest: opts.reviewDigest ?? null,
-      storageBinding,
       subjectId,
       traceContext,
     });
     const grantedInstanceIds = Array.from(new Set(grant.streams.flatMap((stream) => stream.instance_ids ?? [])));
     const connectionId = grantedInstanceIds.length === 1 ? (grantedInstanceIds[0] ?? null) : null;
-    const source = describePackageMemberSource(grant, sourceMetadata[index]);
-    const addedAt = nowIso();
-    await getGrantPackageStore().insertPackageMember({
-      addedAt,
-      grantId: grant.grant_id,
-      packageId,
-      sourceJson: JSON.stringify(source),
-      tokenId: token,
-    });
-    childGrants.push({ connection_id: connectionId, grant, source, token });
+    return {
+      connection_id: connectionId,
+      grant,
+      grantIssuedEvent,
+      source: describePackageMemberSource(grant, sourceMetadata[index]),
+      storageBinding,
+      token: "",
+      trustSignal: childRegisteredClient.trust_signal ?? null,
+    };
   });
 
-  const packageToken = await issuePackageToken(packageId, subjectId, clientId, null, {
-    source: "hosted_mcp_package",
+  const packageToken = await persistHostedPackageAtomically({
+    children: childGrants,
+    clientId,
+    createdAt,
+    packageEnvelope,
+    packageId,
+    subjectId,
     traceContext,
-  });
-
-  await emitSpineEvent({
-    actor_id: "pdpp_as",
-    actor_type: "authorization_server",
-    client_id: clientId,
-    data: {
-      child_grant_ids: childGrants.map((entry) => entry.grant.grant_id),
-      sources: childGrants.map((entry) => entry.source),
-    },
-    event_type: "grant_package.issued",
-    object_id: packageId,
-    object_type: "grant_package",
-    request_id: traceContext.request_id,
-    scenario_id: traceContext.scenario_id,
-    status: "succeeded",
-    subject_id: subjectId,
-    subject_type: "subject",
-    token_id: packageToken,
-    trace_id: traceContext.trace_id,
+    packageEvents: (token) => [
+      {
+        actor_id: "pdpp_as",
+        actor_type: "authorization_server",
+        client_id: clientId,
+        data: {
+          grant_package_id: packageId,
+          issuance_path: "hosted_mcp_package",
+          token_kind: "mcp_package",
+        },
+        event_type: "token.issued",
+        object_id: deriveTokenAuditId(token),
+        object_type: "token",
+        request_id: traceContext.request_id,
+        scenario_id: traceContext.scenario_id,
+        status: "succeeded",
+        subject_id: subjectId,
+        subject_type: "subject",
+        token_id: deriveTokenAuditId(token),
+        trace_id: traceContext.trace_id,
+      },
+      {
+        actor_id: "pdpp_as",
+        actor_type: "authorization_server",
+        client_id: clientId,
+        data: {
+          child_grant_ids: childGrants.map((entry) => entry.grant.grant_id),
+          sources: childGrants.map((entry) => entry.source),
+        },
+        event_type: "grant_package.issued",
+        object_id: packageId,
+        object_type: "grant_package",
+        request_id: traceContext.request_id,
+        scenario_id: traceContext.scenario_id,
+        status: "succeeded",
+        subject_id: subjectId,
+        subject_type: "subject",
+        token_id: deriveTokenAuditId(token),
+        trace_id: traceContext.trace_id,
+      },
+    ],
   });
 
   return {
-    child_grants: childGrants,
+    child_grants: childGrants.map(({ connection_id, grant, source, token }) => ({
+      connection_id,
+      grant,
+      source,
+      token,
+    })),
     package: {
       ...packageEnvelope,
       child_grants: childGrants.map((entry) => ({
@@ -9648,6 +10430,7 @@ export async function revokeGrantPackage(
     }
     try {
       await revokeGrant(member.grant_id, context);
+      crashPoint("package-revoke:after-member-grant-revoked");
       const childRevokedAt = nowIso();
       await markGrantPackageMemberRevoked(packageId, member.grant_id, childRevokedAt);
       revokedChildGrants.push(member.grant_id);
@@ -9685,7 +10468,9 @@ export async function revokeGrantPackage(
   }
 
   const now = nowIso();
+  crashPoint("package-revoke:before-package-mark");
   await markGrantPackageRevoked(packageId, now);
+  crashPoint("package-revoke:after-package-mark");
 
   await emitSpineEvent({
     actor_id: "pdpp_as",
@@ -9793,6 +10578,7 @@ async function issueOrRecoverOAuthAuthorizationCode(
   if (!updated.changes) {
     return recoverIssuedOAuthAuthorizationCode(await oauthCodeStore.getByDeviceCode(deviceCode), binding);
   }
+  crashPoint("oauth-code:after-issue");
   return authorizationCodeDelivery({
     ...row,
     consumed_at: null,
@@ -9861,7 +10647,7 @@ export async function stageOAuthAuthorizationCodeRequest({
     state: state || null,
   };
 
-  await getOAuthCodeStore().upsertPending({
+  const updated = await getOAuthCodeStore().upsertPending({
     clientId: row.clientId,
     codeChallenge: row.codeChallenge,
     codeChallengeMethod: row.codeChallengeMethod,
@@ -9872,6 +10658,12 @@ export async function stageOAuthAuthorizationCodeRequest({
     redirectUri: row.redirectUri,
     state: row.state,
   });
+  if (!updated.changes) {
+    throw buildOAuthAuthorizationCodeError(
+      "invalid_request",
+      "OAuth authorization request was already issued or consumed and cannot be restaged"
+    );
+  }
 
   return { ...row, status: "pending" };
 }
@@ -9997,6 +10789,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
       if (consumed.rowCount !== 1) {
         throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
       }
+      crashPoint("oauth-exchange:after-consume-update");
       if (!refresh) {
         return;
       }
@@ -10036,6 +10829,7 @@ async function consumeOAuthAuthorizationCodeAtomically({
     if (!consumed.changes) {
       throw buildOAuthAuthorizationCodeError("invalid_grant", "Authorization code is invalid or already used");
     }
+    crashPoint("oauth-exchange:after-consume-update");
     if (!refresh) {
       return;
     }
@@ -10158,6 +10952,7 @@ export async function exchangeOAuthAuthorizationCode({
     refresh,
     tokenId: row.token_id,
   });
+  crashPoint("oauth-exchange:after-consume-commit");
   if (refresh) {
     response.refresh_token = refresh.refreshToken;
     response.access_token_expires_at = refreshAccessTokenExpiresAt(refresh.createdAt, refresh.expiresAt);
@@ -10233,13 +11028,13 @@ function refreshTokenIssuedEvent({
     },
     event_type: "token.issued",
     ...(grantId ? { grant_id: grantId } : {}),
-    object_id: tokenId,
+    object_id: deriveTokenAuditId(tokenId),
     object_type: "token",
     ...(scenarioId ? { scenario_id: scenarioId } : {}),
     status: "succeeded",
     subject_id: row.subject_id,
     subject_type: "subject",
-    token_id: tokenId,
+    token_id: deriveTokenAuditId(tokenId),
     ...(traceId ? { trace_id: traceId } : {}),
   };
 }
@@ -10758,11 +11553,54 @@ function buildConsentPackageGrant(
   };
 }
 
-function consentExchangeTokenIsActive(row: ConsentExchangeRow): boolean {
+interface BoundConsentExchangeRow extends ConsentExchangeRow {
+  token_client_id: string | null;
+  token_subject_id: string;
+}
+
+// A persisted token expiry is TEXT on both backends. Anything that is not a
+// parseable timestamp, including "", fails closed instead of comparing as NaN.
+function tokenExpiryIsActive(expiresAt: string | null): boolean {
+  if (expiresAt === null) {
+    return true;
+  }
+  const expiresAtMs = Date.parse(expiresAt);
+  return Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+}
+
+function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: DbRow): DbRow | null {
+  try {
+    // Same persisted grant and token binding checks that introspection applies.
+    return requirePersistedGrantState({
+      ...grantRow,
+      token_grant_id: row.grant_id,
+      token_client_id: row.token_client_id,
+      token_subject_id: row.token_subject_id,
+      token_expires_at: row.token_expires_at,
+    }).grant;
+  } catch (error: unknown) {
+    if (
+      isAuthError(error) &&
+      (error.code === "grant_invalid" || error.code === "authorization_state.unsupported_legacy_shape")
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+function consentExchangePackageBindingMatches(row: BoundConsentExchangeRow, packageRow: DbRow): boolean {
+  return Boolean(
+    requireCurrentPackageEnvelope(packageRow) &&
+      packageRow.package_id === row.package_id &&
+      packageRow.subject_id === row.token_subject_id &&
+      packageRow.client_id === row.token_client_id
+  );
+}
+
+function consentExchangeTokenIsActive(row: BoundConsentExchangeRow): boolean {
   return (
-    !row.token_revoked &&
-    (!row.token_expires_at || new Date(row.token_expires_at).getTime() > Date.now()) &&
-    Boolean(row.grant_id) !== Boolean(row.package_id)
+    !row.token_revoked && tokenExpiryIsActive(row.token_expires_at) && Boolean(row.grant_id) !== Boolean(row.package_id)
   );
 }
 
@@ -10816,6 +11654,7 @@ export async function createConsentExchangeCode({
          ) VALUES($1, $2, $3, $4, $5, NULL)`,
         [codeHash, proofHash, token, createdAt, expiresAt]
       );
+      crashPoint("consent-exchange:before-create-commit");
     });
   } else {
     transaction(() => {
@@ -10825,6 +11664,7 @@ export async function createConsentExchangeCode({
         token,
       ]);
       exec(referenceQueries.authConsentExchangeCodesInsert, [codeHash, proofHash, token, createdAt, expiresAt]);
+      crashPoint("consent-exchange:before-create-commit");
     });
   }
   return codeSecret;
@@ -10846,14 +11686,17 @@ function consentExchangeRedeemedReason(row: ConsentExchangeRow, proofHash: strin
 
 async function loadPostgresConsentExchangeGrant(
   client: PostgresTransactionClient,
-  row: ConsentExchangeRow
+  row: BoundConsentExchangeRow
 ): Promise<
   | { ok: false; reason: "revoked" | "unknown" }
   | { grant: Record<string, unknown>; grantId?: string; ok: true; packageId?: string }
 > {
   if (row.grant_id) {
     const grantResult = await client.query<DbRow>(
-      `SELECT grant_id, grant_json::text AS grant_json
+      `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
+              client_id AS grant_client_id, access_mode AS grant_access_mode,
+              expires_at AS grant_expires_at, grant_json::text AS grant_json,
+              storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
       FOR SHARE`,
@@ -10863,20 +11706,20 @@ async function loadPostgresConsentExchangeGrant(
     if (!(grantRow && isNonEmptyString(grantRow.grant_json))) {
       return { ok: false, reason: "revoked" };
     }
-    const parsed: unknown = JSON.parse(grantRow.grant_json);
-    if (!isRecord(parsed) || parsed.grant_id !== row.grant_id) {
+    const parsed = loadConsentExchangeBoundGrant(row, grantRow);
+    if (!parsed) {
       return { ok: false, reason: "unknown" };
     }
     return { grant: parsed, grantId: row.grant_id, ok: true };
   }
   const packageResult = await client.query<DbRow>(
-    `SELECT package_id
+    `SELECT package_id, subject_id, client_id, package_json::text AS package_json
      FROM grant_packages
     WHERE package_id = $1 AND status = 'active'
     FOR SHARE`,
     [row.package_id]
   );
-  if (!packageResult.rows[0]) {
+  if (!packageResult.rows[0] || !consentExchangePackageBindingMatches(row, packageResult.rows[0])) {
     return { ok: false, reason: "revoked" };
   }
   const members = await client.query<GrantPackageMemberRow>(
@@ -10922,9 +11765,10 @@ export async function consumeConsentExchangeCode(
     ? await withPostgresTransaction(
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This transaction deliberately keeps row lock, active-authority validation, envelope reconstruction, and first-redemption transition in one auditable atomic unit.
         async (client) => {
-          const selected = await client.query<ConsentExchangeRow>(
+          const selected = await client.query<BoundConsentExchangeRow>(
             `SELECT c.code_hash, c.proof_hash, c.token_id, c.created_at, c.expires_at,
                   c.redeemed_at, t.grant_id, t.package_id,
+                  t.subject_id AS token_subject_id, t.client_id AS token_client_id,
                   t.revoked AS token_revoked, t.expires_at AS token_expires_at
              FROM consent_exchange_codes c
              JOIN tokens t ON t.token_id = c.token_id
@@ -10959,6 +11803,7 @@ export async function consumeConsentExchangeCode(
               [redeemedAt, codeHash]
             );
           }
+          crashPoint("consent-exchange:before-redeem-commit");
           return {
             grant: loaded.grant,
             ok: true as const,
@@ -10970,7 +11815,9 @@ export async function consumeConsentExchangeCode(
     : transaction(
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: SQLite mirrors the PostgreSQL atomic unit so authority validation and first redemption cannot be split across transactions.
         () => {
-          const row = getOne<ConsentExchangeRow>(referenceQueries.authConsentExchangeCodesGetForRedemption, [codeHash]);
+          const row = getOne<BoundConsentExchangeRow>(referenceQueries.authConsentExchangeCodesGetForRedemption, [
+            codeHash,
+          ]);
           if (!row) {
             return { ok: false as const, reason: "unknown" };
           }
@@ -10995,15 +11842,22 @@ export async function consumeConsentExchangeCode(
             if (!(grantRow && grantRow.status === "active" && isNonEmptyString(grantRow.grant_json))) {
               return { ok: false as const, reason: "revoked" };
             }
-            const parsed: unknown = JSON.parse(grantRow.grant_json);
-            if (!isRecord(parsed) || parsed.grant_id !== row.grant_id) {
+            const parsed = loadConsentExchangeBoundGrant(row, grantRow);
+            if (!parsed) {
               return { ok: false as const, reason: "unknown" };
             }
             grant = parsed;
             grantId = row.grant_id;
           } else {
             const packageRow = sqliteGrantPackageStore.getPackageById(row.package_id || "") as DbRow | null;
-            if (!(packageRow && packageRow.status === "active" && row.package_id)) {
+            if (
+              !(
+                packageRow &&
+                packageRow.status === "active" &&
+                row.package_id &&
+                consentExchangePackageBindingMatches(row, packageRow)
+              )
+            ) {
               return { ok: false as const, reason: "revoked" };
             }
             const members = sqliteGrantPackageStore.listAllMembers(row.package_id) as readonly GrantPackageMemberRow[];
@@ -11013,6 +11867,7 @@ export async function consumeConsentExchangeCode(
           if (!row.redeemed_at) {
             exec(referenceQueries.authConsentExchangeCodesMarkRedeemed, [redeemedAt, codeHash]);
           }
+          crashPoint("consent-exchange:before-redeem-commit");
           return {
             grant,
             ok: true as const,
@@ -11021,6 +11876,7 @@ export async function consumeConsentExchangeCode(
           };
         }
       );
+  crashPoint("consent-exchange:after-redeem-commit");
   return result;
 }
 
@@ -11458,7 +12314,6 @@ function buildOwnerDeviceConsentApprovedEvent({
 
 function buildOwnerDeviceTokenIssuedEvent({
   clientId,
-  pending,
   subjectId,
   token,
   traceContext,
@@ -11476,15 +12331,14 @@ function buildOwnerDeviceTokenIssuedEvent({
     data: {
       issuance_path: "owner_device_flow",
       token_kind: "owner",
-      user_code: pending.user_code,
     },
     event_type: "token.issued",
-    object_id: token,
+    object_id: deriveTokenAuditId(token),
     object_type: "token",
     status: "succeeded",
     subject_id: subjectId,
     subject_type: "subject",
-    token_id: token,
+    token_id: deriveTokenAuditId(token),
     ...ownerDeviceTraceEventFields(traceContext),
   };
 }
@@ -11697,33 +12551,38 @@ export async function issueToken(
   meta: { traceContext?: TraceContext | null; source?: string } = {}
 ): Promise<string> {
   if (isPostgresStorageBackend()) {
-    const { tokenId, grantRow, persistedGrant } = await withPostgresTransaction((client) =>
-      insertPostgresGrantToken(client, { clientId, expiresAt, grantId, subjectId })
-    );
+    return withPostgresTransaction(async (client) => {
+      const { tokenId, grantRow, persistedGrant } = await insertPostgresGrantToken(client, {
+        clientId,
+        expiresAt,
+        grantId,
+        subjectId,
+      });
 
-    await emitSpineEvent({
-      actor_id: "pdpp_as",
-      actor_type: "authorization_server",
-      client_id: clientId,
-      data: {
-        issuance_path: meta.source || "grant",
-        source: describeGrantSource(persistedGrant),
-        token_kind: "client",
-      },
-      event_type: "token.issued",
-      grant_id: grantId,
-      object_id: tokenId,
-      object_type: "token",
-      request_id: meta.traceContext?.request_id || undefined,
-      scenario_id: meta.traceContext?.scenario_id || grantRow.scenario_id || undefined,
-      status: "succeeded",
-      subject_id: subjectId,
-      subject_type: "subject",
-      token_id: tokenId,
-      trace_id: meta.traceContext?.trace_id || grantRow.trace_id || undefined,
+      await postgresEmitSpineEventInTransaction(client, {
+        actor_id: "pdpp_as",
+        actor_type: "authorization_server",
+        client_id: clientId,
+        data: {
+          issuance_path: meta.source || "grant",
+          source: describeGrantSource(persistedGrant),
+          token_kind: "client",
+        },
+        event_type: "token.issued",
+        grant_id: grantId,
+        object_id: deriveTokenAuditId(tokenId),
+        object_type: "token",
+        request_id: meta.traceContext?.request_id || null,
+        scenario_id: meta.traceContext?.scenario_id || grantRow.scenario_id || null,
+        status: "succeeded",
+        subject_id: subjectId,
+        subject_type: "subject",
+        token_id: deriveTokenAuditId(tokenId),
+        trace_id: meta.traceContext?.trace_id || grantRow.trace_id || null,
+      });
+
+      return tokenId;
     });
-
-    return tokenId;
   }
 
   // better-sqlite3 transactions must be synchronous. We prepare the body as a
@@ -11750,14 +12609,14 @@ export async function issueToken(
       },
       event_type: "token.issued",
       grant_id: grantId,
-      object_id: tokenId,
+      object_id: deriveTokenAuditId(tokenId),
       object_type: "token",
       request_id: meta.traceContext?.request_id || undefined,
       scenario_id: meta.traceContext?.scenario_id || grantRow.scenario_id || undefined,
       status: "succeeded",
       subject_id: subjectId,
       subject_type: "subject",
-      token_id: tokenId,
+      token_id: deriveTokenAuditId(tokenId),
       trace_id: meta.traceContext?.trace_id || grantRow.trace_id || undefined,
     });
 
@@ -11781,17 +12640,16 @@ async function issueOwnerTokenRecord(
     data: {
       issuance_path: "owner_device_flow",
       token_kind: "owner",
-      ...(meta.userCode ? { user_code: meta.userCode } : {}),
     },
     event_type: "token.issued",
-    object_id: tokenId,
+    object_id: deriveTokenAuditId(tokenId),
     object_type: "token",
     request_id: meta.traceContext?.request_id || undefined,
     scenario_id: meta.traceContext?.scenario_id || undefined,
     status: "succeeded",
     subject_id: subjectId,
     subject_type: "subject",
-    token_id: tokenId,
+    token_id: deriveTokenAuditId(tokenId),
     trace_id: meta.traceContext?.trace_id || undefined,
   });
   return { expiresAt, tokenId };
@@ -11944,7 +12802,7 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
   }
 
   // Check expiry
-  if (row.expires_at && new Date(row.expires_at) < new Date()) {
+  if (!tokenExpiryIsActive(row.expires_at)) {
     return {
       active: false,
       inactive_reason: row.token_kind === "client" ? "grant_expired" : "token_expired",
@@ -12058,18 +12916,26 @@ async function requireRevocablePersistedGrant(
 }
 
 async function revokeGrantStorage(grantId: string): Promise<void> {
+  // One transaction: a kill between statements rolls back the whole cascade.
+  // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
   if (isPostgresStorageBackend()) {
-    await pgExec("UPDATE grants SET status = 'revoked' WHERE grant_id = $1", [grantId]);
-    await pgExec("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1", [grantId]);
-    await pgExec(
-      "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
-      [nowIso(), grantId]
-    );
+    await withPostgresTransaction(async (client) => {
+      await client.query(
+        "UPDATE oauth_refresh_tokens SET status = 'revoked', revoked_at = $1 WHERE grant_id = $2 AND status = 'active'",
+        [nowIso(), grantId]
+      );
+      crashPoint("grant-revoke:in-cascade");
+      await client.query("UPDATE tokens SET revoked = TRUE WHERE grant_id = $1", [grantId]);
+      await client.query("UPDATE grants SET status = 'revoked' WHERE grant_id = $1", [grantId]);
+    });
     return;
   }
-  exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
-  exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
-  exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
+  transaction(() => {
+    exec(referenceQueries.authOauthRefreshTokensRevokeByGrant, [nowIso(), grantId]);
+    crashPoint("grant-revoke:in-cascade");
+    exec(referenceQueries.authTokensRevokeByGrant, [grantId]);
+    exec(referenceQueries.authGrantsMarkRevoked, [grantId]);
+  });
 }
 
 async function emitGrantRevoked(

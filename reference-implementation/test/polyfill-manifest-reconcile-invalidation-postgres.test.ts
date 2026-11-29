@@ -35,7 +35,7 @@
  * checkpoint.
  *
  * Target for local runs:
- *   docker run --rm -d --name pg-pilot -p 55463:5432 \
+ *   docker run --rm -d --name pg-pilot --log-driver none -p 55463:5432 \
  *     -e POSTGRES_USER=pdpp -e POSTGRES_PASSWORD=pdpp \
  *     -e POSTGRES_DB=pdpp_pilot \
  *     pgvector/pgvector:pg16
@@ -43,6 +43,7 @@
  *     node --import tsx --test test/polyfill-manifest-reconcile-invalidation-postgres.test.ts
  */
 
+import { FIXTURE_PUBLISHER } from "./helpers/fixture-source-declaration.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -91,7 +92,7 @@ if (POSTGRES_URL) {
       ...manifest,
       source_declaration: snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest(manifest, {
         connectorImplementationId: MANIFEST_URI,
-        publisherId: "https://pdpp.dev/reference-implementation",
+        publisherId: FIXTURE_PUBLISHER,
         sourceId: MANIFEST_URI,
       }),
     };

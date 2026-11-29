@@ -65,7 +65,7 @@ const knownTimestampFields = new Set([
 
 const dateOnlyPattern = /^(\d{4})-(\d{2})-(\d{2})$/
 const dateTimePattern =
-  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/
 
 export function deriveTimeline(
   read: TimelineRead,
@@ -253,7 +253,7 @@ function parseTimestamp(
   const dateOnlyMatch = value.match(dateOnlyPattern)
   if (dateOnlyMatch) {
     const [, year, month, day] = dateOnlyMatch
-    const milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+    const milliseconds = utcCalendarDay(year, month, day)
     return isValidCalendarDay(year, month, day, milliseconds)
       ? milliseconds
       : null
@@ -268,7 +268,8 @@ function parseTimestamp(
   if (!isValidCalendarDay(year, month, day)) {
     return null
   }
-  const milliseconds = Date.parse(value)
+  const atMillisecondPrecision = value.replace(/(\.\d{3})\d+(?=Z|[+-])/, "$1")
+  const milliseconds = Date.parse(atMillisecondPrecision)
   return isValidTimestamp(milliseconds) ? milliseconds : null
 }
 
@@ -346,11 +347,17 @@ function isDateLikeFieldName(name: string): boolean {
   )
 }
 
+// Date.UTC treats years 0–99 as 1900–1999. This input already has a four-digit year.
+function utcCalendarDay(year: string, month: string, day: string): number {
+  const date = new Date(0)
+  return date.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
+}
+
 function isValidCalendarDay(
   year: string,
   month: string,
   day: string,
-  milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+  milliseconds = utcCalendarDay(year, month, day)
 ): boolean {
   if (!isValidTimestamp(milliseconds)) {
     return false
