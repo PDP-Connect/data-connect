@@ -1139,3 +1139,17 @@ test("the requesting app keeps the logo already approved by the server trust pat
   assert.equal(mark.querySelector("img")?.getAttribute("src"), sample.client.logo);
   assert.equal(mark.querySelector(".pdpp-monogram"), null);
 });
+
+
+test("an unknown client trust value stays unverified", () => {
+  const unknown = buildConsentDemoModel("normal");
+  unknown.client.trust = "unexpected-trust";
+  const view = render(createElement(ConsentScreen, {
+    model: unknown,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  assert.ok(view.getByText(/· not verified$/));
+  assert.match(view.container.textContent ?? "", /could not confirm/);
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
+});
