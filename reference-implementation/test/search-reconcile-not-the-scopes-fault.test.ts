@@ -31,6 +31,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
 let usingPostgres = false;
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const CONNECTOR_ID = "reconcile-not-the-scopes-fault";
 
 interface DirtyRow {
@@ -180,13 +181,16 @@ async function scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure(): Prom
 
   const previousWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
   process.env.PDPP_INGEST_LOCK_WAIT_MS = "20";
-  const release = Promise.withResolvers<void>();
-  const holder = withConnectorInstanceWrite("cin_slow_holder", () => release.promise);
+  let releaseHolder!: () => void;
+  const released = new Promise<void>((resolve) => {
+    releaseHolder = resolve;
+  });
+  const holder = withConnectorInstanceWrite("cin_slow_holder", () => released);
   try {
     const round = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 5000, pageSize: 10 });
     assert.equal(round.failed, 0, "waiting out the lock wait behind a slow holder is not the scope's failure");
   } finally {
-    release.resolve();
+    releaseHolder();
     await holder;
     if (previousWait === undefined) {
       delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
@@ -235,11 +239,11 @@ test("a refused writer during reconcile does not count against the scope (SQLite
   withSqlite(scenarioBusyWriterQueueIsNotTheScopesFailure));
 test("only the embedding job that ran past the deadline counts against its scope (SQLite)", () =>
   withSqlite(scenarioOnlyTheJobThatRanPastTheDeadlineCounts));
-test("a refused writer during reconcile does not count against the scope (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, () =>
+test("a refused writer during reconcile does not count against the scope (PostgreSQL)", { skip: POSTGRES_SKIP }, () =>
   withPostgres(scenarioBusyWriterQueueIsNotTheScopesFailure));
-test("only the embedding job that ran past the deadline counts against its scope (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, () =>
+test("only the embedding job that ran past the deadline counts against its scope (PostgreSQL)", { skip: POSTGRES_SKIP }, () =>
   withPostgres(scenarioOnlyTheJobThatRanPastTheDeadlineCounts));
 test("a wait that times out behind a slow holder does not count against the scope (SQLite)", () =>
   withSqlite(scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure));
-test("a wait that times out behind a slow holder does not count against the scope (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, () =>
+test("a wait that times out behind a slow holder does not count against the scope (PostgreSQL)", { skip: POSTGRES_SKIP }, () =>
   withPostgres(scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure));
