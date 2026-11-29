@@ -788,3 +788,29 @@ test("a job the child never starts still times out, and the deadline log names q
   assert.equal(detail.run_ms, 0);
   assert.ok(!line.includes("twelve chars"));
 });
+
+test("a waiting job's queue timer does not tear down a child that is busy running another job; the running job takes the blame", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 60, termGraceMs: 60_000 });
+  const outcome = (job: Promise<unknown>) =>
+    job.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+    );
+  const running = executor.embed("running", "backend-a", {});
+  const runningOutcome = outcome(running);
+  const child = children[0];
+  assert.ok(child);
+  await delay(10);
+  const waiting = executor.embed("waiting", "backend-a", {});
+  const waitingOutcome = outcome(waiting);
+  await delay(30);
+  child.reply({ ...JSON.parse(child.writes[0] ?? "{}"), started: true });
+  await delay(40);
+  assert.deepEqual(child.signals, [], "the waiting job's queue timer (60 ms after its submit) passed; the child is busy, not silent");
+  await delay(45);
+  assert.deepEqual(child.signals, ["SIGTERM"], "the running job's own run deadline began the teardown");
+  child.exit(0, "SIGTERM");
+  assert.equal(await runningOutcome, "transformer_deadline");
+  assert.equal(await waitingOutcome, "transformer_session_restarted");
+});

@@ -325,6 +325,12 @@ export class LocalTransformerExecutor {
   #deadlineTimer(session: ChildSession, jobId: string): ReturnType<typeof setTimeout> {
     return setTimeout(() => {
       const pending = this.#pending.get(jobId);
+      if (pending && pending.startedAt === null && this.#childIsRunningAJob(session)) {
+        // Still queued behind a job the child is working on. That job's own
+        // run deadline bounds the wait, so this is not a silent child.
+        pending.timer = this.#deadlineTimer(session, jobId);
+        return;
+      }
       if (pending) {
         const now = Date.now();
         const startedAt = pending.startedAt;
@@ -340,6 +346,15 @@ export class LocalTransformerExecutor {
       session.deadlineJobId ??= jobId;
       this.#beginTermination(session, "transformer_deadline").catch(() => undefined);
     }, this.#deadlineMs);
+  }
+
+  #childIsRunningAJob(session: ChildSession): boolean {
+    for (const job of this.#pending.values()) {
+      if (job.generation === session.generation && job.startedAt !== null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async close(): Promise<void> {
