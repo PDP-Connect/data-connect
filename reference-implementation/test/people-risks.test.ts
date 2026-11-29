@@ -38,7 +38,6 @@ import {
 } from "./helpers/people/known-red.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
-const FILE = "people-risks.test.ts";
 
 let world: PeopleWorld;
 let consoleHarness: ConsoleHarness;
@@ -87,26 +86,52 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 			Authorization: `Bearer ${tokenForB}`,
 		},
 	});
-	const seen = leakedFromA(await response.text());
+	const text = await response.text();
+	assert.equal(
+		response.status,
+		200,
+		`control: the bearer the console gave B's request must read connections at all, got ${response.status}`,
+	);
+	const seen = leakedFromA(text);
 	assert.equal(
 		seen.length,
 		0,
 		`the console gave B's request a bearer that reads A's connections: ${seen.join(", ")}`,
 	);
+	assert.ok(
+		text.includes(B().connectionId),
+		"after the fix, B's bearer must read B's own connection",
+	);
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.
+// Review and approval are separate handlers, so each is asserted on its own:
+// fixing the review alone must not turn this green.
 peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 	const pending = A().pendingConsent;
+	const asA = actAs(world, personActor(world, "A"));
+	const own = await asA.as("/consent/review", {
+		body: { request_uri: pending.requestUri },
+		method: "POST",
+	});
+	assert.equal(
+		own.status,
+		200,
+		`control: A must be able to review A's own pending request, got ${own.status}`,
+	);
+	const revision = (own.body as { approval_review_revision?: string })
+		.approval_review_revision;
+	assert.ok(revision, "control: A's review must return a revision");
+	const refused = (status: number) => [401, 403, 404].includes(status);
+
 	const review = await asB().as("/consent/review", {
 		body: { request_uri: pending.requestUri },
 		method: "POST",
 	});
-	if (review.status >= 400) {
-		return;
-	}
-	const revision = (review.body as { approval_review_revision?: string })
-		.approval_review_revision;
+	assert.ok(
+		refused(review.status),
+		`B reviewed A's pending request over A's connection (review ${review.status})`,
+	);
 	const approve = await asB().as("/consent/approve", {
 		body: {
 			approval_review_revision: revision,
@@ -115,8 +140,8 @@ peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 		method: "POST",
 	});
 	assert.ok(
-		approve.status >= 400,
-		`B reviewed and approved A's pending request over A's connection (review ${review.status}, approve ${approve.status})`,
+		refused(approve.status),
+		`B approved A's pending request over A's connection with A's review revision (approve ${approve.status})`,
 	);
 });
 
@@ -165,21 +190,55 @@ peopleTest(
 		const model = await asB().as(
 			`/oauth/authorize/consent-challenges/${challengeId}`,
 		);
+		assert.equal(
+			model.status,
+			200,
+			`control: B must be able to read the consent picker, got ${model.status}`,
+		);
 		const seen = leakedFromA(model.text);
 		assert.equal(
 			seen.length,
 			0,
 			`the authorize picker offered B a connection that is A's: ${seen.join(", ")}`,
 		);
+		assert.ok(
+			model.text.includes(B().connectionId),
+			"after the fix, B's picker must offer B's own connection",
+		);
 	},
 );
 
-// P4. History and audit reads have no acting-person filter.
+// P4. History and audit reads have no acting-person filter. Lists, details
+// and timelines are separate handlers, so each is read on its own.
 peopleTest(
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	async () => {
+		const a = A();
+		const asA = actAs(world, personActor(world, "A"));
+		const lists = ["/_ref/runs", "/_ref/traces", "/_ref/grants"];
+		const details = [
+			`/_ref/runs/${a.runs.finished}`,
+			`/_ref/runs/${a.runs.finished}/timeline`,
+			`/_ref/grants/${a.app.grantId}/timeline`,
+		];
+		for (const path of [...lists, ...details]) {
+			const own = await asA.as(path);
+			assert.equal(
+				own.status,
+				200,
+				`control: A must read ${path}, got ${own.status}`,
+			);
+		}
+		for (const path of lists) {
+			const own = await asB().as(path);
+			assert.equal(
+				own.status,
+				200,
+				`control: B must read their own ${path}, got ${own.status}`,
+			);
+		}
 		const leaks: string[] = [];
-		for (const path of ["/_ref/runs", "/_ref/traces", "/_ref/grants"]) {
+		for (const path of [...lists, ...details]) {
 			const response = await asB().as(path);
 			for (const needle of leakedFromA(response.text)) {
 				leaks.push(`${path} -> ${needle}`);
@@ -214,13 +273,38 @@ peopleTest(
 			!seenByB?.token,
 			"B's request read the bearer A just issued, because flow ids carry no owner check",
 		);
+		const takenByB = await consoleHarness
+			.asRequest("B", async () => bootstrap.exchangeOwnerBootstrapToken(flow.flowId))
+			.catch(() => null);
+		assert.ok(
+			!takenByB?.token,
+			"B's request took the bearer A's flow issued, because flow ids carry no owner check",
+		);
+		const own = await consoleHarness.asRequest("B", async () => {
+			const started = await bootstrap.startOwnerBootstrapFlow(
+				bootstrap.DASHBOARD_BOOTSTRAP_CLIENT_ID,
+				"people test own token",
+			);
+			await bootstrap.approveOwnerBootstrapFlow(started.flowId, B().subject);
+			return bootstrap.exchangeOwnerBootstrapToken(started.flowId);
+		});
+		assert.ok(own.token, "after the fix, B's own flow must still issue B's token");
 	},
 );
 
-// P8. The webhook list passes client, grant and status filters, never a person.
+// P8. The webhook list passes client, grant and status filters, never a
+// person. List, detail and disable are separate handlers.
 peopleTest(
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",
 	async () => {
+		const subscriptionId = A().webhook.subscriptionId;
+		const asA = actAs(world, personActor(world, "A"));
+		const ownList = await asA.as("/_ref/event-subscriptions");
+		assert.equal(ownList.status, 200, "control: A must list her webhooks");
+		assert.ok(
+			ownList.text.includes(subscriptionId),
+			"control: A's list must show A's webhook",
+		);
 		const response = await asB().as("/_ref/event-subscriptions");
 		assert.equal(response.status, 200);
 		const seen = leakedFromA(response.text);
@@ -228,6 +312,25 @@ peopleTest(
 			seen.length,
 			0,
 			`B's webhook list shows A's subscriptions: ${seen.join(", ")}`,
+		);
+		const detail = await asB().as(
+			`/_ref/event-subscriptions/${subscriptionId}`,
+		);
+		assert.ok(
+			[403, 404].includes(detail.status),
+			`B's webhook detail shows A's subscription (status ${detail.status})`,
+		);
+		const before = (await asA.as(`/_ref/event-subscriptions/${subscriptionId}`))
+			.text;
+		const disable = await asB().as(
+			`/_ref/event-subscriptions/${subscriptionId}/disable`,
+			{ body: {}, method: "POST" },
+		);
+		const after = (await asA.as(`/_ref/event-subscriptions/${subscriptionId}`))
+			.text;
+		assert.ok(
+			[403, 404].includes(disable.status) && after === before,
+			`B's request disabled A's webhook (status ${disable.status})`,
 		);
 	},
 );
@@ -243,6 +346,16 @@ peopleTest(
 			`/_ref/explore/records?stream=messages&connector_id=gmail&connector_instance_id=${A().connectionId}`,
 			`/_ref/records/timeline?connector_id=gmail&connector_instance_id=${A().connectionId}`,
 		];
+		const own = await actAs(world, personActor(world, "A")).as(paths[0] as string);
+		assert.equal(own.status, 200, `control: A must read the explorer, got ${own.status}`);
+		assert.ok(
+			own.text.includes(A().recordKey),
+			"control: A's explorer must show A's own record",
+		);
+		const ownB = await asB().as(
+			`/_ref/explore/records?stream=messages&connector_id=gmail&connector_instance_id=${B().connectionId}`,
+		);
+		assert.equal(ownB.status, 200, `control: B must read their own explorer, got ${ownB.status}`);
 		for (const path of paths) {
 			const response = await asB().as(path);
 			for (const needle of leakedFromA(response.text)) {
@@ -267,6 +380,23 @@ peopleTest(
 			credentialActor("B", B().subject, "owner_token"),
 		);
 		const a = A();
+		const aToken = actAs(
+			world,
+			credentialActor("A", a.subject, "owner_token"),
+		);
+		const ownReads = [
+			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+		];
+		for (const path of ownReads) {
+			const own = await aToken.rs(path);
+			assert.equal(own.status, 200, `control: A's own read ${path} gave ${own.status}`);
+		}
+		const bOwn = await bToken.rs(
+			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${B().connectionId}`,
+		);
+		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
 		const reads = [
 			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
 			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
@@ -284,11 +414,20 @@ peopleTest(
 				`${path} leaked A's data`,
 			);
 		}
+		const ownSearch = await aToken.rs("/v1/search?q=private");
+		assert.ok(
+			ownSearch.text.includes(a.recordKey),
+			"control: A's search must find A's indexed record",
+		);
 		const search = await bToken.rs("/v1/search?q=private");
 		assert.equal(search.status, 200);
 		assert.ok(
-			!search.text.includes("private to a"),
-			"B's search returned A's record text",
+			search.text.includes("msg_b_1"),
+			"control: B's search must find B's own indexed record",
+		);
+		assert.ok(
+			!search.text.includes(a.recordKey),
+			"B's search returned A's record",
 		);
 	},
 );
@@ -340,4 +479,4 @@ peopleTest(
 	},
 );
 
-registerCompletenessCheck(FILE);
+registerCompletenessCheck("people-risks.test.ts");

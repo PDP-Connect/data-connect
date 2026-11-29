@@ -13,9 +13,14 @@ import { actAs, credentialActor, personActor } from "./actors.ts";
 import type { PeopleWorld } from "./world.ts";
 
 export interface Replayed {
+	/** True when a mutation by B changed what A's own reads return. */
+	readonly changedA: boolean;
 	readonly leaked: readonly string[];
 	readonly status: number | "error";
 }
+
+/** Only a guard so a hung request fails the replay instead of hanging it. */
+const REQUEST_GUARD_MS = 8000;
 
 /** Session-ending routes run last so they do not log B out of the rest. */
 const SESSION_ENDING = /\/owner\/(logout|sessions|password\/change)/;
@@ -58,7 +63,17 @@ export async function replayRoutes(
 	const trace = traces.data?.[0];
 	if (trace) ids.traceId = trace.trace_id ?? trace.id ?? "";
 
+	const sessions = (await asA.as("/owner/sessions")).body as {
+		bearers?: { id: string }[];
+		sessions?: { id: string }[];
+	};
+	const sessionId = sessions.sessions?.[0]?.id ?? "x_unknown";
+	const bearerId = sessions.bearers?.[0]?.id ?? "x_unknown";
+
 	const needles = [
+		a.pushEndpoint,
+		approval.data?.[0]?.approval_id ?? "no-approval-id",
+		trace?.trace_id ?? trace?.id ?? "no-trace-id",
 		a.connectionId,
 		a.collector.connectorInstanceId,
 		a.recordKey,
@@ -78,9 +93,12 @@ export async function replayRoutes(
 			string,
 			string,
 		];
-		const path = template.replace(
-			/:([A-Za-z_]+)/g,
-			(_, name: string) => ids[name] ?? "x_unknown",
+		const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) =>
+			name === "publicId"
+				? template.includes("/bearers/")
+					? bearerId
+					: sessionId
+				: (ids[name] ?? "x_unknown"),
 		);
 		let query = "";
 		if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
@@ -94,7 +112,9 @@ export async function replayRoutes(
 			query = `connector_instance_id=${a.connectionId}`;
 		if (/^\/_ref\/clients/.test(template)) query = "owner=true";
 		if (/\/runs\/:runId\/observations/.test(template))
-			query = "connector_id=gmail";
+			query = `connector_id=gmail&connector_instance_id=${a.connectionId}`;
+		if (template === "/_ref/dataset/size") query = "grain=connection";
+		if (template === "/v1/blobs") query = connection;
 		if (template === "/_ref/connectors") query = "limit=10";
 		if (/^\/_ref\/(records\/timeline|explore\/records)$/.test(template))
 			query = `${connection}&stream=messages`;
@@ -104,7 +124,25 @@ export async function replayRoutes(
 				: {};
 		let body: Record<string, unknown> | undefined =
 			method === "GET" || method === "DELETE" ? undefined : {};
-		if (method === "PATCH") body = { display_name: "renamed by b" };
+		if (method === "PATCH")
+			body = /^\/oauth\/register/.test(template)
+				? { client_name: "renamed by b" }
+				: { display_name: "renamed by b" };
+		if (template === "/_ref/connections/:connectorInstanceId/static-secret-credential")
+			body = { secret: "b-secret" };
+		if (template === "/_ref/device-exporters/enrollment-codes")
+			body = { connector_instance_id: a.connectionId };
+		if (template === "/v1/owner/connections/:connectionId/config/revisions" && method === "POST")
+			body = { config: {}, intent: "b edits a" };
+		if (template === "/v1/owner/connections/:connectionId/collection-scope" && method === "PUT")
+			body = { collection_scope: { since: "2020-01-01T00:00:00Z" } };
+		if (template === "/_ref/web-push/subscriptions" && method === "POST")
+			body = {
+				subscription: {
+					endpoint: a.pushEndpoint,
+					keys: { auth: "YXV0aA", p256dh: "cDI1NmRo" },
+				},
+			};
 		if (/^\/v1\/state\//.test(template) && method === "PUT")
 			body = { state: { x: 1 } };
 		if (/web-push\/subscriptions/.test(template) && method === "DELETE")
@@ -124,10 +162,34 @@ export async function replayRoutes(
 			(key.split(" ")[1] === "GET" ? 0 : key.split(" ")[1] === "POST" ? 1 : 2);
 		return rank(x) - rank(y);
 	});
+	/** What A sees of her own things, without fields that move on every read. */
+	async function snapshotA(): Promise<string> {
+		const paths = [
+			"/_ref/connections",
+			`/_ref/connections/${a.connectionId}`,
+			"/owner/sessions",
+			"/_ref/web-push/subscriptions",
+			"/_ref/event-subscriptions",
+			"/_ref/schedules",
+		];
+		const volatile = /(_at|last|seen|expires|now)/i;
+		const text: string[] = [];
+		for (const path of paths) {
+			const response = await asA.as(path);
+			text.push(
+				`${path} ${response.status} ${JSON.stringify(response.body, (key, value) => (volatile.test(key) ? undefined : value))}`,
+			);
+		}
+		return text.join("\n");
+	}
+
 	const out = new Map<string, Replayed>();
 	for (const key of ordered) {
 		const { body, headers, listener, method, path } = request(key);
+		const mutating = method !== "GET";
+		const before = mutating ? await snapshotA() : "";
 		const client = listener === "RS" ? tokenB.rs : asB.as;
+		let guard: ReturnType<typeof setTimeout> | undefined;
 		try {
 			const response = await Promise.race([
 				client(path, {
@@ -135,19 +197,27 @@ export async function replayRoutes(
 					headers,
 					method,
 				}),
-				new Promise<never>((_, reject) =>
-					setTimeout(() => reject(new Error("timeout")), 8000),
-				),
+				new Promise<never>((_, reject) => {
+					guard = setTimeout(
+						() => reject(new Error("timeout")),
+						REQUEST_GUARD_MS,
+					);
+				}),
 			]);
+			clearTimeout(guard);
 			const ok = response.status >= 200 && response.status < 300;
 			out.set(key, {
+				changedA: mutating ? (await snapshotA()) !== before : false,
 				leaked: ok
 					? needles.filter((needle) => response.text.includes(needle))
 					: [],
 				status: response.status,
 			});
-		} catch {
-			out.set(key, { leaked: [], status: "error" });
+		} catch (error) {
+			clearTimeout(guard);
+			if (process.env.PEOPLE_REPLAY_DEBUG)
+				console.error("REPLAYERR", key, String(error));
+			out.set(key, { changedA: false, leaked: [], status: "error" });
 		}
 	}
 	return out;

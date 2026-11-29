@@ -22,9 +22,17 @@ import {
 	jobKeys,
 	serverRouteKeys,
 } from "./helpers/people/inventory.ts";
-import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { closeDb } from "../server/db.ts";
+import {
+	type PeopleWorld,
+	startPeopleWorld,
+	unclaimedServerRoutes,
+} from "./helpers/people/world.ts";
 
-type Entry =
+/** Who the route acts for. An admin route must never show another person's content. */
+type RouteClass = "person" | "admin" | "public";
+
+type Entry = { class?: RouteClass } & (
 	| {
 			kind?: string;
 			evidence?: string;
@@ -51,7 +59,15 @@ type Entry =
 			evidence?: string;
 			question: string;
 			result: "needs_decision";
-	  };
+	  }
+	| {
+			kind?: string;
+			evidence?: string;
+			/** What this admin route returns that names a person's content or use. */
+			exposes: string;
+			result: "conflict";
+	  }
+);
 
 interface Manifest {
 	entries: Record<string, Entry>;
@@ -65,14 +81,29 @@ const manifest = JSON.parse(
 	),
 ) as Manifest;
 
+/**
+ * The reviewed red budget. Adding a known_red, conflict or needs_decision
+ * entry, or turning one into something else, changes these counts and fails
+ * `the reviewed red budget holds` until a reviewer changes the numbers here.
+ */
+const RED_BUDGET = { conflict: 7, known_red: 239, needs_decision: 16 };
+
 let world: PeopleWorld;
 let inventory: string[];
 
 before(async () => {
+	// The server mounts some routes only in one configuration (`/setup`, while
+	// nobody has claimed the install), so the inventory is the union of the
+	// person world and the throwaway unclaimed server.
+	const unclaimedRoutes = serverRouteKeys(await unclaimedServerRoutes());
+	closeDb();
 	world = await startPeopleWorld();
 	const console_ = consoleKeys();
 	inventory = [
-		...serverRouteKeys(world.server as never),
+		...new Set([
+			...serverRouteKeys(world.server as never),
+			...unclaimedRoutes,
+		]),
 		...console_.routes,
 		...console_.actions,
 		...jobKeys(world.server),
@@ -129,10 +160,37 @@ test("every entry states its result with the field that result requires", () => 
 					`${key}: needs_decision needs a one-line question`,
 				);
 				break;
+			case "conflict":
+				assert.equal(entry.class, "admin", `${key}: only admin routes conflict`);
+				assert.ok(
+					entry.exposes.length > 15 && !entry.exposes.includes("\n"),
+					`${key}: conflict needs a one-line statement of what it exposes`,
+				);
+				break;
 			default:
 				assert.fail(`${key}: unknown result`);
 		}
+		if (entry.class !== undefined)
+			assert.ok(
+				["person", "admin", "public"].includes(entry.class),
+				`${key}: class must be person, admin or public`,
+			);
 	}
+});
+
+test("the reviewed red budget holds", () => {
+	const count = (result: string) =>
+		Object.values(manifest.entries).filter((entry) => entry.result === result)
+			.length;
+	assert.deepEqual(
+		{
+			conflict: count("conflict"),
+			known_red: count("known_red"),
+			needs_decision: count("needs_decision"),
+		},
+		RED_BUDGET,
+		"the number of red entries changed: a reviewer must change RED_BUDGET in this file",
+	);
 });
 
 test("each of the six background job kinds has an entry, and every job names its kind", () => {
@@ -182,23 +240,39 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 			seen.status < 300;
 		switch (entry.result) {
 			case "known_red":
-				if (!(ok2xx && seen.leaked.length > 0)) {
+				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
 					problems.push(
-						`${key}: known_red no longer leaks (status ${seen.status}). ${entry.slice} fixed it: flip the entry.`,
+						`${key}: known_red no longer leaks or changes A's things (status ${seen.status}). ${entry.slice} fixed it: flip the entry.`,
 					);
 				}
 				break;
 			case "refused":
-				if (seen.status !== entry.status || seen.leaked.length > 0) {
+				if (
+					seen.status !== entry.status ||
+					seen.leaked.length > 0 ||
+					seen.changedA
+				) {
 					problems.push(
-						`${key}: expected refused ${entry.status}, got ${seen.status}${seen.leaked.length ? ` and leaked ${seen.leaked}` : ""}`,
+						`${key}: expected refused ${entry.status}, got ${seen.status}${seen.leaked.length ? ` and leaked ${seen.leaked}` : ""}${seen.changedA ? " and changed A's things" : ""}`,
 					);
 				}
 				break;
 			case "not_applicable":
-				// The status depends on what B's own earlier calls changed. Only the leak matters.
+				// A request error or a server error proves nothing, so it is not accepted.
+				if (
+					seen.status === "error" ||
+					seen.status >= 500 ||
+					(entry.status !== undefined && seen.status !== entry.status)
+				) {
+					problems.push(
+						`${key}: expected ${entry.status ?? "a non-error answer"}, got ${seen.status}`,
+					);
+				}
 				if (seen.leaked.length > 0) {
 					problems.push(`${key}: answered B with A's objects: ${seen.leaked}`);
+				}
+				if (seen.changedA) {
+					problems.push(`${key}: changed A's things`);
 				}
 				break;
 			default:

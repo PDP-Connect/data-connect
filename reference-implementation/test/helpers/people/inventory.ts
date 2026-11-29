@@ -85,17 +85,70 @@ function urlPathOf(file: string): string {
 	return `/${segments.join("/")}`;
 }
 
-function exportedFunctionNames(source: string): string[] {
+/**
+ * Drops comment lines and block comments that start a line, so a mention in
+ * prose is not a finding. A `/*` inside a string (a glob like "/v1/*path")
+ * is left alone.
+ */
+function stripComments(source: string): string {
+	return source
+		.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "")
+		.replace(/^[ \t]*\/\/.*$/gm, "");
+}
+
+/**
+ * Every name a module exports, however it is spelled: declarations,
+ * `export const A = ...`, destructured `export const { A, B } = ...`,
+ * `export { local as GET }` and `export { GET } from "./x"`. A bare
+ * `export * from` cannot be resolved here and throws, so it can never hide a
+ * route.
+ */
+export function exportedNames(rawSource: string): string[] {
+	const source = stripComments(rawSource);
+	if (/^\s*export\s*\*\s*(?:as\s+\w+\s*)?from/m.test(source))
+		throw new Error("export * cannot be enumerated: list the names explicitly");
 	const names = new Set<string>();
 	for (const match of source.matchAll(
-		/^export\s+(?:async\s+)?function\s+([A-Za-z0-9_$]+)/gm,
+		/^export\s+(?:async\s+)?function\s*\*?\s*([A-Za-z0-9_$]+)/gm,
 	))
 		names.add(match[1] as string);
 	for (const match of source.matchAll(
-		/^export\s+const\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?(?:\(|function|[A-Za-z0-9_$]+\s*=>)/gm,
+		/^export\s+(?:const|let|var)\s+([A-Za-z0-9_$]+)/gm,
+	))
+		names.add(match[1] as string);
+	for (const match of source.matchAll(
+		/^export\s+(?:const|let|var)\s*\{([^}]*)\}/gm,
+	))
+		for (const part of (match[1] as string).split(",")) {
+			const name = part.split(":").pop()?.split("=")[0]?.trim();
+			if (name) names.add(name);
+		}
+	for (const match of source.matchAll(/^export\s*\{([^}]*)\}/gm))
+		for (const part of (match[1] as string).split(",")) {
+			const name = part.trim().split(/\s+as\s+/).pop()?.trim();
+			if (name) names.add(name);
+		}
+	return [...names];
+}
+
+/** Names of functions whose own body opens with a `"use server"` directive. */
+export function inlineServerActionNames(rawSource: string): string[] {
+	const source = stripComments(rawSource);
+	const names = new Set<string>();
+	for (const match of source.matchAll(
+		/(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\([^)]*\)\s*(?::[^{]+)?\{\s*["']use server["']/g,
+	))
+		names.add(match[1] as string);
+	for (const match of source.matchAll(
+		/(?:const|let|var)\s+([A-Za-z0-9_$]+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\s*)?\([^)]*\)\s*(?::[^=>{]+)?(?:=>\s*)?\{\s*["']use server["']/g,
 	))
 		names.add(match[1] as string);
 	return [...names];
+}
+
+export function consoleRouteMethods(source: string): string[] {
+	const names = exportedNames(source);
+	return HTTP_METHODS.filter((method) => names.includes(method));
 }
 
 export function consoleKeys(): { routes: string[]; actions: string[] } {
@@ -104,25 +157,51 @@ export function consoleKeys(): { routes: string[]; actions: string[] } {
 	walk(CONSOLE_APP, (file) => {
 		const base = file.slice(file.lastIndexOf(sep) + 1);
 		const rel = relative(CONSOLE_APP, file).split(sep).join("/");
-		if (base === "page.tsx") {
+		if (/^page\.(tsx|ts|jsx|js|mjs)$/.test(base)) {
 			routes.push(`console page ${urlPathOf(file)}`);
-		} else if (base === "route.ts") {
+		} else if (/^route\.(tsx|ts|jsx|js|mjs)$/.test(base)) {
 			const source = readFileSync(file, "utf8");
-			const methods = HTTP_METHODS.filter((method) =>
-				exportedFunctionNames(source).includes(method),
-			);
-			for (const method of methods)
+			for (const method of consoleRouteMethods(source))
 				routes.push(`console route ${method} ${urlPathOf(file)}`);
 		}
-		if (/\.(ts|tsx)$/.test(base) && !base.endsWith(".test.ts")) {
+		if (/\.(ts|tsx|js|jsx|mjs)$/.test(base) && !/\.test\.[a-z]+$/.test(base)) {
 			const source = readFileSync(file, "utf8");
-			if (/^\s*["']use server["']/m.test(source.slice(0, 600))) {
-				for (const name of exportedFunctionNames(source))
+			if (/^\s*["']use server["']/m.test(source.slice(0, 600)))
+				for (const name of exportedNames(source))
 					actions.push(`console action ${rel}#${name}`);
-			}
+			for (const name of inlineServerActionNames(source))
+				actions.push(`console action ${rel}#${name}`);
 		}
 	});
-	return { actions: actions.sort(), routes: routes.sort() };
+	return { actions: [...new Set(actions)].sort(), routes: routes.sort() };
+}
+
+/**
+ * One name per `setInterval(` call: the variable it is assigned to, else the
+ * function it sits in, else its position. Two calls never share a key.
+ */
+export function intervalJobNames(rawSource: string): string[] {
+	const source = stripComments(rawSource);
+	const names: string[] = [];
+	const seen = new Map<string, number>();
+	for (const match of source.matchAll(/\bsetInterval\(/g)) {
+		const before = source.slice(0, match.index);
+		const assigned = /([A-Za-z0-9_$.]+)\s*=\s*(?:globalThis\.)?$/.exec(before);
+		let name = assigned?.[1]?.replace(/^this\./, "");
+		if (!name) {
+			const fns = [
+				...before.matchAll(
+					/(?:function\s+([A-Za-z0-9_$]+)|(?:const|let)\s+([A-Za-z0-9_$]+)\s*=\s*(?:async\s*)?\()/g,
+				),
+			];
+			const last = fns[fns.length - 1];
+			name = (last?.[1] ?? last?.[2]) || `at-${names.length + 1}`;
+		}
+		const count = (seen.get(name) ?? 0) + 1;
+		seen.set(name, count);
+		names.push(count === 1 ? name : `${name}-${count}`);
+	}
+	return names;
 }
 
 const JOB_HANDLE_KEY = /^(stop[A-Z]|abort[A-Z]|schedulerManager$)|Done$/;
@@ -137,7 +216,8 @@ export function jobKeys(server: object): string[] {
 			if (!file.endsWith(".ts") || file.endsWith(".test.ts")) return;
 			const rel = relative(RI_ROOT, file).split(sep).join("/");
 			const source = readFileSync(file, "utf8");
-			if (/\bsetInterval\(/.test(source)) keys.add(`job interval ${rel}`);
+			for (const name of intervalJobNames(source))
+				keys.add(`job interval ${rel}#${name}`);
 			for (const match of source.matchAll(
 				/(?:const|let)\s+([A-Za-z0-9_$]+)\s*=[^;]*?createBrowserSurfaceLeaseSweepTimer\(/g,
 			)) {
