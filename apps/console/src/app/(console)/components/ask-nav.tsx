@@ -7,8 +7,8 @@ import type { NavItem } from "@pdpp/brand-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 const ASK_NAV_ITEM: NavItem = {
-	href: "/ask",
-	label: "Ask",
+	href: "/chat",
+	label: "Chat",
 	tag: "Experimental",
 };
 const ASK_NAV_ITEMS: NavItem[] = [ASK_NAV_ITEM];

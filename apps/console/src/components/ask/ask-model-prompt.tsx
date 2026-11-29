@@ -1,0 +1,107 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { useSyncExternalStore } from "react";
+import type { EngineModelProvider } from "../../lib/ask/engine/index.ts";
+
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+
+const button = "min-h-11 min-w-11 rounded-md border border-border px-4 text-sm";
+const primary = `${button} bg-primary font-medium text-primary-foreground`;
+
+/**
+ * Above the composer when a question is waiting for the on-device model, or
+ * while it downloads or loads. Nothing downloads until Download is tapped.
+ */
+export function AskModelPrompt({
+	onNotNow,
+	provider,
+	waiting,
+}: {
+	onNotNow: () => void;
+	provider: EngineModelProvider;
+	/** A question is waiting for the download to be allowed. */
+	waiting: boolean;
+}) {
+	const snap = useSyncExternalStore(
+		provider.subscribe,
+		provider.getSnapshot,
+		provider.getSnapshot,
+	);
+	const entry = snap.entries.find((e) => e.id === snap.selectedId);
+	const status = snap.statuses[snap.selectedId] ?? { kind: "absent" as const };
+	if (!entry) return null;
+
+	let body: React.ReactNode = null;
+	if (status.kind === "downloading" || status.kind === "verifying") {
+		const checking = status.kind === "verifying";
+		body = (
+			<>
+				<p className="font-medium">
+					{checking
+						? "Checking the download"
+						: "Downloading for answers on this device"}
+				</p>
+				<p className="text-muted-foreground">
+					{mb(status.loaded)} of {gb(status.total || entry.sizeBytes)} · Keep
+					this page open
+				</p>
+				<progress
+					aria-label="Download progress"
+					className="w-full"
+					max={100}
+					value={
+						status.total > 0
+							? Math.min(100, Math.floor((status.loaded / status.total) * 100))
+							: 0
+					}
+				/>
+				<div>
+					<button
+						className={button}
+						onClick={() => provider.cancel()}
+						type="button"
+					>
+						Cancel
+					</button>
+				</div>
+			</>
+		);
+	} else if (status.kind === "loading") {
+		body = <p>Getting Chat's model ready…</p>;
+	} else if (waiting) {
+		body = (
+			<>
+				<p className="text-muted-foreground">
+					Answers are worked out on this device. Searches go to your
+					DataConnect.
+				</p>
+				<p className="font-medium">
+					Download for answers on this device · {gb(entry.sizeBytes)}
+				</p>
+				{status.kind === "error" ? <p role="alert">{status.message}</p> : null}
+				<div className="flex gap-2">
+					<button
+						className={primary}
+						onClick={() => void provider.download(entry.id)}
+						type="button"
+					>
+						{status.kind === "paused" ? "Resume download" : "Download"}
+					</button>
+					<button className={button} onClick={onNotNow} type="button">
+						Not now
+					</button>
+				</div>
+			</>
+		);
+	}
+	return body ? (
+		<div
+			className="mb-2 shrink-0 space-y-2 rounded-md border border-border bg-card p-3 text-sm"
+			data-ask-model-prompt=""
+		>
+			{body}
+		</div>
+	) : null;
+}

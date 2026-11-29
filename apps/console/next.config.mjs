@@ -117,7 +117,7 @@ const nextConfig = {
     "@pdpp/polyfill-connectors",
   ],
   // Browser tests build with NEXT_PUBLIC_ASK_E2E=1 to swap a scripted model into
-  // Ask (see app/(console)/ask/ask-lazy.tsx). Always defining the variable lets a
+  // Ask (see app/(console)/chat/ask-lazy.tsx). Always defining the variable lets a
   // normal build fold that branch away and leave the scripted model out of the bundle.
   env: { NEXT_PUBLIC_ASK_E2E: process.env.NEXT_PUBLIC_ASK_E2E ?? "" },
   webpack(config) {

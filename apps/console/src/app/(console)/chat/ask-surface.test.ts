@@ -13,7 +13,7 @@ import { JSDOM } from "jsdom";
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', {
 	pretendToBeVisual: true,
-	url: "http://console.test/ask",
+	url: "http://console.test/chat",
 });
 const win = dom.window as unknown as Window & typeof globalThis;
 for (const key of [
@@ -62,19 +62,21 @@ async function load() {
 	const { handleConsoleMcp } = await import(
 		"../../../lib/ask/mcp/console-mcp-handler.ts"
 	);
-	const { createScriptedModel } = await import(
-		"../../../lib/ask/harness/testing/scripted-model.ts"
+	const { createModelManager } = await import(
+		"../../../lib/ask/engine/model-manager.ts"
 	);
-	const { noModelProvider } = await import(
-		"../../../lib/ask/model-provider.ts"
+	const { MODELS } = await import("../../../lib/ask/engine/models.ts");
+	const { createSettingsStore } = await import(
+		"../../../lib/ask/engine/settings.ts"
 	);
 	return {
 		AskSurface,
+		MODELS,
 		React,
+		createModelManager,
 		createRoot,
-		createScriptedModel,
+		createSettingsStore,
 		handleConsoleMcp,
-		noModelProvider,
 	};
 }
 
@@ -87,7 +89,7 @@ const json = (body: unknown) =>
 async function mount(
 	providerFor: (
 		m: Awaited<ReturnType<typeof load>>,
-	) => import("../../../lib/ask/model-provider.ts").AskModelProvider,
+	) => import("../../../lib/ask/engine/index.ts").EngineModelProvider,
 ) {
 	const m = await load();
 	const container = document.createElement("div");
@@ -136,18 +138,97 @@ async function mount(
 	};
 }
 
-test("with no model the thread says so, offers Settings and does not take a question", async () => {
-	const ui = await mount((m) => m.noModelProvider);
-	assert.match(ui.text(), /Ask needs a model on this device\./);
-	const link = [...ui.container.querySelectorAll("a")].find(
-		(a) => a.textContent === "Choose one in Settings",
-	);
-	assert.equal(link?.getAttribute("href"), "/settings");
-	assert.equal(ui.input().disabled, true);
-	assert.match(ui.text(), /Chats aren't saved\./);
-	assert.equal(ui.container.querySelector("[data-ask-answer]"), null);
-	await ui.unmount();
-});
+/**
+ * The real model manager over a fake engine: the engine's chat answers a
+ * search first, then a sentence, the way the scripted model did. The download
+ * waits until the test finishes it.
+ */
+function engineRig(
+	m: Awaited<ReturnType<typeof load>>,
+	options: { onDevice: boolean; webgl2?: boolean },
+) {
+	const [entry] = m.MODELS;
+	assert.ok(entry);
+	const present = new Set<string>(options.onDevice ? [entry.engineModel] : []);
+	const calls: string[] = [];
+	let progress: (loaded: number, total: number) => void = () => undefined;
+	let finishDownload: () => void = () => undefined;
+	const storage = new Map<string, string>();
+	const provider = m.createModelManager({
+		device: {
+			hashFile: async () => ({ bytes: entry.sizeBytes, sha256: entry.sha256 ?? "" }),
+			probe: async () => ({
+				webgl2: options.webgl2 ?? true,
+				webglRenderer: "Fake GPU",
+				webgpuAdapter: null,
+			}),
+		},
+		fetchSize: async () => 0,
+		freeStorageBytes: async () => undefined,
+		host: {
+			chat: async (request) =>
+				(async function* () {
+					if (request.messages.at(-1)?.role === "tool") {
+						yield {
+							choices: [
+								{
+									delta: { content: "You bought two things." },
+									finish_reason: "stop",
+								},
+							],
+						};
+					} else {
+						yield {
+							choices: [
+								{
+									delta: {
+										tool_calls: [
+											{
+												function: {
+													arguments: JSON.stringify({ q: "coffee filters" }),
+													name: "search",
+												},
+												id: "call-1",
+												index: 0,
+											},
+										],
+									},
+									finish_reason: "tool_calls",
+								},
+							],
+						};
+					}
+				})(),
+			dispose: () => undefined,
+			download: (ref, o) => {
+				calls.push(`download ${ref}`);
+				progress = (loaded, total) => o.onProgress({ loaded, total });
+				return new Promise<void>((resolve) => {
+					finishDownload = () => {
+						present.add(ref);
+						resolve();
+					};
+				});
+			},
+			isDownloaded: async (ref) => present.has(ref),
+			load: async (ref) => void calls.push(`load ${ref}`),
+			remove: async () => undefined,
+			resetConversation: async () => undefined,
+			unload: async () => undefined,
+		},
+		settings: m.createSettingsStore({
+			getItem: (k) => storage.get(k) ?? null,
+			setItem: (k, v) => void storage.set(k, v),
+		}),
+	});
+	return {
+		calls,
+		entry,
+		finishDownload: () => finishDownload(),
+		progress: (loaded: number, total: number) => progress(loaded, total),
+		provider,
+	};
+}
 
 // The browser's fetch goes to the real console MCP handler; its reads go to a stub record server.
 function consoleWorld(m: Awaited<ReturnType<typeof load>>) {
@@ -186,7 +267,7 @@ function consoleWorld(m: Awaited<ReturnType<typeof load>>) {
 				object: "list",
 			});
 		}
-		if (url.pathname !== "/api/ask/mcp") {
+		if (url.pathname !== "/api/chat/mcp") {
 			return new Response("{}", { status: 404 });
 		}
 		world.requests.push({ credentials: init?.credentials, url: url.pathname });
@@ -217,13 +298,7 @@ test("a question goes through the real console MCP handler and the answer shows 
 	let world: ReturnType<typeof consoleWorld> | undefined;
 	const ui = await mount((m) => {
 		world = consoleWorld(m);
-		const scripted = m.createScriptedModel((input) =>
-			input.messages.at(-1)?.role === "tool"
-				? { text: ["You bought two things."] }
-				: { calls: [{ arguments: { q: "coffee filters" }, name: "search" }] },
-		);
-		const state = ready(scripted.model);
-		return { getModel: () => state };
+		return engineRig(m, { onDevice: true }).provider;
 	});
 	await ui.ask("Which coffee filters did I buy?", /You bought two things\./);
 
@@ -253,13 +328,7 @@ test("when the session ends the thread is cleared and the page offers sign-in", 
 	let world: ReturnType<typeof consoleWorld> | undefined;
 	const ui = await mount((m) => {
 		world = consoleWorld(m);
-		const scripted = m.createScriptedModel((input) =>
-			input.messages.at(-1)?.role === "tool"
-				? { text: ["You bought two things."] }
-				: { calls: [{ arguments: { q: "coffee filters" }, name: "search" }] },
-		);
-		const state = ready(scripted.model);
-		return { getModel: () => state };
+		return engineRig(m, { onDevice: true }).provider;
 	});
 	await ui.ask("Which coffee filters did I buy?", /You bought two things\./);
 	assert.match(ui.text(), /You bought two things\./);
@@ -274,16 +343,104 @@ test("when the session ends the thread is cleared and the page offers sign-in", 
 		"earlier answers are gone",
 	);
 	assert.equal(ui.container.querySelector("[data-ask-answer]"), null);
-	assert.match(ui.text(), /Ask's access ended\. Sign in again to keep going\./);
+	assert.match(ui.text(), /Chat's access ended\. Sign in again to keep going\./);
 	const link = [...ui.container.querySelectorAll("a")].find(
 		(a) => a.textContent === "Sign in again to keep going.",
 	);
-	assert.equal(link?.getAttribute("href"), "/owner/login?return_to=%2Fask");
+	assert.equal(link?.getAttribute("href"), "/owner/login?return_to=%2Fchat");
 	assert.equal(ui.input().disabled, true);
 	await ui.unmount();
 });
 
-// One stable state object per provider: a new one would start a new conversation.
-function ready(model: import("../../../lib/ask/harness/types.ts").Model) {
-	return { model, settings: { thinking: false }, status: "ready" as const };
-}
+const click = (ui: Awaited<ReturnType<typeof mount>>, label: string) => {
+	const button = [...ui.container.querySelectorAll("button")].find(
+		(b) => b.textContent === label,
+	);
+	assert.ok(button, `${label} button`);
+	return ui.m.React.act(async () => {
+		button.click();
+	});
+};
+
+test("a model that is not on the device waits for the person: the first question shows the download prompt and nothing downloads", async () => {
+	let rig: ReturnType<typeof engineRig> | undefined;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		rig = engineRig(m, { onDevice: false });
+		return rig.provider;
+	});
+	assert.equal(ui.input().disabled, false);
+	await ui.ask("Which coffee filters did I buy?", /Download for answers on this device/);
+	assert.match(ui.text(), /Download for answers on this device · 1\.0 GB/);
+	assert.match(ui.text(), /Searches go to your DataConnect/);
+	assert.deepEqual(rig?.calls, [], "nothing was downloaded or loaded");
+	await ui.unmount();
+});
+
+test("Download shows progress, then the waiting question is answered", async () => {
+	let rig: ReturnType<typeof engineRig> | undefined;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		rig = engineRig(m, { onDevice: false });
+		return rig.provider;
+	});
+	await ui.ask("Which coffee filters did I buy?", /Download for answers on this device/);
+	await click(ui, "Download");
+	await ui.m.React.act(async () => {
+		rig?.progress(500_000_000, rig.entry.sizeBytes);
+	});
+	assert.match(ui.text(), /500 MB of 1\.0 GB/);
+	assert.match(ui.text(), /Keep this page open/);
+	assert.ok(ui.container.querySelector("progress"));
+	await ui.m.React.act(async () => {
+		rig?.finishDownload();
+	});
+	for (let waited = 0; waited < 3000 && !/You bought two things\./.test(ui.text()); waited += 10) {
+		await ui.m.React.act(async () => {
+			await sleep(10);
+		});
+	}
+	assert.match(ui.text(), /You bought two things\./);
+	assert.deepEqual(rig?.calls.map((c) => c.split(" ")[0]), ["download", "load"]);
+	assert.equal(ui.container.querySelector("[data-ask-model-prompt]"), null);
+	await ui.unmount();
+});
+
+test("Not now ends the waiting question with nothing downloaded", async () => {
+	let rig: ReturnType<typeof engineRig> | undefined;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		rig = engineRig(m, { onDevice: false });
+		return rig.provider;
+	});
+	await ui.ask("Which coffee filters did I buy?", /Not now/);
+	await click(ui, "Not now");
+	assert.match(ui.text(), /Chat needs to download its model to answer/);
+	assert.equal(ui.container.querySelector("[data-ask-model-prompt]"), null);
+	assert.deepEqual(rig?.calls, []);
+	await ui.unmount();
+});
+
+test("a device that cannot run the model says so and offers no download", async () => {
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		return engineRig(m, { onDevice: false, webgl2: false }).provider;
+	});
+	await ui.ask("Which coffee filters did I buy?", /can't work out answers/);
+	assert.match(ui.text(), /This device can't work out answers\./);
+	assert.ok(![...ui.container.querySelectorAll("button")].some((b) => b.textContent === "Download"));
+	await ui.unmount();
+});
+
+test("Model settings opens the model list in place of the thread and goes back", async () => {
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		return engineRig(m, { onDevice: false }).provider;
+	});
+	await click(ui, "Model settings");
+	assert.match(ui.text(), /Liquid LFM3 1\.7B/);
+	assert.match(ui.text(), /Nothing downloads until you tap/);
+	await click(ui, "Back to Chat");
+	assert.doesNotMatch(ui.text(), /Nothing downloads until you tap/);
+	await ui.unmount();
+});

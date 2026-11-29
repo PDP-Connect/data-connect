@@ -7,9 +7,9 @@ import { AskLazy } from "./ask-lazy.tsx";
 
 export const dynamic = "force-dynamic";
 
-/** Ask: experimental chat over the signed-in person's own records. Off unless `PDPP_ENABLE_ASK=1` (see layout.tsx). */
+/** Ask: experimental chat over the signed-in person's own records. Off unless `PDPP_ENABLE_CHAT=1` (see layout.tsx). */
 export default async function AskPage() {
-	await verifyDashboardSession("/ask");
+	await verifyDashboardSession("/chat");
 	return (
 		<RecordroomShellWithPalette host="this server">
 			<AskLazy />

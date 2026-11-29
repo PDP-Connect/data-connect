@@ -30,12 +30,21 @@ import { useKeyboardInset } from "./use-keyboard-inset.ts";
  * so the harness is reset on mount to keep the two in step.
  */
 export function AskThread({
+	aboveComposer,
 	blocked,
 	harness,
+	headerAction,
+	panel,
 }: {
+	/** Shown directly above the composer: the model download prompt and its progress. */
+	aboveComposer?: ReactNode;
 	/** Why Ask cannot take a question right now. The composer is disabled and this shows on the empty thread. */
 	blocked?: ReactNode;
 	harness: AskHarness;
+	/** A control beside "New chat". */
+	headerAction?: ReactNode;
+	/** Replaces the thread while it is set; the conversation underneath is kept. */
+	panel?: ReactNode;
 }) {
 	const adapter = useMemo(() => createAskChatAdapter(harness), [harness]);
 	const runtime = useLocalRuntime(adapter);
@@ -47,18 +56,30 @@ export function AskThread({
 				data-ask-thread=""
 				style={{ paddingBottom: inset }}
 			>
-				<ThreadBody blocked={blocked} harness={harness} />
+				<ThreadBody
+					aboveComposer={aboveComposer}
+					blocked={blocked}
+					harness={harness}
+					headerAction={headerAction}
+					panel={panel}
+				/>
 			</div>
 		</AssistantRuntimeProvider>
 	);
 }
 
 function ThreadBody({
+	aboveComposer,
 	blocked,
 	harness,
+	headerAction,
+	panel,
 }: {
+	aboveComposer: ReactNode;
 	blocked: ReactNode;
 	harness: AskHarness;
+	headerAction: ReactNode;
+	panel: ReactNode;
 }) {
 	const aui = useAui();
 	const epoch = useSyncExternalStore(
@@ -114,23 +135,31 @@ function ThreadBody({
 		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
-					<h1 className="font-semibold text-2xl">Ask</h1>
+					<h1 className="font-semibold text-2xl">Chat</h1>
 					<span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[11px]">
 						Experimental
 					</span>
 				</div>
-				<button
-					className="min-h-11 text-primary text-sm"
-					onClick={() => harness.reset()}
-					type="button"
-				>
-					New chat
-				</button>
+				<div className="flex items-center gap-4">
+					{headerAction}
+					<button
+						className="min-h-11 text-primary text-sm"
+						onClick={() => harness.reset()}
+						type="button"
+					>
+						New chat
+					</button>
+				</div>
 				<p className="basis-full pb-2 text-muted-foreground text-sm">
-					Ask is new and can be wrong. Check the records under each answer.
+					Chat is new and can be wrong. Check the records under each answer.
 				</p>
 			</header>
-			<ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
+			{panel ? (
+				<div className="min-h-0 flex-1 overflow-y-auto pb-4">{panel}</div>
+			) : null}
+			<ThreadPrimitive.Root
+				className={`flex min-h-0 flex-1 flex-col ${panel ? "hidden" : ""}`}
+			>
 				<ThreadPrimitive.Viewport
 					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-4"
 					autoScroll
@@ -152,6 +181,7 @@ function ThreadBody({
 						components={messageComponents}
 					/>
 				</ThreadPrimitive.Viewport>
+				{aboveComposer}
 				<Composer disabled={Boolean(blocked)} />
 			</ThreadPrimitive.Root>
 			{open ? (
@@ -241,7 +271,7 @@ function ExchangeView({
 function notice(exchange: Exchange): string | null {
 	switch (exchange.status) {
 		case "access-ended":
-			return "Ask's access ended. Sign in again to keep going.";
+			return "Chat's access ended. Sign in again to keep going.";
 		case "step-cap":
 		case "error":
 			return exchange.message ?? null;
@@ -254,11 +284,11 @@ function Composer({ disabled }: { disabled: boolean }) {
 	return (
 		<ComposerPrimitive.Root className="flex shrink-0 items-stretch gap-2 border-border border-t bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
 			<ComposerPrimitive.Input
-				aria-label="Ask about your records"
+				aria-label="Message"
 				disabled={disabled}
 				className="min-h-11 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2.5 text-base disabled:opacity-60"
 				maxRows={5}
-				placeholder="Ask about your records"
+				placeholder="Message"
 				rows={1}
 			/>
 			<AuiIf condition={(s) => s.thread.isRunning}>

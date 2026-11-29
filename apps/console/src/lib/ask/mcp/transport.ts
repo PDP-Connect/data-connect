@@ -8,7 +8,7 @@
  * endpoint requires to match; nothing secret is ever held by this code.
  */
 
-export const ASK_MCP_ENDPOINT = "/api/ask/mcp";
+export const ASK_MCP_ENDPOINT = "/api/chat/mcp";
 
 export interface JsonRpcRequest {
   readonly id: number | string;
@@ -32,7 +32,7 @@ export interface McpTransport {
 /** Signed out: the endpoint answered 401. The host clears Ask and offers sign-in. */
 export class ConsoleMcpSignedOutError extends Error {
   constructor() {
-    super("Sign in to DataConnect to use Ask.");
+    super("Sign in to DataConnect to use Chat.");
     this.name = "ConsoleMcpSignedOutError";
   }
 }
@@ -66,7 +66,7 @@ export function createConsoleMcpTransport(
       }
       const body = (await response.json().catch(() => null)) as JsonRpcResponse | null;
       if (!(body && body.jsonrpc === "2.0")) {
-        throw new ConsoleMcpHttpError(response.status, `Ask's connection answered ${response.status}.`);
+        throw new ConsoleMcpHttpError(response.status, `Chat's connection answered ${response.status}.`);
       }
       return body;
     },

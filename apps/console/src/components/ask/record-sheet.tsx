@@ -167,7 +167,7 @@ function RecordBody({ loaded }: { loaded: Loaded }) {
 		case "access-ended":
 			return (
 				<p className="text-sm" role="status">
-					Ask's access ended. Sign in again to keep going.
+					Chat's access ended. Sign in again to keep going.
 				</p>
 			);
 		case "error":

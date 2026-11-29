@@ -30,7 +30,7 @@ interface SchemaStream {
 function readOnlyRefusal<Body>(method: string): RsResult<Body> {
   return {
     contentType: "application/json",
-    error: { code: "read_only", message: `Ask reads records only; ${method} is not available.`, type: "read_only" },
+    error: { code: "read_only", message: `Chat reads records only; ${method} is not available.`, type: "read_only" },
     ok: false,
     requestId: null,
     status: 405,

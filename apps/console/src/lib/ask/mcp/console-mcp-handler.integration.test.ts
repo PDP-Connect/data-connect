@@ -102,7 +102,7 @@ async function withWorld(
     };
     const post = (body: unknown, init: RequestInit = {}) =>
       handleConsoleMcp(
-        new Request(`${ORIGIN}/api/ask/mcp`, {
+        new Request(`${ORIGIN}/api/chat/mcp`, {
           body: JSON.stringify(body),
           headers: { "content-type": "application/json", host: HOST, origin: ORIGIN },
           method: "POST",
@@ -224,7 +224,7 @@ test("reads are scoped to the subject the bearer was issued for", async () => {
     const other = await (await ref()).issueOwnerToken("owner_other");
     const post = (body: unknown) =>
       handleConsoleMcp(
-        new Request(`${ORIGIN}/api/ask/mcp`, {
+        new Request(`${ORIGIN}/api/chat/mcp`, {
           body: JSON.stringify(body),
           headers: { "content-type": "application/json", host: HOST, origin: ORIGIN },
           method: "POST",
@@ -238,7 +238,7 @@ test("reads are scoped to the subject the bearer was issued for", async () => {
   });
 });
 
-test("Ask's reads appear in Activity exactly as Explore's do", async () => {
+test("Chat reads appear in Activity exactly as Explore's do", async () => {
   await withWorld(async ({ deps, post, token }) => {
     const db = (await ref()).getDb();
     const events = () => (db.prepare("SELECT COUNT(*) AS n FROM spine_events").get() as { n: number }).n;

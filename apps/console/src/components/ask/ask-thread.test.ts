@@ -176,7 +176,7 @@ test("an empty thread says chats are not saved; sending removes it", async () =>
 	assert.match(ui.text(), /Experimental/);
 	assert.match(
 		ui.text(),
-		/Ask is new and can be wrong\. Check the records under each answer\./,
+		/Chat is new and can be wrong\. Check the records under each answer\./,
 	);
 	await ui.type("hi");
 	await ui.click("Send");
@@ -349,7 +349,7 @@ test("an ended session says so in the thread", async () => {
 	await ui.type("go");
 	await ui.click("Send");
 	await ui.settle(100);
-	assert.match(ui.text(), /Ask's access ended/);
+	assert.match(ui.text(), /Chat's access ended/);
 	await ui.unmount();
 });
 

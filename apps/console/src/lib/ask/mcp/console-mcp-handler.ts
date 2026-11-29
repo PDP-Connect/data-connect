@@ -17,7 +17,7 @@
  */
 import { scopeToOwnerReads } from "./owner-rs-client.ts";
 
-export const ASK_MCP_PATH = "/api/ask/mcp";
+export const ASK_MCP_PATH = "/api/chat/mcp";
 
 /** The read tools of the public `/mcp`. Anything else is refused here too. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
@@ -83,10 +83,10 @@ function notAllowed(message: unknown): { id: unknown; reason: string } | null {
     return null;
   }
   if (!READ_METHODS.has(method)) {
-    return { id, reason: `Ask reads records only; ${method} is not available.` };
+    return { id, reason: `Chat reads records only; ${method} is not available.` };
   }
   if (method === "tools/call" && !(typeof params?.name === "string" && READ_TOOLS.has(params.name))) {
-    return { id, reason: "Ask reads records only; that tool is not available." };
+    return { id, reason: "Chat reads records only; that tool is not available." };
   }
   return null;
 }
@@ -102,7 +102,7 @@ export async function handleConsoleMcp(request: Request, deps: ConsoleMcpDeps): 
     return json(403, { code: "invalid_origin", message: "This endpoint is for the DataConnect console only." });
   }
   if (!(await deps.hasOwnerSession(request))) {
-    return json(401, { code: "authentication_error", message: "Sign in to DataConnect to use Ask." });
+    return json(401, { code: "authentication_error", message: "Sign in to DataConnect to use Chat." });
   }
 
   const text = await request.text();
@@ -142,7 +142,7 @@ export async function handleConsoleMcp(request: Request, deps: ConsoleMcpDeps): 
       rsClient: scopeToOwnerReads(
         new RsClient({ accessToken: token, fetch: globalThis.fetch, providerUrl: deps.rsUrl })
       ),
-      serverName: "dataconnect-ask-mcp",
+      serverName: "dataconnect-chat-mcp",
       serverVersion: deps.serverVersion ?? "0.0.0",
     }
   );

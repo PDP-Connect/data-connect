@@ -122,7 +122,7 @@ test("settings redirects signed-out owners and lets signed-in owners through", a
   }
 })
 
-test("the /ask page is owner-only like Explore: signed-out owners are sent to sign in and back", async () => {
+test("the /chat page is owner-only like Explore: signed-out owners are sent to sign in and back", async () => {
   const previousNodeEnv = Object.getOwnPropertyDescriptor(process.env, "NODE_ENV")
   Object.defineProperty(process.env, "NODE_ENV", {
     configurable: true,
@@ -131,10 +131,10 @@ test("the /ask page is owner-only like Explore: signed-out owners are sent to si
     writable: true,
   })
   try {
-    for (const route of ["/ask", "/ask/:path*"]) {
+    for (const route of ["/chat", "/chat/:path*"]) {
       assert.ok(config.matcher.includes(route), `Next must run the proxy for ${route}`)
     }
-    for (const path of ["/ask", "/explore"]) {
+    for (const path of ["/chat", "/explore"]) {
       const signedOut = await proxy(routeRequest(path, "console.test"))
       assert.equal(signedOut.status, 307, path)
       const location = new URL(signedOut.headers.get("location") ?? "")

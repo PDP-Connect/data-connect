@@ -1,0 +1,145 @@
+"use client";
+
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+	useEffect,
+	useMemo,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { AskModelPrompt } from "@/components/ask/ask-model-prompt.tsx";
+import { AskModelSettings } from "@/components/ask/ask-model-settings.tsx";
+import { AskThread } from "@/components/ask/ask-thread.tsx";
+import {
+	type EngineModelProvider,
+	releaseWhenHiddenLong,
+} from "@/lib/ask/engine/index.ts";
+import { createModelGate } from "@/lib/ask/engine/model-gate.ts";
+import { createAskHarness } from "@/lib/ask/harness/harness.ts";
+import { createMcpClient } from "@/lib/ask/harness/mcp-client.ts";
+import { selectReadOnlyTools } from "@/lib/ask/harness/tool-set.ts";
+import { estimateToolPromptTokens } from "@/lib/ask/harness/tool-prompt.ts";
+import type { McpFetch } from "@/lib/ask/harness/types.ts";
+import { ASK_MCP_ENDPOINT } from "@/lib/ask/mcp/transport.ts";
+import { DATACONNECT_READ_TOOL_NAMES } from "@/lib/ask/records/read-tool-names.ts";
+
+// On its own line so the tap target is 44px tall on a phone.
+const LINK_CLASS = "block min-h-11 py-2.5 underline";
+const SIGN_IN_HREF = `/owner/login?return_to=${encodeURIComponent("/chat")}`;
+
+// The browser's own same-origin session authorises this; no credential is held here.
+const mcpFetch: McpFetch = (url, init) =>
+	fetch(url, { ...init, cache: "no-store", credentials: "same-origin" });
+
+export function AskSurface({ provider }: { provider: EngineModelProvider }) {
+	const gate = useMemo(() => createModelGate(provider), [provider]);
+	const harness = useMemo(
+		() =>
+			createAskHarness({
+				fallbackReadToolNames: DATACONNECT_READ_TOOL_NAMES,
+				model: gate.model,
+				settings: () => provider.getSettings(provider.getSnapshot().selectedId),
+				transport: { fetch: mcpFetch, url: ASK_MCP_ENDPOINT },
+			}),
+		[gate, provider],
+	);
+
+	// Find out what this device can run and what is already on it; free the engine's memory when the page goes away.
+	useEffect(() => {
+		void provider.refresh();
+		const stopWatching = releaseWhenHiddenLong(provider);
+		return () => {
+			stopWatching();
+			void provider.release();
+		};
+	}, [provider]);
+
+	// The harness reports that the server ended Ask's access (signed out in
+	// another tab, session expired). Clear everything it held and say so.
+	const [accessEnded, setAccessEnded] = useState(false);
+	const ended = useSyncExternalStore(
+		harness.subscribe,
+		() => harness.exchanges.some((e) => e.status === "access-ended"),
+		() => false,
+	);
+	useEffect(() => {
+		if (ended) {
+			harness.reset();
+			setAccessEnded(true);
+		}
+	}, [ended, harness]);
+
+	const waiting = useSyncExternalStore(
+		gate.subscribe,
+		gate.getWaiting,
+		() => false,
+	);
+	const [settingsOpen, setSettingsOpen] = useState(false);
+	const toolTokenCounts = useToolTokenCounts(settingsOpen);
+
+	return (
+		<AskThread
+			aboveComposer={
+				<AskModelPrompt
+					onNotNow={gate.decline}
+					provider={provider}
+					waiting={waiting}
+				/>
+			}
+			blocked={accessEnded ? <AccessEnded /> : undefined}
+			harness={harness}
+			headerAction={
+				<button
+					aria-expanded={settingsOpen}
+					className="min-h-11 text-primary text-sm"
+					onClick={() => setSettingsOpen((open) => !open)}
+					type="button"
+				>
+					{settingsOpen ? "Back to Chat" : "Model settings"}
+				</button>
+			}
+			panel={
+				settingsOpen ? (
+					<AskModelSettings
+						provider={provider}
+						toolTokenCounts={toolTokenCounts}
+					/>
+				) : undefined
+			}
+		/>
+	);
+}
+
+function AccessEnded() {
+	return (
+		<>
+			Chat's access ended.{" "}
+			<a className={LINK_CLASS} href={SIGN_IN_HREF}>
+				Sign in again to keep going.
+			</a>
+		</>
+	);
+}
+
+/** The size of the server's tool list in each mode, counted once the settings are first opened. */
+function useToolTokenCounts(wanted: boolean) {
+	const [counts, setCounts] = useState<{ full: number; short: number }>();
+	useEffect(() => {
+		if (!wanted || counts) return;
+		const abort = new AbortController();
+		createMcpClient({ fetch: mcpFetch, url: ASK_MCP_ENDPOINT })
+			.listTools(abort.signal)
+			.then((tools) => {
+				const read = selectReadOnlyTools(tools, DATACONNECT_READ_TOOL_NAMES);
+				setCounts({
+					full: estimateToolPromptTokens(read, "full"),
+					short: estimateToolPromptTokens(read, "short"),
+				});
+			})
+			.catch(() => undefined);
+		return () => abort.abort();
+	}, [wanted, counts]);
+	return counts;
+}

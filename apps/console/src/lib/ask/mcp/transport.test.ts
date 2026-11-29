@@ -18,7 +18,7 @@ test("the transport posts JSON-RPC same-origin with cookies and no authorization
   });
   const reply = await transport.request(message);
   assert.deepEqual(reply.result, { tools: [] });
-  assert.equal(seen?.url, "/api/ask/mcp");
+  assert.equal(seen?.url, "/api/chat/mcp");
   assert.equal(seen?.init.method, "POST");
   assert.equal(seen?.init.credentials, "same-origin");
   assert.equal(JSON.stringify(seen?.init.headers).toLowerCase().includes("authorization"), false);

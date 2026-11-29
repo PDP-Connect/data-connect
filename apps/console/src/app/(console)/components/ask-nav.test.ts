@@ -17,13 +17,13 @@ const render = (enabled: boolean) =>
 		createElement(AskNavProvider, { children: createElement(Items), enabled }),
 	);
 
-test("when Ask is on the shell gets one nav entry: Ask, tagged Experimental, at /ask", () => {
+test("when Chat is on the shell gets one nav entry: Chat, tagged Experimental, at /chat", () => {
 	assert.match(
 		render(true),
-		/\[\{(?=.*&quot;href&quot;:&quot;\/ask&quot;)(?=.*&quot;label&quot;:&quot;Ask&quot;)(?=.*&quot;tag&quot;:&quot;Experimental&quot;).*\}\]/,
+		/\[\{(?=.*&quot;href&quot;:&quot;\/chat&quot;)(?=.*&quot;label&quot;:&quot;Chat&quot;)(?=.*&quot;tag&quot;:&quot;Experimental&quot;).*\}\]/,
 	);
 });
 
-test("when Ask is off the shell gets no extra entry", () => {
+test("when Chat is off the shell gets no extra entry", () => {
 	assert.match(render(false), />null</);
 });

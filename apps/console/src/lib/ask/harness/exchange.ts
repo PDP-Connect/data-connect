@@ -58,4 +58,4 @@ export interface Exchange {
 }
 
 export const STEP_CAP_MESSAGE = (maxSteps: number) =>
-	`Stopped after ${maxSteps} steps without an answer. Ask again, or ask for something narrower.`;
+	`Stopped after ${maxSteps} steps without an answer. Send it again, or ask for something narrower.`;

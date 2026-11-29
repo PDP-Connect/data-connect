@@ -51,7 +51,7 @@ export function AskModelSettings({
 	return (
 		<section aria-label="On-device model" className="space-y-4 text-sm">
 			<p className="text-muted-foreground">
-				Ask runs a small model on this device. Your questions and records stay
+				Chat runs a small model on this device. Your questions and records stay
 				here; nothing is sent to a model provider.
 			</p>
 
