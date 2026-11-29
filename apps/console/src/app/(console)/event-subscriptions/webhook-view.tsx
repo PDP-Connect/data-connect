@@ -141,7 +141,7 @@ export function WebhookDetail({
               time={new Date(attempt.attempted_at).toLocaleString()}
             >
               {!attempt.ok ? (
-                <SupportCopy details={JSON.stringify(attempt)} />
+                <SupportCopy details={JSON.stringify({ attempt_id: attempt.attempt_id, attempted_at: attempt.attempted_at, ok: attempt.ok })} />
               ) : null}
             </Row>
           ))
