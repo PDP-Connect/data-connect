@@ -1,0 +1,2565 @@
+{
+	"_doc": "One entry per server route, console page/route/action and background job, generated keys from test/helpers/people/inventory.ts. result: refused (status) | not_applicable (reason) | known_red (slice) | needs_decision (question). 'B acts on A's thing' is the case each entry answers. evidence 'replayed' entries are re-run by people-access-manifest.test.ts; others are read or probed once. See TESTING notes in the PR.",
+	"jobKinds": [
+		"sync",
+		"schedule",
+		"collector_upload",
+		"webhook",
+		"alert",
+		"search_index"
+	],
+	"entries": {
+		"AS DELETE /_ref/cimd-client-documents/:documentId": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS DELETE /_ref/connections/:connectorInstanceId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS DELETE /_ref/connections/:connectorInstanceId/schedule": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS DELETE /_ref/connectors/:connectorId/schedule": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS DELETE /_ref/web-push/subscriptions": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS DELETE /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS DELETE /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS DELETE /oauth/register/:clientId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /.well-known/oauth-authorization-server": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /__pdpp/hosted-ui.css": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/approvals": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/approvals/:approvalId": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/cimd-client-documents": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/clients": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/clients/:clientId/tokens": {
+			"question": "B's request stopped at 404 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/collection-profile": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/connections": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/connections/:connectorInstanceId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /_ref/connections/:connectorInstanceId/record-rejections": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS GET /_ref/connections/:connectorInstanceId/record-rejections/:receiptId": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/connections/:connectorInstanceId/setup-status": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /_ref/connector-instances": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/connector-instances/:connectorInstanceId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /_ref/connectors": {
+			"question": "Connector list with per-connection summaries: confirm it filters to the signed-in person's connections (not probed: needs a limit parameter).",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/connectors/:connectorId": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/connectors/:connectorId/manual-upload-setup": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/connectors/:connectorId/schedule": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/connectors/:connectorId/static-secret-setup": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/dataset/size": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/dataset/summary": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/dataset/summary/streams": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/dataset/top": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/deployment": {
+			"question": "Deployment details (database path and size, top tables): admin only?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/device-exporters": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS GET /_ref/device-exporters/diagnostics": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/device-exporters/source-instances": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/event-subscriptions": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/event-subscriptions/:subscription_id": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/explore/records": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/explore/records/buckets": {
+			"question": "Record counts over time cover every connection: filtered to the signed-in person, or admin only?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/fleet-health": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/grant-packages": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/grant-packages/:id": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/grant-packages/:id/cumulative": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/grant-packages/count": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/grants": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/grants/:grantId/timeline": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/inbox/:runId": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/inbox/:runId.json": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/owner-live/:token/events": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/provider-app-config": {
+			"question": "Provider app settings (OAuth and OIDC clients): admin only?",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/provider-auth/callback": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/records/timeline": {
+			"evidence": "probed on SQLite",
+			"note": "B's session gets A's record text on SQLite. On PostgreSQL the timeline is empty in this world (its derived index is not built there), so the leak is not observable; /_ref/explore/records shows the same leak on both (P9 test).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/records/version-stats": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/events": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/input-telemetry": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/neko/": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/neko/session": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/run-interaction-streams/:token/neko/session/": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/runs": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/runs/:runId": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/runs/:runId/observations": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS GET /_ref/runs/:runId/timeline": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/schedules": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/search": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/traces": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /_ref/traces/:traceId": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /_ref/web-push/config": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /_ref/web-push/subscriptions": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS GET /connectors/:connectorId": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /consent": {
+			"evidence": "read",
+			"note": "Same subject resolution as /consent/approve (as-consent.ts resolveSubjectId). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /device": {
+			"question": "The device approval page: shows pending device codes of every person?",
+			"result": "needs_decision"
+		},
+		"AS GET /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /neko/__pdpp/status": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /oauth/authorize": {
+			"evidence": "test",
+			"note": "Authorize adapter falls back to the default owner (P3 test).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /oauth/authorize/consent-challenges/:challenge": {
+			"evidence": "test",
+			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS GET /oauth/client-metadata/:id": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /oauth/consent-client-logos/:key": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/login": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/password": {
+			"question": "Reports whether the install password comes from the environment: shown to every person, or admin only?",
+			"result": "needs_decision"
+		},
+		"AS GET /owner/session": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 204
+		},
+		"AS GET /owner/sessions": {
+			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
+			"result": "needs_decision"
+		},
+		"AS OPTIONS /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS OPTIONS /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS PATCH /_ref/connections/:connectorInstanceId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS PATCH /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS PATCH /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS PATCH /oauth/register/:clientId": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/cimd-client-documents": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/coverage-horizon": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/pause": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/reactivate": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/reset-state": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/resume": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/revoke": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/run": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/pause": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/resume": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/park": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/rearm": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/browser-enrollment-shell": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/draft-connection": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/run": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/connectors/:connectorId/schedule/pause": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS POST /_ref/dataset/size/rebuild": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/dataset/size/reconcile": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/dataset/summary/rebuild": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/dataset/summary/reconcile": {
+			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/dev/playground/session": {
+			"question": "Developer playground session: dev-only, admin only?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/ingest-batches": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/revoke": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"AS POST /_ref/device-exporters/:deviceId/self-revoke": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/local-collector-gaps": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/local-collector-gaps/recovered": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/run-starts": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/terminal-collection": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/terminal-run-commits": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /_ref/device-exporters/enroll": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/device-exporters/enrollment-codes": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/event-subscriptions/:subscription_id/disable": {
+			"evidence": "replayed",
+			"note": "B's session gets A's data back (probed).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /_ref/grant-packages/:id/revoke": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/inbox/:runId/dismiss": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/inbox/:runId/respond": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/owner-live/sessions": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 201
+		},
+		"AS POST /_ref/provider-app-config": {
+			"question": "Provider app settings (OAuth and OIDC clients): admin only?",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/run-interaction-streams/:token/clipboard": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /_ref/run-interaction-streams/:token/input": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /_ref/run-interaction-streams/:token/viewport": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /_ref/runs/:runId/cancel": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/runs/:runId/interaction": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/runs/:runId/run-interaction-stream": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/web-push/subscriptions": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /_ref/web-push/test": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS POST /agent-connect": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"AS POST /agent-connect/:attemptId/token": {
+			"evidence": "read",
+			"note": "Needs a credential B's session does not carry; not replayed.",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /connectors": {
+			"question": "Registering a connector manifest changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"AS POST /consent/approve": {
+			"evidence": "test",
+			"note": "Resolves the install owner as the approving person (P2 test).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /consent/deny": {
+			"evidence": "read",
+			"note": "Same subject resolution as /consent/approve (as-consent.ts resolveSubjectId). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /consent/exchange": {
+			"question": "The exchange code is redeemed by whoever holds it: confirm it binds to the approving person.",
+			"result": "needs_decision"
+		},
+		"AS POST /consent/review": {
+			"evidence": "test",
+			"note": "Resolves the install owner as the approving person (P2 test).",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /device/approve": {
+			"question": "Device approval resolves the install owner as the approver: should B's session approve a device flow A's CLI started?",
+			"result": "needs_decision"
+		},
+		"AS POST /device/deny": {
+			"question": "Device approval resolves the install owner as the approver: should B's session approve a device flow A's CLI started?",
+			"result": "needs_decision"
+		},
+		"AS POST /grants/:grantId/revoke": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS POST /introspect": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /oauth/authorize/consent-challenges/:challenge/accept": {
+			"evidence": "read",
+			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /oauth/authorize/consent-challenges/:challenge/reject": {
+			"evidence": "read",
+			"note": "Challenge is bound to the default owner (P3 test). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /oauth/authorize/mcp-package": {
+			"evidence": "read",
+			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /oauth/authorize/mcp-package/cancel": {
+			"evidence": "read",
+			"note": "Reads req.ownerAuth with a default-owner fallback (as-authorize.ts). Read, not probed.",
+			"result": "known_red",
+			"slice": "S2"
+		},
+		"AS POST /oauth/device_authorization": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /oauth/par": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /oauth/register": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /oauth/token": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/bearers/:publicId/revoke": {
+			"question": "Owner bearers: confirm list and revoke only touch the signed-in person's bearers.",
+			"result": "needs_decision"
+		},
+		"AS POST /owner/desktop-pairings": {
+			"question": "A desktop pairing code gives the desktop app owner authority on this install: per person, or admin only?",
+			"result": "needs_decision"
+		},
+		"AS POST /owner/desktop-pairings/identity": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/desktop-pairings/redeem": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/login": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/logout": {
+			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
+			"result": "needs_decision"
+		},
+		"AS POST /owner/password/change": {
+			"evidence": "test",
+			"note": "One install-wide verifier (P5 test).",
+			"result": "known_red",
+			"slice": "S1"
+		},
+		"AS POST /owner/sessions/:publicId/revoke": {
+			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
+			"result": "needs_decision"
+		},
+		"AS POST /owner/sessions/revoke-all": {
+			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
+			"result": "needs_decision"
+		},
+		"AS POST /owner/sessions/revoke-others": {
+			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
+			"result": "needs_decision"
+		},
+		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS PUT /_ref/connectors/:connectorId/schedule": {
+			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"result": "needs_decision"
+		},
+		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 401
+		},
+		"AS PUT /admin/runs/:runId/interactions/:interactionId/streaming-target": {
+			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
+			"result": "needs_decision"
+		},
+		"AS PUT /neko": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"AS PUT /neko/*": {
+			"evidence": "read",
+			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS DELETE /mcp": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS DELETE /v1/event-subscriptions/:subscription_id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS DELETE /v1/owner/connections/:connectionId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS DELETE /v1/owner/connections/:connectionId/collection-scope": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS DELETE /v1/owner/connections/:connectionId/schedule": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS DELETE /v1/owner/connectors/:connectorId": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS DELETE /v1/streams/:stream/records": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS DELETE /v1/streams/:stream/records/:id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS GET /.well-known/oauth-protected-resource": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS GET /.well-known/oauth-protected-resource/mcp": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS GET /__pdpp/hosted-ui.css": {
+			"evidence": "read",
+			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"result": "not_applicable"
+		},
+		"RS GET /mcp": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/blobs/:blob_id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/connectors": {
+			"evidence": "read",
+			"reason": "Static catalog or capability description, no person's data.",
+			"result": "not_applicable"
+		},
+		"RS GET /v1/event-subscriptions": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/event-subscriptions/:subscription_id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS GET /v1/owner/app-config": {
+			"question": "Desktop and server settings: admin only, or per person?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/autostart": {
+			"question": "Desktop and server settings: admin only, or per person?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/connections": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/owner/connections/:connectionId/collection-scope": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/owner/connections/:connectionId/config": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/owner/connections/:connectionId/config/revisions": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/owner/connections/:connectionId/diagnostics": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/owner/connector-install/catalog": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/connector-install/local-sources": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/connector-install/readiness": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/connector-install/status": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/connector-templates": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS GET /v1/owner/control": {
+			"evidence": "read",
+			"reason": "Static catalog or capability description, no person's data.",
+			"result": "not_applicable"
+		},
+		"RS GET /v1/owner/credential/reveal": {
+			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/live/revisions": {
+			"question": "Live revision counters include host settings: admin only, or filtered per person?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/catalog": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/drafts/:id": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/events": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/host-capabilities": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/host-settings": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/operations/:id": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/setup-operations/:id": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/state": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/reachability/state-paths": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/remote-access/config": {
+			"question": "Remote access setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/remote-access/inspect": {
+			"question": "Remote access setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/owner/remote-access/inspect/:providerId": {
+			"question": "Remote access setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS GET /v1/schema": {
+			"evidence": "read",
+			"reason": "Static catalog or capability description, no person's data.",
+			"result": "not_applicable"
+		},
+		"RS GET /v1/search": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/search/hybrid": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/search/semantic": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS GET /v1/state/:connectorId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams/:stream": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams/:stream/aggregate": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams/:stream/records": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams/:stream/records/:id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS GET /v1/streams/:stream/records/:id/field-window": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS PATCH /v1/event-subscriptions/:subscription_id": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS PATCH /v1/owner/connections/:connectionId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /_ref/source-webhooks/:sourceId": {
+			"evidence": "read",
+			"note": "Needs a credential B's session does not carry; not replayed.",
+			"result": "refused",
+			"status": 401
+		},
+		"RS POST /mcp": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/blobs": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/event-subscriptions": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/ingest/:stream": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/app-config": {
+			"question": "Desktop and server settings: admin only, or per person?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/autostart": {
+			"question": "Desktop and server settings: admin only, or per person?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
+			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connections/:connectionId/pause": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/reactivate": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/resume": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/revoke": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/run": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/schedule/pause": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectionId/schedule/resume": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"RS POST /v1/owner/connections/:connectorInstanceId/reset-state": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/owner/connections/intents": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/install": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/local-sources/add": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/local-sources/reload": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/local-sources/remove": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/local-sources/select": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/uninstall": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connector-install/update": {
+			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/connectors/:connectorId/pause": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/owner/connectors/:connectorId/resume": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS POST /v1/owner/connectors/:connectorId/revoke": {
+			"evidence": "replayed",
+			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"result": "not_applicable",
+			"status": 200
+		},
+		"RS POST /v1/owner/connectors/:connectorId/run": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/owner/connectors/:connectorId/schedule/pause": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/owner/connectors/:connectorId/schedule/resume": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 404
+		},
+		"RS POST /v1/owner/reachability/drafts": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/commit": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/discard": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/drafts/:id/review": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/host-settings": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/operations": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/recovery/check": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/routes/:id/approve": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/routes/:id/check": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/routes/:id/review": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/routes/:id/stop": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setup-operations/:id": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setups": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setups/adopt": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/setups/adopt-draft": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/reachability/state-paths/fix": {
+			"question": "Remote reachability setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/recovery-key/export": {
+			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/recovery-kit/export": {
+			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/remote-access/config": {
+			"question": "Remote access setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS POST /v1/owner/remote-access/console-port": {
+			"question": "Remote access setup is a host setting: admin only?",
+			"result": "needs_decision"
+		},
+		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"result": "needs_decision"
+		},
+		"RS PUT /v1/state/:connectorId": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"console action (console)/connect/actions.ts#createCimdClientIdentityAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/connect/actions.ts#deleteCimdClientIdentityAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#createStaticSecretConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/connect/static-secret/[connectorId]/actions.ts#replaceStaticSecretCredentialAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/actions.ts#rebuildDatasetSummaryAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/provider-apps/actions.ts#setProviderAppConfigAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#approveOwnerTokenFlowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#denyOwnerTokenFlowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#exchangeOwnerTokenFlowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#introspectOwnerTokenFlowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#issueOwnerTokenAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#renameOwnerTokenAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#revokeOwnerClientTokenAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#revokeOwnerTokenAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/deployment/tokens/actions.ts#startOwnerTokenFlowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/device-exporters/actions.ts#createEnrollmentCodeAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/device-exporters/actions.ts#revokeDeviceExporterAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/event-subscriptions/[subscriptionId]/disable-action.ts#disableSubscriptionDetailAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/event-subscriptions/disable-action.ts#disableSubscriptionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/explore/actions.ts#loadExploreBuckets": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/packages/[packageId]/revoke-action.ts#revokePackageAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/pending-actions.ts#approveReviewedPendingApprovalAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/pending-actions.ts#denyPendingApprovalAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/request/actions.ts#approveGrantRequestAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/request/actions.ts#denyGrantRequestAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/request/actions.ts#registerGrantRequestClientAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/request/actions.ts#saveGrantRequestDraftAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/grants/request/actions.ts#stageGrantRequestAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/lib/live-channel-actions.ts#mintLiveChannelAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/schedules/actions.ts#deleteScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/schedules/actions.ts#pauseScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/schedules/actions.ts#resumeScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/schedules/actions.ts#upsertScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-pairing-actions.ts#createDesktopPairingAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-settings-actions.ts#loadAppConfigAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-settings-actions.ts#loadAutostartAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-settings-actions.ts#saveAppConfigFieldAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOtherOwnerSessionsAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerBearerAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/owner-sessions-actions.ts#revokeOwnerSessionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/settings/recovery-key-actions.ts#exportRecoveryKitAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#deleteConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#deleteConnectorScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#pauseConnectorScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#purgeBrowserProfileAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#reactivateConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#renameConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#resetAndSyncConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#resumeConnectorScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#resumeSetupConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#revokeConnectionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#runConnectorNowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/actions.ts#saveConnectorScheduleAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/config-actions.ts#confirmConfigAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/config-actions.ts#proposeConfigAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/confirmation-actions.ts#acknowledgeConnectionLossAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/confirmation-actions.ts#confirmCoverageHorizonAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/[connector]/install-connector-action.ts#installConnectorForSourceAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/actions.ts#runConnectorNowAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#addConnectorLocalSourceAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#removeConnectorLocalSourceAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/sources/add/connector-install-actions.ts#updateConnectorAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/syncs/[runId]/actions.ts#submitRunInteractionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/syncs/[runId]/stream/actions.ts#mintStreamSessionAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action (console)/syncs/[runId]/stream/actions.ts#reportStreamReachFailureAction": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/actions.ts#acceptConsentChallenge": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/actions.ts#rejectConsentChallenge": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console page /": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /audit": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /audit/:traceId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/browser-session/:connectorId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/browser-session/:connectorId/launch": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/manual-upload/:connectorId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/provider-auth/:connectorId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/static-secret/:connectorId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/static-secret/:connectorId/status/:connectionId": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /connect/status/:connectionId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /consent": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console page /deployment": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /deployment/provider-apps": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /deployment/tokens": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Token-reveal flow store is a process-wide map with no owner check (P7 test); also reads through the shared owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /design-system": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /device-exporters": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /event-subscriptions": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /event-subscriptions/:subscriptionId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /explore": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/:grantId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/approvals/:approvalId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/bootstrap": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/packages": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/packages/:packageId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /grants/request": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /notifications": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /schedules": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /search": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /settings": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/:connector": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/:connector/:stream": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/:connector/:stream/:recordKey": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/:connector/:stream/health": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/add": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/deployment": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/schedules": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /sources/stream-playground": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console page /stream-playground": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /syncs": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /syncs/:runId": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console page /syncs/:runId/stream": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route DELETE /mcp": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/origin-proof": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/reachability/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /api/reachability/console-proof": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /connect/browser-session/:connectorId/launch/recover": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /consent/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /device": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /device/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /llms-full.txt": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /llms.txt": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /mcp": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /oauth/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /owner": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /owner/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /setup": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /v1/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route GET /well-known/oauth-authorization-server": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /well-known/oauth-protected-resource/:[...path]": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route GET /well-known/skills/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route POST /api/reachability/*path": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route POST /api/stream-debug": {
+			"result": "not_applicable",
+			"reason": "Makes no call to the server: no person's data to reach.",
+			"evidence": "read: import graph"
+		},
+		"console route POST /connect/browser-session/:connectorId/launch/start": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /connect/browser-session/:connectorId/start": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /connect/provider-auth/:connectorId/start": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /introspect": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /mcp": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /revoke": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"job handle abortStartupBackfill": {
+			"result": "not_applicable",
+			"reason": "Stops the run-history backfill; no person-facing effect.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle manifestReconciliationDone": {
+			"result": "not_applicable",
+			"reason": "Reconciles connector manifests for the install; no person's data.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle postgresSemanticHnswMaintenanceDone": {
+			"result": "not_applicable",
+			"reason": "Index maintenance over derived rows; no subject chosen.",
+			"kind": "search_index",
+			"evidence": "read"
+		},
+		"job handle schedulerManager": {
+			"result": "needs_decision",
+			"question": "Same question as job kind schedule: does each schedule run with its connection owner's authority?",
+			"kind": "schedule",
+			"evidence": "read"
+		},
+		"job handle startupBackfillDone": {
+			"result": "not_applicable",
+			"reason": "Backfills derived history from stored rows; no subject chosen.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle startupRunHistoryBackfillDone": {
+			"result": "not_applicable",
+			"reason": "Backfills derived run history from stored rows; no subject chosen.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle startupSummaryEvidenceSweepDone": {
+			"result": "not_applicable",
+			"reason": "Rebuilds derived summaries keyed by connection; no subject chosen.",
+			"kind": "search_index",
+			"evidence": "read"
+		},
+		"job handle stopBrowserSurfaceLeaseSweep": {
+			"result": "not_applicable",
+			"reason": "Releases expired browser leases; no person's data.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle stopClientEventDeliveryWorker": {
+			"result": "not_applicable",
+			"reason": "Delivers by subscription; see job kind webhook.",
+			"kind": "webhook",
+			"evidence": "read"
+		},
+		"job handle stopConnectorMaintenanceSweep": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Device-silence alerts use the default owner (P6 test).",
+			"evidence": "test",
+			"kind": "alert"
+		},
+		"job handle stopPostgresDerivedIndexMaintenance": {
+			"result": "not_applicable",
+			"reason": "Database maintenance window; no person's data.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job handle stopReachability": {
+			"result": "needs_decision",
+			"question": "Remote reachability runs for the host: admin only (same question as the reachability routes)?",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job interval runtime/scheduler.ts": {
+			"result": "needs_decision",
+			"question": "Same question as job kind schedule.",
+			"kind": "schedule",
+			"evidence": "read"
+		},
+		"job interval server/client-event-delivery-worker.ts": {
+			"result": "not_applicable",
+			"reason": "Delivers by subscription; see job kind webhook.",
+			"kind": "webhook",
+			"evidence": "read"
+		},
+		"job interval server/connector-summary-evidence-engine.ts": {
+			"result": "not_applicable",
+			"reason": "Rebuilds derived summaries keyed by connection; no subject chosen.",
+			"kind": "search_index",
+			"evidence": "read"
+		},
+		"job interval server/live-revisions.ts": {
+			"result": "needs_decision",
+			"question": "Live revision counters include host settings and every person's changes: filtered per person, or admin only?",
+			"kind": "live_stream",
+			"evidence": "read"
+		},
+		"job interval server/routes/owner-live.ts": {
+			"result": "needs_decision",
+			"question": "Owner live sessions stream change events: scoped to the signed-in person's connections?",
+			"kind": "live_stream",
+			"evidence": "read"
+		},
+		"job interval server/streaming/routes.ts": {
+			"result": "not_applicable",
+			"reason": "Keeps browser-stream channels alive; authority is the capability token.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job interval server/streaming/run-target-registry.ts": {
+			"result": "not_applicable",
+			"reason": "Expires browser-stream targets; no person's data.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		},
+		"job kind alert": {
+			"kind": "alert",
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Silent-collector alert goes to the default owner's subscriptions (P6 test).",
+			"evidence": "test"
+		},
+		"job kind collector_upload": {
+			"kind": "collector_upload",
+			"result": "refused",
+			"status": 403,
+			"evidence": "probed once",
+			"note": "B's collector credential on A's device gets 403 permission_error; a session gets 401. Ingestion checks the device owner against the connection."
+		},
+		"job kind schedule": {
+			"kind": "schedule",
+			"result": "needs_decision",
+			"question": "server/scheduler-manager-factory.ts and stores/scheduler-store.ts name the default owner: does each schedule run with its own connection owner's authority?"
+		},
+		"job kind search_index": {
+			"kind": "search_index",
+			"result": "not_applicable",
+			"reason": "Derived rows are keyed by connection and no subject is chosen; park and rearm routes are refused for another person's connection (server entries).",
+			"evidence": "read"
+		},
+		"job kind sync": {
+			"kind": "sync",
+			"result": "known_red",
+			"slice": "S2",
+			"note": "The controller's owner defaults are shared (FACTS 7.6, runtime/controller.ts): alerts about a sync's outcome go to the default owner. Read, not probed.",
+			"evidence": "read"
+		},
+		"job kind webhook": {
+			"kind": "webhook",
+			"result": "not_applicable",
+			"reason": "Delivery is keyed by subscription and goes to the callback its maker chose; listing and disabling are the server entries (P8 test).",
+			"evidence": "read"
+		},
+		"job timer server/index.ts#connectorMaintenanceSweepTimer": {
+			"result": "known_red",
+			"slice": "S2",
+			"note": "Runs the device-silence stage and sends its alerts to the default owner (P6 test).",
+			"evidence": "test",
+			"kind": "alert"
+		},
+		"job timer server/index.ts#postgresDerivedIndexMaintenanceTimer": {
+			"result": "not_applicable",
+			"reason": "Database maintenance window; no person's data.",
+			"kind": "install_maintenance",
+			"evidence": "read"
+		}
+	}
+}

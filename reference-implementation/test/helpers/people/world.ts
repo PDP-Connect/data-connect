@@ -1,0 +1,628 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A two-person DataConnect, for proving that person B cannot reach person A.
+ *
+ * Person A is the install's configured owner (`owner_local`, the one human the
+ * product knows today) and is the admin in this model. Person B is a second
+ * subject seeded below the product: no feature for creating people exists
+ * yet. B's session is minted through the real owner-session store, and every
+ * seeded object is made through the real routes or the backend-aware stores
+ * the routes use, so a request as B reaches the same code a real second
+ * person would.
+ *
+ * Each person owns: a connection with records and a blob, an approved app with
+ * a grant and token, an owner token, a collector registration with state, a
+ * webhook subscription with a queued delivery, a push subscription, a
+ * schedule, a pending consent request and two syncs (one running, one done).
+ *
+ * Runs on SQLite by default and on PostgreSQL when `PDPP_TEST_POSTGRES_URL`
+ * names the runner's dedicated listener, like the other journey tests.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { emitSpineEvent } from "../../../lib/spine.ts";
+import {
+	approveGrant,
+	getPendingConsent,
+	initiateGrant,
+	issueOwnerToken,
+	parsePendingConsentRequestUri,
+	registerConnector,
+} from "../../../server/auth.ts";
+import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.ts";
+import { canonicalConnectorKey } from "../../../server/connector-key.ts";
+import { closeDb, initDb } from "../../../server/db.ts";
+import { startServer } from "../../../server/index.ts";
+import {
+	createOwnerSessionController,
+	OWNER_SESSION_COOKIE_NAME,
+} from "../../../server/owner-session.ts";
+import {
+	closePostgresStorage,
+	initPostgresStorage,
+	isPostgresStorageBackend,
+} from "../../../server/postgres-storage.ts";
+import { createRequestConnectorInstanceStore } from "../../../server/request-store-factories.ts";
+import { getDefaultClientEventSubscriptionStore } from "../../../server/stores/client-event-subscription-store.ts";
+import {
+	createOwnerPasswordVerifierStore,
+	setOwnerPassword,
+} from "../../../server/stores/owner-password-verifier-store.ts";
+import { getOwnerSessionStore } from "../../../server/stores/owner-session-store.ts";
+import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
+import { closeTestServer, type TestServer } from "../close-test-server.ts";
+import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
+import { readShippedManifests } from "../shipped-manifests.ts";
+
+export type PersonId = "A" | "B";
+
+export const OWNER_PASSWORD = "people-world-password";
+const VAPID_PUBLIC =
+	"BAabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd";
+const VAPID_PRIVATE = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+const BOOT_EPOCH = "00000000-0000-4000-8000-000000000a0b";
+const FAR_FUTURE = "2099-01-01T00:00:00.000Z";
+const SUBJECTS: Record<PersonId, string> = { A: "owner_local", B: "owner_b" };
+
+export interface Person {
+	/** True for the person who manages the server. A flag in this model only. */
+	readonly admin: boolean;
+	readonly app: {
+		readonly accessToken: string;
+		readonly clientId: string;
+		readonly grantId: string;
+	};
+	readonly blobId: string;
+	readonly collector: {
+		readonly connectorInstanceId: string;
+		readonly deviceId: string;
+		readonly deviceToken: string;
+		readonly protocolVersion: string;
+		readonly sourceInstanceId: string;
+	};
+	readonly connectionId: string;
+	readonly connectorId: string;
+	readonly id: PersonId;
+	readonly ownerToken: string;
+	readonly pendingConsent: {
+		readonly deviceCode: string;
+		readonly requestUri: string;
+		readonly userCode: string;
+	};
+	readonly pushEndpoint: string;
+	readonly recordKey: string;
+	readonly runs: { readonly finished: string; readonly running: string };
+	readonly scheduleConnectionId: string;
+	readonly sessionCookie: string;
+	readonly subject: string;
+	readonly webhook: {
+		readonly queuedEventId: string;
+		readonly subscriptionId: string;
+	};
+}
+
+export interface PeopleWorld {
+	readonly asUrl: string;
+	readonly backend: "postgres" | "sqlite";
+	close: () => Promise<void>;
+	readonly people: Record<PersonId, Person>;
+	readonly rsUrl: string;
+	readonly server: TestServer;
+}
+
+interface Json {
+	readonly body: unknown;
+	readonly status: number;
+}
+
+async function call(url: string, init: RequestInit = {}): Promise<Json> {
+	const response = await fetch(url, { redirect: "manual", ...init });
+	const text = await response.text();
+	let body: unknown = text;
+	try {
+		body = text ? JSON.parse(text) : null;
+	} catch {
+		// Non-JSON body kept as text.
+	}
+	return { body, status: response.status };
+}
+
+function field(value: unknown, name: string): string {
+	const found = (value as Record<string, unknown> | null)?.[name];
+	assert.equal(
+		typeof found,
+		"string",
+		`expected string field ${name} in ${JSON.stringify(value)}`,
+	);
+	return found as string;
+}
+
+function gmailManifest(): {
+	connector_id: string;
+	source: { id: string };
+} & Record<string, unknown> {
+	const entry = readShippedManifests().find(
+		(candidate) => candidate.file === "gmail.json",
+	);
+	assert.ok(entry, "shipped gmail manifest");
+	return entry.manifest as {
+		connector_id: string;
+		source: { id: string };
+	} & Record<string, unknown>;
+}
+
+async function loginAsConfiguredOwner(asUrl: string): Promise<string> {
+	const login = await fetch(`${asUrl}/owner/login`, {
+		body: JSON.stringify({ password: OWNER_PASSWORD }),
+		headers: { "Content-Type": "application/json" },
+		method: "POST",
+		redirect: "manual",
+	});
+	const cookie = login.headers
+		.getSetCookie()
+		.find((entry) => entry.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`))
+		?.split(";")[0];
+	assert.ok(cookie, "configured owner sign-in issues a real session");
+	return cookie;
+}
+
+/** A session for a subject the product cannot sign in yet, made in the real session store. */
+async function sessionForSecondSubject(subject: string): Promise<string> {
+	const controller = createOwnerSessionController({
+		enabled: true,
+		sessionStore: getOwnerSessionStore(),
+		subjectId: subject,
+	});
+	const header = await controller.issueSessionCookieHeader(
+		{},
+		{ label: "people world" },
+	);
+	assert.ok(header, "session store issues a session for the second subject");
+	const cookie = header.split(";")[0];
+	assert.ok(cookie);
+	return cookie;
+}
+
+async function connectionFor(
+	subject: string,
+	connectorId: string,
+	label: string,
+): Promise<string> {
+	const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+	const connectionId = `cin_people_${label}`;
+	const now = new Date().toISOString();
+	await createRequestConnectorInstanceStore().upsert({
+		connectorId: connectorKey,
+		connectorInstanceId: connectionId,
+		createdAt: now,
+		displayName: `${label} mailbox`,
+		ownerSubjectId: subject,
+		sourceBinding: { kind: "test_account", label: `${label}@example.invalid` },
+		sourceBindingKey: `${label}@example.invalid`,
+		sourceKind: "account",
+		status: "active",
+		updatedAt: now,
+	});
+	return connectionId;
+}
+
+async function ingest(
+	rsUrl: string,
+	token: string,
+	connectorId: string,
+	connectionId: string,
+	stream: string,
+	lines: unknown[],
+): Promise<void> {
+	const query = new URLSearchParams({
+		connector_id: connectorId,
+		connector_instance_id: connectionId,
+	});
+	const result = await call(`${rsUrl}/v1/ingest/${stream}?${query}`, {
+		body: `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+		headers: {
+			Authorization: `Bearer ${token}`,
+			"Content-Type": "application/x-ndjson",
+		},
+		method: "POST",
+	});
+	assert.equal(
+		result.status,
+		200,
+		`ingest ${stream}: ${JSON.stringify(result.body)}`,
+	);
+	assert.equal(
+		(result.body as { records_accepted?: number }).records_accepted,
+		lines.length,
+		JSON.stringify(result.body),
+	);
+}
+
+async function seedPerson(
+	world: { asUrl: string; rsUrl: string },
+	id: PersonId,
+	sessionCookie: string,
+	manifest: { connector_id: string; source: { id: string } },
+): Promise<Person> {
+	const label = id.toLowerCase();
+	const subject = SUBJECTS[id];
+	const connectorId =
+		canonicalConnectorKey(manifest.connector_id) ?? manifest.connector_id;
+	const ownerToken = await issueOwnerToken(subject, { clientId: "pdpp_cli" });
+
+	// Connection, records and a blob.
+	const connectionId = await connectionFor(
+		subject,
+		manifest.connector_id,
+		label,
+	);
+	const recordKey = `msg_${label}_1`;
+	await ingest(world.rsUrl, ownerToken, connectorId, connectionId, "messages", [
+		{
+			data: {
+				id: recordKey,
+				received_at: "2026-04-01T00:00:00Z",
+				subject: `private to ${label}`,
+				thread_id: `t_${label}`,
+			},
+			emitted_at: "2026-04-01T00:00:00Z",
+			key: recordKey,
+		},
+	]);
+	const upload = await call(
+		`${world.rsUrl}/v1/blobs?${new URLSearchParams({
+			connector_id: connectorId,
+			connector_instance_id: connectionId,
+			record_key: `attach_${label}_1`,
+			stream: "attachments",
+		})}`,
+		{
+			body: Buffer.from(`secret bytes of ${label}`),
+			headers: {
+				Authorization: `Bearer ${ownerToken}`,
+				"Content-Type": "text/plain",
+			},
+			method: "POST",
+		},
+	);
+	assert.equal(
+		upload.status,
+		200,
+		`blob upload: ${JSON.stringify(upload.body)}`,
+	);
+	const blobId = field(upload.body, "blob_id");
+	await ingest(
+		world.rsUrl,
+		ownerToken,
+		connectorId,
+		connectionId,
+		"attachments",
+		[
+			{
+				data: {
+					blob_ref: { blob_id: blobId },
+					filename: `${label}.txt`,
+					message_id: recordKey,
+					mime_type: "text/plain",
+					size_bytes: 20,
+				},
+				emitted_at: "2026-04-01T00:00:00Z",
+				key: `attach_${label}_1`,
+			},
+		],
+	);
+
+	// An approved app with a grant and a token, and a second request left pending.
+	const grantRequest = (purpose: string) => ({
+		authorization_details: [
+			{
+				access_mode: "continuous",
+				purpose_code: "https://pdpp.dev/purpose/personalization",
+				purpose_description: purpose,
+				source: { id: manifest.source.id, kind: "connector" },
+				streams: [
+					{
+						fields: ["id", "received_at", "subject"],
+						instance_ids: [connectionId],
+						name: "messages",
+					},
+				],
+				type: "https://pdpp.dev/data-access",
+			},
+		],
+		client_id: "longview",
+	});
+	const approvedInit = await initiateGrant(
+		grantRequest(`approved app of ${label}`),
+	);
+	const approvedCode = parsePendingConsentRequestUri(approvedInit.request_uri);
+	assert.ok(approvedCode);
+	const review = await getPendingConsent(approvedCode, {
+		finalizeReview: true,
+		subjectId: subject,
+	});
+	const approved = await approveGrant(approvedCode, subject, {
+		approval_review_revision: review?.reviewRevision,
+	});
+	const pendingInit = await initiateGrant(
+		grantRequest(`pending request of ${label}`),
+	);
+	const pendingCode = parsePendingConsentRequestUri(pendingInit.request_uri);
+	assert.ok(pendingCode);
+	const pendingReview = await getPendingConsent(pendingCode, {
+		subjectId: subject,
+	});
+	const userCode = field(pendingReview, "userCode");
+
+	// A collector registration with durable state.
+	const codeResponse = await call(
+		`${world.asUrl}/_ref/device-exporters/enrollment-codes`,
+		{
+			body: JSON.stringify({
+				connector_id: "codex",
+				local_binding_name: `laptop-${label}`,
+			}),
+			headers: {
+				Accept: "application/json",
+				"Content-Type": "application/json",
+				Cookie: sessionCookie,
+			},
+			method: "POST",
+		},
+	);
+	assert.equal(codeResponse.status, 201, JSON.stringify(codeResponse.body));
+	const protocol = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
+	const enrolled = await call(`${world.asUrl}/_ref/device-exporters/enroll`, {
+		body: JSON.stringify({
+			enrollment_code: field(codeResponse.body, "enrollment_code"),
+		}),
+		headers: {
+			Accept: "application/json",
+			"Content-Type": "application/json",
+			...protocol,
+		},
+		method: "POST",
+	});
+	assert.equal(enrolled.status, 201, JSON.stringify(enrolled.body));
+	const deviceId = field(enrolled.body, "device_id");
+	const deviceToken = field(enrolled.body, "device_token");
+	const sourceInstanceId = field(enrolled.body, "source_instance_id");
+	const state = await call(
+		`${world.asUrl}/_ref/device-exporters/${encodeURIComponent(deviceId)}/source-instances/${encodeURIComponent(sourceInstanceId)}/state`,
+		{
+			body: JSON.stringify({
+				state: { messages: { cursor: `outbox-${label}` } },
+			}),
+			headers: {
+				Accept: "application/json",
+				Authorization: `Bearer ${deviceToken}`,
+				"Content-Type": "application/json",
+				...protocol,
+			},
+			method: "PUT",
+		},
+	);
+	assert.equal(state.status, 200, JSON.stringify(state.body));
+
+	// A webhook subscription with a delivery queued far in the future.
+	const subscriptionId = `sub_people_${label}`;
+	const now = new Date().toISOString();
+	const webhooks = getDefaultClientEventSubscriptionStore();
+	await webhooks.insertSubscription({
+		authority_kind: "client_grant",
+		callback_url: `http://localhost:9/hook/${label}`,
+		client_id: "longview",
+		created_at: now,
+		disabled_at: null,
+		disabled_reason: null,
+		grant_id: field(approved.grant, "grant_id"),
+		scope_json: JSON.stringify({}),
+		secret_hash: `hash_${label}`,
+		secret_text: `whsec_${label}`,
+		status: "active",
+		subject_id: subject,
+		subscription_id: subscriptionId,
+		updated_at: now,
+		verification_challenge: null,
+	});
+	const queuedEventId = `evt_people_${label}`;
+	await webhooks.enqueueEvent({
+		enqueuedAt: now,
+		eventId: queuedEventId,
+		eventType: "records.changed",
+		nextAttemptAt: FAR_FUTURE,
+		payloadJson: JSON.stringify({ private_to: label }),
+		subscriptionId,
+	});
+
+	// A push subscription.
+	const pushEndpoint = `https://push.example.invalid/sub/${label}`;
+	const push = await call(`${world.asUrl}/_ref/web-push/subscriptions`, {
+		body: JSON.stringify({
+			platform: "test",
+			subscription: {
+				endpoint: pushEndpoint,
+				keys: { auth: `auth-${label}`, p256dh: `key-${label}` },
+			},
+		}),
+		headers: {
+			Accept: "application/json",
+			"Content-Type": "application/json",
+			Cookie: sessionCookie,
+		},
+		method: "POST",
+	});
+	assert.equal(push.status, 201, JSON.stringify(push.body));
+
+	// A schedule.
+	const schedule = await call(
+		`${world.asUrl}/_ref/connections/${connectionId}/schedule`,
+		{
+			body: JSON.stringify({ enabled: true, interval_seconds: 3600 }),
+			headers: {
+				Accept: "application/json",
+				"Content-Type": "application/json",
+				Cookie: sessionCookie,
+			},
+			method: "PUT",
+		},
+	);
+	assert.ok(
+		schedule.status < 300,
+		`schedule: ${schedule.status} ${JSON.stringify(schedule.body)}`,
+	);
+
+	// One running sync and one finished sync, through the same events the runtime emits.
+	const running = `run_${label}_running`;
+	const finished = `run_${label}_finished`;
+	const runEvent = (runId: string, type: string, status: string) => ({
+		actor_id: connectorId,
+		actor_type: "runtime",
+		data: {
+			boot_epoch: BOOT_EPOCH,
+			connection_id: connectionId,
+			connector_instance_id: connectionId,
+			records_emitted: 1,
+			seq: 1,
+			source: { id: connectorId, kind: "connector" },
+		},
+		event_id: `evt_${runId}_${type}`,
+		event_type: type,
+		object_id: runId,
+		object_type: "run",
+		run_id: runId,
+		status,
+	});
+	await emitSpineEvent(runEvent(running, "run.started", "started"));
+	await emitSpineEvent(runEvent(finished, "run.started", "started"));
+	await emitSpineEvent(runEvent(finished, "run.completed", "succeeded"));
+
+	return {
+		admin: id === "A",
+		app: {
+			accessToken: approved.token,
+			clientId: "longview",
+			grantId: field(approved.grant, "grant_id"),
+		},
+		blobId,
+		collector: {
+			connectorInstanceId: field(enrolled.body, "connector_instance_id"),
+			deviceId,
+			deviceToken,
+			protocolVersion: COLLECTOR_PROTOCOL_VERSION,
+			sourceInstanceId,
+		},
+		connectionId,
+		connectorId,
+		id,
+		ownerToken,
+		pendingConsent: {
+			deviceCode: pendingCode,
+			requestUri: String(pendingInit.request_uri),
+			userCode,
+		},
+		pushEndpoint,
+		recordKey,
+		runs: { finished, running },
+		scheduleConnectionId: connectionId,
+		sessionCookie,
+		subject,
+		webhook: { queuedEventId, subscriptionId },
+	};
+}
+
+export interface PeopleWorldOptions {
+	/**
+	 * Keep the sign-in password in the app's own store instead of the
+	 * `PDPP_OWNER_PASSWORD` environment, which is what a real install does and
+	 * the only mode where the server lets a signed-in person change it.
+	 */
+	readonly appManagedPassword?: boolean;
+}
+
+export async function startPeopleWorld(
+	options: PeopleWorldOptions = {},
+): Promise<PeopleWorld> {
+	const postgresUrl = dedicatedPostgresTestUrl(
+		process.env.PDPP_TEST_POSTGRES_URL,
+	);
+	if (postgresUrl) {
+		await initPostgresStorage({
+			backend: "postgres",
+			databaseUrl: postgresUrl,
+		});
+	}
+	let scratchDir: string | null = null;
+	let dbPath = ":memory:";
+	if (options.appManagedPassword) {
+		if (!postgresUrl) {
+			scratchDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-"));
+			dbPath = join(scratchDir, "people.sqlite");
+			initDb(dbPath);
+		}
+		await setOwnerPassword(createOwnerPasswordVerifierStore(), OWNER_PASSWORD);
+		if (!postgresUrl) closeDb();
+	}
+	const server = await startServer({
+		asPort: 0,
+		autoEnrollEligibleSchedules: false,
+		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
+		dbPath,
+		...(options.appManagedPassword
+			? {}
+			: { ownerAuthPassword: OWNER_PASSWORD }),
+		preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
+		quiet: true,
+		rsPort: 0,
+		startClientEventDeliveryWorker: false,
+		storageBackend: postgresUrl ? "postgres" : "sqlite",
+		webPushConfig: {
+			enabled: true as const,
+			privateKey: VAPID_PRIVATE,
+			publicKey: VAPID_PUBLIC,
+			subject: "mailto:people@example.invalid",
+			unavailableReason: null,
+		},
+	});
+	const asUrl = `http://localhost:${server.asPort}`;
+	const rsUrl = `http://localhost:${server.rsPort}`;
+	const close = async () => {
+		await closeTestServer(server);
+		if (postgresUrl) {
+			await closePostgresStorage();
+		} else {
+			closeDb();
+		}
+		if (scratchDir) await rm(scratchDir, { force: true, recursive: true });
+	};
+	try {
+		assert.equal(
+			isPostgresStorageBackend(),
+			Boolean(postgresUrl),
+			"the world must run on the selected backend",
+		);
+		const manifest = gmailManifest();
+		await registerConnector(manifest);
+		const sessionA = await loginAsConfiguredOwner(asUrl);
+		const sessionB = await sessionForSecondSubject(SUBJECTS.B);
+		const urls = { asUrl, rsUrl };
+		const A = await seedPerson(urls, "A", sessionA, manifest);
+		const B = await seedPerson(urls, "B", sessionB, manifest);
+		return {
+			asUrl,
+			backend: postgresUrl ? "postgres" : "sqlite",
+			close,
+			people: { A, B },
+			rsUrl,
+			server,
+		};
+	} catch (error) {
+		await close();
+		throw error;
+	}
+}
