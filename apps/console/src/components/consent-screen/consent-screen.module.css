@@ -217,19 +217,6 @@
 .sourceHead::-webkit-details-marker {
   display: none;
 }
-.sourceHead::after {
-  content: "";
-  flex: 0 0 auto;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-right: 1.5px solid var(--muted-foreground);
-  border-bottom: 1.5px solid var(--muted-foreground);
-  transform: rotate(-45deg);
-  transition: none;
-}
-.sourceRow[open] .sourceHead::after {
-  transform: rotate(45deg);
-}
 .sourceIcon {
   flex: 0 0 auto;
 }
@@ -562,10 +549,10 @@
 }
 
 /* Consent controls keep their tap area and scroll clearance at every width. */
-.page { --consent-bar-height: 132px; padding-bottom: var(--consent-bar-height); gap: 20px; }
+.page { --consent-bar-height: 0px; padding-bottom: var(--consent-bar-height); gap: 20px; }
 .page :global(.rr-g-page) { gap: 20px; }
 .page :global(.rr-g-page__body) { gap: 24px; }
-.page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; margin: 0 auto; max-width: 720px; padding: 12px 16px; z-index: 10; }
+.page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: none; padding: 12px 16px; z-index: 10; background: var(--background); border-top: 1px solid var(--border); }
 .page :global(.rr-g-page__head) { gap: 8px; }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
 .page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
@@ -638,7 +625,7 @@
 .sourceLabel > input { grid-row: 1; align-self: start; margin-top: 4px; }
 .sourceName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 .sourceCount { margin-top: 3px; }
-.sourceHead::after { margin-top: 9px; }
+
 .streamList { padding-left: 38px; margin-top: var(--gap-form); gap: var(--gap-form); padding-bottom: var(--gap-form); }
 .streamRow > input { top: var(--scale-2); }
 .kindLabel { align-items: flex-end; line-height: 26px; }
@@ -678,3 +665,32 @@
 .page :global(.rr-g-second), .page :global(.pdpp-caption) {
   font-weight: var(--approval-meta-weight);
 }
+
+/* Selection and disclosure each own their target; neither uses a summary pseudo-element. */
+.expandButton { width: 44px; min-width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.chevron { width: 8px; height: 8px; border-right: 1.5px solid var(--muted-foreground); border-bottom: 1.5px solid var(--muted-foreground); transform: rotate(-45deg); }
+.chevron[data-open=true] { transform: rotate(45deg); }
+.sourceHead { align-items: flex-start; cursor: default; }
+.sourceLabel .sourceCount { grid-column: 2; white-space: normal; margin: 0; }
+.streamList { border-left: 1px solid var(--border); margin-left: 38px; padding-left: 16px; }
+.streamList[hidden] { display: none; }
+.listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 8px; }
+.limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }
+
+.page :global(button) { min-width: 44px; }
+.controls { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--group-gap, 32px); }
+
+.timeMeaning { grid-column: 1 / -1; }
+
+.heldDataList { list-style: disc; padding-left: 1.25rem; display: flex; flex-direction: column; gap: var(--gap-form); }
+.heldDataList[hidden] { display: none; }
+
+.page .decision { width: 100%; max-width: 688px; margin-inline: auto; }
+.page .chip { border: 1px solid var(--border); border-radius: 24px; background: transparent; }
+.page .chip[aria-pressed=true] { border-color: var(--primary); background: var(--accent); color: var(--primary); }
+.bulkLimits { display: flex; align-items: center; gap: 4px; min-height: 44px; font-size: var(--approval-meta-size); }
+.streamContent > button { align-items: center; margin: 0; }
+.heldDataToggle { display: flex; align-items: center; gap: 12px; align-self: flex-start; text-align: left; }
+
+.limitActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.limitActions > button { display: inline-flex; align-items: center; text-align: left; white-space: nowrap; }

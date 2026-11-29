@@ -171,7 +171,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
-        const html = await consentResp.text();
+        const html = (await consentResp.text()).replace(/<\/?bdi>/gu, "");
 
         // The HTML SHALL NOT render a bare `*` as a stream name.
         assert.equal(
@@ -185,14 +185,14 @@ test("security: consent-risk disclosure invariants", async (t) => {
         assert.ok(kinds);
         assert.match(kinds, /class="hosted-ui-warning"/);
         assert.match(kinds, /<span aria-hidden="true">!<\/span>/);
-        assert.equal((html.match(/Kinds it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
+        assert.equal((html.match(/Types it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
         const lower = kinds.toLowerCase();
-        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} kinds of records this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
+        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} types of data this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
 
         // The resolved stream count and resolved stream names SHALL appear when
         // the source manifest is known.
         assert.ok(
-          kinds.includes(`All ${spotifyManifest.streams.length} kinds`),
+          kinds.includes(`All ${spotifyManifest.streams.length} types`),
           `consent HTML SHALL include the resolved stream count (${spotifyManifest.streams.length})`
         );
         for (const stream of spotifyManifest.streams) {
@@ -216,7 +216,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         });
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
-        const html = await consentResp.text();
+        const html = (await consentResp.text()).replace(/<\/?bdi>/gu, "");
         const duration = html.match(/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/)?.[0];
         assert.ok(duration);
         assert.match(duration, /<span aria-hidden="true">!<\/span>/);
@@ -314,7 +314,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
       });
 
       const initial = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
-      const initialHtml = await initial.text();
+      const initialHtml = (await initial.text()).replace(/<\/?bdi>/gu, "");
       assert.equal(initial.status, 200, initialHtml);
       assert.match(initialHtml, AI_TRAINING_FIELD_RE);
       assert.match(initialHtml, REVIEW_ACTION_RE);
@@ -329,7 +329,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
       });
-      const reviewHtml = await review.text();
+      const reviewHtml = (await review.text()).replace(/<\/?bdi>/gu, "");
       assert.equal(review.status, 200, reviewHtml);
       const revisionMatch = REVIEW_REVISION_FIELD_RE.exec(reviewHtml);
       assert.ok(revisionMatch?.[1], "reviewed HTML must carry approval_review_revision");

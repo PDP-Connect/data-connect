@@ -273,7 +273,7 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     assert.ok(artifact.source);
     assert.ok(artifact.source_declaration);
 
-    const beforeDrift = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
+    const beforeDrift = (await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text()).replace(/<\/?bdi>/gu, "");
     mutateStagedRequest(deviceCode, (request) => {
       request.client = { client_id: "MUTABLE REQUEST CLIENT", registration_mode: "pre_registered_public" };
       const requestSelection = request.selection as Record<string, unknown>;
@@ -282,12 +282,12 @@ test("resumed single HTML renders the same validated artifact as JSON despite re
     });
 
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
-    const html = await resumed.text();
+    const html = (await resumed.text()).replace(/<\/?bdi>/gu, "");
     assert.equal(resumed.status, 200, html);
     assert.equal(withoutLiveSourceDisplay(html), withoutLiveSourceDisplay(beforeDrift), "only server display text and count-driven caption visibility may change; grant facts stay frozen");
     assert.match(html, /FROZEN SINGLE PURPOSE/);
     const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
-    const technicalHtml = await technical.text();
+    const technicalHtml = (await technical.text()).replace(/<\/?bdi>/gu, "");
     assert.equal(technical.status, 200, technicalHtml);
     for (const fact of [
       artifact.client.client_id,
@@ -351,7 +351,7 @@ test("resumed batch HTML renders only approved frozen sources, order, and narrow
     });
 
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
-    const html = await resumed.text();
+    const html = (await resumed.text()).replace(/<\/?bdi>/gu, "");
     assert.equal(resumed.status, 200, html);
     for (const fact of [
       artifact.client.client_id,
@@ -429,7 +429,7 @@ test("client claims are frozen in final review evidence without becoming grant r
       requestSelection.client_claims = { commitments: ["MUTABLE CLAIM DRIFT"] };
     });
     const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(firstRequestUri)}`);
-    const html = await resumed.text();
+    const html = (await resumed.text()).replace(/<\/?bdi>/gu, "");
     assert.equal(resumed.status, 200, html);
     assert.match(html, CONCERT_RECOMMENDATIONS_RE);
     const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
@@ -472,7 +472,7 @@ function withoutLiveSourceDisplay(html: string): string {
 
 async function defaultPage(asUrl: string, requestUri: string): Promise<string> {
   const response = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
-  const html = await response.text();
+  const html = (await response.text()).replace(/<\/?bdi>/gu, "");
   assert.equal(response.status, 200, html);
   return html;
 }
@@ -494,7 +494,7 @@ test("final default approval distinguishes two accounts of the same provider and
       stream.instance_ids = [id];
       const requestUri = await stage(asUrl, [detail]);
       await finalizeJsonReview(asUrl, requestUri);
-      const html = await defaultPage(asUrl, requestUri);
+      const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
@@ -520,7 +520,7 @@ test("final default approval states AI training and the earlier affirmation even
     const detail = { ...selection("Improve your experience"), purpose_code: "https://pdpp.dev/purpose/ai_training" };
     const requestUri = await stage(asUrl, [detail]);
     await finalizeJsonReview(asUrl, requestUri, { ai_training_consented: true });
-    const html = await defaultPage(asUrl, requestUri);
+    const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
     assert.match(html, /AI training/);
     assert.match(html, /You agreed to this use at the earlier step/);
     assert.doesNotMatch(html, /name="ai_training_consented"/);
@@ -533,7 +533,7 @@ test("default initial and final approval show retention separately from read dur
     const requestUri = await stage(asUrl, [selection("Recommendations")]);
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
-      const html = await defaultPage(asUrl, requestUri);
+      const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
       assert.match(html, /App promises to delete its copy after 30 days/);
       assert.match(html, /Ongoing access/);
       assert.match(html, /Verification code/);
@@ -585,13 +585,13 @@ test("consent uses retained source and stream display text on first and final si
       assert.match(first, /Approval artifact Spotify/);
       assert.match(first, /Reviewed artists/);
       assert.doesNotMatch(first, /LIVE CATALOG NAME|LIVE DECLARATION NAME|LIVE STREAM LABEL/);
-      assert.match(first, /All 1 kinds of records this source offers today. Kinds it adds later are not included./);
+      assert.match(first, /All 1 types of data this source offers today. Types it adds later are not included./);
       await finalizeJsonReview(asUrl, requestUri, details.length > 1 ? { approved_source_indexes: [0, 1] } : {});
       const final = await defaultPage(asUrl, requestUri);
       assert.match(final, /Approval artifact Spotify/);
       assert.match(final, /Reviewed artists/);
       assert.doesNotMatch(final, /LIVE CATALOG NAME|LIVE DECLARATION NAME|LIVE STREAM LABEL/);
-      assert.match(final, /Kinds it adds later are not included/);
+      assert.match(final, /Types it adds later are not included/);
     }
   } finally { await closeServer(server); }
 });
@@ -613,7 +613,7 @@ test("missing, malformed and changed retained snapshots reject resumed pages and
         else target.source_declaration_snapshot.declaration.display.name = "Changed retained name";
         getDb().prepare("UPDATE pending_consents SET params_json = ? WHERE device_code = ?").run(JSON.stringify(params), deviceCode);
         const page = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`);
-        const html = await page.text();
+        const html = (await page.text()).replace(/<\/?bdi>/gu, "");
         assert.equal(page.status, 400, html);
         assert.doesNotMatch(html, /action="\/consent\/approve"/);
         const approval = await fetch(`${asUrl}/consent/approve`, {
@@ -640,7 +640,7 @@ test("snapshot stream descriptions use one short line, else humanised identifier
       const expected = description.length <= 60 && !description.includes("\n") ? description : "Top artists";
       for (const final of [false, true]) {
         if (final) await finalizeJsonReview(asUrl, requestUri);
-        const html = await defaultPage(asUrl, requestUri);
+        const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
         assert.ok(html.includes(expected));
         assert.match(html, /Approval artifact Spotify/);
       }
@@ -668,7 +668,7 @@ test("wildcard breadth is frozen and disappears after narrowing the reviewed str
         ] },
       });
       const first = await defaultPage(asUrl, requestUri);
-      assert.match(first, /All 2 kinds of records this source offers today/);
+      assert.match(first, /All 2 types of data this source offers today/);
       assert.doesNotMatch(first, /Future records/);
       assert.match(first, /Reviewed artists/);
       assert.match(first, /Saved favorites/);
@@ -677,7 +677,7 @@ test("wildcard breadth is frozen and disappears after narrowing the reviewed str
         source_narrowing: { "0": { streams: ["top_artists"] } },
       });
       const final = await defaultPage(asUrl, requestUri);
-      assert.doesNotMatch(final, /Kinds it adds later are not included|Saved favorites/);
+      assert.doesNotMatch(final, /Types it adds later are not included|Saved favorites/);
       assert.match(final, /Reviewed artists/);
       assert.equal((batch ? reviewed.artifact.sources?.[0]?.resolved_streams : reviewed.artifact.resolved_streams)?.length, 1);
     }

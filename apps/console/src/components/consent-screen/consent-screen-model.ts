@@ -54,6 +54,7 @@ export interface ConsentStreamModel {
    * control entirely — the stream has no date axis to narrow.
    */
   readonly timePhrase?: string;
+  readonly timeMeaning?: string;
 }
 
 export interface ConsentSourceModel {
@@ -106,8 +107,9 @@ export interface ConsentScreenModel {
     readonly defaultId: string;
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
-  readonly purpose: { readonly declared?: boolean; readonly code: string; readonly description: string };
+  readonly purpose: { readonly authorship?: "server"; readonly statement?: string; readonly declared?: boolean; readonly code: string; readonly description: string };
   readonly retention: string;
+  readonly afterGrant?: { readonly summary: readonly string[]; readonly details: readonly string[] };
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSourceModel[];
 }

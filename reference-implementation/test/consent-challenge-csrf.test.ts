@@ -104,12 +104,12 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
     const stream = source.streams.find((candidate) => candidate.name === "saved_tracks");
     assert.ok(stream);
     const body = {
-      access_mode: model.accessMode.value,
+      access_mode: "single_use",
       grant_expiry: model.grantExpiry.defaultId,
       review_digest: model.reviewDigest,
       decision_digest: computeHostedMcpDecisionDigest({
         clientId: client.client_id,
-        accessMode: model.accessMode.value,
+        accessMode: "single_use",
         grantExpiry: model.grantExpiry.defaultId,
         sources: [{ sourceKey: source.id, streamNames: [stream.name] }],
       }),
