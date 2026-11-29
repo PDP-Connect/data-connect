@@ -609,12 +609,16 @@ mod tests {
     }
 
     /// Writes info lines of about 1 KiB until the active log file shrinks,
-    /// which means the plugin rotated it.
+    /// which means the plugin rotated it. Fails after twice the rotation
+    /// size of output, so a logger that never writes or never rotates fails
+    /// the test instead of running forever.
     fn fill_until_rotation(logger: &dyn log::Log, active: &std::path::Path) {
+        const LINES_PER_ROUND: usize = 256;
         let padding = "x".repeat(1024);
+        let max_rounds = 2 * LOG_MAX_FILE_BYTES as usize / (LINES_PER_ROUND * 1024) + 1;
         let mut last_len = 0;
-        loop {
-            for _ in 0..256 {
+        for _ in 0..max_rounds {
+            for _ in 0..LINES_PER_ROUND {
                 logger.log(
                     &log::Record::builder()
                         .level(log::Level::Info)
@@ -622,23 +626,27 @@ mod tests {
                         .build(),
                 );
             }
-            let len = std::fs::metadata(active).map(|m| m.len()).unwrap_or(0);
+            let len = std::fs::metadata(active)
+                .unwrap_or_else(|error| panic!("cannot read the active log {}: {error}", active.display()))
+                .len();
             if len < last_len {
                 return;
             }
             last_len = len;
         }
+        panic!("the log did not rotate within {max_rounds} rounds: {}", active.display());
     }
 
-    fn log_dir_contents(dir: &std::path::Path) -> Vec<(String, u64, String)> {
+    /// Each log file's name, size and whether it holds `marker`.
+    fn log_dir_contents(dir: &std::path::Path, marker: &str) -> Vec<(String, u64, bool)> {
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .expect("read the log dir")
             .map(|entry| {
                 let path = entry.expect("dir entry").path();
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 let len = std::fs::metadata(&path).expect("metadata").len();
-                let text = std::fs::read_to_string(&path).expect("read log file");
-                (name, len, text)
+                let has_marker = std::fs::read_to_string(&path).expect("read log file").contains(marker);
+                (name, len, has_marker)
             })
             .collect();
         files.sort();
@@ -674,9 +682,9 @@ mod tests {
         );
         fill_until_rotation(logger.as_ref(), &active);
         assert!(
-            log_dir_contents(dir.path())
+            log_dir_contents(dir.path(), "marker-7f3a")
                 .iter()
-                .any(|(_, _, text)| text.contains("marker-7f3a")),
+                .any(|(_, _, has_marker)| *has_marker),
             "the failed run's line was deleted by the first rotation"
         );
 
@@ -684,7 +692,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1100));
             fill_until_rotation(logger.as_ref(), &active);
         }
-        let files = log_dir_contents(dir.path());
+        let files = log_dir_contents(dir.path(), "marker-7f3a");
         let names: Vec<_> = files.iter().map(|(name, _, _)| name.as_str()).collect();
         assert_eq!(
             files.len(),
@@ -703,9 +711,7 @@ mod tests {
             "log dir holds {total} bytes"
         );
         assert!(
-            !files
-                .iter()
-                .any(|(_, _, text)| text.contains("marker-7f3a")),
+            !files.iter().any(|(_, _, has_marker)| *has_marker),
             "the oldest rotated file must be deleted once the budget is full"
         );
     }
