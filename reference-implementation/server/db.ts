@@ -1150,13 +1150,21 @@ CREATE TABLE IF NOT EXISTS people (
   recovery_code_hash TEXT,
   is_admin           INTEGER NOT NULL DEFAULT 0,
   created_at         INTEGER NOT NULL,
-  last_signed_in_at  INTEGER
+  last_signed_in_at  INTEGER,
+  removed_at         INTEGER
 );
 
--- Whether inviting a second person is allowed on this install. Written once,
--- only after the ownership check passes (see people-upgrade.ts).
+-- removed_at is set when a person is removed (the screen for that is a later
+-- slice); a person with removed_at set cannot sign in and their sessions stop
+-- working at once.
+
+-- What this install is, decided once. adopted_subject_id is the subject of the
+-- install owner (person #1); startup refuses to run under a different one.
+-- inviting_allowed_at is written once, only after the ownership check passes
+-- (see people-upgrade.ts).
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
+  adopted_subject_id  TEXT,
   inviting_allowed_at INTEGER
 );
 

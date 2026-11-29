@@ -2662,11 +2662,13 @@ async function bootstrapPostgresSchemaOnce({
         recovery_code_hash TEXT,
         is_admin SMALLINT NOT NULL DEFAULT 0,
         created_at BIGINT NOT NULL,
-        last_signed_in_at BIGINT
+        last_signed_in_at BIGINT,
+        removed_at BIGINT
       );
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
+        adopted_subject_id TEXT,
         inviting_allowed_at BIGINT
       );
 

@@ -7,9 +7,12 @@
  * - the owner becomes person #1 and an admin, keeping their subject and
  *   password, and an upgrade that stops half way is rolled back and finishes
  *   on the next start;
+ * - the install's owner is decided once: a later start under another subject,
+ *   or after the owner is gone, is refused instead of making a second admin;
  * - the first-invite check lets the admin pick their sign-in name, confirms
  *   that everything on the install is theirs, and only then records that
- *   inviting is allowed. Stopping between its steps leaves nothing half done;
+ *   inviting is allowed, all in one transaction. Stopping part way leaves
+ *   nothing behind;
  * - the server-side reset works for an admin and refuses everyone else.
  *
  * Run on SQLite and, when a PostgreSQL listener is given, on PostgreSQL. The
@@ -37,7 +40,10 @@ import {
 	setOwnerPassword,
 } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import {
+	createPeopleStore,
+	InstallOwnerMismatchError,
+} from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
 
 async function adminOf(people: ReturnType<typeof createPeopleStore>) {
@@ -113,6 +119,65 @@ eachBackend(
 );
 
 eachBackend(
+	"a restart under the same owner changes nothing; another subject, or a deleted owner, is refused",
+	async () => {
+		const people = createPeopleStore();
+		const first = await people.adoptInstallOwner("owner_local");
+		assert.equal(await people.readAdoptedSubject(), "owner_local");
+		// Restart: same subject.
+		assert.equal(
+			(await people.adoptInstallOwner("owner_local")).personId,
+			first.personId,
+		);
+
+		// Mismatch: the configuration now names someone else. No second admin.
+		await assert.rejects(
+			people.adoptInstallOwner("some_other_subject"),
+			(error: unknown) =>
+				error instanceof InstallOwnerMismatchError &&
+				/owner_local/u.test(error.message) &&
+				/some_other_subject/u.test(error.message) &&
+				/reset-owner-password/u.test(error.message),
+		);
+		assert.equal(await people.count(), 1, "no second person was created");
+		assert.equal(await people.findBySubject("some_other_subject"), null);
+
+		// Deletion: the owner's person is gone. It is not quietly recreated.
+		await exec("DELETE FROM people WHERE subject_id = ?", ["owner_local"]);
+		await assert.rejects(
+			people.adoptInstallOwner("owner_local"),
+			InstallOwnerMismatchError,
+		);
+		assert.equal(await people.count(), 0, "the owner was not recreated");
+	},
+);
+
+eachBackend(
+	"a legacy install whose data belongs to one subject refuses a differently configured owner, and keeps its password",
+	async () => {
+		await seedLegacyVerifier();
+		const people = createPeopleStore();
+		await people.adoptInstallOwner("owner_local");
+		await assert.rejects(
+			people.adoptInstallOwner("owner_c"),
+			InstallOwnerMismatchError,
+		);
+		const stored = await createOwnerPasswordVerifierStore("owner_local").read();
+		assert.ok(stored, "the owner's password stayed with the owner");
+		assert.equal(await createOwnerPasswordVerifierStore("owner_c").read(), null);
+	},
+);
+
+eachBackend(
+	"the admin reset finds the install owner by the adopted subject even when the configuration is wrong",
+	async () => {
+		const people = createPeopleStore();
+		await people.adoptInstallOwner("owner_local");
+		assert.equal(await people.readAdoptedSubject(), "owner_local");
+	},
+);
+
+eachBackend(
 	"an upgrade killed part way rolls back and the next start finishes it",
 	async () => {
 		await seedLegacyVerifier();
@@ -150,7 +215,7 @@ eachBackend(
 );
 
 eachBackend(
-	"the first-invite check stops between steps without leaving anything half done",
+	"the first-invite check stops between steps and rolls everything back; running it again finishes",
 	async () => {
 		const people = createPeopleStore();
 		const admin = await people.adoptInstallOwner("owner_local");
@@ -167,6 +232,11 @@ eachBackend(
 				await people.readInvitingAllowedAt(),
 				null,
 				`inviting is not on after a stop at ${step}`,
+			);
+			assert.equal(
+				(await people.findBySubject("owner_local"))?.signInName,
+				null,
+				`the name was rolled back too (${step})`,
 			);
 		}
 		const resumed = await runFirstInviteCheck(

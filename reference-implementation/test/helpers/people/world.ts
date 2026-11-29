@@ -53,7 +53,6 @@ import {
 } from "../../../server/stores/owner-password-verifier-store.ts";
 import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import type { WebPushSubscriptionStore } from "../../../server/web-push-notifications.ts";
-import { getOwnerSessionStore } from "../../../server/stores/owner-session-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";

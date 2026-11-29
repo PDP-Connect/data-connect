@@ -13,8 +13,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { issueOwnerToken as mintOwnerToken } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
+import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { localOwnerCredentialRevealProofHeader } from "../server/routes/owner-credential-reveal.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 
 const OWNER_SUBJECT_ID = "owner_local";
 const OWNER_CLIENT_ID = "pdpp_cli";
@@ -200,4 +203,51 @@ test("GET /v1/owner/credential/reveal returns unavailable on a server deployment
     assert.equal(status, 404);
     assert.equal((body as { error: { code: string } }).error.code, "owner_credential_reveal_unavailable");
   });
+});
+
+test("GET /v1/owner/credential/reveal is refused for everyone once a second person exists", async () => {
+  await withEnvironment(
+    {
+      PDPP_MANAGED_DESKTOP_HOST: "1",
+      PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: "test-local-proof",
+      PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated",
+    },
+    async () => {
+      await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ asUrl, rsUrl }) => {
+        const reveal = (token: string) =>
+          fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...localOwnerCredentialRevealProofHeader("test-local-proof"),
+            },
+          });
+        const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT_ID, TEST_OWNER_PASSWORD);
+        // One person: unchanged.
+        const alone = await reveal(ownerToken);
+        assert.equal(alone.status, 200);
+        assert.deepEqual(alone.body, { data: { password: TEST_OWNER_PASSWORD }, object: "owner_credential_reveal" });
+
+        // A second person joins (below the product: no invite feature yet).
+        await createPeopleStore().createPerson({
+          isAdmin: false,
+          name: "B",
+          signInName: "bea",
+          subjectId: "owner_b_reveal",
+          verifier: await createOwnerPasswordVerifier("bea has her own password"),
+        });
+        const bToken = await mintOwnerToken("owner_b_reveal", { clientId: OWNER_CLIENT_ID });
+
+        for (const [who, token] of [
+          ["the owner", ownerToken],
+          ["B", bToken],
+        ] as const) {
+          const refused = await reveal(token);
+          assert.equal(refused.status, 404, `${who} is refused`);
+          assert.equal((refused.body as { error: { code: string } }).error.code, "owner_credential_reveal_unavailable");
+          const text = JSON.stringify(refused.body);
+          assert.ok(!text.includes(TEST_OWNER_PASSWORD), `${who} learns no password from the refusal`);
+        }
+      });
+    }
+  );
 });

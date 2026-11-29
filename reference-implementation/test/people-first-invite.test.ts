@@ -17,6 +17,7 @@ import { issueOwnerToken } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
 import {
 	checkOwnership,
+	OWNERSHIP_TABLES,
 	runFirstInviteCheck,
 } from "../server/people-upgrade.ts";
 import {
@@ -175,7 +176,10 @@ test("a leftover token owned by nobody the install knows keeps inviting off, and
 		clientId: "pdpp_cli",
 	});
 	assert.ok(stray);
-	const found = await checkOwnership("owner_local");
+	const found = await createPeopleStore().withFirstInviteFence(
+		OWNERSHIP_TABLES,
+		(tx) => checkOwnership(tx, "owner_local"),
+	);
 	assert.equal(found.passed, false);
 	assert.equal(found.unowned.tokens, 1);
 	assert.match(found.summary, /^Some things here have no owner: 1 tokens/u);

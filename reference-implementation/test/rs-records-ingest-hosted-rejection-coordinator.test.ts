@@ -12,6 +12,7 @@ import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { forgetInstallOwner } from "./helpers/people/new-install.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
 const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
@@ -164,6 +165,9 @@ async function withHarness(
   opts: Parameters<typeof startServer>[0],
   fn: (harness: Harness) => Promise<void>
 ): Promise<void> {
+  if ((opts as { storageBackend?: string }).storageBackend === "postgres") {
+    await forgetInstallOwner(POSTGRES_URL as string);
+  }
   const server = (await startServer({
     asPort: 0,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -1217,6 +1221,8 @@ async function runOwnerInspectionJourney(args: {
     {
       ...backendServerOpts(args),
       ownerAuthPassword: "",
+      // The install's owner is fixed by the first start; the second start below must name the same one.
+      ownerAuthSubjectId: args.ownerSubjectId,
     },
     async ({ asUrl, rsUrl }) => {
       await registerConnector(asUrl, args.connectorId);
@@ -1368,6 +1374,26 @@ async function inspectAndDeleteOwnerRejections(args: {
           .prepare("SELECT COUNT(*) AS count FROM record_rejections WHERE connector_instance_id = ?")
           .get<{ count: number }>(args.connectionId)?.count;
         assert.equal(remaining, 0);
+      }
+    }
+  );
+
+  // This case reads the data as the other owner. A real install refuses to start under a different
+  // owner, so first hand the install to that owner the way a fresh install would have had it:
+  // forget who adopted it and drop the people, so the next start adopts the foreign subject.
+  await withHarness(
+    {
+      ...backendServerOpts(args),
+      ownerAuthPassword: OWNER_PASSWORD,
+      ownerAuthSubjectId: args.ownerSubjectId,
+    },
+    async () => {
+      if (args.backend === "postgres") {
+        await postgresQuery("UPDATE people_install_state SET adopted_subject_id = NULL");
+        await postgresQuery("DELETE FROM people");
+      } else {
+        getDb().prepare("UPDATE people_install_state SET adopted_subject_id = NULL").run();
+        getDb().prepare("DELETE FROM people").run();
       }
     }
   );

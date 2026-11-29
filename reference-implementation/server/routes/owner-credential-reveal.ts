@@ -65,7 +65,11 @@ interface AppLike {
 
 export interface MountOwnerCredentialRevealContext {
   handleError: (res: unknown, err: unknown) => void
-  isEligibleForReveal: (req: RouteRequest) => boolean
+  /**
+   * Whether this deployment offers the reveal at all. With several people
+   * there is no single "owner password" to show, so it is refused for everyone.
+   */
+  isEligibleForReveal: (req: RouteRequest) => boolean | Promise<boolean>
   /**
    * Reads the owner password this process was started with, or `null` when
    * owner auth is disabled (no password configured). Never mints or
@@ -96,9 +100,9 @@ export function hasLocalOwnerCredentialRevealProof(req: RouteRequest, proof: str
 export function mountOwnerCredentialReveal(app: AppLike, ctx: MountOwnerCredentialRevealContext): void {
   const guarded = [ctx.requireToken, ctx.requireOwner] as const
 
-  app.get("/v1/owner/credential/reveal", ...guarded, (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/owner/credential/reveal", ...guarded, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      if (!ctx.isEligibleForReveal(req)) {
+      if (!(await ctx.isEligibleForReveal(req))) {
         res.status(404).json({
           error: {
             code: "owner_credential_reveal_unavailable",

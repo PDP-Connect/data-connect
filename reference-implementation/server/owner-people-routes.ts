@@ -35,7 +35,7 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import type { PeopleStore, PersonRecord } from "./stores/people-store.ts";
+import { type PeopleStore, type PersonRecord, SIGN_IN_NAME_PATTERN } from "./stores/people-store.ts";
 
 interface Req {
 	readonly body?: Record<string, unknown>;
@@ -76,8 +76,6 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<OwnerSessionPayload | null>;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
-
-const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
 
 function wantsHtml(req: Req): boolean {
 	return (

@@ -19,6 +19,7 @@ import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.
 import { mountRefFleetHealth } from "../server/routes/ref-connectors.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createApp } from "../server/transport.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
@@ -137,6 +138,8 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   assert.equal(rejected.statusCode, 401);
   assert.equal(JSON.parse(rejected.body).error.code, "owner_session_required");
 
+  // Server start adopts the install owner as a person; a session is accepted only for an existing person.
+  await createPeopleStore().adoptInstallOwner("owner_local");
   const session = await createOwnerSessionController({
     password: OWNER_PASSWORD,
     sessionStore: getOwnerSessionStore(),

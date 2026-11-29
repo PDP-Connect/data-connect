@@ -86,7 +86,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 7, known_red: 239, needs_decision: 16 };
+const RED_BUDGET = { conflict: 7, known_red: 238, needs_decision: 16 };
 
 let world: PeopleWorld;
 let inventory: string[];

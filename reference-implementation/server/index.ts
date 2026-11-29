@@ -8152,8 +8152,12 @@ function buildRsApp(opts: ServerOpts = {}) {
   // routes/owner-credential-reveal.ts for the full rationale.
   mountOwnerCredentialReveal(app, {
     handleError,
-    isEligibleForReveal: (req: { headers?: Record<string, string | string[] | undefined> }) =>
-      ownerCredentialRevealEnabled && hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof),
+    // Offered only on a one-person install: with several people there is no
+    // single owner password to reveal, so it is refused for everyone, the owner included.
+    isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
+      ownerCredentialRevealEnabled &&
+      hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
+      (await createPeopleStore().count()) <= 1,
     readOwnerPassword,
     requireOwner,
     requireToken,

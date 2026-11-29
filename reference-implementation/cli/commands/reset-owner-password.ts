@@ -91,10 +91,16 @@ export async function resetOwnerPassword(signInName?: string): Promise<void> {
   try {
     await initDb(backend.backend === "postgres" ? ":memory:" : (sqlitePath as string));
     await initPostgresStorage(backend.backend === "postgres" ? backend : null);
-    const subjectId = process.env.PDPP_OWNER_SUBJECT_ID || OWNER_SESSION_DEFAULT_SUBJECT_ID;
+    const people = createPeopleStore();
+    // The install's owner is the subject it was adopted with, even if the
+    // configuration names another one: this command is how an admin gets back
+    // in, so it must not depend on the configuration being right.
+    const subjectId =
+      (await people.readAdoptedSubject()) ||
+      process.env.PDPP_OWNER_SUBJECT_ID ||
+      OWNER_SESSION_DEFAULT_SUBJECT_ID;
     const passwordStore = createOwnerPasswordVerifierStore(subjectId);
     if (!passwordStore.isDurable()) throw new Error("The configured owner password store is not durable.");
-    const people = createPeopleStore();
     await people.adoptInstallOwner(subjectId);
     if (!signInName && (await people.count()) > 1) {
       throw new Error("Several people share this install. Pass the admin's sign-in name.");

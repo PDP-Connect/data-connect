@@ -23,6 +23,6 @@ test("owner auth config exposes an explicit session TTL env override", async () 
   assert.match(src, /sessionTtlSeconds/);
 });
 
-test("owner session default TTL is seven days, not an indefinite session", () => {
-  assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 604_800);
+test("owner session default TTL is 30 days of idle time, not an indefinite session", () => {
+  assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 30 * 24 * 60 * 60);
 });

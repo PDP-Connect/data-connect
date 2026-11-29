@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * How long a person stays signed in. A session starts with seven days of idle
- * time. Each use pushes the end out to 30 days from that use, never past 90
- * days after sign-in. An operator who sets their own lifetime gets exactly
+ * How long a person stays signed in. A session ends after 30 days without use.
+ * Each use pushes the end out to 30 days from that use, never past 90 days
+ * after sign-in. An operator who sets their own lifetime gets exactly
  * that. All times are passed in, so nothing here waits.
  */
 
@@ -26,8 +26,8 @@ const ROLLING = {
 	idleSeconds: OWNER_SESSION_ROLLING_IDLE_SECONDS,
 };
 
-test("the numbers: seven days to start, 30 idle days once used, 90 days at most", () => {
-	assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 7 * DAY);
+test("the numbers: 30 idle days, 90 days at most", () => {
+	assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 30 * DAY);
 	assert.equal(OWNER_SESSION_ROLLING_IDLE_SECONDS, 30 * DAY);
 	assert.equal(OWNER_SESSION_ABSOLUTE_MAX_SECONDS, 90 * DAY);
 });
@@ -41,7 +41,7 @@ eachBackend(
 		const signedIn = 1_800_000_000;
 		const record = {
 			deviceKey: "device-1",
-			exp: signedIn + 7 * DAY,
+			exp: signedIn + 30 * DAY,
 			iat: signedIn,
 			idHash: "roll-1",
 			ipAddress: null,
@@ -56,7 +56,7 @@ eachBackend(
 		const expiry = async () =>
 			(await store.listSessions("owner_local", signedIn))[0]?.exp;
 
-		assert.equal(await expiry(), signedIn + 7 * DAY, "starts at seven days");
+		assert.equal(await expiry(), signedIn + 30 * DAY, "starts at 30 days");
 		await store.touchSession("roll-1", signedIn + 2 * DAY, ROLLING);
 		assert.equal(
 			await expiry(),
@@ -111,7 +111,7 @@ eachBackend(
 );
 
 eachBackend(
-	"with no lifetime set, a new session lasts seven days and its cookie lasts 90",
+	"with no lifetime set, a new session lasts 30 days and its cookie lasts 90",
 	async () => {
 		const people = createPeopleStore();
 		await people.adoptInstallOwner("owner_local");
@@ -128,7 +128,7 @@ eachBackend(
 		assert.ok(header);
 		const record = (await store.listSessions("owner_local", 0))[0];
 		assert.ok(record);
-		assert.equal(record.exp - record.iat, 7 * DAY);
+		assert.equal(record.exp - record.iat, 30 * DAY);
 		assert.match(header, new RegExp(`Max-Age=${90 * DAY}`, "u"));
 	},
 );

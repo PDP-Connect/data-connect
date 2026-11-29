@@ -1480,30 +1480,45 @@ export function createOwnerAuthPlaceholder({
     return installOwnerReady;
   }
 
+  // THE RULE: a sign-in with no sign-in name is allowed only while exactly one
+  // person exists. From two people on, the name is always asked for, and a
+  // missing or unknown name never yields anyone's session, whatever password
+  // came with it. There is no fallback to the configured owner at this page;
+  // an admin locked out of a several-person install uses the server command
+  // (`reset-owner-password <sign-in-name>`, people-admin-reset.ts).
   async function signInNameRequired(): Promise<boolean> {
     await ensureInstallOwner();
-    const everyone = await people.list();
-    // Names are asked for once more than one person exists and someone has one.
-    // Unnamed people (an install whose configured owner subject changed) keep
-    // signing in by password alone as the configured owner.
-    return everyone.length > 1 && everyone.some((person) => person.signInName !== null);
+    return (await people.count()) > 1;
   }
 
-  // One person: the sole person, whatever was typed. Several: the person whose
-  // sign-in name was typed. This is the only place that decides who is signing in.
+  // One person: the sole person, whatever was typed. Several: only the person
+  // whose sign-in name was typed. This is the only place that decides who is
+  // signing in.
   async function findPersonToSignIn(signInName: string): Promise<PersonRecord | null> {
     await ensureInstallOwner();
     const everyone = await people.list();
-    if (everyone.length <= 1) return everyone[0] ?? null;
-    if (signInName) return await people.findBySignInName(signInName);
-    const configured = everyone.find((person) => person.subjectId === resolvedSubjectId);
-    return configured && configured.signInName === null ? configured : null;
+    const found =
+      everyone.length <= 1
+        ? (everyone[0] ?? null)
+        : signInName
+          ? await people.findBySignInName(signInName)
+          : null;
+    // A removed person cannot sign in, whatever the password.
+    return found && found.removedAt === null ? found : null;
   }
 
-  let dummyVerifier: Promise<OwnerPasswordVerifier> | null = null;
-  async function rejectUnknownPerson(submitted: string): Promise<OwnerPasswordMatch> {
-    dummyVerifier ??= createOwnerPasswordVerifier(crypto.randomBytes(24).toString("base64url"));
+  // Every failed attempt costs one password verification, whatever went wrong:
+  // unknown name, removed person, a person with no verifier of their own, the
+  // environment password, or a wrong password against a stored verifier. The
+  // dummy verifier is made once, ahead of the first request, so the first
+  // failure is not slower either. The answer's time does not tell a real name
+  // from an unknown one.
+  const dummyVerifier = createOwnerPasswordVerifier(crypto.randomBytes(24).toString("base64url"));
+  async function burnOneVerification(submitted: string): Promise<void> {
     if (submitted) await verifyOwnerPassword(submitted, await dummyVerifier);
+  }
+  async function rejectUnknownPerson(submitted: string): Promise<OwnerPasswordMatch> {
+    await burnOneVerification(submitted);
     return { matched: false };
   }
 
@@ -1517,7 +1532,9 @@ export function createOwnerAuthPlaceholder({
   async function passwordMatches(person: PersonRecord, submitted: string): Promise<OwnerPasswordMatch> {
     if (!submitted) return { matched: false };
     if (usesEnvironmentPassword(person)) {
-      return { matched: timingSafeEqualString(submitted, password as string) };
+      const matched = timingSafeEqualString(submitted, password as string);
+      if (!matched) await burnOneVerification(submitted);
+      return { matched };
     }
     const isInstallOwner = person.subjectId === resolvedSubjectId;
     let verifier = isInstallOwner ? activePasswordVerifier : null;
@@ -1530,7 +1547,7 @@ export function createOwnerAuthPlaceholder({
         if (isInstallOwner) activePasswordVerifier = storedVerifier.verifier;
       }
     }
-    if (!verifier) return { matched: false };
+    if (!verifier) return await rejectUnknownPerson(submitted);
     return {
       matched: await verifyOwnerPassword(submitted, verifier),
       ...(credentialRevision === undefined ? {} : { credentialRevision }),

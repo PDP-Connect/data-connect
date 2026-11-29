@@ -36,6 +36,10 @@ interface VerifierFenceRow {
   verifier_json: string;
 }
 
+/** Session admission requires its person to exist and not be removed. Same SQL on both backends. */
+const ACTIVE_PERSON =
+  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL)";
+
 function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   return {
     idHash: row.id_hash,
@@ -137,14 +141,15 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         })
         .immediate();
     },
+    // A session is admitted only while its person exists and has not been removed.
     async readSession(idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
       const row = isPostgresStorageBackend()
         ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
+            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
             [idHash, nowSeconds]
           )).rows[0]
         : getDb()
-            .prepare("SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ?")
+            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
             .get<SessionRow>(idHash, nowSeconds);
       return row ? toSessionRecord(row) : null;
     },

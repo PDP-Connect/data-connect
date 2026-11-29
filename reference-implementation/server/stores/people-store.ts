@@ -22,6 +22,9 @@ import {
 	withPostgresTransaction,
 } from "../postgres-storage.ts";
 
+/** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
+export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
+
 export interface PersonRecord {
 	readonly createdAt: number;
 	readonly hasRecoveryCode: boolean;
@@ -31,6 +34,8 @@ export interface PersonRecord {
 	readonly lastSignedInAt: number | null;
 	readonly name: string;
 	readonly personId: string;
+	/** Set when the person was removed. A removed person cannot sign in and their sessions are refused. */
+	readonly removedAt: number | null;
 	readonly signInName: string | null;
 	readonly subjectId: string;
 }
@@ -43,11 +48,12 @@ interface PersonRow {
 	last_signed_in_at: number | string | null;
 	name: string;
 	person_id: string;
+	removed_at: number | string | null;
 	sign_in_name: string | null;
 	subject_id: string;
 }
 
-const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at,
+const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at,
   (verifier_json IS NOT NULL) AS has_verifier, (recovery_code_hash IS NOT NULL) AS has_recovery_code`;
 
 function toPerson(row: PersonRow): PersonRecord {
@@ -60,6 +66,7 @@ function toPerson(row: PersonRow): PersonRecord {
 			row.last_signed_in_at === null ? null : Number(row.last_signed_in_at),
 		name: row.name,
 		personId: row.person_id,
+		removedAt: row.removed_at === null ? null : Number(row.removed_at),
 		signInName: row.sign_in_name,
 		subjectId: row.subject_id,
 	};
@@ -104,6 +111,56 @@ async function run(
 		.run(...params).changes;
 }
 
+/** Raised at startup when the configured owner is not the owner this install was adopted with. */
+export class InstallOwnerMismatchError extends Error {
+	constructor(adopted: string | null, configured: string, detail: string) {
+		super(
+			`${detail} This install's owner has subject "${adopted ?? "(unknown)"}" but the server is configured with "${configured}". ` +
+				`Set PDPP_OWNER_SUBJECT_ID back to "${adopted ?? "(unknown)"}" and start again. ` +
+				"If an admin cannot sign in, run the server command: reset-owner-password <sign-in-name>.",
+		);
+		this.name = "InstallOwnerMismatchError";
+	}
+}
+
+/**
+ * What startup does with the configured owner subject:
+ * - "ready": already adopted under this subject, owner present.
+ * - "record": people already exist and this subject is the admin among them,
+ *   but the adoption was never written down; write it down.
+ * - "insert": nobody yet: create the owner as person #1 and admin.
+ * Anything else is a conflicting identity and throws.
+ */
+function decideAdoption(input: {
+	readonly adopted: string | null;
+	readonly configured: string;
+	readonly ownerPresent: boolean;
+	readonly peopleCount: number;
+}): "insert" | "ready" | "record" {
+	if (input.adopted !== null) {
+		if (input.adopted !== input.configured)
+			throw new InstallOwnerMismatchError(
+				input.adopted,
+				input.configured,
+				"Refusing to start: the configured owner is not this install's owner.",
+			);
+		if (!input.ownerPresent)
+			throw new InstallOwnerMismatchError(
+				input.adopted,
+				input.configured,
+				"Refusing to start: this install's owner is no longer a person here.",
+			);
+		return "ready";
+	}
+	if (input.peopleCount === 0) return "insert";
+	if (input.ownerPresent) return "record";
+	throw new InstallOwnerMismatchError(
+		null,
+		input.configured,
+		"Refusing to start: people exist but the configured owner is not one of them.",
+	);
+}
+
 export function newPersonId(): string {
 	return `per_${randomBytes(9).toString("base64url")}`;
 }
@@ -114,6 +171,15 @@ export type AdoptionStep = "person_inserted" | "legacy_verifier_removed";
 export interface AdoptInstallOwnerOptions {
 	/** Called after each step inside the adoption transaction. Throwing aborts and rolls the whole adoption back. */
 	readonly checkpoint?: (step: AdoptionStep) => void;
+}
+
+/** Reads and writes inside a fence. `?` placeholders on both backends. */
+export interface FenceTransaction {
+	readonly exec: (sql: string, params?: readonly unknown[]) => Promise<number>;
+	readonly query: <T extends QueryResultRow>(
+		sql: string,
+		params?: readonly unknown[],
+	) => Promise<T[]>;
 }
 
 export interface NewPerson {
@@ -142,11 +208,12 @@ export interface PeopleStore {
 		options?: AdoptInstallOwnerOptions,
 	) => Promise<PersonRecord>;
 	count: () => Promise<number>;
+	/** The subject this install was adopted with, or null before the first startup. */
+	readAdoptedSubject: () => Promise<string | null>;
 	createPerson: (input: NewPerson) => Promise<PersonRecord>;
 	findBySignInName: (signInName: string) => Promise<PersonRecord | null>;
 	findBySubject: (subjectId: string) => Promise<PersonRecord | null>;
 	list: () => Promise<readonly PersonRecord[]>;
-	markInvitingAllowed: () => Promise<void>;
 	readInvitingAllowedAt: () => Promise<number | null>;
 	/**
 	 * Spend the recovery code and set a new password in one step. Returns false
@@ -154,6 +221,16 @@ export interface PeopleStore {
 	 * person's sessions and owner tokens in the same transaction.
 	 */
 	recoverPassword: (input: RecoverPasswordInput) => Promise<boolean>;
+	/**
+	 * Runs `body` in one transaction that excludes every other writer of the
+	 * tables the first-invite check reads (PostgreSQL: table locks; SQLite: the
+	 * database write lock). What the check reads and what it records cannot be
+	 * changed in between.
+	 */
+	withFirstInviteFence: <T>(
+		lockTables: readonly string[],
+		body: (tx: FenceTransaction) => Promise<T>,
+	) => Promise<T>;
 	setRecoveryCodeHash: (
 		subjectId: string,
 		recoveryCodeHash: string,
@@ -174,6 +251,9 @@ function isUniqueViolation(error: unknown): boolean {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
+/** Fences on SQLite run one at a time in this process. */
+let sqliteFenceQueue: Promise<void> = Promise.resolve();
+
 export function createPeopleStore(): PeopleStore {
 	async function findOne(
 		where: string,
@@ -188,27 +268,65 @@ export function createPeopleStore(): PeopleStore {
 
 	return {
 		async adoptInstallOwner(subjectId, options = {}) {
-			const existing = await findOne("subject_id", subjectId);
-			if (existing) return existing;
-			const personId = newPersonId();
-			const now = nowSeconds();
 			const checkpoint = options.checkpoint ?? (() => undefined);
+			const now = nowSeconds();
+			const personId = newPersonId();
+			// One transaction. The install's owner is decided once: the first run
+			// records it, and a later run under a different subject, or after the
+			// owner's person is gone, is refused rather than starting a second admin.
 			if (isPostgresStorageBackend()) {
 				await withPostgresTransaction(async (client) => {
+					await client.query(
+						"INSERT INTO people_install_state(singleton) VALUES(1) ON CONFLICT(singleton) DO NOTHING",
+					);
+					const state = (
+						await client.query<{ adopted_subject_id: string | null }>(
+							"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1 FOR UPDATE",
+						)
+					).rows[0];
+					const adopted = state?.adopted_subject_id ?? null;
+					const present = (
+						await client.query<{ n: number | string }>(
+							"SELECT COUNT(*) AS n FROM people WHERE subject_id = $1 AND removed_at IS NULL",
+							[adopted ?? subjectId],
+						)
+					).rows[0];
+					const everyone = (
+						await client.query<{ n: number | string }>(
+							"SELECT COUNT(*) AS n FROM people",
+						)
+					).rows[0];
+					const decision = decideAdoption({
+						adopted,
+						configured: subjectId,
+						ownerPresent: Number(present?.n ?? 0) > 0,
+						peopleCount: Number(everyone?.n ?? 0),
+					});
+					if (decision === "ready") return;
+					if (decision === "record") {
+						await client.query(
+							"UPDATE people_install_state SET adopted_subject_id = $1 WHERE singleton = 1",
+							[subjectId],
+						);
+						return;
+					}
 					const legacy = (
 						await client.query<{ verifier_json: string }>(
 							"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE",
 						)
 					).rows[0];
-					const inserted = await client.query(
+					await client.query(
 						`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
-             VALUES($1, $2, 'Admin', $3, 1, $4) ON CONFLICT(subject_id) DO NOTHING`,
+             VALUES($1, $2, 'Admin', $3, 1, $4)`,
 						[personId, subjectId, legacy?.verifier_json ?? null, now],
 					);
-					if ((inserted.rowCount ?? 0) === 0) return;
 					checkpoint("person_inserted");
 					await client.query(
 						"DELETE FROM owner_password_verifier WHERE singleton = 1",
+					);
+					await client.query(
+						"UPDATE people_install_state SET adopted_subject_id = $1 WHERE singleton = 1",
+						[subjectId],
 					);
 					checkpoint("legacy_verifier_removed");
 				});
@@ -216,24 +334,61 @@ export function createPeopleStore(): PeopleStore {
 				const database = getDb();
 				database
 					.transaction(() => {
+						database
+							.prepare(
+								"INSERT OR IGNORE INTO people_install_state(singleton) VALUES(1)",
+							)
+							.run();
+						const adopted =
+							database
+								.prepare(
+									"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1",
+								)
+								.get<{ adopted_subject_id: string | null }>()
+								?.adopted_subject_id ?? null;
+						const present = database
+							.prepare(
+								"SELECT COUNT(*) AS n FROM people WHERE subject_id = ? AND removed_at IS NULL",
+							)
+							.get<{ n: number }>(adopted ?? subjectId);
+						const everyone = database
+							.prepare("SELECT COUNT(*) AS n FROM people")
+							.get<{ n: number }>();
+						const decision = decideAdoption({
+							adopted,
+							configured: subjectId,
+							ownerPresent: Number(present?.n ?? 0) > 0,
+							peopleCount: Number(everyone?.n ?? 0),
+						});
+						if (decision === "ready") return;
+						if (decision === "record") {
+							database
+								.prepare(
+									"UPDATE people_install_state SET adopted_subject_id = ? WHERE singleton = 1",
+								)
+								.run(subjectId);
+							return;
+						}
 						const legacy = database
 							.prepare(
 								"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1",
 							)
 							.get<{ verifier_json: string }>();
-						const inserted = database
+						database
 							.prepare(
-								`INSERT OR IGNORE INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+								`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
                  VALUES(?, ?, 'Admin', ?, 1, ?)`,
 							)
 							.run(personId, subjectId, legacy?.verifier_json ?? null, now);
-						if (inserted.changes === 0) return;
 						checkpoint("person_inserted");
 						database
-							.prepare(
-								"DELETE FROM owner_password_verifier WHERE singleton = 1",
-							)
+							.prepare("DELETE FROM owner_password_verifier WHERE singleton = 1")
 							.run();
+						database
+							.prepare(
+								"UPDATE people_install_state SET adopted_subject_id = ? WHERE singleton = 1",
+							)
+							.run(subjectId);
 						checkpoint("legacy_verifier_removed");
 					})
 					.immediate();
@@ -242,6 +397,12 @@ export function createPeopleStore(): PeopleStore {
 			if (!adopted)
 				throw new Error("The install owner could not be adopted as a person.");
 			return adopted;
+		},
+		async readAdoptedSubject() {
+			const row = await first<{ adopted_subject_id: string | null }>(
+				"SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1",
+			);
+			return row?.adopted_subject_id ?? null;
 		},
 		async count() {
 			const row = await first<{ n: number | string }>(
@@ -280,16 +441,6 @@ export function createPeopleStore(): PeopleStore {
 					`SELECT ${PERSON_COLUMNS} FROM people ORDER BY created_at, person_id`,
 				)
 			).map(toPerson);
-		},
-		async markInvitingAllowed() {
-			await run(
-				isPostgresStorageBackend()
-					? `INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
-             ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(people_install_state.inviting_allowed_at, EXCLUDED.inviting_allowed_at)`
-					: `INSERT INTO people_install_state(singleton, inviting_allowed_at) VALUES(1, ?)
-             ON CONFLICT(singleton) DO UPDATE SET inviting_allowed_at = COALESCE(inviting_allowed_at, excluded.inviting_allowed_at)`,
-				[nowSeconds()],
-			);
 		},
 		async readInvitingAllowedAt() {
 			const row = await first<{ inviting_allowed_at: number | string | null }>(
@@ -360,6 +511,50 @@ export function createPeopleStore(): PeopleStore {
 					return true;
 				})
 				.immediate();
+		},
+		async withFirstInviteFence(lockTables, body) {
+			if (isPostgresStorageBackend()) {
+				return await withPostgresTransaction(async (client) => {
+					await client.query(
+						`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
+					);
+					return await body({
+						exec: async (sql, params = []) =>
+							(await client.query(forPostgres(sql), [...params])).rowCount ?? 0,
+						query: async <T extends QueryResultRow>(
+							sql: string,
+							params: readonly unknown[] = [],
+						) => (await client.query<T>(forPostgres(sql), [...params])).rows,
+					});
+				});
+			}
+			// SQLite: one connection, so BEGIN IMMEDIATE holds the write lock and
+			// nothing else runs on it until COMMIT or ROLLBACK. Two fences in this
+			// process queue up behind each other instead of nesting.
+			const turn = sqliteFenceQueue.then(async () => {
+				const database = getDb();
+				database.exec("BEGIN IMMEDIATE");
+				try {
+					const result = await body({
+						exec: async (sql, params = []) =>
+							database.prepare(sql).run(...params).changes,
+						query: async <T extends QueryResultRow>(
+							sql: string,
+							params: readonly unknown[] = [],
+						) => database.prepare(sql).all<T>(...params),
+					});
+					database.exec("COMMIT");
+					return result;
+				} catch (error) {
+					database.exec("ROLLBACK");
+					throw error;
+				}
+			});
+			sqliteFenceQueue = turn.then(
+				() => undefined,
+				() => undefined,
+			);
+			return await turn;
 		},
 		async setRecoveryCodeHash(subjectId, recoveryCodeHash) {
 			const changed = await run(
