@@ -11,6 +11,7 @@
  * connection is never told to "log in again".
  */
 
+import { navTrail } from "../components/navigation-trail.ts";
 import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 export { recentSyncsFilterHref } from "./history-source-filter.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
@@ -703,7 +704,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={[{ href: "/syncs", label: "Sync history" }, { label: title }]}>
+    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={navTrail("/syncs", { label: title })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}

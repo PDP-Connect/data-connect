@@ -13,7 +13,8 @@
     "./product-identity": "./src/product-identity.ts",
     "./sanitize-svg": "./src/sanitize-svg.ts",
     "./shell.css": "./src/shell.css",
-    "./pending-submit": "./src/pending-submit.tsx"
+    "./pending-submit": "./src/pending-submit.tsx",
+    "./navigation": "./src/navigation.ts"
   },
   "scripts": {
     "check": "ultracite check",

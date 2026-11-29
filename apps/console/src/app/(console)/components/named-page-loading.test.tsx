@@ -3,16 +3,18 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { navTrail } from "./navigation-trail.ts";
 import { NamedPageLoadingSkeleton } from "./named-page-loading.tsx";
 
 Object.assign(globalThis, { React });
 
 test("a named loading screen has the page's trail, its title and its own name for screen readers", () => {
-  const html = renderToStaticMarkup(createElement(NamedPageLoadingSkeleton, { breadcrumbs: [{ href: "/settings", label: "Settings" }, { label: "Tokens for scripts and tools" }], label: "tokens", shape: "list", title: "Tokens for scripts and tools" }));
+  const html = renderToStaticMarkup(createElement(NamedPageLoadingSkeleton, { breadcrumbs: navTrail("/settings", { label: "Tokens for scripts and tools" }), label: "tokens", shape: "list", title: "Tokens for scripts and tools" }));
   assert.match(html, /aria-label="Breadcrumb"/);
-  assert.match(html, />Settings</);
+  assert.equal(new JSDOM(html).window.document.querySelector("nav a")?.textContent, navTrail("/settings")[0]?.label);
   assert.match(html, /<h1[^>]*>Tokens for scripts and tools<\/h1>/);
   assert.match(html, /Loading tokens…/);
   assert.match(html, /aria-busy="true"/);

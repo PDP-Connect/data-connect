@@ -21,6 +21,7 @@
  * ref-client. All filter params and cursor pagination are preserved verbatim.
  */
 
+import { navTrail } from "../components/navigation-trail.ts";
 import { PendingButton } from "../components/pending-button.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
 import { Body, Caption, Endorse, IcInput, IcSelect, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
@@ -114,7 +115,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
+          <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
             <ServerUnreachable />
           </TechnicalPage>
         </RecordroomShellWithPalette>
@@ -129,7 +130,7 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
 
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro="What apps read and when." title="Activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
+      <TechnicalPage intro="What apps read and when." title="Activity" trail={navTrail("/audit", { label: "Technical details" })}>
 
       <TraceFilterBand hasFilters={hasFilters} params={params} />
       {hasFilters ? <ActiveFilterChips params={params} /> : null}
