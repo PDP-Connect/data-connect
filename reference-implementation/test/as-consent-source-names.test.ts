@@ -694,3 +694,15 @@ test("a manifest names a frozen source only when both id and kind match", async 
 		else assert.equal(batchText, null);
 	}
 });
+
+ test("batch final summary distinguishes accounts of the same service", async () => {
+  const pending = structuredClone(PENDING);
+  pending.batch = true;
+  pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
+  const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
+  const html = renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"]);
+  const summary = html.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1] || "";
+  assert.match(summary,/account-0/);
+  assert.match(summary,/account-1/);
+  assert.doesNotMatch(summary,/from Spotify and Spotify/);
+ });

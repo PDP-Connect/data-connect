@@ -213,7 +213,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /<h1[^>]*>Longview wants to read Spotify<\/h1>/);
+    assert.match(html, /<h1[^>]*>Longview wants to read your data<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /Kinds of records[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
@@ -441,7 +441,7 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     const requestUri = await startPendingConsent(asUrl);
     const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
     const main = await (await fetch(`${asUrl}${path}`)).text();
-    assert.match(main, /Longview wants to read Spotify/);
+    assert.match(main, /Longview wants to read your data/);
     assert.match(visibleTextOutsideDetails(main), /Kinds of records/);
     assert.doesNotMatch(main, /<summary>Details<\/summary>/);
     const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();

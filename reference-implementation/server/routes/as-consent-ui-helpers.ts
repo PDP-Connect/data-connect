@@ -771,11 +771,12 @@ export interface HostedMcpConsentChallengeModel {
     readonly defaultId: string;
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
-  readonly purpose: { readonly code: string; readonly description: string };
+  readonly purpose: { readonly declared?: boolean; readonly code: string; readonly description: string };
   readonly retention: string;
   readonly reviewDigest: string;
   readonly sources: ReadonlyArray<{
     readonly account: string;
+    readonly connectionId?: string | null;
     /** Display provenance only; grant selection still uses the opaque values below. */
     readonly connectorId: string;
     /** Manifest-declared brand glyph, passed straight to ConnectorIcon; null renders its Monogram. */
@@ -931,6 +932,7 @@ export async function buildHostedMcpConsentChallengeModel(
       // separately, so using it as a fallback would display two conflicting
       // "data types" facts on the same collapsed row.
       account: row.connectionName ?? "",
+      connectionId: row.connectionId,
       connectorId: row.connectorId,
       icon: icons.get(row.connectorId) ?? null,
       id: row.sourceKey,
@@ -1466,10 +1468,13 @@ ${rows}
 </div>`;
 }
 
+function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
+  return `<div class="hosted-ui-consent-head"><span class="hosted-ui-client-monogram" aria-hidden="true">${ui.escapeHtml(client.monogram)}</span>${ui.renderPageIntro({ title: `${client.displayName} wants to read your data` })}</div>`;
+}
+
 function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
-  const identity = renderAuthorshipBlock("client", "What the app says", `<p>${ui.escapeHtml(client.displayName)}</p>${claims}`, ui);
-  const trust = client.isUnverified ? '<p class="hosted-ui-client-trust" data-trust="unverified">Not verified.</p><p>DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.</p>' : renderConsentTrustLine(client, ui);
-  return `<section class="hosted-ui-surface"><h2 class="pdpp-title">Who is asking</h2>${identity}${client.domainLabel ? renderAuthorshipBlock("protocol", "Website identity", `<p>${ui.escapeHtml(client.domainLabel)}</p>${trust}`, ui) : trust}</section>`;
+  const host = client.domainLabel || "App website";
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(host)} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
@@ -1508,8 +1513,12 @@ function renderConsentDetails(children: string): string {
   return `<details class="hosted-ui-details"><summary>Details</summary>${children}</details>`;
 }
 
-function renderConsentActionPair(actions: string): string {
-  return `<div class="hosted-ui-consent-pair">${actions}</div>`;
+function renderConsentActionPair(actions: string, confirmation = ""): string {
+  return `${confirmation}<div class="hosted-ui-consent-pair">${actions}</div>`;
+}
+
+function renderReviewedConfirmation(): string {
+  return '<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> This is what I want to share.</label>';
 }
 
 interface PendingClientClaims {
@@ -1703,7 +1712,7 @@ export async function resolvePendingSourceNames(
   };
 
   if (pending.review?.version === "reference.batch-approval-review.v1") {
-    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, false, true, pending.cards?.find(card => card.index === entry.index)?.consentDisplay)));
+    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, true, true, pending.cards?.find(card => card.index === entry.index)?.consentDisplay)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // Resolve display text only for the frozen identity; grant rights stay in the artifact.
@@ -2181,6 +2190,17 @@ function sourceNameOrFallback(sourceNames: ConsentSourceName[] | undefined, inde
   return name?.trim() || fallback;
 }
 
+function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSourceName[]): string[] {
+  const names = cards.map((card, index) => {
+    const label = sourceNameOrFallback(sourceNames, index, `Data source ${index + 1}`);
+    const service = card.consentDisplay?.sourceName;
+    const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
+    const parts = label.split(" · ");
+    return { label: parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(" · ")})` : service && service !== label ? `${service} (${label})` : `${label} (${ids.join(", ") || "account"})`, ids };
+  });
+  return names.map(entry => names.filter(other => other.label === entry.label).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
+}
+
 function buildBatchSourceCards(
   cards: PendingConsentCard[],
   ui: ConsentUiRenderer,
@@ -2190,7 +2210,7 @@ function buildBatchSourceCards(
   return cards
     .map((card, position) => {
       const sourceLabel = card.source?.id || `source ${card.index + 1}`;
-      const rowLabel = sourceNameOrFallback(sourceNames, position, `Data source ${card.index + 1}`);
+      const rowLabel = batchAccountNames(cards, sourceNames)[position];
       const streams = Array.isArray(card.resolvedStreams) ? card.resolvedStreams : [];
       const sourceCheckbox = selectionFormId
         ? `<label class="hosted-ui-consent-source"><input type="checkbox" name="approved_source_indexes" value="${ui.escapeHtml(
@@ -2299,7 +2319,7 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
     .join("\n");
 
   return `<details class="hosted-ui-narrow"><summary class="pdpp-title">Narrow this source (optional)</summary>
-<p class="pdpp-body">Uncheck streams or fields to share less, or tighten a start date. You can only reduce what was requested; you cannot add anything here.</p>
+<p class="pdpp-body">Untick anything you don't want to share. You can only share less than the app asked for.</p>
 ${streamRows}</details>`;
 }
 
@@ -2386,13 +2406,12 @@ function buildFinalBatchReviewForm(
     ? `<input type="hidden" name="${ui.escapeHtml(csrfFieldName)}" value="${ui.escapeHtml(csrfToken)}" />`
     : "";
   const sourceList = cards
-    .map((card, index) => `<li>${ui.escapeHtml(sourceNameOrFallback(sourceNames, index, `Data source ${index + 1}`))} <code>${ui.escapeHtml(card.source?.id || `source ${index + 1}`)}</code></li>`)
+    .map((card, index) => `<li>${ui.escapeHtml(batchAccountNames(cards, sourceNames)[index])} <code>${ui.escapeHtml(card.source?.id || `source ${index + 1}`)}</code></li>`)
     .join("");
-  return `<form class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed batch decision">
+  return `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed batch decision">
   ${csrfInput}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
   <input type="hidden" name="approval_review_revision" value="${ui.escapeHtml(reviewRevision)}" />
 <div class="hosted-ui-source-toggles"><span class="pdpp-title">Reviewed data sources</span><details class="hosted-ui-details"><summary>Details</summary><ul>${sourceList}</ul></details></div>
-<label class="hosted-ui-source-toggle"><input type="checkbox" name="confirm_reviewed_decision" value="1" required /> I confirm this reviewed decision</label>
 <button type="submit" class="hosted-ui-button" data-variant="primary">Allow</button>
 </form>`;
 }
@@ -2451,19 +2470,16 @@ function renderReviewedBatchConsentHtml(
     )
     .join("\n");
   const clientDisplay = buildConsentClientDisplay(review.client, ui);
-  const summarySourceNames = review.sources.map((_, index) =>
-    sourceNameOrFallback(sourceNames, index, `Data source ${index + 1}`)
-  );
+  const summarySourceNames = batchAccountNames(cards, sourceNames);
   const recordCount = review.sources.reduce((count, source) => count + source.resolved_streams.length, 0);
   const actions = [
     buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision, csrfToken, csrfFieldName, ui, sourceNames),
     denyForm,
   ].join("\n");
   const body = [
-    ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read your data`,
-    }),
-    renderConsentSummary(clientDisplay, summarySourceNames, recordCount, ui),
+    renderConsentIntro(clientDisplay, ui),
+    renderSingleConsentIdentity(clientDisplay, ui, ""),
+    renderConsentSummary(clientDisplay, summarySourceNames, recordCount, ui, { includeTrustLine: false }),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
@@ -2476,7 +2492,7 @@ function renderReviewedBatchConsentHtml(
       ]),
       surface: "human",
     }) + sourceSections),
-    renderConsentActionPair(actions),
+    renderConsentActionPair(actions, renderReviewedConfirmation()),
     renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
   return ui.renderHostedDocument({
@@ -2562,24 +2578,23 @@ function renderBatchConsentHtml(
     ? renderConsentActionPair(
         [buildFinalBatchReviewForm(cards, requestUri, pending.reviewRevision as string, csrfToken, csrfFieldName, ui, sourceNames), denyForm]
           .filter(Boolean)
-          .join("\n")
+          .join("\n"),
+        renderReviewedConfirmation()
       )
     : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
 
-  const summarySourceNames = cards.map((_, index) =>
-    sourceNameOrFallback(sourceNames, index, `Data source ${index + 1}`)
-  );
+  const summarySourceNames = batchAccountNames(cards, sourceNames);
   const recordCount = cards.reduce((count, card) => count + (Array.isArray(card.resolvedStreams) ? card.resolvedStreams.length : 0), 0);
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
-        <p class="pdpp-caption">Anything you leave unchecked stays private.</p>
+        <p class="pdpp-caption">Anything you leave unticked stays private.</p>
         ${perSourceForm}${sourceCards}
       </section>`
     : "";
   const summary = renderConsentSummary(clientDisplay, summarySourceNames, recordCount, ui, {
     includeSourceRows: !sourceFormId,
-    includeTrustLine: !sourceFormId,
+    includeTrustLine: false,
   });
   const batchDetails = [
     ui.renderSurface({
@@ -2613,10 +2628,9 @@ function renderBatchConsentHtml(
     .filter(Boolean)
     .join("\n");
   const body = [
-    ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read your data`,
-    }),
-    ...(sourceFormId ? [renderConsentTrustLine(clientDisplay, ui), sourceSelection, summary] : [summary]),
+    renderConsentIntro(clientDisplay, ui),
+    renderSingleConsentIdentity(clientDisplay, ui, ""),
+    ...(sourceFormId ? [sourceSelection, summary] : [summary]),
     renderConsentDetails(batchDetails),
     actions,
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -2761,12 +2775,9 @@ function renderReviewedSingleConsentHtml(
     const showAccountId = accountId !== null || (typeof display === "object" && display !== null && display.showAccountId);
     return { accountId: showAccountId ? ids[0] : null, evidence, name, streams };
   });
-  const sourceName = groups.map(group => group.name).join("; ");
   const body = [
-    ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read ${sourceName}`,
-    }),
-    renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
+    renderConsentIntro(clientDisplay, ui),
+    renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>It says it will: ${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
     review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
     renderReviewedSourceProvenance(review, ui),
     ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, renderConsentBreadth(pending.consentDisplay, ui), renderReviewedScopeLimits(group.streams, ui, pending.consentDisplay), group.evidence, group.accountId, pending.consentDisplay)),
@@ -2932,10 +2943,8 @@ export function renderPendingGrantConsentHtml(
   });
 
   const body = [
-    ui.renderPageIntro({
-      title: `${clientDisplay.displayName} wants to read ${sourceNameOrFallback(sourceNames, 0, "your data")}`,
-    }),
-    renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
+    renderConsentIntro(clientDisplay, ui),
+    renderSingleConsentIdentity(clientDisplay, ui, (selection.purpose_description ? `<p>It says it will: ${ui.escapeHtml(selection.purpose_description)}</p>` : "") + clientClaimsBlock),
     codeBlock,
     renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? [] : [stream.name]), ui, sourceName, renderConsentBreadth(pending.consentDisplay, ui), "", "", accountId, pending.consentDisplay),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(null, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
@@ -4073,7 +4082,7 @@ export async function renderHostedMcpSourceSelection(
               ${validationBanner}
               <section class="hosted-ui-picker-sources" aria-label="Data sources">
                 <h2 class="pdpp-title">Choose data sources</h2>
-                <p class="pdpp-caption">Anything you leave unchecked stays private.</p>
+                <p class="pdpp-caption">Anything you leave unticked stays private.</p>
                 ${sourceSelection}
               </section>
               ${accessModeControl}

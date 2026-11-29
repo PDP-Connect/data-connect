@@ -33,7 +33,7 @@
 
 import { IcInput } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
-import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
@@ -144,9 +144,6 @@ function plainCopy(value: string): string {
     .replace(/\b([A-Za-z]+)_([A-Za-z]+)\b/gu, "$1 $2");
 }
 
-function sourceCountPhrase(count: number): string {
-  return count === 1 ? "1 kind of record" : `${count} kinds of records`;
-}
 
 function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; until: string }): string {
   if (!stream.timePhrase) {
@@ -199,29 +196,12 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 function WhoIsAsking({ client, purpose, retention }: { client: ConsentScreenModel["client"]; purpose?: string; retention?: string }) {
   const verified = client.trust === "domain";
   return (
-    <RowGroup label="Who is asking">
-      <Row
-        mark={<ClientMark client={client} />}
-        name={client.name}
-        second={client.returnTo || !verified ? (
-          <>
-            {client.returnTo ? <span>{client.returnTo}</span> : null}
-            {client.returnTo && !verified ? " · " : null}
-            {verified ? null : <span>not verified</span>}
-          </>
-        ) : undefined}
-      />
-      {verified ? <p className="rr-g-second">The name is what the app calls itself.</p> : (
-        <p>
-          <StateMark tone="attention">
-            DataConnect could not confirm who runs this app. Allow it only if you started this from{" "}
-            {client.returnTo || "the app"} yourself.
-          </StateMark>
-        </p>
-      )}
+    <div className={styles.identity}>
+      <p className="rr-g-second">{client.returnTo || client.domain || "App website"} · {verified ? "verified" : "not verified"}</p>
+      {!verified ? <p className={styles.identityWarning}>DataConnect could not confirm who runs this app. Allow it only if you started this from {client.returnTo || "the app"} yourself.</p> : null}
       {purpose ? <p>It says it will: {purpose}</p> : null}
       {retention ? <p>It says it keeps what it reads: {retention}</p> : null}
-    </RowGroup>
+    </div>
   );
 }
 
@@ -250,6 +230,7 @@ function StreamRow({
 }) {
   const [limiting, setLimiting] = useState(false);
   const rangeKey = stream.id;
+  const tickId = `consent-${stream.id}-tick`;
   const sinceInputId = `consent-${stream.id}-since`;
   const untilInputId = `consent-${stream.id}-until`;
   const range = ranges[rangeKey] ?? { since: "", until: "" };
@@ -257,30 +238,61 @@ function StreamRow({
   return (
     <div className={styles.streamRow}>
       <input
-        aria-label={`Share ${stream.label} from ${source.name}`}
+        id={tickId}
+        aria-label={`Share ${stream.label} from ${source.name}, ${sourceAccountLabel(source.name, source.account) || source.connectionId || source.id}`}
         checked={selected}
         onChange={onToggle}
         type="checkbox"
       />
       <div className={styles.streamContent}>
-        <span className="pdpp-body">{stream.label}</span>
-        <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>
+        <label className={styles.kindLabel} htmlFor={tickId}>{stream.label}</label>
+        {stream.sentence.length > 80 ? <details className={styles.description}><summary><span>{plainCopy(stream.sentence)}</span><span>More</span></summary></details> : <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>}
         {selected ? (
           <Button tone="link"
             aria-expanded={limiting}
             onClick={() => setLimiting((value) => !value)}
             type="button"
           >
-            Limit what it sees
+            Choose fields and dates
           </Button>
         ) : null}
         {selected && limiting && (
           <div className={styles.narrow}>
             <div className={styles.narrowBody}>
+              {stream.timePhrase ? (
+                <div className={styles.streamRange}>
+                  {range.since || range.until ? (
+                    <span className="pdpp-caption">{dataRangeSummary(stream, range)}</span>
+                  ) : null}
+
+                  <div><label className="pdpp-caption" htmlFor={sinceInputId}>
+                    From
+                  </label>
+                  <CalendarDateInput
+                    aria-label={`${stream.timePhrase} since`}
+                    className={styles.dateInput}
+                    id={sinceInputId}
+                    onChange={(e) => setRange(source.id, stream.name, "since", e.target.value)}
+                    value={range.since}
+                  />
+                  </div><div><label className="pdpp-caption" htmlFor={untilInputId}>
+                    To
+                  </label>
+                  <CalendarDateInput
+                    aria-label={`${stream.timePhrase} until`}
+                    className={styles.dateInput}
+                    id={untilInputId}
+                    onChange={(e) => setRange(source.id, stream.name, "until", e.target.value)}
+                    value={range.until}
+                  /></div>
+                </div>
+              ) : (
+                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this kind of record.</p>
+              )}
               {stream.fields.length > 0 ? (
                 <fieldset className={styles.fieldList}>
                   <legend className={`pdpp-caption ${styles.fieldPanelLegend}`}>
-                    <span className="sr-only">Fields</span>
+                    <span>Fields</span>
                     <span className={styles.fieldBulkActions}>
                       <button className={styles.fieldBulkAction} onClick={onSelectAll} type="button">
                         Select all
@@ -317,36 +329,7 @@ function StreamRow({
                     : `This request includes every field in ${stream.label.toLowerCase()}.`}
                 </p>
               )}
-              {stream.timePhrase ? (
-                <div className={styles.streamRange}>
-                  {range.since || range.until ? (
-                    <span className="pdpp-caption">{dataRangeSummary(stream, range)}</span>
-                  ) : null}
 
-                  <label className="pdpp-caption" htmlFor={sinceInputId}>
-                    From
-                  </label>
-                  <CalendarDateInput
-                    aria-label={`${stream.timePhrase} since`}
-                    className={styles.dateInput}
-                    id={sinceInputId}
-                    onChange={(e) => setRange(source.id, stream.name, "since", e.target.value)}
-                    value={range.since}
-                  />
-                  <label className="pdpp-caption" htmlFor={untilInputId}>
-                    To
-                  </label>
-                  <CalendarDateInput
-                    aria-label={`${stream.timePhrase} until`}
-                    className={styles.dateInput}
-                    id={untilInputId}
-                    onChange={(e) => setRange(source.id, stream.name, "until", e.target.value)}
-                    value={range.until}
-                  />
-                </div>
-              ) : (
-                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this kind of record.</p>
-              )}
             </div>
           </div>
         )}
@@ -357,6 +340,8 @@ function StreamRow({
 
 function SourceRow({
   source,
+  grouped = false,
+  duplicateAccount = false,
   selection,
   fieldSelection,
   ranges,
@@ -371,6 +356,8 @@ function SourceRow({
   onSelectNone,
   setRange,
 }: {
+  grouped?: boolean;
+  duplicateAccount?: boolean;
   active: boolean;
   hidden: boolean;
   onToggleSource: (checked: boolean) => void;
@@ -389,7 +376,8 @@ function SourceRow({
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
   const allSelected = selected.length === total && total > 0;
-  const accountLabel = sourceAccountLabel(source.name, source.account);
+  const accountLabel = sourceAccountLabel(source.name, source.account) || source.connectionId || source.id;
+  const shownAccount = duplicateAccount ? `${accountLabel} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -415,9 +403,9 @@ function SourceRow({
       open={searching || isOpen}
     >
       <summary className={styles.sourceHead}>
-        <span className={styles.sourceIcon}>
+        {!grouped ? <span className={styles.sourceIcon}>
           <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
-        </span>
+        </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
               if every flex ancestor is allowed to shrink below its content,
@@ -432,7 +420,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={`Share data from ${source.name}`}
+              aria-label={`Share data from ${source.name}, ${accountLabel}`}
               checked={allSelected}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
@@ -442,15 +430,16 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}>{source.name}</span>
-            {accountLabel && <span className={`pdpp-caption ${styles.sourceAccount}`}>{accountLabel}</span>}
+            <span className={`pdpp-body ${styles.sourceName}`}>{grouped ? shownAccount : source.name}</span>
+            {!grouped && <span className={`pdpp-caption ${styles.sourceAccount}`}>{shownAccount}</span>}
           </label>
         </span>
         <span className={styles.sourceCount}>
-          {selected.length > 0 ? `${selected.length} of ${sourceCountPhrase(total)}` : sourceCountPhrase(total)}
+          {selected.length > 0 && selected.length < total ? `${selected.length} of ${total} kinds` : `${total} kinds`}
         </span>
       </summary>
       <div className={styles.streamList}>
+        <p className={styles.accountId}>Account id {source.connectionId || source.id}</p>
         {source.streams.filter(stream=>isOwnerRecordKind(stream.name,source.connectorId??"")).map((stream) => (
           <StreamRow
             key={stream.name}
@@ -630,10 +619,6 @@ export function ConsentScreen({
     }
   }
 
-  function endsText() {
-    return noEndDate ? "Access lasts until you remove it." : `Access ends ${humanDate(expiry)}.`;
-  }
-
   /**
    * The decision, in the shape the challenge API accepts. Only sources with at
    * least one chosen stream are included: a source checked but fully narrowed
@@ -738,16 +723,16 @@ export function ConsentScreen({
   }
 
   const decision = (
-    <aside aria-label="Your choice" className="rr-g-stack">
+    <aside aria-label="Your choice" className={styles.decision}>
       {model.sources.length > 0 ? (
         <p aria-live="polite">
           {counts.selectedStreamCount === 0 ? (
             "Tick at least one data source."
           ) : (
             <>
-              {model.client.name} will be able to read {counts.selectedSourceCount} data source
+              {counts.selectedSourceCount} data source
               {counts.selectedSourceCount === 1 ? "" : "s"}{" "}
-              {noEndDate ? "until you remove it" : `until ${humanDate(expiry)}`}.
+              · {noEndDate ? "until you remove it" : `until ${humanDate(expiry)}`}
             </>
           )}
         </p>
@@ -768,21 +753,11 @@ export function ConsentScreen({
           Don&apos;t allow
         </Button>
       </div>
-      {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
-      {model.client.returnTo ? <p className="rr-g-second">You’ll go back to {model.client.returnTo}.</p> : null}
-      {policyLinks.length > 0 ? (
-        <div className="rr-g-links">
-          {policyLinks.map((link) => (
-            <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
-              {model.client.name}'s {plainCopy(link.label).toLowerCase()}
-            </a>
-          ))}
-        </div>
-      ) : null}
+
     </aside>
   );
   const duration = (
-    <RowGroup label="How long">
+    <div className={styles.duration}><span>How long</span>
       <GrantExpiryControls
         activeChipDays={activeChipDays}
         expiry={expiry}
@@ -792,8 +767,7 @@ export function ConsentScreen({
         setExpiry={setExpiry}
         setNoEndDate={setNoEndDate}
       />
-      <p className="rr-g-second">{endsText()}</p>
-    </RowGroup>
+    </div>
   );
 
   return (
@@ -808,10 +782,10 @@ export function ConsentScreen({
       >
         <WhoIsAsking
           client={model.client}
-          purpose={model.purpose.description ? plainCopy(model.purpose.description) : undefined}
+          purpose={model.purpose.declared && model.purpose.description ? plainCopy(model.purpose.description) : undefined}
           retention={model.retention && !model.retention.includes("did not say how long") ? plainCopy(model.retention) : undefined}
         />
-        {model.sources.length > 6 ? duration : null}
+        {model.sources.length > 0 ? duration : null}
         <RowGroup
           label={model.sources.length ? "Choose what it can read" : undefined}
           note={model.sources.length ? "Anything you leave unticked stays private." : undefined}
@@ -864,27 +838,21 @@ export function ConsentScreen({
                 {model.sources.length > 1 ? (
                   <label className={styles.sourceLabel}>
                     <input
-                      aria-label="Everything below"
-                      checked={counts.selectedStreamCount === counts.totalStreamCount}
-                      onChange={(event) =>
-                        setSelection(
-                          Object.fromEntries(
-                            model.sources.map((source) => [
-                              source.id,
-                              Object.fromEntries(source.streams.map((stream) => [stream.name, event.target.checked])),
-                            ])
-                          )
-                        )
-                      }
-                      ref={(element) => {
+                      aria-label={query ? `All ${visibleSources.length} shown` : `All ${model.sources.length} data sources`}
+                      checked={visibleSources.length > 0 && visibleSources.every(source => source.streams.every(stream => selection[source.id]?.[stream.name]))}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setSelection(previous => ({...previous, ...Object.fromEntries(visibleSources.map(source => [source.id, Object.fromEntries(source.streams.map(stream => [stream.name, checked]))]))}));
+                      }}
+                      ref={element => {
                         if (element) {
-                          element.indeterminate =
-                            counts.selectedStreamCount > 0 && counts.selectedStreamCount < counts.totalStreamCount;
+                          const shown = computeCounts(visibleSources, selection);
+                          element.indeterminate = shown.selectedStreamCount > 0 && shown.selectedStreamCount < shown.totalStreamCount;
                         }
                       }}
                       type="checkbox"
                     />
-                    Everything below
+                    {query ? `All ${visibleSources.length} shown` : `All ${model.sources.length} data sources`}
                   </label>
                 ) : null}
                 {visibleSources.length === 0 && (
@@ -892,11 +860,15 @@ export function ConsentScreen({
                     No data sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
                   </div>
                 )}
-                {model.sources.map((source) => {
+                {Array.from(Map.groupBy(model.sources, source => source.connectorId || source.name)).map(([service, accounts]) => <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
+                  {accounts.length > 1 ? <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span>{accounts[0]!.name}</span><span className="pdpp-caption">{accounts.length} accounts</span></div> : null}
+                  {accounts.map((source) => {
                   const isHidden = !visibleSources.includes(source);
                   const visibleIndex = visibleSources.indexOf(source);
                   return (
                     <SourceRow
+                      grouped={accounts.length > 1}
+                      duplicateAccount={accounts.filter(item => sourceAccountLabel(item.name, item.account) === sourceAccountLabel(source.name, source.account)).length > 1}
                       active={visibleIndex >= 0 && visibleIndex === activeIndex}
                       fieldSelection={fieldSelection}
                       hidden={isHidden}
@@ -914,12 +886,22 @@ export function ConsentScreen({
                       source={source}
                     />
                   );
-                })}
+                })}</section>)}
               </>
             )}
           </section>
         </RowGroup>
-        {model.sources.length > 0 && model.sources.length <= 6 ? duration : null}
+        <div className={styles.endNotes}>      {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
+      {model.client.returnTo ? <p className="rr-g-second">You’ll go back to {model.client.returnTo}.</p> : null}
+      {policyLinks.length > 0 ? (
+        <div className="rr-g-links">
+          {policyLinks.map((link) => (
+            <a href={link.href} key={link.href} rel="noopener noreferrer nofollow" target="_blank">
+              {model.client.name}'s {plainCopy(link.label).toLowerCase()}
+            </a>
+          ))}
+        </div>
+      ) : null}</div>
       </TaskPage>
     </div>
   );

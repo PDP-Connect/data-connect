@@ -1312,6 +1312,21 @@ html[data-theme="dark"][data-console-style="true"] {
     padding-inline: 0.5rem;
   }
 }
+/* Only approval surfaces reserve the fixed action pair. */
+html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) { padding-bottom: 160px; gap: 20px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(input,button,summary,a,label) { scroll-margin-bottom: 148px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,label) { font-size: 14px; }
+.hosted-ui-console-page .hosted-ui-consent-pair { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; max-width: 720px; margin-inline: auto; padding: 12px 16px; background: var(--background); border-top: 1px solid var(--border); }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggle { font-size: 14px; }
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button { min-height: 44px; }
+.hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
+.hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
+.hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
+
 `;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────

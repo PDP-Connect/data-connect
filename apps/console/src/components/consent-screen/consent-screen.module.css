@@ -551,3 +551,63 @@
     padding-bottom: 1rem;
   }
 }
+
+/* Consent controls keep their tap area and scroll clearance at every width. */
+.page { --consent-bar-height: 132px; padding-bottom: var(--consent-bar-height); gap: 20px; }
+.page :global(.rr-g-page) { gap: 20px; }
+.page :global(.rr-g-page__body) { gap: 24px; }
+.page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; margin: 0 auto; max-width: 720px; padding: 12px 16px; z-index: 10; }
+.page :global(.rr-g-page__head) { gap: 8px; }
+.page :global(.rr-g-page__title) { font-size: 24px; }
+.page :global(.pdpp-caption) { font-size: 13px; }
+.page :global(input:not([type=checkbox])) { min-height: 44px; }
+.page :global(summary), .page :global(button), .page :global(a) { min-height: 44px; }
+.page :global(summary), .page :global(a) { align-content: center; }
+.page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: 16px calc(var(--consent-bar-height) + 16px); }
+.identity { display: flex; flex-direction: column; gap: 8px; }
+.identityWarning { font-size: 16px; color: var(--foreground); }
+.decision { display: flex; flex-direction: column; gap: 8px; }
+.decision > p { font-size: 14px; margin: 0; }
+.decision :global(.rr-g-buttons) { display: flex; gap: 8px; }
+.decision :global(button) { flex: 1; min-height: 44px; padding-block: 10px; }
+.duration { display: flex; flex-direction: column; gap: 4px; }
+.grantExpiryRow { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { min-height: 44px; padding: 8px 12px; background: transparent; color: var(--foreground); border: 1px solid var(--border); border-radius: 24px; font: inherit; font-size: 14px; cursor: pointer; }
+.chip[aria-pressed=true] { color: var(--primary); border-color: var(--primary); }
+.searchCount, .sourceCount { font-size: 13px; }
+.sourceLabel { display: grid; grid-template-columns: auto minmax(0,1fr); min-height: 44px; width: 100%; }
+.sourceLabel > input { grid-row: 1 / span 2; }
+.sourceName { grid-column: 2; grid-row: 1; }
+.sourceAccount { grid-column: 2; grid-row: 2; }
+.serviceHead { display: flex; gap: 10px; align-items: center; padding-top: 16px; min-height: 56px; }
+.serviceHead > :last-child { margin-left: auto; color: var(--muted-foreground); }
+.serviceGroup { min-width: 0; }
+.serviceGroup[hidden], .sourceRow[hidden] { display: none; }
+.streamList { padding-left: 0; }
+.streamRow { position: relative; padding-left: 28px; }
+.streamRow > input { position: absolute; top: 20px; left: 0; }
+.streamContent { width: 100%; }
+.kindLabel { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-left: -28px; padding-left: 28px; }
+.streamContent > button { align-self: flex-start; justify-content: flex-start; text-align: left; }
+.description { font-size: 13px; color: var(--muted-foreground); }
+.description summary { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.description summary > :first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.description summary > :last-child { flex: 0 0 auto; color: var(--primary); }
+.description[open] summary > :first-child { white-space: normal; }
+.description[open] p { margin-top: 8px; }
+.streamRange { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+.streamRange > span { grid-column: 1 / -1; }
+.streamRange label { display: block; font-size: 14px !important; margin-bottom: 4px; }
+.dateInput:global(.pdpp-input) { width: 100%; min-width: 0; }
+.fieldPanelLegend { width: 100%; font-size: 14px !important; }
+.fieldBulkActions { display: flex; align-items: center; gap: 8px; }
+.fieldBulkAction { min-height: 44px; font-size: 14px; }
+.fieldOption { min-height: 44px; align-items: center; }
+.fieldOption :global(.pdpp-caption) { font-size: 14px; }
+.fieldRequired { font-size: 13px; }
+.endNotes { display: flex; flex-direction: column; gap: 12px; color: var(--muted-foreground); font-size: 14px; }
+
+:global(html:has([data-hydrated])) { scroll-padding-bottom: 148px; }
+.railFooter small { font-size: 13px; }
+
+.accountId { font-size: 13px; color: var(--muted-foreground); overflow-wrap: anywhere; }

@@ -766,7 +766,7 @@ test("the approval summary uses the console's unverified website wording", () =>
   );
   // server-consent-r3 P3: use the console wording for an app without a verified domain.
   // message-order-3 requires the console warning words on single consent.
-  assert.match(html, /Not verified\./);
+  assert.match(html, /App website · not verified/);
   assert.doesNotMatch(html, /Website \(not verified\)/);
 });
 
