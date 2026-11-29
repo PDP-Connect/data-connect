@@ -19,6 +19,7 @@ import { after, before, test } from "node:test";
 import { replayRoutes } from "./helpers/people/access-replay.ts";
 import {
 	consoleKeys,
+	consoleProxyKeys,
 	jobKeys,
 	serverRouteKeys,
 } from "./helpers/people/inventory.ts";
@@ -98,13 +99,13 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 258, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 263, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
-const SETTLED_BUDGET = { green_guard: 41, not_applicable: 119, refused: 91 };
+const SETTLED_BUDGET = { green_guard: 41, not_applicable: 110, refused: 95 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -207,23 +208,35 @@ test("every entry states its result with the field that result requires", () => 
 	}
 });
 
-test("every console wildcard proxy names an upstream whose routes have entries for its method", () => {
-	const proxies = Object.entries(manifest.entries).filter(
-		([key, entry]) =>
-			key.startsWith("console route ") &&
-			key.includes("*") &&
-			entry.upstream !== undefined,
-	);
-	assert.ok(proxies.length > 0, "no console proxy names an upstream");
-	for (const [key, entry] of proxies) {
+test("every console proxy names an upstream whose routes are settled, or answers 404 because it has none", () => {
+	const proxies = consoleProxyKeys();
+	assert.ok(proxies.length >= 27, "the scan found too few console proxies");
+	for (const key of proxies) {
+		const entry = manifest.entries[key];
+		assert.ok(entry, `${key}: no manifest entry`);
+		if (entry.upstream === undefined) {
+			assert.ok(
+				entry.class === "public" || entry.result === "refused",
+				`${key}: a proxy needs an upstream, class public, or a refused 404 for a missing upstream`,
+			);
+			if (entry.result === "refused")
+				assert.equal(
+					entry.status,
+					404,
+					`${key}: a proxy without an upstream route answers 404`,
+				);
+			continue;
+		}
 		const method = key.split(" ")[2];
+		const path = key.split(" ")[3] as string;
+		const exact = !(path.includes("*") || path.includes("["));
 		const [listener, prefix] = (entry.upstream as string).split(" ");
 		const upstream = Object.keys(manifest.entries).filter((candidate) => {
 			const [l, m, template] = candidate.split(" ");
 			return (
 				l === listener &&
 				(m === method || m === "*") &&
-				template?.startsWith(prefix as string)
+				(exact ? template === prefix : template?.startsWith(prefix as string))
 			);
 		});
 		assert.ok(upstream.length > 0, `${key}: no ${entry.upstream} route for ${method}`);
@@ -234,13 +247,6 @@ test("every console wildcard proxy names an upstream whose routes have entries f
 				`${key}: its upstream ${candidate} is still ${result}`,
 			);
 		}
-	}
-	for (const [key, entry] of Object.entries(manifest.entries)) {
-		if (key.startsWith("console route ") && key.includes("*"))
-			assert.ok(
-				entry.upstream !== undefined || entry.class === "public",
-				`${key}: a wildcard proxy needs an upstream or class public`,
-			);
 	}
 });
 
