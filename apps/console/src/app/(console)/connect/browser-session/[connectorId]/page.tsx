@@ -75,7 +75,7 @@ export default async function BrowserSessionConnectPage({
   const capture = browserSignInCapture(storedCredentialSetup);
   const fields = (capture?.fields ?? []).map((field) => ({
     autocomplete: field.autocomplete,
-    defaultValue: firstValue(resolvedSearchParams[`field_${field.name}`]),
+    defaultValue: field.secret ? undefined : firstValue(resolvedSearchParams[`field_${field.name}`]),
     label: field.label,
     name: field.name,
     placeholder: field.placeholder,
