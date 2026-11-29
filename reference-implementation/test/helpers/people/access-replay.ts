@@ -13,6 +13,14 @@ import { actAs, credentialActor, personActor } from "./actors.ts";
 import type { PeopleWorld } from "./world.ts";
 
 export interface Replayed {
+	/**
+	 * A's own names that appear when A makes the same GET with her own
+	 * credential. Empty means the world holds nothing there, so B getting none
+	 * of A's names proves nothing. Only set for GET requests.
+	 */
+	readonly ownSaw: readonly string[];
+	/** The status A gets for the same GET with her own credential. Only set for GET. */
+	readonly ownStatus?: number;
 	/** True when a mutation by B changed what A's own reads return. */
 	readonly changedA: boolean;
 	readonly leaked: readonly string[];
@@ -32,6 +40,10 @@ export async function replayRoutes(
 	const a = world.people.A;
 	const asA = actAs(world, personActor(world, "A"));
 	const asB = actAs(world, personActor(world, "B"));
+	const tokenA = actAs(
+		world,
+		credentialActor("A", world.people.A.subject, "owner_token"),
+	);
 	const tokenB = actAs(
 		world,
 		credentialActor("B", world.people.B.subject, "owner_token"),
@@ -45,6 +57,7 @@ export async function replayRoutes(
 		deviceId: a.collector.deviceId,
 		grantId: a.app.grantId,
 		blob_id: a.blobId,
+		revision: "1",
 		id: a.recordKey,
 		key: a.recordKey,
 		runId: a.runs.finished,
@@ -52,6 +65,15 @@ export async function replayRoutes(
 		stream: "messages",
 		subscription_id: a.webhook.subscriptionId,
 	};
+	// A's own subscription on the resource server, so B's calls on that
+	// listener have something of A's to find.
+	const rsSubscription = await tokenA.rs("/v1/event-subscriptions", {
+		body: { callback_url: "https://hook.example.invalid/a" },
+		method: "POST",
+	});
+	const rsSubscriptionId =
+		(rsSubscription.body as { subscription_id?: string } | null)
+			?.subscription_id ?? "no-rs-subscription";
 	const approval = (await asA.as("/_ref/approvals")).body as {
 		data?: { approval_id?: string }[];
 	};
@@ -71,6 +93,10 @@ export async function replayRoutes(
 	const bearerId = sessions.bearers?.[0]?.id ?? "x_unknown";
 
 	const needles = [
+		rsSubscriptionId,
+		a.app.clientId,
+		sessionId,
+		bearerId,
 		a.pushEndpoint,
 		approval.data?.[0]?.approval_id ?? "no-approval-id",
 		trace?.trace_id ?? trace?.id ?? "no-trace-id",
@@ -98,7 +124,9 @@ export async function replayRoutes(
 				? template.includes("/bearers/")
 					? bearerId
 					: sessionId
-				: (ids[name] ?? "x_unknown"),
+				: name === "subscription_id" && listener === "RS"
+					? rsSubscriptionId
+					: (ids[name] ?? "x_unknown"),
 		);
 		let query = "";
 		if (/^\/v1\/(streams|blobs|ingest)/.test(template)) {
@@ -114,7 +142,10 @@ export async function replayRoutes(
 		if (/\/runs\/:runId\/observations/.test(template))
 			query = `connector_id=gmail&connector_instance_id=${a.connectionId}`;
 		if (template === "/_ref/dataset/size") query = "grain=connection";
-		if (template === "/v1/blobs") query = connection;
+		if (template === "/v1/blobs")
+			query = `${connection}&record_key=attach_a_1&stream=attachments`;
+		if (template === "/_ref/search")
+			query = `q=${encodeURIComponent(a.runs.finished)}`;
 		if (template === "/_ref/connectors") query = "limit=10";
 		if (/^\/_ref\/(records\/timeline|explore\/records)$/.test(template))
 			query = `${connection}&stream=messages`;
@@ -122,9 +153,13 @@ export async function replayRoutes(
 			/device-exporters\/(:deviceId|enroll)/.test(template)
 				? { "X-PDPP-Collector-Protocol": a.collector.protocolVersion }
 				: {};
-		let body: Record<string, unknown> | undefined =
+		if (template === "/v1/blobs" && method === "POST")
+			headers["Content-Type"] = "text/plain";
+		let body: Record<string, unknown> | string | undefined =
 			method === "GET" || method === "DELETE" ? undefined : {};
-		if (method === "PATCH")
+		if (method === "PATCH" && template === "/v1/event-subscriptions/:subscription_id")
+			body = { enabled: false };
+		else if (method === "PATCH")
 			body = /^\/oauth\/register/.test(template)
 				? { client_name: "renamed by b" }
 				: { display_name: "renamed by b" };
@@ -133,9 +168,19 @@ export async function replayRoutes(
 		if (template === "/_ref/device-exporters/enrollment-codes")
 			body = { connector_instance_id: a.connectionId };
 		if (template === "/v1/owner/connections/:connectionId/config/revisions" && method === "POST")
-			body = { config: {}, intent: "b edits a" };
+			body = {
+				base_epoch: 1,
+				base_revision: 0,
+				config: {},
+				source_of_change: "b edits a",
+			};
 		if (template === "/v1/owner/connections/:connectionId/collection-scope" && method === "PUT")
-			body = { collection_scope: { since: "2020-01-01T00:00:00Z" } };
+			body = { source_roots: ["/home/b/edits-a"] };
+		if (template === "/v1/blobs" && method === "POST") body = "bytes from b";
+		if (template === "/v1/event-subscriptions" && method === "POST")
+			body = { callback_url: "https://hook.example.invalid/b" };
+		if (template === "/_ref/connectors/:connectorId/schedule" && method === "PUT")
+			body = { enabled: true, interval_seconds: 3600 };
 		if (template === "/_ref/web-push/subscriptions" && method === "POST")
 			body = {
 				subscription: {
@@ -159,7 +204,9 @@ export async function replayRoutes(
 	const ordered = [...keys].sort((x, y) => {
 		const rank = (key: string) =>
 			(SESSION_ENDING.test(key) ? 10 : 0) +
-			(key.split(" ")[1] === "GET" ? 0 : key.split(" ")[1] === "POST" ? 1 : 2);
+			(({ DELETE: 3, GET: 0, POST: 1 } as Record<string, number>)[
+				key.split(" ")[1] as string
+			] ?? 2);
 		return rank(x) - rank(y);
 	});
 	/** What A sees of her own things, without fields that move on every read. */
@@ -173,11 +220,30 @@ export async function replayRoutes(
 			"/_ref/schedules",
 		];
 		const volatile = /(_at|last|seen|expires|now)/i;
+		// Some lists still show every person's rows (their own entries are red),
+		// so a change B makes to B's own row must not count as a change to A.
+		const mine = [
+			rsSubscriptionId,
+			a.connectionId,
+			a.webhook.subscriptionId,
+			a.pushEndpoint,
+			a.collector.connectorInstanceId,
+		];
 		const text: string[] = [];
 		for (const path of paths) {
 			const response = await asA.as(path);
+			const body = response.body as { data?: unknown[] } | null;
+			const shown =
+				body && Array.isArray(body.data)
+					? {
+							...body,
+							data: body.data.filter((item) =>
+								mine.some((id) => JSON.stringify(item).includes(id)),
+							),
+						}
+					: response.body;
 			text.push(
-				`${path} ${response.status} ${JSON.stringify(response.body, (key, value) => (volatile.test(key) ? undefined : value))}`,
+				`${path} ${response.status} ${JSON.stringify(shown, (key, value) => (volatile.test(key) ? undefined : value))}`,
 			);
 		}
 		return text.join("\n");
@@ -205,9 +271,21 @@ export async function replayRoutes(
 				}),
 			]);
 			clearTimeout(guard);
+			let ownSaw: string[] = [];
+			let ownStatus: number | undefined;
+			if (method === "GET") {
+				const own = await (listener === "RS" ? tokenA.rs : asA.as)(path, {
+					headers,
+					method,
+				});
+				ownStatus = own.status;
+				ownSaw = needles.filter((needle) => own.text.includes(needle));
+			}
 			const ok = response.status >= 200 && response.status < 300;
 			out.set(key, {
 				changedA: mutating ? (await snapshotA()) !== before : false,
+				...(ownStatus === undefined ? {} : { ownStatus }),
+				ownSaw,
 				leaked: ok
 					? needles.filter((needle) => response.text.includes(needle))
 					: [],
@@ -217,7 +295,12 @@ export async function replayRoutes(
 			clearTimeout(guard);
 			if (process.env.PEOPLE_REPLAY_DEBUG)
 				console.error("REPLAYERR", key, String(error));
-			out.set(key, { changedA: false, leaked: [], status: "error" });
+			out.set(key, {
+				changedA: false,
+				leaked: [],
+				ownSaw: [],
+				status: "error",
+			});
 		}
 	}
 	return out;

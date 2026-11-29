@@ -32,7 +32,11 @@ import {
 /** Who the route acts for. An admin route must never show another person's content. */
 type RouteClass = "person" | "admin" | "public";
 
-type Entry = { class?: RouteClass } & (
+type Entry = {
+	class?: RouteClass;
+	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
+	upstream?: string;
+} & (
 	| {
 			kind?: string;
 			evidence?: string;
@@ -53,6 +57,14 @@ type Entry = { class?: RouteClass } & (
 			note: string;
 			result: "known_red";
 			slice: string;
+	  }
+	| {
+			kind?: string;
+			evidence?: string;
+			/** Why the route acts only on the caller's own rows. */
+			reason: string;
+			result: "green_guard";
+			status?: number;
 	  }
 	| {
 			kind?: string;
@@ -86,7 +98,13 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 7, known_red: 238, needs_decision: 16 };
+const RED_BUDGET = { conflict: 0, known_red: 257, needs_decision: 0 };
+
+/**
+ * Entries that hold today. A route moves between these and the red budget only
+ * with a reviewer's change to both numbers.
+ */
+const SETTLED_BUDGET = { green_guard: 43, not_applicable: 121, refused: 93 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -154,6 +172,17 @@ test("every entry states its result with the field that result requires", () => 
 					`${key}: known_red needs the slice that fixes it`,
 				);
 				break;
+			case "green_guard":
+				assert.equal(
+					entry.class,
+					"person",
+					`${key}: a green guard is a person route`,
+				);
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+				);
+				break;
 			case "needs_decision":
 				assert.ok(
 					entry.question.length > 15 && !entry.question.includes("\n"),
@@ -178,6 +207,43 @@ test("every entry states its result with the field that result requires", () => 
 	}
 });
 
+test("every console wildcard proxy names an upstream whose routes have entries for its method", () => {
+	const proxies = Object.entries(manifest.entries).filter(
+		([key, entry]) =>
+			key.startsWith("console route ") &&
+			key.includes("*") &&
+			entry.upstream !== undefined,
+	);
+	assert.ok(proxies.length > 0, "no console proxy names an upstream");
+	for (const [key, entry] of proxies) {
+		const method = key.split(" ")[2];
+		const [listener, prefix] = (entry.upstream as string).split(" ");
+		const upstream = Object.keys(manifest.entries).filter((candidate) => {
+			const [l, m, template] = candidate.split(" ");
+			return (
+				l === listener &&
+				(m === method || m === "*") &&
+				template?.startsWith(prefix as string)
+			);
+		});
+		assert.ok(upstream.length > 0, `${key}: no ${entry.upstream} route for ${method}`);
+		for (const candidate of upstream) {
+			const result = manifest.entries[candidate]?.result;
+			assert.ok(
+				result !== "needs_decision" && result !== "conflict",
+				`${key}: its upstream ${candidate} is still ${result}`,
+			);
+		}
+	}
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (key.startsWith("console route ") && key.includes("*"))
+			assert.ok(
+				entry.upstream !== undefined || entry.class === "public",
+				`${key}: a wildcard proxy needs an upstream or class public`,
+			);
+	}
+});
+
 test("the reviewed red budget holds", () => {
 	const count = (result: string) =>
 		Object.values(manifest.entries).filter((entry) => entry.result === result)
@@ -190,6 +256,21 @@ test("the reviewed red budget holds", () => {
 		},
 		RED_BUDGET,
 		"the number of red entries changed: a reviewer must change RED_BUDGET in this file",
+	);
+});
+
+test("the reviewed settled counts hold", () => {
+	const count = (result: string) =>
+		Object.values(manifest.entries).filter((entry) => entry.result === result)
+			.length;
+	assert.deepEqual(
+		{
+			green_guard: count("green_guard"),
+			not_applicable: count("not_applicable"),
+			refused: count("refused"),
+		},
+		SETTLED_BUDGET,
+		"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
 	);
 });
 
@@ -238,6 +319,22 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 			typeof seen.status === "number" &&
 			seen.status >= 200 &&
 			seen.status < 300;
+		// A GET that A's own call finds nothing for proves nothing about B.
+		if (
+			entry.evidence === "replayed" &&
+			(entry.result === "green_guard" || entry.result === "refused") &&
+			seen.ownStatus !== undefined
+		) {
+			if (seen.ownStatus < 200 || seen.ownStatus >= 300) {
+				problems.push(
+					`${key}: vacuous, A's own request answers ${seen.ownStatus}; use evidence "read" with the code that scopes it`,
+				);
+			} else if (entry.result === "green_guard" && seen.ownSaw.length === 0) {
+				problems.push(
+					`${key}: vacuous, A's own answer holds none of A's names, so B finding none proves nothing; seed A's row or use evidence "read"`,
+				);
+			}
+		}
 		switch (entry.result) {
 			case "known_red":
 				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
@@ -257,6 +354,7 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 					);
 				}
 				break;
+			case "green_guard":
 			case "not_applicable":
 				// A request error or a server error proves nothing, so it is not accepted.
 				if (

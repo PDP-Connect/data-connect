@@ -17,8 +17,11 @@
 			"slice": "S2"
 		},
 		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic": {
-			"question": "person; best guess: scoped by owner (listOwnerIssuedClients(subject)). 404 for both people in this world.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Scoped by listActiveTokensForOwnerClient(clientId, subject) and revokeOwnerClientTokenByPublicId(..., subject) with a typed not_found guard (ref-admin.ts:461-470 and 503-520). The world holds no client A issued through this list, so it is read, not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"AS DELETE /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
@@ -33,14 +36,15 @@
 		"AS DELETE /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "B's call answers 404 and A's reads are unchanged (probed); handler keys on the caller's own subject.",
-			"result": "not_applicable",
-			"status": 404
+			"reason": "Deletes the schedule of the caller's own connection for that connector: B's DELETE answered 204 for B's connection and A's schedule and connection read the same before and after (probed); the handler keys on the caller's own subject.",
+			"result": "green_guard",
+			"status": 204
 		},
 		"AS DELETE /_ref/web-push/subscriptions": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -56,8 +60,9 @@
 			"result": "not_applicable"
 		},
 		"AS DELETE /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS DELETE /oauth/register/:clientId": {
@@ -101,14 +106,17 @@
 			"class": "person"
 		},
 		"AS GET /_ref/clients": {
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"class": "person",
+			"evidence": "read",
+			"reason": "Lists owner-issued clients for the caller's subject (listOwnerIssuedClients(subjectId), ref-admin.ts:433-438). The world has none for A, so it is read, not replayed.",
+			"result": "green_guard"
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
-			"question": "person; best guess: scoped by owner. 404 for both people in this world (no such client).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Scoped by listActiveTokensForOwnerClient(clientId, subject) and revokeOwnerClientTokenByPublicId(..., subject) with a typed not_found guard (ref-admin.ts:461-470 and 503-520). The world holds no client A issued through this list, so it is read, not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /_ref/collection-profile": {
 			"evidence": "read",
@@ -116,9 +124,10 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/connections": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
@@ -133,8 +142,8 @@
 		},
 		"AS GET /_ref/connections/:connectorInstanceId/record-rejections/:receiptId": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B gets 404 for A's receipt (probed); lookup is scoped by subject (ref-record-rejections.ts).",
+			"evidence": "read",
+			"note": "Lookup is scoped by subject (ref-record-rejections.ts:231 and its store call). The world holds no rejection receipt, so A's own request also answers 404: read, not replayed.",
 			"result": "refused",
 			"status": 404
 		},
@@ -144,9 +153,10 @@
 			"status": 403
 		},
 		"AS GET /_ref/connector-instances": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/connector-instances/:connectorInstanceId": {
@@ -158,7 +168,7 @@
 			"class": "person",
 			"evidence": "replayed",
 			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/connectors/:connectorId": {
@@ -174,40 +184,45 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/connectors/:connectorId/schedule": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/connectors/:connectorId/static-secret-setup": {
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
+			"reason": "Returns the connector's setup form (credential fields and help text), no stored record and no person's data (probed: the answer for A and B is the same form).",
 			"result": "not_applicable",
 			"status": 200
 		},
 		"AS GET /_ref/dataset/size": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "probed on SQLite",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns per-connection rows (probed: B's call returns A's connection id and its size); an admin would see which source each person has.",
-			"result": "conflict"
+			"note": "B's call returns A's connection id and its size (probed). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/summary": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "probed on SQLite",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns record counts over all people (probed: B sees A+B total, 4), per connection and stream; no person filter.",
-			"result": "conflict"
+			"note": "B's call returns the record total over A and B (4), per connection and stream (probed). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/summary/streams": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns stream names with counts across all people's connections (ref-dataset.ts summary-streams adapter).",
-			"result": "conflict"
+			"note": "Counts stream names over every person's connections (summary-streams adapter in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/top": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns the largest streams and connections across all people (ref-dataset.ts /_ref/dataset/top).",
-			"result": "conflict"
+			"note": "Lists the largest streams and connections over every person's data (/_ref/dataset/top in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/deployment": {
 			"class": "admin",
@@ -217,29 +232,35 @@
 			"slice": "S3"
 		},
 		"AS GET /_ref/device-exporters": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "read",
+			"note": "Takes the device's own credential (requireDeviceExporterCredential, ref-device-exporters.ts:2932) and checks the device id; a person's session gets 401 whoever it is, so it is read, not replayed.",
 			"result": "refused",
 			"status": 401
 		},
 		"AS GET /_ref/device-exporters/diagnostics": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/device-exporters/source-instances": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /_ref/event-subscriptions": {
+			"class": "person",
 			"evidence": "replayed",
 			"note": "B's session gets A's data back (probed).",
 			"result": "known_red",
@@ -271,10 +292,11 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/grant-packages": {
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"class": "person",
+			"evidence": "read",
+			"note": "Takes no person and lists every grant package (listGrantPackagesForOwner and countGrantPackagesForOwner in server/auth.ts:10042-10056 and 10133-10136, wired without a subject at index.ts:5209). The world holds no grant package, so it is not replayed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/grant-packages/:id": {
 			"class": "person",
@@ -291,10 +313,11 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/grant-packages/count": {
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"class": "person",
+			"evidence": "read",
+			"note": "Takes no person and counts every grant package (listGrantPackagesForOwner and countGrantPackagesForOwner in server/auth.ts:10042-10056 and 10133-10136, wired without a subject at index.ts:5209). The world holds no grant package, so it is not replayed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/grants": {
 			"evidence": "replayed",
@@ -324,8 +347,8 @@
 		},
 		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "Artifact lookup compares ownerSubjectId (ref-manual-upload-draft-connection.ts:1443); B gets 404.",
+			"evidence": "read",
+			"note": "Artifact lookup compares ownerSubjectId (ref-manual-upload-draft-connection.ts:1443). The world holds no staged artifact, so A's own request also answers 404: read, not replayed.",
 			"result": "refused",
 			"status": 404
 		},
@@ -402,8 +425,8 @@
 		},
 		"AS GET /_ref/runs/:runId/observations": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B gets 404 for A's connection (probed with A's connection id); scoped by subject (ref-run-observations.ts).",
+			"evidence": "read",
+			"note": "Scoped by the caller's subject through the connection (ref-run-observations.ts:78). The world's runs hold no observations, so A's own request also answers 404: read, not replayed.",
 			"result": "refused",
 			"status": 404
 		},
@@ -414,15 +437,19 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/schedules": {
+			"class": "person",
 			"evidence": "replayed",
 			"note": "B's session gets A's data back (probed).",
 			"result": "known_red",
 			"slice": "S2"
 		},
 		"AS GET /_ref/search": {
-			"evidence": "read",
+			"class": "person",
+			"evidence": "replayed",
+			"note": "Searches runs, grants and traces by id with no person filter (searchSpine in lib/spine.ts:1819, called from ref-admin.ts mountRefSearch): B's search for A's run id answers 200 with it (probed).",
 			"question": "Does B's search return A's indexed records? Not probed: the world has no indexed record, so the empty answer proves nothing.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/traces": {
 			"evidence": "replayed",
@@ -443,9 +470,10 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/web-push/subscriptions": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS GET /connectors/:connectorId": {
@@ -471,8 +499,9 @@
 			"result": "not_applicable"
 		},
 		"AS GET /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS GET /neko/__pdpp/status": {
@@ -509,10 +538,10 @@
 		},
 		"AS GET /owner/password": {
 			"class": "person",
-			"evidence": "replayed",
-			"result": "not_applicable",
-			"status": 200,
-			"reason": "Answers about the caller's own sign-in; B's answer carries nothing of A's (people-own-sign-in.test.ts, and the replay finds no needle of A)."
+			"evidence": "read",
+			"reason": "Answers about the caller's own sign-in (probed: no needle of A); B reading it gets B's own answer and A's is unchanged (people-own-sign-in.test.ts).",
+			"result": "green_guard",
+			"status": 200
 		},
 		"AS GET /owner/people/first-invite": {
 			"class": "admin",
@@ -526,23 +555,18 @@
 			"result": "not_applicable"
 		},
 		"AS GET /owner/session": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "read",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 204
 		},
 		"AS GET /owner/sessions": {
 			"class": "person",
 			"evidence": "replayed",
-			"result": "not_applicable",
-			"status": 200,
-			"reason": "Lists the caller's own sessions only; B never sees A's session ids (people-own-sign-in.test.ts, and the replay finds no needle of A)."
-		},
-		"AS GET /setup": {
-			"class": "public",
-			"evidence": "read",
-			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
-			"result": "not_applicable"
+			"reason": "Lists the caller's own sessions only (probed: none of A's session ids appear); B's list shares no id with A's and A's list is unchanged (people-own-sign-in.test.ts).",
+			"result": "green_guard",
+			"status": 200
 		},
 		"AS OPTIONS /neko": {
 			"evidence": "read",
@@ -550,8 +574,9 @@
 			"result": "not_applicable"
 		},
 		"AS OPTIONS /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS PATCH /_ref/connections/:connectorInstanceId": {
@@ -565,8 +590,9 @@
 			"result": "not_applicable"
 		},
 		"AS PATCH /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS PATCH /oauth/register/:clientId": {
@@ -664,63 +690,64 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/draft-connection": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/run": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/pause": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "B pauses the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
-			"result": "known_red",
-			"slice": "S2"
+			"reason": "Acts on the caller's own connection for that connector: B's pause answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
+			"result": "green_guard",
+			"status": 200
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "B resumes the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
-			"result": "known_red",
-			"slice": "S2"
+			"reason": "Acts on the caller's own connection for that connector: B's resume answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
+			"result": "green_guard",
+			"status": 200
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The rebuild answer carries the whole size projection, per connection (ref-dataset.ts:669).",
-			"result": "conflict"
+			"note": "Rebuilds the size projection for all people and answers with it, per connection (ref-dataset.ts:669). It should rebuild and answer for the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
 			"class": "admin",
@@ -730,20 +757,26 @@
 			"slice": "S3"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The rebuild answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/rebuild).",
-			"result": "conflict"
+			"note": "Rebuilds the summary for all people and answers with it (/_ref/dataset/summary/rebuild in ref-dataset.ts). It should rebuild and answer for the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The reconcile answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/reconcile).",
-			"result": "conflict"
+			"note": "Reconciles the summary for all people and answers with it (/_ref/dataset/summary/reconcile in ref-dataset.ts). It should act on the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dev/playground/session": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Opens or reuses one playground session for the whole install and passes no person (run-interaction.ts:145, getOrCreatePlaygroundSession).",
 			"question": "person or admin (developer surface); best guess: known_red S2, one shared playground session.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
 			"evidence": "replayed",
@@ -831,9 +864,10 @@
 			"slice": "S2"
 		},
 		"AS POST /_ref/owner-live/sessions": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 201
 		},
 		"AS POST /_ref/provider-app-config": {
@@ -894,9 +928,10 @@
 			"slice": "S2"
 		},
 		"AS POST /_ref/web-push/test": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
@@ -907,8 +942,12 @@
 			"slice": "S2"
 		},
 		"AS POST /agent-connect": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Starts a connect attempt with no sign-in and names no person (as-agent-connect.ts:1052); the attempt state is shared by the install (index.ts:4742).",
 			"question": "person; best guess: known_red S2, no subject in as-agent-connect.ts.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /agent-connect/:attemptId/token": {
 			"evidence": "read",
@@ -917,8 +956,12 @@
 			"status": 401
 		},
 		"AS POST /connectors": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Registers a connector manifest for the whole install and is open to any caller unless the registry is locked (index.ts:6731, as-polyfill-connectors.ts:121-124). The answer holds only connector_id and connector_key (operations/as-polyfill-connector-register/index.ts:142): it does not say who uses a connector.",
 			"question": "admin (registers a connector); best guess: known_red S3.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS POST /consent/approve": {
 			"evidence": "test",
@@ -974,8 +1017,9 @@
 			"result": "not_applicable"
 		},
 		"AS POST /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/accept": {
@@ -1024,16 +1068,16 @@
 		},
 		"AS POST /owner/bearers/:publicId/revoke": {
 			"class": "person",
-			"evidence": "test",
+			"evidence": "replayed",
+			"note": "B gets 404 for A's bearer id (probed); lookup is by the caller's own subject; A's owner token stays active (people-own-sign-in.test.ts).",
 			"result": "refused",
-			"status": 404,
-			"note": "B gets 404 for A's bearer id and A's owner token stays active (people-own-sign-in.test.ts)."
+			"status": 404
 		},
 		"AS POST /owner/desktop-pairings": {
 			"class": "person",
 			"evidence": "replayed",
 			"reason": "Creates a pairing for the caller (probed: none of A's objects appear).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 201
 		},
 		"AS POST /owner/desktop-pairings/identity": {
@@ -1053,15 +1097,15 @@
 		},
 		"AS POST /owner/logout": {
 			"class": "person",
-			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "Ends only the caller's own session; B logging out leaves A's session and sessions list unchanged (people-own-sign-in.test.ts)."
+			"evidence": "read",
+			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps. B logging out leaves A's sessions and list unchanged (people-own-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
 			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "Changes only the caller's own password; B cannot change A's, and A's password and sessions are unchanged afterwards (people-own-sign-in.test.ts)."
+			"reason": "Changes only the caller's own password; B cannot change A's, A's password and sessions are unchanged afterwards, and B's own change works (people-own-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
@@ -1075,34 +1119,29 @@
 			"result": "not_applicable"
 		},
 		"AS POST /owner/recovery-code": {
-			"evidence": "replayed",
-			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
-			"result": "not_applicable"
+			"class": "person",
+			"evidence": "test",
+			"reason": "Makes a recovery code for the signed-in person only, found by the subject on their session; using B's code changes only B's password and ends only B's sessions, A's stay valid (people-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
-			"evidence": "test",
+			"evidence": "replayed",
+			"note": "Revoke looks up the id among the caller's own sessions only (owner-auth.ts; keyed by the signed-in subject). Not replayed: the replay's session is already logged out by /owner/logout. B gets 404 for A's session id and A's session stays valid (people-own-sign-in.test.ts).",
 			"result": "refused",
-			"status": 404,
-			"note": "B gets 404 for A's session id and A's session stays valid (people-own-sign-in.test.ts)."
+			"status": 404
 		},
 		"AS POST /owner/sessions/revoke-all": {
 			"class": "person",
-			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "Revokes only the caller's own sessions; A's sessions stay valid (people-own-sign-in.test.ts)."
+			"evidence": "read",
+			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject). B signing out everywhere leaves A's devices working (people-own-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
-			"evidence": "test",
-			"result": "not_applicable",
-			"reason": "Revokes only the caller's other sessions; A's sessions stay valid (people-own-sign-in.test.ts)."
-		},
-		"AS POST /setup": {
-			"class": "public",
 			"evidence": "read",
-			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
-			"result": "not_applicable"
+			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject). B signing out other devices leaves A's devices working (people-own-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
@@ -1110,8 +1149,11 @@
 			"status": 403
 		},
 		"AS PUT /_ref/connectors/:connectorId/schedule": {
-			"question": "person; best guess: known_red S2 (scheduler default owner).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Resolves the caller's own connection for that connector (resolveRefConnectorNamespace, ref-connectors.ts:1072): B's PUT answered 200 for B's connection cin_people_b and left A's schedule as it was (probed).",
+			"result": "green_guard",
+			"status": 200
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"evidence": "replayed",
@@ -1131,8 +1173,9 @@
 			"result": "not_applicable"
 		},
 		"AS PUT /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"RS DELETE /mcp": {
@@ -1141,9 +1184,11 @@
 			"status": 403
 		},
 		"RS DELETE /v1/event-subscriptions/:subscription_id": {
+			"class": "person",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, delete answers 204 and removes it (probed).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"RS DELETE /v1/owner/connections/:connectionId": {
 			"evidence": "replayed",
@@ -1161,9 +1206,10 @@
 			"status": 403
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
@@ -1202,7 +1248,8 @@
 			"result": "not_applicable"
 		},
 		"RS GET /mcp": {
-			"evidence": "replayed",
+			"evidence": "read",
+			"note": "The MCP endpoint wants an MCP client grant; an owner token gets 403 whichever person holds it, so it is read, not replayed.",
 			"result": "refused",
 			"status": 403
 		},
@@ -1217,15 +1264,18 @@
 			"result": "not_applicable"
 		},
 		"RS GET /v1/event-subscriptions": {
+			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so the list shows every person's subscriptions: B's list holds A's (probed; before this the check found nothing because A had none on this listener).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"RS GET /v1/event-subscriptions/:subscription_id": {
+			"class": "person",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, read answers 200 with A's subscription id (probed).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"RS GET /v1/owner/app-config": {
 			"class": "admin",
@@ -1242,9 +1292,10 @@
 			"slice": "S3"
 		},
 		"RS GET /v1/owner/connections": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS GET /v1/owner/connections/:connectionId/collection-scope": {
@@ -1296,9 +1347,10 @@
 			"slice": "S3"
 		},
 		"RS GET /v1/owner/connector-templates": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
@@ -1312,8 +1364,12 @@
 			"result": "not_applicable"
 		},
 		"RS GET /v1/owner/credential/reveal": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Returns the one owner password the process was started with ({data:{password}}, owner-credential-reveal.ts:111 and index.ts:7050). It reads no person, so with several people it would show everyone the same password; S1 should return the caller's own sign-in credential. Reaching it needs the desktop reveal proof header (index.ts:8154). Decision: remove it on installs with several people and keep today's behaviour on a one-person install with an environment password, behind the desktop reveal proof; the S1 slice owns that change.",
 			"question": "person (own sign-in); best guess: refused. 404 for B; not read to the end.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S1"
 		},
 		"RS GET /v1/owner/live/revisions": {
 			"class": "admin",
@@ -1412,21 +1468,24 @@
 			"result": "not_applicable"
 		},
 		"RS GET /v1/search": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS GET /v1/search/hybrid": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS GET /v1/search/semantic": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS GET /v1/state/:connectorId": {
@@ -1465,9 +1524,11 @@
 			"status": 403
 		},
 		"RS PATCH /v1/event-subscriptions/:subscription_id": {
+			"class": "person",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, patch changes it (probed).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"RS PATCH /v1/owner/connections/:connectionId": {
 			"evidence": "replayed",
@@ -1486,17 +1547,25 @@
 			"status": 403
 		},
 		"RS POST /v1/blobs": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused. The replay answers 400 before any connection check.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/event-subscriptions": {
-			"question": "person; best guess: known_red S2 (the list route is red). The replay answers 400.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Creates a subscription owned by the caller's own token and names no person's id (rs-mutation.ts:765); B's owner bearer gets 201 for B's own subscription, and A's list is unchanged.",
+			"result": "green_guard",
+			"status": 201
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
+			"class": "person",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, test-event answers 202 and sends to it (probed).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"RS POST /v1/ingest/:stream": {
 			"evidence": "replayed",
@@ -1518,16 +1587,25 @@
 			"slice": "S3"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/pause": {
 			"evidence": "replayed",
@@ -1573,7 +1651,7 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Creates under the caller's own token subject (owner-connection-intent.ts:156); names no existing connection.",
-			"result": "not_applicable"
+			"result": "green_guard"
 		},
 		"RS POST /v1/owner/connector-install/install": {
 			"class": "admin",
@@ -1625,9 +1703,10 @@
 			"slice": "S3"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
@@ -1636,15 +1715,17 @@
 			"status": 404
 		},
 		"RS POST /v1/owner/connectors/:connectorId/resume": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS POST /v1/owner/connectors/:connectorId/revoke": {
+			"class": "person",
 			"evidence": "replayed",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
+			"result": "green_guard",
 			"status": 200
 		},
 		"RS POST /v1/owner/connectors/:connectorId/run": {
@@ -1824,12 +1905,20 @@
 			"slice": "S3"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Relays the desktop database key from the OS keychain through a command file under PDPP_DATA_DIR (owner-recovery-key.ts:63, recovery-key-store.ts); that is the one key for the install's database, not for one person. A person who exported it would hold the key to everyone's data. Needs the admin check in S3. Decision: no per-person keys in v1, so this stays admin-only.",
 			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/recovery-kit/export": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Exports key material of the whole install, not of one person: the credential key and the SQLite database key come from process settings (owner-recovery-kit.ts:42-52, resolveCredentialEncryptionKey in stores/credential-encryption.ts:64). A person who exported it would hold the key to everyone's data. Needs the admin check in S3. Decision: no per-person keys in v1, so this stays admin-only.",
 			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/remote-access/config": {
 			"class": "admin",
@@ -1846,8 +1935,11 @@
 			"slice": "S3"
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS PUT /v1/state/:connectorId": {
 			"evidence": "replayed",
@@ -2356,16 +2448,6 @@
 			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
 			"evidence": "read: import graph"
 		},
-		"console action consent/page.tsx#acceptAction": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console action consent/page.tsx#rejectAction": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
 		"console page /": {
 			"result": "known_red",
 			"slice": "S2",
@@ -2628,25 +2710,16 @@
 			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
 			"evidence": "read: import graph"
 		},
-		"console route DELETE /oauth/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route DELETE /v1/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
 		"console route GET /api/origin-proof": {
 			"result": "not_applicable",
 			"reason": "Makes no call to the server: no person's data to reach.",
 			"evidence": "read: import graph"
 		},
 		"console route GET /api/reachability/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route GET /api/reachability/console-proof": {
 			"result": "not_applicable",
@@ -2660,9 +2733,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /consent/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /consent"
 		},
 		"console route GET /device": {
 			"result": "not_applicable",
@@ -2670,9 +2745,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /device/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /device"
 		},
 		"console route GET /llms-full.txt": {
 			"result": "not_applicable",
@@ -2690,9 +2767,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /oauth/"
 		},
 		"console route GET /owner": {
 			"result": "not_applicable",
@@ -2700,9 +2779,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /owner/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /owner/"
 		},
 		"console route GET /setup": {
 			"result": "not_applicable",
@@ -2710,9 +2791,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route GET /well-known/oauth-authorization-server": {
 			"result": "not_applicable",
@@ -2725,19 +2808,16 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /well-known/skills/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
-		},
-		"console route PATCH /v1/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route POST /api/reachability/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route POST /api/stream-debug": {
 			"result": "not_applicable",
@@ -2762,21 +2842,6 @@
 			"note": "Calls the resource server with the process-wide cached owner bearer (P1 test).",
 			"evidence": "read: import graph"
 		},
-		"console route POST /consent/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /device": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /device/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
 		"console route POST /introspect": {
 			"result": "not_applicable",
 			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
@@ -2787,39 +2852,9 @@
 			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
 			"evidence": "read: import graph"
 		},
-		"console route POST /oauth/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /owner": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /owner/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
 		"console route POST /revoke": {
 			"result": "not_applicable",
 			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /setup": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route POST /v1/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
-		},
-		"console route PUT /v1/*path": {
-			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"job handle abortStartupBackfill": {
@@ -2999,6 +3034,106 @@
 			"reason": "Database maintenance window; no person's data.",
 			"kind": "install_maintenance",
 			"evidence": "read"
+		},
+		"console route POST /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route PUT /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route PATCH /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route DELETE /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "RS /v1/"
+		},
+		"console route POST /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /oauth/"
+		},
+		"console route DELETE /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /oauth/"
+		},
+		"console route POST /owner/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /owner/"
+		},
+		"console route POST /consent/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /consent"
+		},
+		"console route POST /device/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
+			"result": "not_applicable",
+			"upstream": "AS /device"
+		},
+		"console route POST /device": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /owner": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /setup": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#acceptAction": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#rejectAction": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"AS GET /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
+		},
+		"AS POST /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
 		}
 	}
 }

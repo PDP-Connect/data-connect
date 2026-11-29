@@ -55,6 +55,20 @@
 			"slice": "S2",
 			"status": "known_red"
 		},
+		"P11-schedule-list-shows-only-the-signed-in-persons-schedules": {
+			"failsWith": "shows A's schedules",
+			"file": "people-risks.test.ts",
+			"reason": "/_ref/schedules lists every connection's schedule, never filtered by person. B sees A's schedule.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"P12-resource-server-webhooks-belong-to-the-person-who-made-them": {
+			"failsWith": "B's webhook list shows A's webhook",
+			"file": "people-risks.test.ts",
+			"reason": "Owner tokens act as one trusted owner agent (client pdpp_cli), so /v1/event-subscriptions lists, reads and deletes every person's subscriptions. B sees and removes A's.",
+			"slice": "S2",
+			"status": "known_red"
+		},
 		"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections": {
 			"failsWith": "read A's records",
 			"file": "people-risks.test.ts",
