@@ -12,6 +12,12 @@
 				"only admin routes conflict",
 				"class must be person, admin or public",
 				"a reviewer must change RED_BUDGET in this file",
+				"the number of red entries changed: a reviewer must change RED_BUDGET in this file",
+				"the reviewed settled counts hold",
+				"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
+				"these manifest entries name something that no longer exists",
+				"the scan found too few console proxies",
+				"job kind ${kind} has no entry",
 				"expected refused ${entry.status}",
 				"and changed A's things"
 			],
@@ -44,7 +50,10 @@
 		{
 			"file": "test/people-known-red-ratchet.test.ts",
 			"mustContain": [
-				"has no entry in people-tests.json"
+				"has no entry in people-tests.json",
+				"flip this entry to green_guard",
+				"not for the stated reason",
+				"harness is broken"
 			],
 			"why": "Every people risk test needs a reviewed status."
 		}

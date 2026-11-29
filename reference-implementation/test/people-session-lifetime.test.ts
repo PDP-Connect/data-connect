@@ -69,6 +69,11 @@ eachBackend(
 			signedIn + 32 * DAY,
 			"use within 30 seconds changes nothing",
 		);
+		// A session that ended is never revived, so keep using it before it ends.
+		await store.touchSession("roll-1", signedIn + 31 * DAY, ROLLING);
+		assert.equal(await expiry(), signedIn + 61 * DAY, "use on day 31 reaches day 61");
+		await store.touchSession("roll-1", signedIn + 55 * DAY, ROLLING);
+		assert.equal(await expiry(), signedIn + 85 * DAY, "use on day 55 reaches day 85");
 		await store.touchSession("roll-1", signedIn + 80 * DAY, ROLLING);
 		assert.equal(
 			await expiry(),

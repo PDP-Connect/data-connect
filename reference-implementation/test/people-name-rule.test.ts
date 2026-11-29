@@ -193,6 +193,30 @@ test("a server command, not the sign-in page, is the way back in for a locked-ou
 	});
 });
 
+test("the server command refuses an admin who has been removed", async () => {
+	const people = createPeopleStore();
+	const passwordStore = createOwnerPasswordVerifierStore();
+	await sql("UPDATE people SET is_admin = 1, removed_at = ? WHERE subject_id = ?", [
+		Math.floor(Date.now() / 1000),
+		world.people.B.subject,
+	]);
+	try {
+		await assert.rejects(
+			resetAdminPassword({
+				installOwnerSubjectId: world.people.A.subject,
+				newPassword: "reset password for a removed admin",
+				passwordStore,
+				people,
+				signInName: SIGN_IN_NAMES.B,
+			}),
+			(error: unknown) => error instanceof AdminResetRefusedError && error.reason === "unknown_person",
+		);
+	} finally {
+		await sql("UPDATE people SET is_admin = 0, removed_at = NULL WHERE subject_id = ?", [world.people.B.subject]);
+	}
+	assert.equal((await attempt(SIGN_IN_NAMES.B, B_PASSWORD)).setsSession, true, "B's password was not changed");
+});
+
 test("a pairing code belongs to the person who made it", async () => {
 	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);

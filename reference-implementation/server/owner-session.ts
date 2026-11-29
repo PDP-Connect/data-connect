@@ -263,6 +263,12 @@ function generateOwnerSessionId(): string {
   return crypto.randomBytes(32).toString("base64url");
 }
 
+/**
+ * Test-only. No server code builds this store: the server always uses
+ * `getOwnerSessionStore()` (stores/owner-session-store.ts), which refuses a
+ * removed person's sessions. This one holds sessions in a map and knows no
+ * people, so it must never back a real install.
+ */
 export function createMemoryOwnerSessionStore(): OwnerSessionStore {
   const sessions = new Map<string, OwnerSessionRecord>();
   return {
