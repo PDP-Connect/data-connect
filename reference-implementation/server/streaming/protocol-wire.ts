@@ -177,7 +177,7 @@ function invalidInput(): Error & { code: string } {
   return error;
 }
 
-function validateField(key: string, value: unknown, spec: FieldSpec): void {
+function validateField(value: unknown, spec: FieldSpec): void {
   if (spec.kind === "modifiers") {
     requireModifierList(value);
     return;
@@ -211,7 +211,6 @@ function validateField(key: string, value: unknown, spec: FieldSpec): void {
   if (spec.max !== undefined && value > spec.max) {
     throw invalidInput();
   }
-  void key;
 }
 
 // A repeated name is rejected: the CDP backend adds modifier bits rather than
@@ -244,7 +243,7 @@ export function parseReferenceWireInputPayload(value: unknown): Record<string, u
     // "modifiers" a list of modifier names. Other nested objects or arrays
     // (e.g. `{ x: { nested: "x" } }`) are rejected before dispatch rather
     // than silently passed through.
-    validateField(key, input[key], fieldSpec);
+    validateField(input[key], fieldSpec);
   }
   for (const key of spec.required) {
     if (!(key in input)) {

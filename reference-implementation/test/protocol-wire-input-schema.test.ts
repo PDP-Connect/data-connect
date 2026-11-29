@@ -160,6 +160,7 @@ test("rejects a keyboard payload that names no key or a malformed modifier or ke
 		keydown({ keysym: 0x20_00_00_00 }),
 		keydown({ key: "a", modifiers: 2 }),
 		keydown({ key: "a", modifiers: ["Hyper"] }),
+		keydown({ key: "a", modifiers: [{ name: "Shift" }] }),
 		// The CDP backend adds modifier bits, so a repeat would send a different chord.
 		keydown({ key: "a", modifiers: ["Control", "Control"] }),
 	]) {

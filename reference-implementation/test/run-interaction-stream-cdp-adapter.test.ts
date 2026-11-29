@@ -475,6 +475,23 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   assert.equal(softBackspace?.modifiers, 10);
   const space = await dispatchKey({ action: "keydown", code: "Space", key: " ", modifiers: [], type: "keyboard" });
   assert.equal(space?.key, " ");
+  assert.equal(space?.code, "Space");
+  assert.equal(space?.modifiers, 0);
+  // The viewer also sends keypress events: one dispatch must reach CDP as
+  // one key event, not fail after passing the schema.
+  const keyEventsBeforeKeypress = keyEvents().length;
+  const keypress = await dispatchKey({
+    action: "keypress",
+    code: "Enter",
+    key: "Enter",
+    keysym: 0xff_0d,
+    modifiers: ["Control", "Meta"],
+    timestamp: 1.5,
+    type: "keyboard",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeKeypress + 1, "keypress reaches CDP exactly once");
+  assert.equal(keypress?.key, "Enter");
+  assert.equal(keypress?.modifiers, 6);
   const keyEventsBeforeBlank = keyEvents().length;
   await assert.rejects(companion.dispatch({ action: "keydown", key: "  ", type: "keyboard" }), {
     code: "invalid_input",
