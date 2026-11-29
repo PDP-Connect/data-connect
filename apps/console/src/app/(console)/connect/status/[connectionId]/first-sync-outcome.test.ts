@@ -483,3 +483,9 @@ test("a known partial run keeps its warning when gap details are unavailable or 
   }
   assert.equal(firstSyncOutcome(status(), "Amazon", withOrders).kind, "worked");
 });
+
+test("detail evidence of partial success survives an empty gap projection", () => {
+  const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [], runStatus: "succeeded_with_gaps" });
+  assert.equal(outcome.kind, "partial");
+  if (outcome.kind === "partial") assert.match(outcome.missing[0]!.message, /Some data may be missing/);
+});

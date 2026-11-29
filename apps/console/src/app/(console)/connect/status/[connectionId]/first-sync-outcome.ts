@@ -37,7 +37,7 @@ export interface FirstSyncFacts {
 	readonly failureReason?: string | null;
 	/** The run's structured connector error, the same evidence the list row gives the cause resolver. */
 	readonly connectorError?: unknown;
-	readonly runStatus?: RunHandleStatus | null;
+	readonly runStatus?: RunHandleStatus | "succeeded_with_gaps" | null;
 	readonly signedIn?: boolean;
 	/** Kinds with counts from the finished run, or null when the run did not report them. */
 	readonly kinds: readonly { count: number; kind: string }[] | null;
@@ -441,7 +441,7 @@ export function firstSyncOutcome(
 				? "a new sign-in"
 				: "the key again"
 			: null;
-	if (missing.length > 0 || status.run?.status === "succeeded_with_gaps")
+	if (missing.length > 0 || status.run?.status === "succeeded_with_gaps" || facts.runStatus === "succeeded_with_gaps")
 		return {
 			kind: "partial",
 			step,
