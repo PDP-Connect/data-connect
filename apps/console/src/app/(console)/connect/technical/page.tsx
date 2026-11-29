@@ -170,7 +170,7 @@ function ClientIdentityList({
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 className={buttonClass({ tone: selected ? "filled" : "outlined" })}
-                href={`/connect?client_identity=${encodeURIComponent(identity.document_id)}`}
+                href={`/connect/technical?client_identity=${encodeURIComponent(identity.document_id)}`}
               >
                 {selected ? "Selected" : "Use"}
               </Link>
@@ -286,11 +286,11 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       const [resolvedOrigin, resolvedIdentities, resolvedGrants] = await Promise.all([
         getReferencePublicOrigin(),
         listCimdClientDocuments(),
-        listAppAccess().catch(() => null),
+        listAppAccess(),
       ]);
       origin = resolvedOrigin;
       identities = resolvedIdentities.data;
-      registrations = resolvedGrants?.data ?? [];
+      registrations = resolvedGrants.data;
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
