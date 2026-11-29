@@ -4,16 +4,6 @@
 import type { DispatchEscalationHandler, HumanRequiredStateEscalationHandler } from "../scheduler-domain-types.ts";
 
 /**
- * Deadline for the one single-row schedule read that revalidates a dispatch. A
- * healthy store answers in milliseconds, so a read still pending after this long
- * is treated as failed. It is deliberately not the pre-launch liveness ceiling
- * (30 minutes by default), which bounds the whole gate cascade: a stuck read
- * holds the dispatch's durable active-run lease and its `activeRuns` key for as
- * long as it is awaited, and the next interval tick retries the dispatch.
- */
-export const SCHEDULE_READ_DEADLINE_MS = 30_000;
-
-/**
  * The single validity guard for an AUTOMATIC scheduler dispatch.
  *
  * A dispatch is valid while (a) the scheduler epoch it captured at its tick has
@@ -24,11 +14,7 @@ export const SCHEDULE_READ_DEADLINE_MS = 30_000;
  * (last-run stamp, needs-human, run record, escalation push). An invalid
  * dispatch is dropped: no run, no record, no retry.
  *
- * The enabled read is fail-closed: a store error invalidates this dispatch; the
- * next interval tick re-evaluates. The read is also raced against the dispatch
- * abort signal and `SCHEDULE_READ_DEADLINE_MS`: a read that never settles
- * invalidates the dispatch instead of holding its lease, and a late result is
- * ignored.
+ * The enabled read is fail-closed: a store error drops the dispatch until the next tick.
  */
 export async function automaticDispatchStillValid(
   signal: AbortSignal | undefined,
@@ -40,7 +26,7 @@ export async function automaticDispatchStillValid(
   }
   if (readScheduleEnabled) {
     try {
-      if (!(await raceAbortAndDeadline(readScheduleEnabled(connectorInstanceId), signal))) {
+      if (!(await readScheduleEnabled(connectorInstanceId))) {
         return false;
       }
     } catch (err) {
@@ -70,30 +56,4 @@ export function bindDispatchEscalation(
     }
     return handler({ ...info, shouldDeliver: () => stillValid(signal, info.connectorInstanceId) });
   };
-}
-
-// Resolves `false` when `signal` aborts or `SCHEDULE_READ_DEADLINE_MS` elapses
-// before `pending` settles. `pending` keeps running unawaited; its late result
-// or rejection has no effect.
-async function raceAbortAndDeadline(pending: Promise<boolean>, signal: AbortSignal | undefined): Promise<boolean> {
-  pending.catch(() => undefined);
-  let release = (): void => undefined;
-  const cut = new Promise<false>((resolve) => {
-    const onAbort = (): void => resolve(false);
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      console.error("[scheduler] schedule re-read exceeded its deadline; dropping dispatch");
-      resolve(false);
-    }, SCHEDULE_READ_DEADLINE_MS);
-    timer.unref?.();
-    release = (): void => {
-      signal?.removeEventListener("abort", onAbort);
-      clearTimeout(timer);
-    };
-  });
-  try {
-    return await Promise.race([pending, cut]);
-  } finally {
-    release();
-  }
 }

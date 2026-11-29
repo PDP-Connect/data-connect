@@ -421,54 +421,6 @@ test("an escalation raised by a stopped epoch after a restart is bound to the ol
   assert.deepEqual(raised, [], "a stopped epoch must not raise an escalation, even after a restart");
 });
 
-// ── (f) post-lease guard liveness ──────────────────────────────────────────
-
-test("an abort during the post-lease schedule read releases the lease and a later start can dispatch", HANG_GUARD, async (t) => {
-  initDb(":memory:");
-  const connector = writeConnector(t, "succeed");
-  const readEntered = deferred<void>();
-  const firstLeaseCleared = deferred<void>();
-  const secondLeaseCleared = deferred<void>();
-  let clears = 0;
-  let leased = false;
-  let hang = true;
-  const { scheduler } = directScheduler(
-    connector.connectorPath,
-    buildStore(undefined, {
-      deleteActiveRun: () => {
-        clears += 1;
-        (clears === 1 ? firstLeaseCleared : secondLeaseCleared).resolve();
-      },
-      getSchedule: async () => {
-        if (leased && hang) {
-          readEntered.resolve();
-          await new Promise<never>(() => undefined);
-        }
-        return { enabled: true };
-      },
-      upsertActiveRun: () => {
-        leased = true;
-        return true;
-      },
-    })
-  );
-  t.after(() => scheduler.stop());
-  t.after(() => closeDb());
-
-  scheduler.start();
-  await readEntered.promise;
-  scheduler.stop();
-  await firstLeaseCleared.promise;
-  await drain();
-  assert.equal(connector.starts(), 0, "no connector starts for the aborted dispatch");
-
-  hang = false;
-  scheduler.start();
-  // The restarted dispatch runs the connector and then releases its own lease.
-  await secondLeaseCleared.promise;
-  assert.equal(connector.starts(), 1, "the key is dispatchable again after the aborted dispatch released it");
-});
-
 // ── (g) credential failure: decide before any side effect ──────────────────
 
 test("a credential failure never applies its cadence and needs-human effects without its record", HANG_GUARD, async (t) => {
