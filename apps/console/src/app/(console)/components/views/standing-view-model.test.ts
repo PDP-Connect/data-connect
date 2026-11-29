@@ -1136,3 +1136,46 @@ test("one-time imports alone or beside current sources keep a neutral headline",
     assert.equal(sources[0]!.total_records, 20);
   }
 });
+
+
+test("Home uses the successful app-scoped read time and gives denied-only apps no last read", () => {
+  const inputs = base({ grants: [grant("a", "Atlas"), grant("b", "Beacon")] });
+  const registrations = inputs.appRegistrations!.map((app, index) => ({
+    ...app,
+    sources: app.sources.map((row) => ({ ...row, last_read_at: index === 0 ? SUCCESS : null })),
+  }));
+  const data = buildHomeViewModel({
+    ...inputs,
+    appRegistrations: registrations,
+    traces: [
+      trace("Atlas", "succeeded", SUCCESS),
+      trace("Atlas", "denied", "2026-11-24T11:59:00Z"),
+      trace("Beacon", "denied", "2026-11-24T11:59:00Z"),
+    ],
+  });
+  assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
+  assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
+});
+test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
+  for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
+    const inputs = base({ grants: [grant("g", id)] });
+    const registrations = inputs.appRegistrations!.map((app) => ({
+      ...app,
+      client_name: id,
+      client_name_source: "client_id" as const,
+      return_host: null,
+    }));
+    const data = buildHomeViewModel({ ...inputs, appRegistrations: registrations });
+    assert.ok(data.apps.every((app) => !app.name.includes(id)));
+    assert.equal(
+      buildHomeViewModel({
+        ...inputs,
+        appRegistrations: registrations.map((app) => ({
+          ...app,
+          sources: app.sources.map((row) => ({ ...row, in_force: false, active_grant_ids: [] })),
+        })),
+      }).apps.length,
+      0,
+    );
+  }
+});

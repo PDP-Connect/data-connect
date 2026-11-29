@@ -94,3 +94,42 @@ test("LIVE FeedRow: shows a single kind/source context line without a match exce
   const src = await readFile(LIVE_CANVAS_FILE, "utf8");
   assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
 });
+
+test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {
+  const React = await import("react");
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { JSDOM } = await import("jsdom");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  for (const width of [390, 1280]) {
+    const dom = new JSDOM("<body></body>");
+    Object.defineProperty(dom.window, "innerWidth", { value: width });
+    try {
+      for (const connectionId of ["personal", "work"]) {
+        const entry = {
+          connectionId,
+          connectorId: "gmail",
+          connectionDisplayName: connectionId,
+          stream: "messages",
+          recordId: "rec/1",
+          displayAt: "2026-11-24T10:00:00Z",
+          displayIsSemantic: false,
+          emittedAt: "2026-11-24T10:00:00Z",
+          preview: {
+            kind: "generic" as const,
+            fields: [{ name: "subject", label: "Subject", value: "Guessed headline" }],
+          },
+        };
+        dom.window.document.body.innerHTML = renderToStaticMarkup(
+          React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z") }),
+        );
+        const anchor = dom.window.document.querySelector("a");
+        assert.equal(anchor?.getAttribute("href"), `/sources/${connectionId}/messages/rec%2F1`);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
+        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+      }
+    } finally {
+      dom.window.close();
+    }
+  }
+});

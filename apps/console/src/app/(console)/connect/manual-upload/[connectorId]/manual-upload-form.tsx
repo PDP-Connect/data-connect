@@ -750,6 +750,7 @@ export function ManualUploadForm({
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
+      <p>DataConnect keeps a copy of the records you import on this computer.</p>
       {note}
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">

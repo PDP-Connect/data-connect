@@ -133,3 +133,39 @@ test("delete confirms by name, then posts the original id and active run", async
 		}
 	}, "run_test");
 });
+
+test("two accounts keep deletion and active-run cancellation scoped to the selected account", async () => {
+  const { ConnectionDangerZone } = await component;
+  const container = dom.window.document.createElement("div");
+  dom.window.document.body.append(container);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          React.Fragment,
+          null,
+          createElement(ConnectionDangerZone, {
+            connectionId: "personal",
+            displayName: "Personal",
+            activeRunId: "personal-run",
+            initialDialog: "delete",
+          }),
+          createElement(ConnectionDangerZone, { connectionId: "work", displayName: "Work" }),
+        ),
+      ),
+    );
+    const forms = [...container.querySelectorAll("form")];
+    assert.equal(forms.length, 1);
+    const fields = new dom.window.FormData(forms[0]);
+    assert.equal(fields.get("connection_id"), "personal");
+    assert.equal(fields.get("cancel_run_id"), "personal-run");
+    assert.match(container.textContent ?? "", /other.*(account|connection).*session/i);
+    assert.match(container.textContent ?? "", /copies they already took/i);
+    assert.match(container.textContent ?? "", /future|stop.*receiv|no longer.*read/i);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

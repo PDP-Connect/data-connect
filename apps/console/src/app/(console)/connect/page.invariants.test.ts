@@ -19,3 +19,16 @@ test("Connect uses the complete app list and warns before copying a private addr
   assert.doesNotMatch(source, /<details|AppAccessList/);
   assert.match(source, /Waiting for/);
 });
+
+test("copy-paste setup uses the public origin and never an owner credential", async () => {
+  const React = await import("react");
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { ConnectView } = await import("./connect-page.tsx");
+  const html = renderToStaticMarkup(
+    React.createElement(ConnectView, { origin: "https://public.example", apps: [], appId: "claude-code" }),
+  );
+  assert.match(html, /https:\/\/public.example/);
+  assert.doesNotMatch(html, /Bearer|owner_token|Authorization|sk-live/i);
+  assert.match(read("./load-connect.ts"), /origin = await getReferencePublicOrigin\(\)/);
+});

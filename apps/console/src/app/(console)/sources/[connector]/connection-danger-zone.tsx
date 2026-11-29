@@ -43,9 +43,9 @@ export const sourceRemovalCopy = {
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string) =>
-		`Stops checking and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can.`,
+		`Stops checking and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can. Other accounts keep their own browser sessions.`,
 	delete: (name: string) =>
-		`Erases every record from ${name} on this computer. This cannot be undone. Apps keep any copies they already took.`,
+		`Erases every record from ${name} on this computer. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account. Other accounts keep their own browser sessions.`,
 };
 
 export function ConnectionDangerZone({
