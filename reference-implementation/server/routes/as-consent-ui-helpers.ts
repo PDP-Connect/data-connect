@@ -2520,6 +2520,7 @@ function renderReviewedBatchConsentHtml(
       ]),
       surface: "human",
     }) + sourceSections),
+    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
     renderConsentActionPair(actions, renderReviewedConfirmation()),
     renderConsentPolicyLinks(clientDisplay, ui),
   ].join("\n");
@@ -2804,6 +2805,7 @@ function renderReviewedSingleConsentHtml(
     ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, renderConsentBreadth(pending.consentDisplay, ui), renderReviewedScopeLimits(group.streams, ui, pending.consentDisplay), group.evidence, group.accountId, pending.consentDisplay)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p><bdi>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</bdi></p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
     pending.userCode ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code"><bdi>${ui.escapeHtml(pending.userCode)}</bdi></div></div>` : "",
+    renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
       ariaLabel: "Reviewed consent decision",
@@ -3285,11 +3287,11 @@ const RETENTION_ON_EXPIRY_COPY: Record<string, string> = {
  * panel so the two can never drift into saying different things.
  */
 /** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
-export function buildHostedMcpHeldDataDisclosure(clientName: string) {
+export function buildHostedMcpHeldDataDisclosure(clientName: string, retentionSentence = buildHostedMcpRetentionSentence(clientName)) {
   return {
     summary: [
       // §6:1288,1290: held data and the absence of a stated retention ceiling.
-      `${clientName} may keep what it has read after access ends, until you ask it to delete it. ${buildHostedMcpRetentionSentence(clientName)}`,
+      `${clientName} may keep what it has read after access ends, until you ask it to delete it.${retentionSentence ? ` ${retentionSentence}` : ""}`,
       // §6:1284: independent recipients differ from processors; this is a duty, not prevention.
       `${clientName} is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.`,
     ],
@@ -3312,6 +3314,13 @@ export function buildHostedMcpHeldDataDisclosure(clientName: string) {
       `If ${clientName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
     ],
   };
+}
+
+function renderFinalHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {
+  // Retention promises are shown per source; do not claim the app stated no limit.
+  const disclosure = buildHostedMcpHeldDataDisclosure(clientName, "");
+  return disclosure.summary.map(text => `<p class="pdpp-body"><bdi>${ui.escapeHtml(text)}</bdi></p>`).join("") +
+    `<details><summary>What happens to data it has read</summary><ul>${disclosure.details.map(text => `<li><bdi>${ui.escapeHtml(text)}</bdi></li>`).join("")}</ul></details>`;
 }
 
 function renderHostedMcpHeldDataDisclosure(clientName: string, ui: ConsentUiRenderer): string {

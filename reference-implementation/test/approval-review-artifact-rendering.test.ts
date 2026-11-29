@@ -11,6 +11,7 @@ import { parsePendingConsentRequestUri, registerConnector, seedPreRegisteredClie
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { buildHostedMcpHeldDataDisclosure } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -813,6 +814,23 @@ for (const batch of [false, true]) {
       assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count, before);
       const pending = getDb().prepare("SELECT status FROM pending_consents WHERE device_code = ?").get<{ status: string }>(parsePendingConsentRequestUri(uri));
       assert.equal(pending?.status, "pending");
+    } finally { await closeServer(server); }
+  });
+}
+
+for (const batch of [false, true]) {
+  test(`final ${batch ? "batch" : "single"} approval discloses what happens to data the app has read`, async () => {
+    const { asUrl, server } = await setup();
+    try {
+      const requestUri = await stage(asUrl, batch ? [selection("One"), selection("Two")] : [selection("One")]);
+      await finalizeJsonReview(asUrl, requestUri, batch ? { approved_source_indexes: [0, 1] } : {});
+      const html = await defaultPage(asUrl, requestUri);
+      const disclosure = buildHostedMcpHeldDataDisclosure("Frozen approval client", "");
+      assert.ok(!html.includes("Frozen approval client did not say how long"));
+      assert.ok(html.includes("<details><summary>What happens to data it has read</summary>"));
+      for (const text of [...disclosure.summary, ...disclosure.details]) {
+        assert.ok(html.includes(text), `Missing held-data disclosure: ${text}`);
+      }
     } finally { await closeServer(server); }
   });
 }
