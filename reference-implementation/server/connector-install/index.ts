@@ -1026,6 +1026,8 @@ export function createConnectorInstallService(options: {
     /** True when a kept catalog exists: make one attempt and give up fast. */
     readonly bounded: boolean;
   }) => Promise<readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot>;
+  /** Test seam for the in-memory catalog read window. */
+  readonly catalogTtlMs?: number;
   /** Test seam for CATALOG_FALLBACK_WAIT_MS. */
   readonly catalogFallbackWaitMs?: number;
   /** Test seam for CATALOG_RETRY_QUIET_MS. */
@@ -1059,12 +1061,14 @@ export function createConnectorInstallService(options: {
   // preloaded install state: do not follow PDPP_CONNECTOR_PRELOAD_DIR here.
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
+  let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
+  const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
   const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
   const fallbackWaitMs = options.catalogFallbackWaitMs ?? CATALOG_FALLBACK_WAIT_MS;
   const retryQuietMs = options.catalogRetryQuietMs ?? CATALOG_RETRY_QUIET_MS;
   let quietUntil = 0;
   let registryReachFailure: unknown;
-  const loadCatalog = async (): Promise<ConnectorCatalogView> => {
+  const loadCatalog = async (requireFresh: boolean): Promise<ConnectorCatalogView> => {
     const release = acquireCatalogStateLock(dataDir);
     try {
       const previousHighWater = await store.getCatalogHighWater();
@@ -1080,7 +1084,7 @@ export function createConnectorInstallService(options: {
           ? keptSnapshot.generatedAt
           : previousHighWater;
       const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
-      if (kept && Date.now() < quietUntil) {
+      if (!requireFresh && kept && Date.now() < quietUntil) {
         return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
@@ -1098,6 +1102,10 @@ export function createConnectorInstallService(options: {
         if (kept && isRegistryUnreachable(error)) {
           registryReachFailure = error;
           quietUntil = Date.now() + retryQuietMs;
+          console.error(
+            "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
+            error
+          );
           return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
         }
         throw error;
@@ -1141,8 +1149,24 @@ export function createConnectorInstallService(options: {
       release();
     }
   };
-  const catalogView = async (): Promise<ConnectorCatalogView> => {
-    const refresh = catalogRefresh ?? loadCatalog();
+  const refreshCatalog = async (requireFresh = false): Promise<ConnectorCatalogView> => {
+    const refresh = catalogRefresh ?? loadCatalog(requireFresh).then(
+      (view) => {
+        if (view.fresh) {
+          verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          quietUntil = 0;
+        }
+        return view;
+      },
+      (error: unknown) => {
+        // Verification failures must remain visible even within the read window.
+        if (!isRegistryUnreachable(error)) {
+          verifiedCatalog = undefined;
+          quietUntil = 0;
+        }
+        throw error;
+      }
+    );
     catalogRefresh = refresh;
     try {
       return await refresh;
@@ -1152,9 +1176,16 @@ export function createConnectorInstallService(options: {
       }
     }
   };
+  const catalogView = async (): Promise<ConnectorCatalogView> => {
+    // Add a source reads on every render; a verified memory hit needs no lock or fetch.
+    if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
+      return verifiedCatalog.view;
+    }
+    return await refreshCatalog();
+  };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
   const freshCatalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
-    const view = await catalogView();
+    const view = await refreshCatalog(true);
     if (!view.fresh) throw registryReachFailure;
     return view.entries;
   };
@@ -1477,6 +1508,13 @@ const DEFAULT_CONNECTOR_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 function connectorInstallTimeoutMs(): number {
   const configured = Number(process.env.PDPP_CONNECTOR_INSTALL_TIMEOUT_MS);
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONNECTOR_INSTALL_TIMEOUT_MS;
+}
+
+const DEFAULT_CONNECTOR_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+function connectorCatalogTtlMs(): number {
+  const configured = Number(process.env.PDPP_CONNECTOR_CATALOG_TTL_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONNECTOR_CATALOG_TTL_MS;
 }
 
 export class ConnectorInstallTimeoutError extends Error {
