@@ -156,7 +156,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: var(--gap-tight);
   position: relative;
 }
 .searchClear {
@@ -605,7 +605,8 @@
 :global(html):has(.page) { scroll-padding-bottom: 148px; }
 .railFooter small { font-size: 13px; }
 
-.accountId { font-size: 13px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.accountId { grid-column: 2; font-size: 13px; line-height: var(--leading-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.sourceLabel:has(.accountId:not([hidden])) { row-gap: var(--gap-tight); }
 
 .page :global(a) { display: inline-flex; align-items: center; }
 
@@ -622,7 +623,7 @@
 .sourceName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 .sourceCount { margin-top: 3px; }
 .sourceHead::after { margin-top: 9px; }
-.streamList { padding-left: 38px; }
+.streamList { padding-left: 38px; margin-top: var(--scale-36); }
 .streamRow > input { top: 30px; }
 .kindLabel { align-items: flex-end; line-height: 26px; }
 .description summary { align-items: flex-start; line-height: 20px; }

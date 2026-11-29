@@ -444,6 +444,7 @@ function SourceRow({
             />
             <span className={`pdpp-body ${styles.sourceName}`}>{grouped ? shownAccount || "Account" : source.name}</span>
             {!grouped && shownAccount ? <span className={`pdpp-caption ${styles.sourceAccount}`}>{shownAccount}</span> : null}
+            <span className={styles.accountId} hidden={!searching && !isOpen}>Account id {source.connectionId || source.id}</span>
           </label>
         </span>
         <span className={styles.sourceCount}>
@@ -451,7 +452,6 @@ function SourceRow({
         </span>
       </summary>
       <div className={styles.streamList}>
-        <p className={styles.accountId}>Account id {source.connectionId || source.id}</p>
         {source.streams.filter(stream=>isOwnerRecordKind(stream.name,source.connectorId??"")).map((stream) => (
           <StreamRow
             key={stream.name}
