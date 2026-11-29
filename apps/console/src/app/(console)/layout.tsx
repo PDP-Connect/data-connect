@@ -4,6 +4,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
+import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
 import { isDashboardEnabled } from "./lib/dashboard-flag.ts";
@@ -31,7 +33,9 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   }
   return (
     <DashboardPaletteProvider>
-      <LiveProvider>{children}</LiveProvider>
+      <AskNavProvider enabled={isAskEnabled()}>
+        <LiveProvider>{children}</LiveProvider>
+      </AskNavProvider>
     </DashboardPaletteProvider>
   );
 }
