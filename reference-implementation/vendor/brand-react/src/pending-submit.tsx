@@ -18,9 +18,29 @@ export function PendingSubmit({ children, disabled, pendingLabel = "Working…",
   useEffect(() => {
     const form = button.current?.form;
     if (!form) return;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const reset = () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+      submitting.delete(form);
+      setPressed(false);
+    };
+    const deferLock = (event: SubmitEvent) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        // Delegated React handlers may cancel after our native listener runs.
+        // React actions use useFormStatus; a cancelled native submit never locks.
+        if (event.defaultPrevented) {
+          submitting.delete(form);
+          return;
+        }
+        setPressed(true);
+      }, 0);
+      timers.add(timer);
+    };
     const submit = (event: SubmitEvent) => {
       if (handled.has(event)) {
-        if (!event.defaultPrevented) queueMicrotask(() => setPressed(true));
+        if (!event.defaultPrevented) deferLock(event);
         return;
       }
       handled.add(event);
@@ -30,11 +50,18 @@ export function PendingSubmit({ children, disabled, pendingLabel = "Working…",
       }
       if (event.defaultPrevented) return;
       submitting.add(form);
-      // React and native POST both collect named submitter values before this microtask.
-      queueMicrotask(() => setPressed(true));
+      // React and native POST both collect named submitter values before this task.
+      deferLock(event);
     };
     form.addEventListener("submit", submit);
-    return () => { form.removeEventListener("submit", submit); submitting.delete(form); };
+    const view = form.ownerDocument.defaultView;
+    view?.addEventListener("pageshow", reset);
+    return () => {
+      form.removeEventListener("submit", submit);
+      view?.removeEventListener("pageshow", reset);
+      for (const timer of timers) clearTimeout(timer);
+      submitting.delete(form);
+    };
   }, []);
   useEffect(() => {
     if (pending) wasPending.current = true;

@@ -42,6 +42,8 @@ test("native POST locks every submit control after preserving the submitter", as
  const root = createRoot(dom.window.document.querySelector("#root")!);
  try {
   await act(async () => root.render(React.createElement("form", {action:"/next",method:"post"},
+   React.createElement("input",{type:"hidden",name:"context",value:"native-check"}),
+   React.createElement("input",{name:"title",defaultValue:"Example"}),
    React.createElement(PendingSubmit,{name:"intent",value:"save"},"Save"),
    React.createElement(PendingSubmit,{name:"intent",value:"other"},"Other"))));
   const form = dom.window.document.querySelector("form")!;
@@ -51,9 +53,72 @@ test("native POST locks every submit control after preserving the submitter", as
   await act(async () => {
    form.dispatchEvent(first);
    assert.equal(new dom.window.FormData(form,buttons[1]).get("intent"),"other");
+   assert.equal(new dom.window.FormData(form,buttons[1]).get("context"),"native-check");
+   assert.equal(new dom.window.FormData(form,buttons[1]).get("title"),"Example");
+   await new Promise(resolve => setTimeout(resolve, 0));
   });
   assert.equal(first.defaultPrevented,false);
   assert.ok(buttons.every(button=>button.disabled && button.textContent==="Working…"));
   const next=submit();await act(async()=>{form.dispatchEvent(next)});assert.equal(next.defaultPrevented,true);
+ } finally {await act(async()=>root.unmount());dom.window.close()}
+});
+
+test("a cancelled React submit releases both controls and permits another attempt", async () => {
+ const dom = new JSDOM('<div id="root"></div>', { url:"http://localhost" });
+ Object.assign(globalThis, { React, window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true });
+ const { createRoot } = await import("react-dom/client");
+ const { PendingSubmit } = await import("../../../reference-implementation/vendor/brand-react/src/pending-submit.tsx");
+ const root = createRoot(dom.window.document.querySelector("#root")!);
+ let calls=0;
+ try {
+  await act(async () => root.render(React.createElement("form", { onSubmit(event: React.FormEvent) { calls++; event.preventDefault(); } },
+   React.createElement(PendingSubmit,{name:"intent",value:"save"},"Save"),
+   React.createElement(PendingSubmit,{name:"intent",value:"other"},"Other"))));
+  const form=dom.window.document.querySelector("form")!;
+  const buttons=[...form.querySelectorAll("button")];
+  await act(async()=>{buttons[0].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(calls,1);
+  assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
+  await act(async()=>{buttons[1].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(calls,2);
+  assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
+ } finally {await act(async()=>root.unmount());dom.window.close()}
+});
+
+test("pageshow releases native POST controls restored from browser history", async () => {
+ const dom = new JSDOM('<div id="root"></div>', { url:"http://localhost" });
+ Object.assign(globalThis, { React, window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true });
+ const { createRoot } = await import("react-dom/client");
+ const { PendingSubmit } = await import("../../../reference-implementation/vendor/brand-react/src/pending-submit.tsx");
+ const root=createRoot(dom.window.document.querySelector("#root")!);
+ try {
+  await act(async()=>root.render(React.createElement("form",{action:"/next",method:"post"},React.createElement(PendingSubmit,null,"Save"),React.createElement(PendingSubmit,null,"Other"))));
+  const form=dom.window.document.querySelector("form")!;
+  const buttons=[...form.querySelectorAll("button")];
+  const submit=()=>form.dispatchEvent(new dom.window.SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:buttons[1]}));
+  await act(async()=>{submit();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.deepEqual(buttons.map(button=>button.disabled),[true,true]);
+  await act(async()=>dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pageshow",{persisted:true})));
+  assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
+  await act(async()=>{submit();dom.window.dispatchEvent(new dom.window.PageTransitionEvent("pageshow",{persisted:true}));await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
+  await act(async()=>{assert.equal(submit(),true);await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.deepEqual(buttons.map(button=>button.disabled),[true,true]);
+ } finally {await act(async()=>root.unmount());dom.window.close()}
+});
+
+test("native validation prevents an invalid form from locking its controls", async () => {
+ const dom = new JSDOM('<div id="root"></div>', { url:"http://localhost" });
+ Object.assign(globalThis, { React, window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true });
+ const { createRoot } = await import("react-dom/client");
+ const { PendingSubmit } = await import("../../../reference-implementation/vendor/brand-react/src/pending-submit.tsx");
+ const root=createRoot(dom.window.document.querySelector("#root")!);
+ let calls=0;
+ try {
+  await act(async()=>root.render(React.createElement("form",{onSubmit(event: React.FormEvent){calls++;event.preventDefault();}},React.createElement("input",{required:true,name:"name"}),React.createElement(PendingSubmit,null,"Save"),React.createElement(PendingSubmit,null,"Other"))));
+  const buttons=[...dom.window.document.querySelectorAll("button")];
+  await act(async()=>{buttons[1].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(calls,0);
+  assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
  } finally {await act(async()=>root.unmount());dom.window.close()}
 });
