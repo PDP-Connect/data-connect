@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { COLLECTION_PROFILE_VERSIONS } from "@pdpp/connector-protocol";
 import type { SourceDeclaration, SourceDeclarationStream } from "@pdpp/reference-contract/public/source";
 import {
   InvalidSourceDeclarationError,
@@ -11,6 +12,8 @@ import {
 
 export const COLLECTION_PROFILE_URI = "https://pdpp.dev/profile/collection";
 export const LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX = "reference.legacy-connector-projection.v1";
+/** Core SourceDeclaration schema version; Core Section 5 requires exactly this value. */
+const SOURCE_DECLARATION_PROTOCOL_VERSION = "0.1.0";
 
 export interface LegacyConnectorDeclarationAttribution {
   connectorImplementationId?: string;
@@ -143,9 +146,15 @@ export function sourceDeclarationFromLegacyConnectorManifest(
     "connectorImplementationId"
   );
   const streams = requireLegacyStreams(manifest);
-  const protocolVersion = requireNonEmptyString(manifest.protocol_version, "manifest.protocol_version");
-  if (protocolVersion !== "0.1.0") {
-    throw new InvalidSourceDeclarationError(`manifest.protocol_version must be 0.1.0, received ${protocolVersion}`);
+  // The manifest names a Collection Profile version; the declaration names the
+  // Core schema version. They are independent (Collection Profile Section 8).
+  // Registration checks the version against the declared capabilities; this
+  // projection also runs on stored manifests, so it checks the version only.
+  const profileVersion = requireNonEmptyString(manifest.protocol_version, "manifest.protocol_version");
+  if (!(COLLECTION_PROFILE_VERSIONS as readonly string[]).includes(profileVersion)) {
+    throw new InvalidSourceDeclarationError(
+      `manifest.protocol_version must be one of ${COLLECTION_PROFILE_VERSIONS.join(", ")}, received ${profileVersion}`
+    );
   }
   const declaration: SourceDeclaration = {
     declaration_version: declarationVersion,
@@ -158,7 +167,7 @@ export function sourceDeclarationFromLegacyConnectorManifest(
         connectorVersion
       ),
     },
-    protocol_version: protocolVersion,
+    protocol_version: SOURCE_DECLARATION_PROTOCOL_VERSION,
     publisher: { id: publisherId },
     source: { id: sourceId, kind: "connector" },
     streams: streams.map(sourceStreamFromLegacy),
@@ -196,4 +205,42 @@ export function snapshotContentAddressedSourceDeclarationFromLegacyConnectorMani
     ...provisional,
     declaration_version: `${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:${digest}`,
   });
+}
+
+/** Retain the admitted current-id fact and moved-from history in the canonical snapshot. */
+export function retainCollectionSourceIdentity(
+  declarationValue: unknown,
+  facts: { readonly declaredSourceId?: string; readonly legacySourceIds?: readonly string[] }
+): SourceDeclaration {
+  const declaration = snapshotSourceDeclaration(declarationValue) as unknown as JsonObject;
+  const extensions = isObject(declaration.extensions) ? declaration.extensions : {};
+  const collection = isObject(extensions[COLLECTION_PROFILE_URI]) ? extensions[COLLECTION_PROFILE_URI] : {};
+  const existing = Array.isArray(collection.legacy_source_ids)
+    ? collection.legacy_source_ids.filter((value): value is string => typeof value === "string")
+    : [];
+  const legacySourceIds = [...new Set([...existing, ...(facts.legacySourceIds ?? [])])].sort();
+  const historyUnchanged = legacySourceIds.length === existing.length && existing.every((id) => legacySourceIds.includes(id));
+  const currentUnchanged = facts.declaredSourceId === undefined || facts.declaredSourceId === collection.declared_source_id;
+  if (historyUnchanged && currentUnchanged) {
+    return declaration as unknown as SourceDeclaration;
+  }
+
+  const updated: JsonObject = {
+    ...declaration,
+    extensions: {
+      ...extensions,
+      [COLLECTION_PROFILE_URI]: {
+        ...collection,
+        ...(facts.declaredSourceId === undefined ? {} : { declared_source_id: facts.declaredSourceId }),
+        ...(legacySourceIds.length === 0 ? {} : { legacy_source_ids: legacySourceIds }),
+      },
+    },
+  };
+  const version = declaration.declaration_version;
+  if (typeof version === "string" && version.startsWith(`${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:`)) {
+    const { declaration_version: _version, ...content } = updated;
+    const digest = createHash("sha256").update(stableJson(content)).digest("hex");
+    updated.declaration_version = `${LEGACY_CONNECTOR_PROJECTION_VERSION_PREFIX}:sha256:${digest}`;
+  }
+  return snapshotSourceDeclaration(updated) as unknown as SourceDeclaration;
 }
