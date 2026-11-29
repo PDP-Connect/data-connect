@@ -637,3 +637,15 @@
 .streamRange > div > span { display: flex; width: 100%; }
 .fieldOption { align-items: flex-start; }
 .fieldOption > input { margin-top: 2px; }
+
+/* Date columns follow the available panel width, including narrow phones. */
+.narrow { margin-left: -28px; }
+.narrowBody { container-type: inline-size; }
+.streamRange { grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 308px) {
+  .streamRange { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.streamRange > div > span > span { white-space: nowrap; }
+.dateInput:not(:focus)::-webkit-datetime-edit { color: transparent; }
+.fieldList > p { margin-bottom: 8px; }
+.fieldOption:has(.fieldRequired) { padding-bottom: 8px; }

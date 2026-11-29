@@ -698,16 +698,18 @@ test("a manifest names a frozen source only when both id and kind match", async 
 	}
 });
 
- test("batch final summary distinguishes accounts of the same service", async () => {
+ test("batch final rows distinguish accounts of the same service", async () => {
   const pending = structuredClone(PENDING);
   pending.batch = true;
   pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
   const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
   const html = renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"]);
   const summary = html.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1] || "";
-  assert.match(summary,/account-0/);
-  assert.match(summary,/account-1/);
-  assert.doesNotMatch(summary,/from Spotify and Spotify/);
+  const rows=[...html.matchAll(/<span class="hosted-ui-reviewed-check"[^>]*>✓<\/span><span>([^<]*)<\/span>/g)].map(match=>match[1]);
+  assert.equal(rows.length,2);
+  assert.match(rows[0] || "",/account-0/);
+  assert.match(rows[1] || "",/account-1/);
+  assert.equal(summary,"It will read 2 kinds of records from these 2 accounts.");
  });
 
  test("missing display projections always pass a frozen source-name fallback", async () => {
@@ -758,4 +760,21 @@ test("final review uses plain check marks and a required associated confirmation
  assert.doesNotMatch(html,/App website ·/);
  assert.match(html,/>Not verified<\/p>/);
  assert.match(html,/Spotify · owner@example.com/);
+});
+
+test("listed account summaries refer to the rows without repeating their names", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ for(const count of [1,2]) {
+  const sources=Array.from({length:count},(_,index)=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}));
+  const pending={...structuredClone(PENDING),batch:true,review:{...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",approved_source_indexes:sources.map(s=>s.index),source_narrowing:{},sources}} as unknown as PendingGrant;
+  const names=sources.map((_,index)=>`Spotify · Owner ${index}`);
+  const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,names);
+  const summary=html.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1];
+  assert.equal(summary,count===1?"It will read 1 kind of record from this account.":"It will read 2 kinds of records from these 2 accounts.");
+  for(const name of names) assert.ok(html.includes(`<span>${name}</span>`));
+  const initial={...pending,review:null,reviewRevision:null,cards:sources.map(s=>({index:s.index,source:s.source,resolvedStreams:s.resolved_streams}))};
+  const initialHtml=renderPendingGrantConsentHtml(initial,"request-uri",null,"csrf","DataConnect",consentUi,names);
+  const initialSummary=initialHtml.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1] || "";
+  for(const name of names) assert.ok(initialSummary.includes(name));
+ }
 });

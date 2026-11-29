@@ -1467,10 +1467,11 @@ function renderConsentSummary(
         .join("\n")
     : "";
   const recordPhrase = recordCount === 1 ? "kind of record" : "kinds of records";
+  const accountPhrase = includeSourceRows ? (sources.length === 1 ? "this account" : `these ${sources.length} accounts`) : ui.escapeHtml(names);
   return `<div class="hosted-ui-consent-summary">
 ${includeTrustLine ? renderConsentTrustLine(clientDisplay, ui) : ""}
 ${rows}
-<p data-hosted-consent-summary>It will read ${recordCount} ${recordPhrase} from ${ui.escapeHtml(names)}.</p>
+<p data-hosted-consent-summary>It will read ${recordCount} ${recordPhrase} from ${accountPhrase}.</p>
 </div>`;
 }
 
