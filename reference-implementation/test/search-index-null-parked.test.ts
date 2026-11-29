@@ -29,6 +29,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const MARKED_AT = "2026-08-23T00:00:00.000Z";
 
 interface Seed {
@@ -114,7 +115,7 @@ test("a boot reclassifies NULL-parked search work, keeps real parks, and is idem
 
 test(
   "a boot reclassifies NULL-parked search work, keeps real parks, and is idempotent (PostgreSQL)",
-  { skip: !TEST_POSTGRES_URL },
+  { skip: POSTGRES_SKIP },
   async () => {
     assert.ok(TEST_POSTGRES_URL);
     const databaseName = `pdpp_test_null_parked_${randomBytes(4).toString("hex")}_1`;
