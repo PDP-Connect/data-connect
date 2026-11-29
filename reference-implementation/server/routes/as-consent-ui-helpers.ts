@@ -1490,7 +1490,11 @@ function renderConsentPageIntro(clientName: string, ui: ConsentUiRenderer): stri
 }
 
 function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
-  const mark = `<span class="hosted-ui-client-monogram" aria-hidden="true"><bdi>${ui.escapeHtml(client.monogram)}</bdi></span>`;
+  // Same stable palette and name hash as the console's tinted Monogram.
+  const hues = [4, 24, 44, 84, 152, 172, 200, 224, 262, 292, 322];
+  const seed = client.displayName.trim().toLowerCase() || "?";
+  const hash = seed.split("").reduce((value, char) => (value * 31 + char.charCodeAt(0)) % Number.MAX_SAFE_INTEGER, 0);
+  const mark = `<span class="hosted-ui-client-monogram" style="--pdpp-monogram-hue:${hues[hash % hues.length]}" aria-hidden="true"><bdi>${ui.escapeHtml(client.monogram)}</bdi></span>`;
   return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(client.displayName, ui)}</div>`;
 }
 
@@ -1521,7 +1525,13 @@ function renderConsentBreadth(display: ConsentDeclarationDisplay | undefined, ui
 }
 
 function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = "", sourceEvidence = "", accountId?: string | null, display?: ConsentDeclarationDisplay): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Types of data</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}>${accountId ? `<div><span><bdi>${ui.escapeHtml(sourceName)}</bdi></span><p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p></div>` : `<span><bdi>${ui.escapeHtml(sourceName)}</bdi></span>`}</div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested types of data", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span><bdi>${ui.escapeHtml(consentStreamLabel(name, display))}</bdi></span></div>`).join("") + limits, ui)}</section>`;
+  const serviceName = display?.sourceName;
+  const servicePrefix = serviceName ? `${serviceName} · ` : "";
+  const accountName = sourceName && servicePrefix && sourceName.startsWith(servicePrefix) ? sourceName.slice(servicePrefix.length) : null;
+  const sourceLabel = accountName
+    ? `${ui.escapeHtml(serviceName)}<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(accountName)}</bdi></span>`
+    : ui.escapeHtml(sourceName);
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Types of data</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}>${accountId ? `<div><span><bdi>${sourceLabel}</bdi></span><p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p></div>` : `<span><bdi>${sourceLabel}</bdi></span>`}</div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested types of data", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span><bdi>${ui.escapeHtml(consentStreamLabel(name, display))}</bdi></span></div>`).join("") + limits, ui)}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {

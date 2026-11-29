@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import { fileURLToPath } from "node:url";
 
 import { parsePendingConsentRequestUri, registerConnector, seedPreRegisteredClients } from "../server/auth.ts";
@@ -463,12 +464,15 @@ test("client claims are frozen in final review evidence without becoming grant r
 });
 
 function withoutLiveSourceDisplay(html: string): string {
-  const row = html.match(/(data-source-id="[^"]*" data-account-ids="([^"]*)">)(?:<div>)?<span>([^<]*)<\/span>(?:<p class="pdpp-caption">Account ([^<]*)<\/p><\/div>)?/);
+  const { document } = parseHTML(html);
+  const row = document.querySelector("[data-source-id][data-account-ids]");
   assert.ok(row, "server-authored display is present beside frozen identity evidence");
-  if (row[4] !== undefined) assert.equal(row[4], row[2]!.length > 20 ? row[2]!.slice(-8) : row[2], "a count-driven caption must show the short frozen account ID");
-  return html
-    .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2")
-    .replace(row[0], `${row[1]}<span>SERVER DISPLAY NAME</span>`);
+  const accountIds = row.getAttribute("data-account-ids")!;
+  const caption = row.querySelector("p.pdpp-caption");
+  if (caption) assert.equal(caption.textContent, `Account ${accountIds.length > 20 ? accountIds.slice(-8) : accountIds}`, "a count-driven caption must show the short frozen account ID");
+  row.innerHTML = "<span>SERVER DISPLAY NAME</span>";
+  return document.toString()
+    .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2");
 }
 
 async function defaultPage(asUrl: string, requestUri: string): Promise<string> {

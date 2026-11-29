@@ -1291,3 +1291,32 @@ test("a named app has no missing-name notice", () => {
   const v = pickerRegressionView(m);
   assert.equal(v.queryByText(/did not provide a name/), null);
 });
+
+test("server approval uses the picker's deterministic monogram tint", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { Monogram } = await import("../../../../../reference-implementation/vendor/brand-react/src/data-row.tsx");
+  const ui = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const { renderPendingGrantConsentHtml } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
+  for (const name of ["ChatGPT", "Budget app", "حساب"] ) {
+    const pending = {
+      request: { client: { client_id: "app", client_display: { name } }, selection: { streams: [{ name: "tracks" }] } },
+      consentDisplay: { sourceName: "Spotify", streamLabels: { tracks: "Tracks" } },
+    };
+    const html = renderPendingGrantConsentHtml(pending, "request", null, "csrf", "DataConnect", ui, ["Spotify · person@example.com"]);
+    const root = document.createElement("div");
+    root.innerHTML = html;
+    const picker = document.createElement("div");
+    picker.innerHTML = renderToStaticMarkup(createElement(Monogram, { name, tinted: true }));
+    assert.equal(root.querySelector(".hosted-ui-client-monogram").style.getPropertyValue("--pdpp-monogram-hue"), picker.firstChild.style.getPropertyValue("--pdpp-monogram-hue"));
+
+  }
+});
+
+test("server approval puts the known account on a separate line", async () => {
+  const ui = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const { renderPendingGrantConsentHtml } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
+  const pending = { request: { client: { client_id: "app" }, selection: { streams: [{ name: "tracks" }] } }, consentDisplay: { sourceName: "Spotify", streamLabels: { tracks: "Tracks" } } };
+  const root = document.createElement("div");
+  root.innerHTML = renderPendingGrantConsentHtml(pending, "request", null, "csrf", "DataConnect", ui, ["Spotify · person@example.com"]);
+  assert.equal(root.querySelector(".hosted-ui-consent-account")?.textContent, "person@example.com");
+});
