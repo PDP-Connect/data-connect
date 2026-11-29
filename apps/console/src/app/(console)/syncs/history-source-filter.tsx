@@ -66,9 +66,10 @@ export function RecentSyncsFilterPopover({
             return (
               <li key={option.value}>
                 <Row
+                  aria-current={selected ? "true" : undefined}
                   href={path ? historyHref(path, { ...params, before: undefined, cursor: undefined }, { [name]: option.value || undefined }) : recentSyncsFilterHref(params, name as "connector_id" | "status", option.value)}
                   mark={<span aria-hidden="true">{selected ? "✓" : ""}</span>}
-                  name={<span aria-current={selected ? "true" : undefined}>{option.label}</span>}
+                  name={option.label}
                   showChevron={false}
                 />
               </li>

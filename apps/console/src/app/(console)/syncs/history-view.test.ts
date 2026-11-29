@@ -139,3 +139,31 @@ test("failed History reads use a plain retry sentence without a technical fold",
   assert.match(source, /This could not be loaded\.[\s\S]*?Try again/);
   assert.doesNotMatch(source, /<details/);
 });
+
+test("selected filter rows expose current state on their link", async () => {
+  const {Row} = await import("../components/row.tsx");
+  const html = renderToStaticMarkup(React.createElement(Row, {href:"/syncs?connection_id=chosen",name:"Chosen", "aria-current":"true"}));
+  assert.match(html, /<a[^>]*aria-current="true"/);
+});
+
+test("source options keep date and problems while clearing paging, with current state on the selected link", async () => {
+  const {RecentSyncsFilterPopover}=await import("./history-source-filter.tsx");
+  const tree=RecentSyncsFilterPopover({path:"/syncs",currentValue:"chosen",label:"Data source",name:"connection_id",options:[{value:"",label:"All data sources"},{value:"chosen",label:"Chosen"},{value:"other",label:"Other"}],params:{connection_id:"chosen",date:"2026-11-29",only_problems:"true",before:"2026-11-20",cursor:"old"}});
+  // Render the real popup children directly: the closed portal is absent from SSR output.
+  const popup=React.Children.toArray(tree.props.children)[1] as React.ReactElement<{children:React.ReactNode}>;
+  const dom=new JSDOM(renderToStaticMarkup(popup.props.children));
+  try {
+    const links=Array.from(dom.window.document.querySelectorAll("a"));
+    assert.equal(links.length,3);
+    for(const [index,expected] of ["","chosen","other"].entries()) {
+      const link=links[index]!;
+      const url=new URL(link.getAttribute("href")!,"https://console.example");
+      assert.equal(url.searchParams.get("connection_id"),expected||null);
+      assert.equal(url.searchParams.get("date"),"2026-11-29");
+      assert.equal(url.searchParams.get("only_problems"),"true");
+      assert.equal(url.searchParams.has("before"),false);
+      assert.equal(url.searchParams.has("cursor"),false);
+      assert.equal(link.getAttribute("aria-current"),expected==="chosen"?"true":null);
+    }
+  } finally {dom.window.close();}
+});
