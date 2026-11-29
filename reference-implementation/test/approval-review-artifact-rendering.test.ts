@@ -220,9 +220,9 @@ async function finalizeJsonReview(
   return { artifact: parsed.approval_review, revision: parsed.approval_review_revision };
 }
 
-async function approveJson(asUrl: string, requestUri: string, revision: string): Promise<Record<string, unknown>> {
+async function approveJson(asUrl: string, requestUri: string, revision: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const response = await fetch(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: revision, request_uri: requestUri }),
+    body: JSON.stringify({ ...body, approval_review_revision: revision, request_uri: requestUri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -789,6 +789,26 @@ test("declarations reject required fields absent from their root properties", as
 });
 
 for (const batch of [false, true]) {
+  test(`${batch ? "batch" : "single"} approval freezes filter fields for grant version 0.2.0`, async () => {
+    const { asUrl, server } = await setup();
+    try {
+      const detail = { ...selection("Recommendations"), grant_version: "0.2.0" };
+      const uri = await stage(asUrl, batch ? [detail, detail] : [detail]);
+      const { revision } = await finalizeJsonReview(asUrl, uri, batch ? { approved_source_indexes: [0, 1] } : {});
+      await approveJson(asUrl, uri, revision, { confirm_reviewed_decision: true });
+      const rows = getDb().prepare("SELECT grant_json FROM grants").all<{ grant_json: string }>();
+      assert.equal(rows.length, batch ? 2 : 1);
+      for (const row of rows) {
+        const grant = JSON.parse(row.grant_json);
+        assert.equal(grant.version, "0.2.0");
+        assert.deepEqual(grant.streams[0].filter_fields, {
+          id: { range: [], type: "string" },
+          name: { range: [], type: "string" },
+        });
+      }
+    } finally { await closeServer(server); }
+  });
+
   test(`${batch ? "batch" : "single"} accept refuses dropping a named type with unspecified necessity`, async () => {
     const { asUrl, server } = await setup();
     try {

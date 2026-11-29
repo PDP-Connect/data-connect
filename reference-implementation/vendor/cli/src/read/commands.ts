@@ -39,7 +39,7 @@ const SEARCH_MODE_PATHS: Record<string, string> = {
 };
 
 export function readHelp(binName = "pdpp"): string {
-  return `Grant-scoped reads (uses pdpp connect/token cache, never owner credentials):
+  return `Grant-scoped reads (uses pdpp connect/token cache, never owner credentials). Client filters require the grant's frozen filter_fields; pass precise numeric operands as JSON strings:
   All commands accept --connection-id <cin> and --allow-partial; all but search accept --connector-id <id>.
   ${binName} read schema <provider-url> [--view compact] [--stream <name>] [--connection-id <cin>] [--cache-root <dir>] [--format json|table]
   ${binName} read streams <provider-url> [--connection-id <cin>] [--cache-root <dir>] [--format json|table]

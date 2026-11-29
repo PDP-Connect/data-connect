@@ -30,4 +30,17 @@ describe("deriveIconUrls", () => {
       "https://cdn.example.com/icon.png",
     ])
   })
+
+  it("keeps an explicit icon first, deduplicates it, and resolves fallbacks at the app origin", () => {
+    expect(deriveIconUrls("https://app.example/workspace/home", "  https://app.example/favicon.ico  ")).toEqual([
+      "https://app.example/favicon.ico",
+      "https://app.example/icon.svg",
+      "https://app.example/icon.png",
+      "https://app.example/apple-touch-icon.png",
+    ])
+  })
+
+  it("returns no candidates without an app url or a usable explicit icon", () => {
+    expect(deriveIconUrls(null, "   ")).toEqual([])
+  })
 })
