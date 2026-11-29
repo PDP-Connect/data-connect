@@ -16,5 +16,5 @@ test("owner client route returns the full inventory and does not honour cursors"
     await handler({ query }, { json: (body: unknown) => responses.push(body) });
   }
   assert.equal(calls, 2);
-  assert.deepEqual(responses, [{ object: "list", data: clients }, { object: "list", data: clients }]);
+  assert.deepEqual(responses, [{ object: "list", data: clients, has_more: false }, { object: "list", data: clients, has_more: false }]);
 });

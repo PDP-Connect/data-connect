@@ -3220,7 +3220,7 @@ export interface OwnerIssuedClient {
  */
 export async function listOwnerIssuedClients(): Promise<ListResponse<OwnerIssuedClient>> {
   const inventory = (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
-  if (!Array.isArray(inventory.data) || inventory.has_more === true) {
+  if (!inventory || inventory.object !== "list" || inventory.has_more !== false || !Array.isArray(inventory.data)) {
     throw new Error("Owner-issued client inventory is incomplete or invalid.");
   }
   return inventory;

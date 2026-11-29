@@ -222,6 +222,10 @@ test("owner client inventory rejects unexpected pagination and malformed envelop
   await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
   body = { object: "list", data: null };
   await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
-  body = { object: "list", data: [{ client_id: "active", active_token_count: 1 }] };
+  for (const invalid of [null, { data: [], has_more: false }, { object: "other", data: [], has_more: false }, { object: "list", data: [] }, { object: "list", data: [], has_more: "false" }]) {
+    body = invalid;
+    await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  }
+  body = { object: "list", has_more: false, data: [{ client_id: "active", active_token_count: 1 }] };
   assert.deepEqual((await client.listOwnerIssuedClients()).data, [{ client_id: "active", active_token_count: 1 }]);
 });
