@@ -625,3 +625,18 @@ test("the source page gives the status words and the state sentence the same opt
   assert.match(source, /sourceStatusWords\(answerSource, statusOptions\)/);
   assert.match(source, /sourceStateSentence\(answerSource, \{ \.\.\.statusOptions, name: serviceName \}\)/);
 });
+
+test("newest records distinguish an unavailable feed from a confirmed empty feed", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  for (const failed of [true, false]) {
+    const model = { ...buildRecoveryDemoModel(19), newestRecords: [], newestRecordsFailed: failed };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    assert.match(doc.body.textContent ?? "", /Newest records/);
+    if (failed) {
+      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Reload/);
+    } else {
+      assert.match(doc.body.textContent ?? "", /No records yet/);
+      assert.doesNotMatch(doc.body.textContent ?? "", /Could not load the newest records/);
+    }
+  }
+});

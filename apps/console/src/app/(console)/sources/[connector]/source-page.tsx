@@ -2,6 +2,7 @@ import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -36,7 +37,7 @@ import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import Link from "next/link";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
-import { notFound, redirect } from "next/navigation";
+import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import {
   canonicalConnectorKey,
   manualUploadSetupFromManifest,
@@ -185,6 +186,7 @@ function manualUploadHrefForConnection(
 
 export interface ConnectorPageModel {
   newestRecords?: ExplorerFeedEntry[];
+  newestRecordsFailed?: boolean;
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -492,8 +494,9 @@ export default async function ConnectorPage({
       ]);
       const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
       model.newestRecords = records.feed.slice(0, 3);
-    } catch {
-      model.newestRecords = undefined;
+    } catch (error) {
+      unstable_rethrow(error);
+      model.newestRecordsFailed = true;
     }
   }
   const updates = practiceModel
@@ -744,7 +747,7 @@ function resolveCredentialUpdateHref({
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this server view intentionally composes the detail evidence panels and their binding-aware actions in one owner-visible route.
-function ConnectorPageView({
+export function ConnectorPageView({
   addAnotherAccountAction,
   model,
   otherAccounts,
@@ -924,7 +927,7 @@ function ConnectorPageView({
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
       </RowGroup> : null}
-      {!neverConnected && model.newestRecords?.length ? <RowGroup label="Newest records">{model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />)}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
