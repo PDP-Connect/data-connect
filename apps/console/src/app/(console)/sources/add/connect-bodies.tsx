@@ -15,6 +15,7 @@ import {
   CONNECT_ERROR_ID,
   StartFailed,
 } from "./connect-parts.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
 import { SubmitButton } from "./submit-button.tsx";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
@@ -50,6 +51,7 @@ export interface SignInCapture {
 export function SignInConnectBody({
   blockedReason,
   capture,
+  captureUnavailable = false,
   canConnect,
   error,
   repairConnectionId,
@@ -58,6 +60,7 @@ export function SignInConnectBody({
   blockedReason?: string | null | undefined;
   canConnect: boolean;
   capture: SignInCapture | null;
+  captureUnavailable?: boolean;
   error?: string | undefined;
   repairConnectionId?: string | undefined;
   service: ServiceFacts;
@@ -77,7 +80,7 @@ export function SignInConnectBody({
         name={name}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
     >
-      <div className="grid max-w-xl gap-4 py-4">
+      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?connectionId=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The sign-in could not start. Try again." /> : null}
         <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
         <form
@@ -102,7 +105,7 @@ export function SignInConnectBody({
             <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} name={name} />
           ) : null}
         </form>
-      </div>
+      </div>}
     </ConnectTask>
   );
 }

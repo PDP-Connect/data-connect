@@ -53,3 +53,11 @@ test("a definite block still says it cannot be added and offers no retry", () =>
   assert.match(html, /can&#x27;t be added here yet/);
   assert.doesNotMatch(html, />Try again</);
 });
+
+test("unavailable sign-in options show retry instead of an incomplete form", async () => {
+  const { SignInConnectBody } = await import("./connect-bodies.tsx");
+  const html = renderToStaticMarkup(React.createElement(SignInConnectBody, { canConnect: true, capture: null, captureUnavailable: true, service: { accounts: [], connectorKey: "github", icon: null, name: "GitHub", tier: null } }));
+  assert.match(html, /Sign-in options could not be loaded/);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /<form/);
+});

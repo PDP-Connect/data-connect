@@ -24,11 +24,11 @@
  */
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { SignInConnectBody } from "../../../sources/add/connect-bodies.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { loadBrowserConnectSupport } from "../../../lib/load-browser-connect-support.ts";
-import { getStaticSecretSetup } from "../../../lib/ref-client.ts";
+import { getStaticSecretSetup, RefNotFoundError } from "../../../lib/ref-client.ts";
 import { browserSignInCapture } from "../../../lib/source-setup-form-contract.ts";
 
 export const dynamic = "force-dynamic";
@@ -71,7 +71,12 @@ export default async function BrowserSessionConnectPage({
   };
   const context = await loadServiceContext(connectorId);
 
-  const storedCredentialSetup = await getStaticSecretSetup(connectorId).catch(() => null);
+  let captureUnavailable = false;
+  const storedCredentialSetup = await getStaticSecretSetup(connectorId).catch((error) => {
+    unstable_rethrow(error);
+    if (!(error instanceof RefNotFoundError)) captureUnavailable = true;
+    return null;
+  });
   const capture = browserSignInCapture(storedCredentialSetup);
   const fields = (capture?.fields ?? []).map((field) => ({
     autocomplete: field.autocomplete,
@@ -88,6 +93,7 @@ export default async function BrowserSessionConnectPage({
       <SignInConnectBody
         blockedReason={browserConnect.blockedReason}
         canConnect={browserConnect.canAddAccount}
+        captureUnavailable={captureUnavailable}
         capture={capture ? { checkboxName: capture.checkboxName, fields, required: capture.required } : null}
         error={pageParams.error}
         repairConnectionId={pageParams.connectionId}
