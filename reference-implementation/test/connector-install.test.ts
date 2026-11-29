@@ -1216,10 +1216,10 @@ test("concurrent readers of one failed refresh log once and keep the verified co
 
     assert.deepEqual(await Promise.all(readers), [[entry], [entry], [entry], [entry], [entry]]);
     await updateRejected;
-    assert.equal(loadCount, 2);
+    assert.equal(loadCount, 3);
     assert.equal(consoleError.mock.callCount(), 1);
     assert.deepEqual(await service.catalog(), [entry]);
-    assert.equal(loadCount, 2);
+    assert.equal(loadCount, 3);
   } finally {
     t.mock.timers.reset();
     rmSync(dataDir, { force: true, recursive: true });
@@ -3090,3 +3090,38 @@ test("a kept catalog never lowers the high-water mark and a fresh fetch replaces
     rmSync(dataDir, { force: true, recursive: true });
   }
 });
+
+
+for (const concurrentRead of [false, true]) {
+  test(`fresh-required install retries a slow kept-catalog read (concurrent=${concurrentRead})`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "pdpp-fresh-install-"));
+    try {
+      let slow = false;
+      let boundedStarted!: () => void;
+      const started = new Promise<void>((resolve) => { boundedStarted = resolve; });
+      const contexts: boolean[] = [];
+      const service = createConnectorInstallService({
+        catalogTtlMs: 0, catalogFallbackWaitMs: 10, dataDir,
+        store: createFileConnectorInstallStore(dataDir),
+        catalogLoader: async (context) => {
+          contexts.push(context!.bounded);
+          if (slow && context!.bounded) {
+            boundedStarted();
+            return await new Promise<never>(() => {});
+          }
+          return [entry];
+        },
+        installArtifact: (root) => { writeFixture(root); },
+        registerManifest: async () => {},
+      });
+      await service.catalogView!();
+      slow = true;
+      const read = concurrentRead ? service.catalogView!() : null;
+      if (concurrentRead) await started;
+      const installed = await service.install(entry.connector_id, entry.digest);
+      await read;
+      assert.equal(installed.digest, entry.digest);
+      assert.deepEqual(contexts, concurrentRead ? [false, true, false] : [false, false]);
+    } finally { rmSync(dataDir, { force: true, recursive: true }); }
+  });
+}
