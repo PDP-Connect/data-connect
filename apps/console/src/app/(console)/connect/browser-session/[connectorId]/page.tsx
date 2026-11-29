@@ -24,11 +24,12 @@
  */
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { notFound, unstable_rethrow } from "next/navigation";
+import { notFound } from "next/navigation";
 import { SignInConnectBody } from "../../../sources/add/connect-bodies.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { loadBrowserConnectSupport } from "../../../lib/load-browser-connect-support.ts";
-import { getStaticSecretSetup, RefNotFoundError } from "../../../lib/ref-client.ts";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
+import { getStaticSecretSetup } from "../../../lib/ref-client.ts";
 import { browserSignInCapture } from "../../../lib/source-setup-form-contract.ts";
 
 export const dynamic = "force-dynamic";
@@ -71,12 +72,9 @@ export default async function BrowserSessionConnectPage({
   };
   const context = await loadServiceContext(connectorId);
 
-  let captureUnavailable = false;
-  const storedCredentialSetup = await getStaticSecretSetup(connectorId).catch((error) => {
-    unstable_rethrow(error);
-    if (!(error instanceof RefNotFoundError)) captureUnavailable = true;
-    return null;
-  });
+  const captureRead = await readServerData(optionalServerData(getStaticSecretSetup(connectorId)));
+  const captureUnavailable = !captureRead.available;
+  const storedCredentialSetup = captureRead.available ? captureRead.data : null;
   const capture = browserSignInCapture(storedCredentialSetup);
   const fields = (capture?.fields ?? []).map((field) => ({
     autocomplete: field.autocomplete,

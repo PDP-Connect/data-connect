@@ -5,8 +5,8 @@ import test, { mock } from "node:test";
 import * as React from "react";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-class RefNotFoundError extends Error {}
-let failure: Error | null = Error("offline");
+class RefNotFoundError extends Error { readonly name = "RefNotFoundError"; }
+let failure: Error | null = Object.assign(Error("offline"), { name: "ReferenceServerUnreachableError" });
 let received: { captureUnavailable: boolean; capture: { fields: { secret: boolean; defaultValue?: string }[] } | null };
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, { namedExports: { RefNotFoundError, getStaticSecretSetup: async () => { if (failure) throw failure; return {}; } } });
 mock.module(new URL("../../../lib/load-browser-connect-support.ts", import.meta.url).href, { namedExports: { loadBrowserConnectSupport: async () => ({ browserBound: true, canAddAccount: true }) } });
@@ -24,4 +24,6 @@ test("browser setup distinguishes failed reads from absent capture and strips se
   failure = null;
   await render(); assert.equal(received!.captureUnavailable, false);
   assert.deepEqual(received!.capture!.fields.map(field => field.defaultValue), [undefined, "draft"]);
+  failure = Error("unexpected");
+  await assert.rejects(render(), /unexpected/);
 });
