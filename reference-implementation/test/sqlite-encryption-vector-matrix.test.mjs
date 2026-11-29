@@ -58,7 +58,7 @@ test("encrypted SQLite supports sqlite-vec, FTS5, and persistence on this target
       )
       assert.equal(
         database.prepare("SELECT sqlite_version() AS version").get().version,
-        "3.53.4"
+        "3.54.1"
       )
 
       database.pragma("journal_mode = WAL")
