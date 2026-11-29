@@ -121,6 +121,6 @@ export default async function ConsentPage({
     return rejectConsentChallenge(challenge);
   }
 
-  const origin = await getReferencePublicOrigin().catch(() => null);
+  const origin = await getReferencePublicOrigin();
   return <ConsentScreen acceptAction={acceptAction} model={model} rejectAction={rejectAction} dataConnectHost={origin ? new URL(origin).host : undefined} />;
 }

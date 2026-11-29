@@ -37,7 +37,7 @@ export default async function ProviderAuthPage({
   const [{ connectorId }, query, manifests, templates] = await Promise.all([
     params,
     searchParams,
-    listConnectorManifests().catch(() => []),
+    listConnectorManifests(),
     listOwnerConnectorTemplates(),
   ]);
   if (!supportsProviderAuth(buildOwnerConnectorCatalog(manifests, templates), connectorId)) {

@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { readServerData } from "../../lib/server-read.ts";
+import { StateMark } from "../../components/state-mark.tsx";
 import { personDate } from "../../history/day-cut.ts";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
@@ -7,12 +9,9 @@ import type { AppAccess } from "../../grants/app-access.ts";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { listAppAccess } from "../../lib/ref-client.ts";
 export async function SourceApps({ connectionId }: { connectionId: string }) {
-  let apps: AppAccess[];
-  try {
-    apps = groupGrantAccessByApp((await listAppAccess()).data);
-  } catch {
-    return null;
-  }
+  const read = await readServerData(listAppAccess());
+  if (!read.available) return <RowGroup label="Apps that can read this"><p role="alert"><StateMark tone="attention">Could not check which apps can read this data source. Reload this page to try again.</StateMark></p></RowGroup>;
+  const apps = groupGrantAccessByApp(read.data.data);
   return <SourceAppsList apps={apps} connectionId={connectionId} offset={await readPersonOffset()} />;
 }
 export function SourceAppsList({ apps, connectionId,offset=0 }: { apps: AppAccess[]; connectionId: string;offset?:number }) {

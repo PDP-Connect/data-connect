@@ -14,7 +14,7 @@ import { buildUpdatesReadyDemo, readUpdatesReadySafely, type UpdatesReadyModel }
 
 Object.assign(globalThis, { React });
 
-function listElement(updates: Promise<UpdatesReadyModel | null>) {
+function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">) {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const noopFormAction = async () => {};
   const noopRunNowAction = async () => ({
@@ -39,22 +39,22 @@ function listElement(updates: Promise<UpdatesReadyModel | null>) {
   );
 }
 
-function renderList(updates: Promise<UpdatesReadyModel | null>): string {
+function renderList(updates: Promise<UpdatesReadyModel | null | "unavailable">): string {
   return renderToStaticMarkup(listElement(updates));
 }
 
 /** Waits for every Suspense boundary, so the update line has really settled. */
-async function prerenderList(updates: Promise<UpdatesReadyModel | null>): Promise<string> {
+async function prerenderList(updates: Promise<UpdatesReadyModel | null | "unavailable">): Promise<string> {
   const { prelude } = await prerender(listElement(updates));
   return new Response(prelude).text();
 }
 
 // DIRECTION.md, “Data sources /sources”: a failed update read shows no update line.
-test("the update read resolves to no line when it rejects, throws or is partial", async () => {
-  assert.equal(await readUpdatesReadySafely(() => Promise.reject(new Error("unavailable"))), null);
+test("failed update reads remain unavailable while partial inventories make no update claim", async () => {
+  assert.equal(await readUpdatesReadySafely(() => Promise.reject(Object.assign(new Error("unavailable"), { name: "ReferenceServerUnreachableError" }))), "unavailable");
   assert.equal(await readUpdatesReadySafely(() => {
-    throw new Error("thrown before a promise");
-  }), null);
+    throw Object.assign(new Error("thrown before a promise"), { name: "ReferenceServerUnreachableError" });
+  }), "unavailable");
   assert.equal(await readUpdatesReadySafely(() => Promise.resolve({
     existingSources: { byConnector: { calendar: [{ displayName: "Calendar" }] }, truncated: true },
     snapshot: null,
@@ -72,8 +72,9 @@ test("a settled update read shows its line above the list", async () => {
 
 // DIRECTION.md, “Data sources /sources”: a rejected update read never replaces or blocks the list.
 test("list renders when the separate updates read rejects", async () => {
-  const markup = await prerenderList(readUpdatesReadySafely(() => Promise.reject(new Error("unavailable"))));
+  const markup = await prerenderList(readUpdatesReadySafely(() => Promise.reject(Object.assign(new Error("unavailable"), { name: "ReferenceServerUnreachableError" }))));
   assert.match(markup, /data-testid="sources-list"/);
+  assert.match(markup, /Could not check for data source updates/);
   assert.doesNotMatch(markup, /Updates are ready/);
 });
 

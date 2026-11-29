@@ -16,6 +16,7 @@
  * out the owner bearer (see `admitCurrentOwnerRequest`).
  */
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
@@ -50,7 +51,8 @@ async function getRequestOrigin(): Promise<string | null> {
       (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
 
     return `${protocol}://${host}`;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     return null;
   }
 }
@@ -111,7 +113,8 @@ export async function toReferencePublicUrl(input: string): Promise<string> {
     }
 
     return url.toString();
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     return input;
   }
 }
@@ -126,7 +129,8 @@ export async function getOwnerSessionCookieHeader(): Promise<string | null> {
     // the browser's AS-issued session cookie even when this process cannot
     // validate it locally. The AS re-validates on every `/_ref` request.
     return rawCookie ? `${OWNER_AUTH_COOKIE_NAME}=${rawCookie}` : null;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     return null;
   }
 }

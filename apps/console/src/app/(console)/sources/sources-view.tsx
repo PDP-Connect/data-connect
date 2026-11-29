@@ -31,7 +31,7 @@ interface SourcesViewProps {
   revokeAction: FormAction;
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
-  updatesReady?: Promise<UpdatesReadyModel | null>;
+  updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
   updatesReadyDemo?: { initialResult: string | null; model: UpdatesReadyModel };
 }
 

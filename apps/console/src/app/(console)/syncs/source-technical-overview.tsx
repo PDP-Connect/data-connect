@@ -118,7 +118,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   let connectorManifests: Awaited<ReturnType<typeof listConnectorManifests>>;
   let filterFirstPage: Awaited<ReturnType<typeof fetchSyncsConnectorsPage>> | undefined;
   try {
-    const manifestsPromise = listConnectorManifests().catch(() => []);
+    const manifestsPromise = listConnectorManifests();
     [runsResult, connectorsPage, connectorIcons, filterFirstPage, connectorManifests] = await Promise.all([
       listRuns(runListQuery(params)),
       fetchSyncsConnectorsPage(pageState),

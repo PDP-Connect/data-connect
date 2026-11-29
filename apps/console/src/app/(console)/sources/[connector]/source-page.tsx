@@ -575,15 +575,15 @@ export async function loadConnectorPageModel(
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
     // copy-paste command), never throws and breaks the page.
-    getReferencePublicOrigin().catch(() => null),
+    getReferencePublicOrigin(),
     // Configuration reads join this existing phase rather than adding a serial
     // await — `page-performance.test.ts` pins that shape. Both degrade to null
     // on failure: a connector whose manifest declares a malformed
     // `options_schema` answers 400, and that must cost the owner the
     // configuration panel only, never the health and streams they opened this
     // page for.
-    getConnectionConfig(configConnectionId).catch(() => null),
-    listConnectionConfigRevisions(configConnectionId).catch(() => []),
+    getConnectionConfig(configConnectionId),
+    listConnectionConfigRevisions(configConnectionId),
   ]);
   const { schedule } = diagnostics;
   const overview = toConnectorOverview(summary, streams);
@@ -772,7 +772,7 @@ export function ConnectorPageView({
   /** Server render instant (ISO-8601) for the diagnostics recovery stall watchdog. */
   now: string;
   updateDemo: SourceUpdateModel | null;
-  updates?: Promise<SourceUpdateModel | null>;
+  updates?: Promise<SourceUpdateModel | null | "unavailable">;
   practiceState?: string;
   offset?:number;
 }) {
@@ -1035,7 +1035,7 @@ function recordDateLabel(value: string | null): string | null {
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
-  const accounts = await listConnectionsByConnector(connectorId).catch(() => []);
+  const accounts = await listConnectionsByConnector(connectorId);
   const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
   if (others.length === 0) return null;
   return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: connectionDisplayName(account.display_name, null, connectorId) }))} />;

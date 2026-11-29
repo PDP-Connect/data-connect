@@ -1,3 +1,4 @@
+import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -190,7 +191,7 @@ export default async function StreamPage({
       // Declared presentation types for THIS stream's fields, so currency
       // minor-unit cells render as money (chase `amount` → `$30.00`). Soft:
       // a metadata read failure leaves cells on plain stringification.
-      getStreamMetadata(connectorId, streamName, { connectionId, connectorInstanceId }).catch(() => null),
+      optionalServerData(getStreamMetadata(connectorId, streamName, { connectionId, connectorInstanceId })),
     ]);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);

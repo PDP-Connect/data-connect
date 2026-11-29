@@ -64,7 +64,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
   if (!isConnectableEntry(entry, lifecycle, read.catalogTransientlyUnavailable)) {
     // Design "Page 1": a service the person already has never says "can't be added";
     // when a second account is not possible, its own page opens instead.
-    const accounts = await existingSourcesForConnector(entry.connectorKey).catch(() => []);
+    const accounts = await existingSourcesForConnector(entry.connectorKey);
     const first = accounts[0];
     if (first) redirect(existingSourceHref(entry.connectorKey, first.connectionId));
     const hostBlock = lifecycle ? connectorInstallRowModel(entry, lifecycle).hostBlockReason : null;
@@ -75,7 +75,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     );
   }
   if (signInBlocked(entry, sourceSetupCardModel(entry, lifecycle, read.catalogTransientlyUnavailable).packageNeedsInstall)) {
-    const owned = await existingSourcesForConnector(entry.connectorKey).catch(() => []);
+    const owned = await existingSourcesForConnector(entry.connectorKey);
     if (owned[0]) redirect(existingSourceHref(entry.connectorKey, owned[0].connectionId));
     const why = cannotAddWhy(entry.displayName, entry.readiness?.reason ?? null);
     return (

@@ -14,7 +14,7 @@ let failed = false;
 mock.module(new URL("../add/add-source-catalog-read.ts", import.meta.url).href, {
   namedExports: {
     readAddSourceCatalog: async () => {
-      if (failed) throw new Error("offline");
+      if (failed) throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" });
       return {
         catalog: [available ? amazon : { ...whoop, connectorKey: "amazon" }],
         catalogTransientlyUnavailable: false,
@@ -46,6 +46,6 @@ test("a service that cannot add another account offers no action", async () => {
 test("an unavailable catalog leaves the existing source usable without offering another account", async () => {
   failed = true;
   const { AddAnotherAccount } = await component;
-  assert.equal(await AddAnotherAccount({ connectorKey: "amazon" }), null);
+  assert.match(renderToStaticMarkup(await AddAnotherAccount({ connectorKey: "amazon" })), /Could not check whether another account can be added/);
   failed = false;
 });

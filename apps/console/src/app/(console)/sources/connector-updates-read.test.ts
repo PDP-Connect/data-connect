@@ -30,11 +30,11 @@ test("the updates read gives up when the package catalog does not answer in time
 test("the Data sources page shows no updates banner when the catalog does not answer in time", async () => {
   const { readConnectorUpdates } = await updatesRead;
   const { readUpdatesReadySafely } = await import("./updates-ready-model.ts");
-  assert.equal(await readUpdatesReadySafely(() => readConnectorUpdates({ deadlineMs: 50 })), null);
+  assert.equal(await readUpdatesReadySafely(() => readConnectorUpdates({ deadlineMs: 50 })), "unavailable");
 });
 
-test("a data source page shows no update when the catalog does not answer in time", async () => {
+test("a data source page marks its update check unavailable when the catalog times out", async () => {
   const { readConnectorUpdates } = await updatesRead;
   const { buildSourceUpdateModel } = await import("./[connector]/source-update-view-model.ts");
-  assert.equal(await buildSourceUpdateModel("spotify", "Spotify", () => readConnectorUpdates({ deadlineMs: 50 })), null);
+  assert.equal(await buildSourceUpdateModel("spotify", "Spotify", () => readConnectorUpdates({ deadlineMs: 50 })), "unavailable");
 });

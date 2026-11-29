@@ -1,3 +1,4 @@
+import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 "use server";
 
 // Copyright The PDP-Connect Contributors
@@ -65,7 +66,8 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<Buc
     // single index-backed call either counts the in-scope set exactly or fails
     // (→ null), so a returned series is never a silent undercount.
     return mapBucketsResponseToSeries(response, false);
-  } catch {
+  } catch (error) {
+      if (!(error instanceof ReferenceServerUnreachableError)) throw error;
     // Chart degrades to null; the feed (already rendered) is untouched.
     return null;
   }

@@ -65,7 +65,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -91,7 +91,7 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 }).catch(() => null);
+  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];

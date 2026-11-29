@@ -23,7 +23,7 @@ export default async function ApprovalReviewPage({
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   let detail: ApprovalReviewData;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,

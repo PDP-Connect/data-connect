@@ -1213,9 +1213,9 @@ async function resolveTotalRecords(
   try {
     const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
     return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch {
+  } catch (error) {
     // soft: health still works, just unknown total
-    return 0;
+    throw error;
   }
 }
 

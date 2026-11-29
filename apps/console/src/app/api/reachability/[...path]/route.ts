@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // The browser's way to the reference server's remote access API. A route handler, not a
@@ -85,7 +86,8 @@ async function handle(request: Request, post: boolean): Promise<NextResponse> {
     if (!(await readDashboardOwnerSession())) {
       return reply(401, { ok: false, ...publicError("owner_session_required") });
     }
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     return reply(502, { ok: false, ...publicError("service_unreachable") });
   }
   let body: Record<string, unknown> | undefined;
@@ -110,7 +112,8 @@ async function handle(request: Request, post: boolean): Promise<NextResponse> {
   try {
     const { status, result } = await forwardReachability(path, body, request.signal);
     return reply(status, result);
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     // A path that is not in the remote access family. Nothing was forwarded.
     return reply(400, { ok: false, ...publicError("invalid_input") });
   }
