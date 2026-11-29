@@ -607,7 +607,14 @@
 .fieldRequired { font-size: 13px; }
 .endNotes { display: flex; flex-direction: column; gap: 12px; color: var(--muted-foreground); font-size: 14px; }
 
-:global(html:has([data-hydrated])) { scroll-padding-bottom: 148px; }
+:global(html):has(.page) { scroll-padding-bottom: 148px; }
 .railFooter small { font-size: 13px; }
 
 .accountId { font-size: 13px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+.page :global(a) { display: inline-flex; align-items: center; }
+
+.page :global(.rr-g-page) { gap: 8px; }
+.page :global(.rr-g-page__body) { margin-top: 0; }
+.sourceRow { padding-block: 4px; }
+.fieldList { gap: 0; }

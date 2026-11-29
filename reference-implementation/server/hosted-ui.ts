@@ -1323,8 +1323,14 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggle { font-size: 14px; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-eyebrow { font-size: 13px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer) { font-size: 13px; }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
 .hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
 .hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
+.hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
 
 `;

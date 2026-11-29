@@ -246,7 +246,7 @@ function StreamRow({
       />
       <div className={styles.streamContent}>
         <label className={styles.kindLabel} htmlFor={tickId}>{stream.label}</label>
-        {stream.sentence.length > 80 ? <details className={styles.description}><summary><span>{plainCopy(stream.sentence)}</span><span>More</span></summary></details> : <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>}
+        {stream.sentence.length > 40 ? <details className={styles.description}><summary><span>{plainCopy(stream.sentence)}</span><span>More</span></summary></details> : <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>}
         {selected ? (
           <Button tone="link"
             aria-expanded={limiting}

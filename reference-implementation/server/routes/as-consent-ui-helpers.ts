@@ -1474,7 +1474,7 @@ function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer)
 
 function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
   const host = client.domainLabel || "App website";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(host)} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(client.domainLabel || "the app")} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
@@ -1738,6 +1738,7 @@ interface PendingConsentCard {
   index: number;
   manifestStreamNames?: string[] | null;
   purpose_code?: string | null;
+  purpose_description?: string | null;
   resolvedStreams?: StreamItem[] | null;
   retention?: { max_duration?: string | null; on_expiry?: string | null } | null;
   sensitivity?: "standard" | "sensitive" | string | null;
@@ -2110,7 +2111,7 @@ function renderReviewedNarrowing(
     ? Object.entries(narrowing.since).map(([stream, since]) => `${stream}: ${since}`)
     : [];
   return ui.renderKeyValueList([
-    { label: "Streams kept", value: displayList(narrowing.streams) },
+    { label: "Kinds of records kept", value: displayList(narrowing.streams) },
     { label: "Field narrowing", value: displayList(fieldEntries) },
     { label: "Time narrowing", value: displayList(sinceEntries) },
   ]);
@@ -2141,8 +2142,8 @@ function buildStreamsBlock(
   if (isWildcard) {
     const resolvedNames = manifestStreamNames && manifestStreamNames.length > 0 ? manifestStreamNames : null;
     const countSummary = resolvedNames
-      ? `All streams for ${sourceLabel} (${resolvedNames.length}) are in scope.`
-      : `All streams for ${sourceLabel} are in scope.`;
+      ? `All kinds of records for ${sourceLabel} (${resolvedNames.length}) are in scope.`
+      : `All kinds of records for ${sourceLabel} are in scope.`;
     const resolvedList = resolvedNames
       ? `<ul class="hosted-ui-streams">${resolvedNames
           .map((name) => `<li><span class="hosted-ui-stream-name">${ui.escapeHtml(name)}</span></li>`)
@@ -2150,9 +2151,9 @@ function buildStreamsBlock(
       : "";
     return `
       <div>
-        <span class="pdpp-title">Streams requested</span>
+        <span class="pdpp-title">Kinds of records requested</span>
         <div class="hosted-ui-warning" role="note">
-          <span class="hosted-ui-warning-title">All streams</span>
+          <span class="hosted-ui-warning-title">All kinds of records</span>
           <span class="hosted-ui-warning-body">${ui.escapeHtml(countSummary)}</span>
         </div>
         ${resolvedList}
@@ -2161,7 +2162,7 @@ function buildStreamsBlock(
   const streamItems = requestedStreams.map((s) => renderRequestedStreamItem(s, ui, display)).join("");
   return `
       <div>
-        <span class="pdpp-title">Streams requested</span>
+        <span class="pdpp-title">Kinds of records requested</span>
         <ul class="hosted-ui-streams">${streamItems}</ul>
       </div>`;
 }
@@ -2173,7 +2174,7 @@ function buildBatchRiskHeader(risk: PendingConsentCumulativeRisk | null | undefi
     { label: "Continuous-access sources", value: risk?.continuous_access_count ?? 0 },
     { label: "Sources with no time bound", value: risk?.no_time_bound_count ?? 0 },
     { label: "Sources without field projection", value: risk?.no_field_projection_count ?? 0 },
-    { label: "Total streams", value: risk?.total_stream_count ?? 0 },
+    { label: "Total kinds of records", value: risk?.total_stream_count ?? 0 },
   ];
   return ui.renderSurface({
     ariaLabel: "Cumulative batch risk",
@@ -2195,8 +2196,10 @@ function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSou
     const label = sourceNameOrFallback(sourceNames, index, `Data source ${index + 1}`);
     const service = card.consentDisplay?.sourceName;
     const ids = [...new Set((card.resolvedStreams ?? []).flatMap(stream => stream.instance_ids ?? []))];
+    const shortId = (id: string) => id.length > 12 ? id.slice(-8) : id;
     const parts = label.split(" · ");
-    return { label: parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(" · ")})` : service && service !== label ? `${service} (${label})` : `${label} (${ids.join(", ") || "account"})`, ids };
+    if (parts[1]?.startsWith("Account ") && ids.length === 1) parts[1] = `Account ${shortId(ids[0]!)}`;
+    return { label: parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(" · ")})` : service && service !== label ? `${service} (${label})` : `${label} (${ids.map(shortId).join(", ") || "account"})`, ids };
   });
   return names.map(entry => names.filter(other => other.label === entry.label).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
 }
@@ -2223,7 +2226,7 @@ function buildBatchSourceCards(
       // MANIFEST: the requested streams, named/described by the manifest.
       const manifestBlock = renderAuthorshipBlock(
         "manifest",
-        `Requested streams for ${sourceLabel}`,
+        `Requested kinds of records for ${sourceLabel}`,
         buildStreamsBlock(streams, sourceLabel, card.manifestStreamNames ?? null, ui, card.consentDisplay) + renderConsentBreadth(card.consentDisplay, ui),
         ui
       );
@@ -2435,6 +2438,7 @@ function renderReviewedBatchConsentHtml(
     index: source.index,
     consentDisplay: pending.cards?.find(card => card.index === source.index)?.consentDisplay,
     purpose_code: source.purpose_code,
+    purpose_description: source.purpose_description,
     resolvedStreams: source.resolved_streams,
     retention: source.retention,
     source: source.source,
@@ -2463,7 +2467,7 @@ function renderReviewedBatchConsentHtml(
           ]),
           buildClientClaimsBlock(source.client_claims, ui),
           renderReviewedNarrowing(review.source_narrowing[String(source.index)], ui),
-          `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(source.resolved_streams, ui, cards[order]?.consentDisplay)}${renderConsentBreadth(cards[order]?.consentDisplay, ui)}`,
+          `<span class="pdpp-title">Exact reviewed kinds of records</span>${renderReviewedStreams(source.resolved_streams, ui, cards[order]?.consentDisplay)}${renderConsentBreadth(cards[order]?.consentDisplay, ui)}`,
         ].join("\n"),
         surface: "human",
       })
@@ -2478,7 +2482,7 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, ""),
+    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: ${ui.escapeHtml(purpose)}</p>`).join("")),
     renderConsentSummary(clientDisplay, summarySourceNames, recordCount, ui, { includeTrustLine: false }),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
@@ -2629,7 +2633,7 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, ""),
+    renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: ${ui.escapeHtml(purpose)}</p>`).join("")),
     ...(sourceFormId ? [sourceSelection, summary] : [summary]),
     renderConsentDetails(batchDetails),
     actions,
@@ -2769,7 +2773,7 @@ function renderReviewedSingleConsentHtml(
   const groups = groupedAccountIds.map((accountId, index) => {
     const ids = accountId ? [accountId] : accountIds;
     const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
-    const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids));
+    const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids)).replace(/^(.+?) · (.+)$/u, "$1 ($2)");
     const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
     const display = sourceNames?.[index];
     const showAccountId = accountId !== null || (typeof display === "object" && display !== null && display.showAccountId);
@@ -2817,7 +2821,7 @@ function renderReviewedSingleConsentHtml(
           ]),
           ui
         ),
-        `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(review.resolved_streams, ui, pending.consentDisplay)}`,
+        `<span class="pdpp-title">Exact reviewed kinds of records</span>${renderReviewedStreams(review.resolved_streams, ui, pending.consentDisplay)}`,
       ].join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
@@ -2928,7 +2932,7 @@ export function renderPendingGrantConsentHtml(
 
   // MANIFEST: the streams the owner's server is being asked to project, named
   // and described by the resolved manifest (owner-trusted human descriptions).
-  const manifestBlock = renderAuthorshipBlock("manifest", "Requested streams", streamsBlock, ui);
+  const manifestBlock = renderAuthorshipBlock("manifest", "Requested kinds of records", streamsBlock, ui);
 
   const codeBlock = pending.userCode
     ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</div></div>`

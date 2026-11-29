@@ -210,7 +210,7 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	const response = await invoke(app, "GET /consent", "html");
 
 	assert.equal(response.statusCode, 200);
-	assert.match(String(response.body), /Spotify · Personal listening/);
+	assert.match(String(response.body), /Spotify (?:· Personal listening|\(Personal listening\))/);
 	assert.deepEqual(seen, [
 		{ consentSourceName: "Spotify", connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
 	]);
@@ -236,7 +236,7 @@ test("HTML consent review resolves a server name only for the frozen source and 
 	for (const route of ["GET /consent", "POST /consent/review"]) {
 		const response = await invoke(app, route, "html");
 		assert.equal(response.statusCode, 200);
-		assert.match(String(response.body), /Spotify · Personal listening/);
+		assert.match(String(response.body), /Spotify (?:· Personal listening|\(Personal listening\))/);
 		assert.doesNotMatch(
 			String(response.body),
 			/<p class="pdpp-caption">Account/,
@@ -321,16 +321,16 @@ test("reviewed accounts with the same display name retain distinct frozen identi
 	const html = String(response.body);
 	assert.match(
 		html,
-		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account first-account<\/p>/,
+		/<span>Spotify \(Listening\)<\/span><p class="pdpp-caption">Account first-account<\/p>/,
 	);
 	assert.match(
 		html,
-		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account second-account<\/p>/,
+		/<span>Spotify \(Listening\)<\/span><p class="pdpp-caption">Account second-account<\/p>/,
 	);
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
 		html,
-		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify · Listening/,
+		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify \(Listening\)/,
 	);
 });
 
@@ -364,7 +364,7 @@ test("final default page visibly identifies the frozen account when its name is 
 		assert.equal(response.statusCode, 200);
 		assert.match(
 			String(response.body),
-			/<span>Spotify · Account cin_spotify_1<\/span>/,
+			/<span>Spotify \(Account cin_spotify_1\)<\/span>/,
 			scenario,
 		);
 	}
@@ -549,7 +549,7 @@ test("one requested account shows its id on both default steps when the connecto
 			assert.equal(response.statusCode, 200);
 			const html = String(response.body);
 			if (scenario === "one") {
-				assert.match(html, /Spotify · Work Listening/);
+				assert.match(html, /Spotify (?:· Work Listening|\(Work Listening\))/);
 				assert.doesNotMatch(html, /<p class="pdpp-caption">Account/);
 			} else {
 				assert.match(
