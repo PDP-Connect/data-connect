@@ -8,7 +8,7 @@ import { Row } from "../components/row.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useEffect, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
@@ -19,6 +19,7 @@ import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
 import { pausedScheduleReason, scheduleChoices, scheduleSentence } from "./schedule-presentation.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
+import { visibleTimeout } from "./visible-timeout.ts";
 import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
@@ -147,8 +148,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
 
   const showToast = useCallback((kind: "error" | "warning", message: string) => {
     setToast({ kind, message });
-    setTimeout(() => setToast(null), 8000);
+
   }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    return visibleTimeout(document, () => setToast(null), 8000);
+  }, [toast]);
 
   const handleSave = useCallback((choice?: string) => {
     startTransition(async () => {
@@ -301,7 +307,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
                 44px floor via an invisible inset ::before, same technique as
                 .rr-s-link / .rr-x-facet-not. */}
             <Link
-              className="pdpp-body relative min-h-11 font-medium text-foreground before:absolute before:-inset-3 before:content-[''] hover:underline   "
+              className="pdpp-body relative min-h-11 font-medium text-foreground before:absolute before:-inset-3 before:content-[''] hover:underline"
               href={recordsHref}
             >
               <ConnectorMark spacing="after" connectorId={connectorKey} icon={connectorIcon} name={displayName} />
