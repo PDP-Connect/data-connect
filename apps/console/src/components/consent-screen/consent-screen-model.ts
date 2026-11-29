@@ -58,6 +58,7 @@ export interface ConsentStreamModel {
 
 export interface ConsentSourceModel {
   readonly account: string;
+  readonly connectionId?: string | null;
   /** Optional for compatibility with servers predating display identity. */
   readonly connectorId?: string;
   readonly icon?: ConsentSourceIcon | null;
@@ -105,7 +106,7 @@ export interface ConsentScreenModel {
     readonly defaultId: string;
     readonly options: ReadonlyArray<{ readonly days: number | null; readonly id: string; readonly label: string }>;
   };
-  readonly purpose: { readonly code: string; readonly description: string };
+  readonly purpose: { readonly declared?: boolean; readonly code: string; readonly description: string };
   readonly retention: string;
   readonly reviewDigest: string;
   readonly sources: readonly ConsentSourceModel[];

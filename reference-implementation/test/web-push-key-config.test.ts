@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict"
+import { createECDH } from "node:crypto"
 import test from "node:test"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -124,3 +125,42 @@ test("an unavailable key store retains the existing startup fallback", async () 
   assert.equal(config.enabled, false)
   assert.equal(config.unavailableReason, "VAPID public/private keys are not configured")
 })
+
+
+test("stored short private scalars load at fixed width without rotating the public key", async () => {
+  const privateKey = Buffer.alloc(31, 7)
+  const verifier = createECDH("prime256v1")
+  verifier.setPrivateKey(privateKey)
+  const publicKey = verifier.getPublicKey().toString("base64url")
+  assert.equal(verifier.getPrivateKey().length, 31)
+  const saved = JSON.stringify({ publicKey, privateKey: privateKey.toString("base64url") })
+  for (let boot = 0; boot < 2; boot++) {
+    const config = await resolvePersistentWebPushConfig({
+      env: { PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key" },
+      store: { getOrCreate: async () => saved },
+    })
+    assert.equal(config.enabled, true)
+    assert.equal(config.publicKey, publicKey)
+    assert.deepEqual(Buffer.from(config.privateKey!, "base64url"), Buffer.concat([Buffer.alloc(1), privateKey]))
+  }
+})
+
+
+for (const invalidKey of ["zero", "mismatched"] as const) {
+  test(`a stored pair with a ${invalidKey} private scalar is invalid without rotation`, async () => {
+    const key = createECDH("prime256v1")
+    key.setPrivateKey(Buffer.alloc(31, 7))
+    const privateKey = invalidKey === "zero" ? Buffer.alloc(32) : Buffer.alloc(31, 8)
+    const saved = JSON.stringify({ publicKey: key.getPublicKey().toString("base64url"), privateKey: privateKey.toString("base64url") })
+    let calls = 0
+    const config = await resolvePersistentWebPushConfig({
+      env: { PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key" },
+      store: { getOrCreate: async () => { calls++; return saved } },
+    })
+    assert.equal(config.enabled, false)
+    assert.equal(config.unavailableReason, "Invalid stored web push key pair")
+    assert.equal(config.privateKey, null)
+    assert.equal(config.publicKey, null)
+    assert.equal(calls, 1)
+  })
+}

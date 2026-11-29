@@ -55,7 +55,7 @@ type TestServer = Awaited<ReturnType<typeof startServer>> & {
 
 interface SpotifyManifest {
   connector_id: string;
-  streams: { name: string }[];
+  streams: { name: string; description?: string }[];
 }
 
 interface ParResponse {
@@ -175,24 +175,29 @@ test("security: consent-risk disclosure invariants", async (t) => {
 
         // The HTML SHALL NOT render a bare `*` as a stream name.
         assert.equal(
-          html.includes('<span class="hosted-ui-stream-name">*</span>'),
+          /<span[^>]*>\s*\*\s*<\/span>/.test(html),
           false,
           "consent HTML rendered a bare `*` as if it were a precise stream name"
         );
 
         // The HTML SHALL indicate that all streams for the source are in scope.
-        const lower = html.toLowerCase();
-        assert.ok(lower.includes("all streams"), 'consent HTML SHALL include an explicit "all streams" disclosure');
+        const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
+        assert.ok(kinds);
+        assert.match(kinds, /class="hosted-ui-warning"/);
+        assert.match(kinds, /<span aria-hidden="true">!<\/span>/);
+        assert.equal((html.match(/Kinds it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
+        const lower = kinds.toLowerCase();
+        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} kinds of records this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
 
         // The resolved stream count and resolved stream names SHALL appear when
         // the source manifest is known.
         assert.ok(
-          html.includes(`(${spotifyManifest.streams.length})`),
+          kinds.includes(`All ${spotifyManifest.streams.length} kinds`),
           `consent HTML SHALL include the resolved stream count (${spotifyManifest.streams.length})`
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            html.includes(`<span class="hosted-ui-stream-name">${stream.name}</span>`),
+            kinds.includes(`<span>${stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</span>`),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }
@@ -201,7 +206,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
   );
 
   await t.test(
-    "continuous-access request renders a distinct long-lived-access warning with no-expiry disclosure",
+    "continuous-access request warns without inferring an unknown expiry",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
@@ -212,19 +217,23 @@ test("security: consent-risk disclosure invariants", async (t) => {
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(par.request_uri)}`);
         assert.equal(consentResp.status, 200);
         const html = await consentResp.text();
-        const lower = html.toLowerCase();
+        const duration = html.match(/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/)?.[0];
+        assert.ok(duration);
+        assert.match(duration, /<span aria-hidden="true">!<\/span>/);
+        assert.equal((html.match(/Ongoing access/g) ?? []).length, 1, "say the ongoing warning once");
+        const lower = duration.toLowerCase();
 
         assert.ok(
-          lower.includes("continuous access"),
+          lower.includes("ongoing access"),
           "consent HTML SHALL include a distinct continuous-access affordance"
         );
         assert.ok(
-          lower.includes("no explicit expiry"),
-          "consent HTML SHALL state that the requested access has no explicit expiry when no retention bound is present"
+          !lower.includes("no explicit expiry") && !lower.includes("until you remove it"),
+          "consent HTML SHALL not infer a known expiry from an omitted expiry"
         );
         // The affordance SHALL be a distinct visual block, not just a key/value row.
         assert.ok(
-          html.includes('class="hosted-ui-warning"'),
+          duration.includes('class="hosted-ui-warning"'),
           "consent HTML SHALL render the continuous-access warning as a distinct affordance"
         );
       });

@@ -80,6 +80,7 @@ async function installService(worldDir: string, dataDir: string) {
   const registered: string[] = []
   const registry = createWorldRegistry(worldDir, repo, key => `// ${key}\n`)
   const service = install.createConnectorInstallService({
+    catalogTtlMs: 0,
     catalogFallbackWaitMs: 50,
     catalogRetryQuietMs: 0,
     dataDir,

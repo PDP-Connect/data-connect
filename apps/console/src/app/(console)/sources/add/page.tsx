@@ -21,10 +21,12 @@ interface PageParams {
 export default async function AddSourcePage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
   let model: ReturnType<typeof buildAddSourceList>;
+  let existingAccountsUnavailable = false;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
     const read = await readAddSourceCatalog();
     notFresh = read.catalogNotFresh;
+    existingAccountsUnavailable = read.existingAccountsUnavailable;
     model = buildAddSourceList(read);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
@@ -44,6 +46,7 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
     <RecordroomShellWithPalette>
       <AddSourceTask>
         {setupError ? <p role="alert"><StateMark tone="attention">{setupError}</StateMark></p> : null}
+        {existingAccountsUnavailable ? <p role="alert"><StateMark tone="attention">Could not check which accounts you have added. Reload this page to try again.</StateMark></p> : null}
         <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} />
       </AddSourceTask>
     </RecordroomShellWithPalette>

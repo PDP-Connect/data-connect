@@ -11,7 +11,7 @@
  * reach the registry.
  *
  * Off by default. Accepted only when `PDPP_SCENE_WORLD=1` is in the server's
- * environment, so no production start can turn it on by passing options alone.
+ * environment and NODE_ENV is not production. A production start always refuses it.
  */
 
 import type { ConnectorCatalogEntry, ConnectorCatalogSnapshot, InstallArtifact } from "./connector-install/index.ts";
@@ -35,8 +35,8 @@ export function worldConnectorRegistrySeams(
   env: NodeJS.ProcessEnv = process.env
 ): Partial<NonNullable<WorldSeams["connectorRegistry"]>> {
   if (!seams?.connectorRegistry) return {};
-  if (env[SCENE_WORLD_ENV] !== "1") {
-    throw new Error(`World seams are refused: ${SCENE_WORLD_ENV}=1 is not set. They are for the scene world only.`);
+  if (env[SCENE_WORLD_ENV] !== "1" || env.NODE_ENV === "production") {
+    throw new Error(`World seams are refused: ${SCENE_WORLD_ENV}=1 is not set or NODE_ENV is production. They are for the scene world only.`);
   }
   return seams.connectorRegistry;
 }

@@ -32,7 +32,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
 
   let page: Awaited<ReturnType<typeof fetchSchedulesPage>>;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildSchedulePractice(params.demo) : null;
-  const connectorManifests = practice ? [] : await listConnectorManifests().catch(() => []);
+  const connectorManifests = practice ? [] : await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -71,7 +71,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   }
 
   const summaries = page.items;
-  const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances().catch(() => ({ data: [] })) : { data: [] };
+  const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name || "its device"]));
   const hasActiveRun = summaries.some(
     (s) => typeof s.schedule?.active_run_id === "string" && s.schedule.active_run_id.length > 0

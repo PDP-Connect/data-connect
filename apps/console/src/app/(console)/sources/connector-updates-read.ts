@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ServerReadTimeoutError } from "../lib/server-read.ts";
 import { existingSourcesByConnectorCatalog } from "../components/existing-sources-by-connector.ts";
 import { getConnectorInstallSnapshot } from "../lib/connector-install-client.ts";
 
@@ -18,7 +19,7 @@ export function withinDeadline<T>(read: Promise<T>, deadlineMs: number): Promise
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`The package catalog did not answer within ${deadlineMs} ms.`)),
+      () => reject(new ServerReadTimeoutError(`The package catalog did not answer within ${deadlineMs} ms.`)),
       deadlineMs
     );
   });

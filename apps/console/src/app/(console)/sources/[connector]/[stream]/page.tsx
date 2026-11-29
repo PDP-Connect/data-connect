@@ -1,3 +1,4 @@
+import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -190,7 +191,7 @@ export default async function StreamPage({
       // Declared presentation types for THIS stream's fields, so currency
       // minor-unit cells render as money (chase `amount` → `$30.00`). Soft:
       // a metadata read failure leaves cells on plain stringification.
-      getStreamMetadata(connectorId, streamName, { connectionId, connectorInstanceId }).catch(() => null),
+      optionalServerData(getStreamMetadata(connectorId, streamName, { connectionId, connectorInstanceId })),
     ]);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
@@ -275,7 +276,7 @@ export default async function StreamPage({
   // the existing empty-cell handling holds.
   const cellText = (record: StreamRecord, column: string): string => {
     const value = record.data?.[column];
-    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column]);
+    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data);
     if (formatted) {
       return formatted.text;
     }
@@ -420,7 +421,7 @@ export default async function StreamPage({
                           </tr>
                         </thead>
                         <tbody>
-                          <tr className="transition-colors hover:bg-muted/30">
+                          <tr className="hover:bg-muted/30">
                             {columns.map((c) => {
                               const display = cellText(r, c);
                               const rawValue = r.data?.[c];
@@ -622,7 +623,7 @@ function RecordCard({
       <dl className="pdpp-caption grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
-          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c]);
+          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);
           const structured = formatted ? null : formatStructuredCell(raw);
           const dateValue = isDateValue(raw) ? raw : null;
           let v: string;

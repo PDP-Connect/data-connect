@@ -24,6 +24,7 @@ export interface PackageRow {
 
 export interface PackageRowsInput {
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly existingAccountsUnavailable?: boolean;
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
 }
@@ -39,7 +40,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
     if (!lifecycle?.installed) continue;
     const model = connectorInstallRowModel(entry, lifecycle);
     rows.push({
-      canUninstall: (input.existingConnectionCounts[entry.connectorKey] ?? 0) === 0,
+      canUninstall: !input.existingAccountsUnavailable && (input.existingConnectionCounts[entry.connectorKey] ?? 0) === 0,
       connectorId: model.connectorId,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,

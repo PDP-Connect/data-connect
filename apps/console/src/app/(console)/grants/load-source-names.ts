@@ -36,8 +36,8 @@ export async function loadSourceNames(): Promise<Map<string, string>> {
       cursor = page.next_cursor;
       seen.add(cursor);
     } while (cursor);
-  } catch {
-    return new Map();
+  } catch (error) {
+    throw error;
   }
   return finish();
 }

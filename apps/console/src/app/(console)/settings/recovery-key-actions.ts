@@ -14,10 +14,6 @@ const WRONG = "That password isn't right."
 const NOT_SET = "Choose a password first."
 const TOO_MANY = "Too many tries. Wait a little, then try again."
 
-function actionMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Unexpected recovery kit export failure."
-}
-
 /**
  * The password goes straight to the client function for this one call. It is
  * never logged, stored or returned, and no result carries it.
@@ -38,6 +34,7 @@ export async function exportRecoveryKitAction(password: string): Promise<ExportR
         return { message: WRONG, ok: false, reason: "wrong" }
       }
     }
-    return { message: actionMessage(err), ok: false, reason: "failed" }
+    console.error("[recovery-key] Export failed", err)
+    return { message: "Could not create the recovery key. Try again.", ok: false, reason: "failed" }
   }
 }

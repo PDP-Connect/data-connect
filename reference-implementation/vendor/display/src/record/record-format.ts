@@ -50,6 +50,7 @@ export type FormattedRecordFieldValue =
   | { kind: "plain"; text: string };
 
 function normalizeType(value: unknown): string | null {
+  if (value && typeof value === "object") value = (value as {type?: unknown}).type;
   if (typeof value !== "string") {
     return null;
   }
@@ -57,10 +58,19 @@ function normalizeType(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function formatDollars(n: number): FormattedAmount {
-  const positive = n >= 0;
-  const sign = positive ? "" : "-";
-  return { text: `${sign}$${Math.abs(n).toFixed(2)}`, positive };
+/** ISO codes only: Intl otherwise accepts made-up three-letter codes. */
+export function declaredCurrency(declaration: unknown, data: Record<string, unknown> = {}): string | undefined {
+  if (!declaration || typeof declaration !== "object") return undefined;
+  const meta = declaration as {currency?: unknown; currencyField?: unknown};
+  const raw = typeof meta.currency === "string" ? meta.currency : typeof meta.currencyField === "string" ? data[meta.currencyField] : undefined;
+  if (typeof raw !== "string") return undefined;
+  const code = raw.trim().toUpperCase();
+  return Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
+}
+function formatMoney(n: number, currency?: string): FormattedAmount {
+  return { positive: n >= 0, text: currency
+    ? new Intl.NumberFormat("en-US", {style: "currency", currency}).format(n)
+    : n.toFixed(2) };
 }
 
 /**
@@ -70,7 +80,7 @@ function formatDollars(n: number): FormattedAmount {
  * which case the caller keeps its plain rendering. No magnitude heuristic: an
  * undeclared field is never guessed at here.
  */
-export function formatDeclaredAmount(value: unknown, declaredType: unknown): FormattedAmount | null {
+export function formatDeclaredAmount(value: unknown, declaredType: unknown, data: Record<string, unknown> = {}): FormattedAmount | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
   }
@@ -78,11 +88,12 @@ export function formatDeclaredAmount(value: unknown, declaredType: unknown): For
   if (!declared) {
     return null;
   }
+  if (declared === "currency_major_units") return formatMoney(value, declaredCurrency(declaredType, data));
   if (MINOR_UNITS_TYPE_RE.test(declared)) {
-    return formatDollars(value / 100);
+    return formatMoney(value / 100, declaredCurrency(declaredType, data));
   }
   if (MILLI_UNITS_TYPE_RE.test(declared)) {
-    return formatDollars(value / 1000);
+    return formatMoney(value / 1000, declaredCurrency(declaredType, data));
   }
   return null;
 }
@@ -143,9 +154,10 @@ export function formatRecordFieldValue(
   value: unknown,
   fieldName: string,
   declaredType: unknown,
-  schemaType?: unknown
+  schemaType?: unknown,
+  data: Record<string, unknown> = {}
 ): FormattedRecordFieldValue | null {
-  const amount = formatDeclaredAmount(value, declaredType);
+  const amount = formatDeclaredAmount(value, declaredType, data);
   if (amount) {
     return { kind: "amount", positive: amount.positive, text: amount.text };
   }
@@ -169,11 +181,11 @@ export function formatRecordFieldValue(
 /** True when the declared type names a monetary unit this module formats. */
 export function isMonetaryDeclaredType(declaredType: unknown): boolean {
   const declared = normalizeType(declaredType);
-  return declared !== null && (MINOR_UNITS_TYPE_RE.test(declared) || MILLI_UNITS_TYPE_RE.test(declared));
+  return declared !== null && (declared === "currency_major_units" || MINOR_UNITS_TYPE_RE.test(declared) || MILLI_UNITS_TYPE_RE.test(declared));
 }
 
 interface StreamMetadataLike {
-  field_capabilities?: Record<string, { type?: unknown } | null | undefined> | null;
+  field_capabilities?: Record<string, { type?: unknown; currency?: string; currency_field?: string } | null | undefined> | null;
 }
 
 /**
@@ -187,11 +199,11 @@ export function deriveDeclaredFieldTypes(metadata: StreamMetadataLike | null | u
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
-  const entries: Array<readonly [string, string]> = [];
+  const entries: Array<readonly [string, DeclaredFieldTypes[string]]> = [];
   for (const [name, cap] of Object.entries(raw)) {
     const type = normalizeType(cap?.type);
     if (type) {
-      entries.push([name, type]);
+      entries.push([name, cap?.currency || cap?.currency_field ? {type, currency: cap.currency, currencyField: cap.currency_field} : type]);
     }
   }
   return Object.fromEntries(entries);

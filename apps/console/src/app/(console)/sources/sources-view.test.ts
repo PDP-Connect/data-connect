@@ -120,7 +120,7 @@ test("sources rows link to their own page and use the shared keyboard menu", asy
   ]);
   assert.match(
     src,
-    /<Link aria-label=\{`Open \$\{instance\.displayName\}`\} className="rr-s-row__link" href=\{instance\.detailHref\}>/
+    /<Row href=\{instance\.detailHref\}/
   );
   assert.match(src, /import \{ Menu \} from "@base-ui\/react\/menu"/);
   assert.match(src, /<Menu\.Trigger aria-label=\{`More actions for \$\{instance\.displayName\}`\}/);
@@ -144,7 +144,8 @@ test("View this device links to the data source page when the list has no device
   };
   const html = renderSourcesView([local]);
   assert.ok(html.includes(`href="${local.detailHref}"`));
-  assert.match(renderedCopy(html), /View this device/);
+  // message-order-3: optional actions are in the row menu.
+  assert.match(renderedCopy(html), /More actions/);
 });
 
 // DIRECTION.md, “Data sources /sources”: a successful row action links to the returned sync detail.
@@ -273,7 +274,8 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
   assert.ok(renamed, "the mixed sample must hold a renamed row");
   assert.equal(renamed.listKind, "Signal");
   const html = renderSourcesView([renamed]);
-  assert.match(html, /<span class="[^"]*rr-s-row__kind[^"]*"[^>]*>Signal<\/span>/);
+  // message-order-3: the second line contains state only.
+  assert.doesNotMatch(html, /Signal · /);
   const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
@@ -308,7 +310,8 @@ test("the filter appears only for more than ten rows, labelled by its placeholde
 });
 
 // DIRECTION.md, Values (changed 2026-11-25) and lead decision (list-pictures 6): every row button is outlined.
-test("a row action is filled only when something needs the person, quiet otherwise", () => {
+// round-4.md: only the first attention action is filled.
+test("only the first needed row action is filled", () => {
   for (const scenario of ["mixed", "healthy", "attention"] as const) {
     const { instances } = seededViews(scenario);
     const html = renderSourcesView(instances);
@@ -320,7 +323,7 @@ test("a row action is filled only when something needs the person, quiet otherwi
     }
     const needed = instances.filter((instance) => instance.statusWords.action && instance.statusWords.needsYou).length;
     const quiet = rowButtons.filter((className) => /pdpp-btn--ghost/.test(className)).length;
-    assert.equal(rowButtons.length - quiet, needed, `${scenario}: filled row actions are exactly the needed ones`);
+    assert.equal(rowButtons.length - quiet, Math.min(needed, 1), `${scenario}: only the first needed action is filled`);
   }
 });
 
@@ -371,7 +374,9 @@ test("only disconnected data sources: say so and show them, never an empty page 
   // Round 8 (F37): "disconnected" once in the summary and once in the row, not in a line and a note as well.
   assert.ok((one.match(/disconnected/gi) ?? []).length <= 2, "summary and row only");
   assert.doesNotMatch(one, /No data sources on this page/);
-  assert.match(one, /<details[^>]*\bopen\b[^>]*>\s*<summary>Disconnected · 1/);
+  // message-order-3: disconnected rows are visible in a plain group.
+  assert.match(one, /<h2[^>]*>Disconnected<\/h2>/);
+  assert.doesNotMatch(one, /<details/);
   const two = renderSourcesView([{ ...base, id: "gone", revoked: true }, { ...base, id: "gone-2", revoked: true }]);
   assert.match(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
@@ -392,4 +397,29 @@ test("a source waiting for a security code leads to the sync where the code is e
   };
   const html = renderSourcesView(toSourcesView([waiting], { now: NOW }));
   assert.match(html, /<a[^>]*href="\/syncs\/run-code"[^>]*>Enter the code<\/a>/);
+});
+
+
+test("attention comes first, unknown counts and list schedules stay out", () => {
+  const { instances } = seededViews("mixed");
+  const active = instances.filter(row => !row.archived && !row.revoked && !row.setupFailed);
+  const needs = active.find(row => row.statusWords.needsYou);
+  const quiet = active.find(row => !row.statusWords.needsYou);
+  assert.ok(needs && quiet);
+  const html = renderSourcesView([{ ...quiet, recordsLabel: "—" }, { ...needs, recordsLabel: "—" }]);
+  assert.ok(html.indexOf("Needs you") < html.indexOf(needs.displayName));
+  assert.ok(html.indexOf(needs.displayName) < html.indexOf(quiet.displayName));
+  assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
+});
+
+test("round-4: the source menu is the row's only navigation affordance", () => {
+  const {instances} = seededViews("mixed");
+  assert.doesNotMatch(renderSourcesView(instances), /rr-g-row__chevron/);
+});
+
+test("a short page with a continuation keeps its local filter", () => {
+  const { instances } = seededViews("healthy");
+  const html = renderSourcesView(instances.slice(0, 1), true);
+  assert.match(html, /id="sources-filter"/);
+  assert.match(html, /Filtering the 1 data sources on this page/);
 });

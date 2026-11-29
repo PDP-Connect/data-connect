@@ -1,0 +1,44 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Plain CSS: shared by the console grammar and server-rendered approvals. */
+:root {
+  --approval-font-family: var(--font-pdpp-sans, "Inter Variable"), ui-sans-serif, system-ui, sans-serif;
+  --approval-tracking: normal;
+  --approval-font-features: normal;
+  --approval-font-variations: normal;
+  --approval-optical-sizing: auto;
+  --approval-font-synthesis: none;
+  --approval-text-rendering: optimizeLegibility;
+  --approval-control-rendering: auto;
+  --approval-font-smoothing: antialiased;
+  --approval-font-stretch: 100%;
+  --approval-font-kerning: auto;
+  --approval-title-tracking: -0.022em;
+  --approval-intro-size: 14px;
+  --approval-intro-leading: 1.6;
+  --approval-intro-weight: 400;
+  --approval-row-weight: 500;
+  --approval-meta-weight: 400;
+  --approval-action-leading: 24px;
+  --approval-title-size: 24px;
+  --approval-title-weight: 600;
+  --approval-title-leading: 1.2;
+  --approval-row-size: 15px;
+  --approval-row-leading: 22px;
+  --approval-meta-size: 13px;
+  --approval-meta-leading: 20px;
+  --approval-action-size: 15px;
+  --approval-action-weight: 600;
+  --approval-control-size: 14px;
+  --approval-control-weight: 500;
+}
+
+/* Match the console's existing narrow-screen body scale. */
+@media (max-width: 860px) {
+  :root {
+    --approval-intro-size: 16px;
+  }
+}

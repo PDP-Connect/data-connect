@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { unstable_rethrow, redirect } from "next/navigation";
 import { ListPage } from "../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { DayCut } from "../history/day-cut-client.tsx";
@@ -18,6 +18,6 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (params.peek) redirect(`/syncs/${encodeURIComponent(params.peek)}`);
   let model: Awaited<ReturnType<typeof loadSyncHistory>>;
   try { model = await loadSyncHistory(params); }
-  catch { return <RecordroomShellWithPalette><ListPage title="Sync history"><p>This could not be loaded. <Link href="/syncs">Try again</Link>.</p></ListPage></RecordroomShellWithPalette>; }
-  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
+  catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Sync history"><p>This could not be loaded. <Link href="/syncs">Try again</Link>.</p></ListPage></RecordroomShellWithPalette>; }
+  return <RecordroomShellWithPalette><DayCut /><LivePoller enabled={model.now.length > 0} /><DailySyncsView runs={model.runs} moreRuns={model.moreRuns} rows={model.history.mode === "days" ? model.history.data : []} sources={model.sources} current={model.now} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierSyncDays.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
 }

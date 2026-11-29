@@ -448,8 +448,8 @@ test("the title answers first run, one or many needs, sync, current data, and a 
     "Syncing 2 data sources",
   );
 
-  // DIRECTION.md, Home: rows 18 and 19 are the only all-current evidence.
-  const current = [statusSource(18, "Pocket"), statusSource(19, "Spotify")];
+  // A one-time import does not prove currentness.
+  const current = [statusSource(19, "Spotify")];
   assert.equal(
     buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: current } })).title,
     "Everything is up to date",
@@ -677,7 +677,7 @@ test("each seeded sample's counts agree with its own rows", () => {
   assert.ok(words.some((status) => status.row === 18));
   // Calm shows the calm title, so no calm row syncs; "Syncing <name>" stays pinned by its own test.
   assert.ok(words.every((status) => status.row !== 11));
-  assert.equal(buildHomeViewModel(buildDemoInputs("calm", HREFS)).title, "Everything is up to date");
+  assert.equal(buildHomeViewModel(buildDemoInputs("calm", HREFS)).title, "Nothing needs you");
   // A paused row would stop the calm title, so calm has none.
   assert.ok(words.every((status) => status.row !== 10));
   assert.ok(words.every((status) => !status.needsYou));
@@ -1127,4 +1127,55 @@ test("the empty Data sources line agrees with what is listed above", async () =>
   assert.equal(sourcesEmptyLine({ needingSources: [{ name: "A" }, { name: "B" }, { name: "C" }], total: 3 }), "All 3 are listed above under Needs you.");
   assert.equal(sourcesEmptyLine({ needingSources: [{ name: "Steam" }], total: 3 }), "The rest are not active.");
   assert.equal(sourcesEmptyLine({ needingSources: [], total: 1 }), "No active data sources.");
+});
+
+test("one-time imports alone or beside current sources keep a neutral headline", () => {
+  for (const sources of [[statusSource(18, "Pocket")], [statusSource(18, "Pocket"), statusSource(19, "Spotify")]]) {
+    assert.equal(buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } })).title, "Nothing needs you");
+    assert.match(sourceStatusWords(sources[0]!, { now: NOW }).words, /Imported/);
+    assert.equal(sources[0]!.total_records, 20);
+  }
+});
+
+
+test("Home uses the successful app-scoped read time and gives denied-only apps no last read", () => {
+  const inputs = base({ grants: [grant("a", "Atlas"), grant("b", "Beacon")] });
+  const registrations = inputs.appRegistrations!.map((app, index) => ({
+    ...app,
+    sources: app.sources.map((row) => ({ ...row, last_read_at: index === 0 ? SUCCESS : null })),
+  }));
+  const data = buildHomeViewModel({
+    ...inputs,
+    appRegistrations: registrations,
+    traces: [
+      trace("Atlas", "succeeded", SUCCESS),
+      trace("Atlas", "denied", "2026-11-24T11:59:00Z"),
+      trace("Beacon", "denied", "2026-11-24T11:59:00Z"),
+    ],
+  });
+  assert.equal(data.apps.find((app) => app.name === "Atlas")?.lastRead, "2 hours ago");
+  assert.equal(data.apps.find((app) => app.name === "Beacon")?.lastRead, null);
+});
+test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
+  for (const id of ["client_8f7150a998", "https://untrusted.example/oauth/client"]) {
+    const inputs = base({ grants: [grant("g", id)] });
+    const registrations = inputs.appRegistrations!.map((app) => ({
+      ...app,
+      client_name: id,
+      client_name_source: "client_id" as const,
+      return_host: null,
+    }));
+    const data = buildHomeViewModel({ ...inputs, appRegistrations: registrations });
+    assert.ok(data.apps.every((app) => !app.name.includes(id)));
+    assert.equal(
+      buildHomeViewModel({
+        ...inputs,
+        appRegistrations: registrations.map((app) => ({
+          ...app,
+          sources: app.sources.map((row) => ({ ...row, in_force: false, active_grant_ids: [] })),
+        })),
+      }).apps.length,
+      0,
+    );
+  }
 });

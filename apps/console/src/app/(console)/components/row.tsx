@@ -18,7 +18,7 @@
 
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { AriaAttributes, ReactNode } from "react";
 
 type Trailing =
   | { time: ReactNode; action?: never; control?: never }
@@ -26,7 +26,7 @@ type Trailing =
   | { time?: never; action?: never; control: ReactNode }
   | { time?: never; action?: never; control?: never };
 
-export type RowProps = Trailing & {
+export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   name: ReactNode;
   second?: ReactNode;
   mark?: ReactNode;
@@ -35,6 +35,9 @@ export type RowProps = Trailing & {
    * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
    */
   href?: string | undefined;
+  prefetch?: boolean;
+  /** A separate row menu already supplies the navigation affordance. */
+  showChevron?: boolean;
   /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
   external?: boolean | undefined;
   /** The list's add row ("+ Create a token"): the name in the accent colour after a plus. */
@@ -77,15 +80,16 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, mark, href, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
-  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable ? chevron : null);
+  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
     "data-row": label,
     "data-testid": testId,
     "data-tone": tone,
+    "aria-current": props["aria-current"],
   };
   const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
@@ -99,7 +103,7 @@ export function Row(props: RowProps) {
     );
   } else if (href) {
     row = (
-      <Link {...common} href={href} id={id}>
+      <Link {...common} href={href} id={id} prefetch={props.prefetch}>
         {inner}
       </Link>
     );

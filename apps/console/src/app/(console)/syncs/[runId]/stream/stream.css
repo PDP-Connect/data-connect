@@ -178,7 +178,7 @@ html:has(.pdpp-stream-dialog) {
   border-radius: 999px;
   box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 12%, transparent);
   backdrop-filter: blur(8px);
-  transition: background-color var(--duration-fast) var(--ease-standard);
+  transition: none;
 }
 
 /* A control that carries a word is a pill, not a circle (closing judge F8: the round glyph alone said nothing). */
@@ -194,13 +194,14 @@ html:has(.pdpp-stream-dialog) {
   line-height: 1;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .pdpp-stream-control-button:hover {
   background: var(--background);
 }
+}
 
 .pdpp-stream-control-button:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--primary) 50%, transparent);
-  outline-offset: 2px;
 }
 
 .pdpp-stream-keyboard-affordance {

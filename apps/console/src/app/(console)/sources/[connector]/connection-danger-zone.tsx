@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type ReactNode } from "react";
@@ -35,8 +36,6 @@ interface Props {
   neverConnected?: boolean;
   /** The connector is not installed: nothing that has to run it can start. */
   connectorNotInstalled?: boolean;
-  /** False when nothing has been copied: copying everything again would change nothing. */
-  hasRecords?: boolean;
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
@@ -44,9 +43,9 @@ export const sourceRemovalCopy = {
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string) =>
-		`Stops checking and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can.`,
+		`Stops checking and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can. Other accounts keep their own browser sessions.`,
 	delete: (name: string) =>
-		`Erases every record from ${name} on this computer. This cannot be undone. Apps keep any copies they already took.`,
+		`Erases every record from ${name} on this computer. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account. Other accounts keep their own browser sessions.`,
 };
 
 export function ConnectionDangerZone({
@@ -62,7 +61,6 @@ export function ConnectionDangerZone({
   inactive = false,
   neverConnected = false,
   connectorNotInstalled = false,
-  hasRecords = true,
 	initialDialog,
 }: Props) {
 	if (connectionId === null) {
@@ -75,7 +73,7 @@ export function ConnectionDangerZone({
 	}
 	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
 	// rows in the danger colour where they erase something, each with its consequence as the second line.
-	const reset = setupFailed || inactive || !hasRecords ? null : connectorNotInstalled ? (
+	const reset = setupFailed || inactive ? null : connectorNotInstalled ? (
 		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
 	) : (
 		<ResetSourceForm
@@ -266,9 +264,9 @@ function RevokeForm({
 					<form action={revokeConnectionAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
 						<input name="confirm_revoke" type="hidden" value="yes" />
-						<QuestionButtons onCancel={() => setOpen(false)}><Button tone="outlined" type="submit">
+						<QuestionButtons onCancel={() => setOpen(false)}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">
 							{label}
-						</Button></QuestionButtons>
+						</PendingButton></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}
@@ -323,12 +321,12 @@ function DeleteForm({
 								value={typed}
 							/>
 						</Field> : null}
-						<QuestionButtons onCancel={close}><Button tone="danger"
+						<QuestionButtons onCancel={close}><PendingButton tone="danger"
 							disabled={!confirmed}
 							type="submit"
-						>
+						 pendingLabel="Working…">
 							{activeRunId ? "Stop the sync and delete" : label}
-						</Button></QuestionButtons>
+						</PendingButton></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}

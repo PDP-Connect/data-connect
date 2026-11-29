@@ -27,6 +27,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     open: boolean;
     width: number;
     position: number;
+    startPosition: number;
     lastX: number;
     lastTime: number;
     velocity: number;
@@ -40,8 +41,12 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
   let backdropVisibility = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let suppressClick = false;
+  let captureTarget: Element | null = null;
+  let settling: { width: number; open: boolean } | null = null;
 
   function clearVisuals() {
+    if (drag && captureTarget?.hasPointerCapture?.(drag.id)) captureTarget.releasePointerCapture(drag.id);
+    captureTarget = null;
     if (actual) {
       actual.style.visibility = visibility;
     }
@@ -94,10 +99,13 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
 
   function settle(open: boolean) {
     const current = drag;
+    if (current && captureTarget?.hasPointerCapture?.(current.id)) captureTarget.releasePointerCapture(current.id);
+    captureTarget = null;
     drag = null;
     if (!(current && panel)) {
       return;
     }
+    settling = { width: current.width, open };
     suppressClick = true;
     const reduced = window?.matchMedia("(prefers-reduced-motion: reduce)").matches;
     panel.classList.add("rr-drag-settling");
@@ -105,6 +113,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     paint(open ? current.width : 0, current.width);
     const finish = () => {
       timer = undefined;
+      settling = null;
       // Avoid replaying the ordinary dialog entrance after the visual has settled.
       document.body.classList.add("rr-drag-committed");
       flushSync(() => commit(open));
@@ -113,11 +122,12 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     if (reduced) {
       finish();
     } else {
-      timer = setTimeout(finish, 200);
+      timer = setTimeout(finish, Number.parseFloat(window?.getComputedStyle(panel).transitionDuration ?? "0") * 1000);
     }
   }
 
-  function cancel() {
+  function cancel(event?: Event) {
+    if (event && "pointerId" in event && drag && event.pointerId !== drag.id) return;
     if (drag?.axis === "horizontal") {
       settle(drag.open);
     } else {
@@ -125,11 +135,14 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     }
   }
 
+  function lostCapture(event: PointerEvent) {
+    if (!captureTarget || !drag || drag.id !== event.pointerId) return;
+    captureTarget = null;
+    cancel(event);
+  }
+
   function down(event: PointerEvent) {
-    if (timer || drag) {
-      cancel();
-      return;
-    }
+    if (!event.isPrimary || drag) return;
     suppressClick = false;
     if (!isOpen()) {
       document.body.classList.remove("rr-drag-committed");
@@ -141,14 +154,27 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
       return;
     }
     const open = isOpen();
-    const width = Math.min(300, (window?.innerWidth ?? 0) * 0.84);
+    const width = settling?.width ?? Math.min(300, (window?.innerWidth ?? 0) * 0.84);
+    let startPosition = open ? width : 0;
+    if (timer && panel) {
+      const transform = window?.getComputedStyle(panel).transform ?? "none";
+      const matrix = transform.match(/^matrix\(([^)]+)\)/);
+      if (matrix) startPosition = width + Number(matrix[1]?.split(",")[4] ?? 0);
+      clearTimeout(timer);
+      timer = undefined;
+      settling = null;
+      panel.classList.remove("rr-drag-settling");
+      backdrop?.classList.remove("rr-drag-settling");
+      paint(startPosition, width);
+    }
     drag = {
       id: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
-      axis: "pending",
+      axis: panel ? "horizontal" : "pending",
       open,
       width,
-      position: open ? width : 0,
+      position: startPosition,
+      startPosition,
       lastX: event.clientX,
       lastTime: event.timeStamp,
       velocity: 0,
@@ -178,7 +204,11 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
       drag.lastX = event.clientX;
       drag.lastTime = event.timeStamp;
     }
-    drag.position = drawerDragPosition(drag.open, event.clientX - drag.start.x, drag.width);
+    if (!captureTarget && event.target instanceof window!.Element) {
+      captureTarget = event.target as Element;
+      captureTarget.setPointerCapture?.(drag.id);
+    }
+    drag.position = drawerDragPosition(false, drag.startPosition + event.clientX - drag.start.x, drag.width);
     paint(drag.position, drag.width);
   }
 
@@ -199,7 +229,6 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
   // touch-action on the whole page would steal gestures from nested controls.
   function touchMove(event: TouchEvent) {
     if (event.touches.length !== 1) {
-      cancel();
       return;
     }
     if (drag?.axis === "horizontal" && panel && event.cancelable) {
@@ -223,6 +252,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
   window.addEventListener("pointermove", move, true);
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", cancel, true);
+  window.addEventListener("lostpointercapture", lostCapture, true);
   window.addEventListener("touchmove", touchMove, {
     passive: false,
     capture: true,
@@ -239,6 +269,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     window.removeEventListener("pointermove", move, true);
     window.removeEventListener("pointerup", up, true);
     window.removeEventListener("pointercancel", cancel, true);
+    window.removeEventListener("lostpointercapture", lostCapture, true);
     window.removeEventListener("touchmove", touchMove, true);
     window.removeEventListener("click", click, true);
     window.removeEventListener("selectstart", selection, true);

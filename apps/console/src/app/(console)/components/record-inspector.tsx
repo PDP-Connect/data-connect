@@ -204,10 +204,11 @@ export function RecordInspector({ fieldLabels = {}, streamLabel = null, fieldSch
       </SheetHead>
       <SheetBody>
         {record.error ? (
-          <p className="rr-x-warn__msg">This could not be loaded. Try again.</p>
+          <p className="rr-x-warn__msg">This could not be loaded. Reload this page to try again.</p>
         ) : (
           <RecordBody blobAffordance={blob ?? undefined} data={readableBody} declaredTypes={declaredTypes} fieldLabels={{ ...fieldLabels }} stream={record.stream} />
         )}
+        {withheld.length > 0 ? <p>Some fields are hidden because this view does not allow access to them.</p> : null}
         {blob ? <BlobAffordanceView affordance={blob} mimeType={blobMime} /> : null}
         {relationGroups.length > 0 ? (
           <div className="rr-x-rel">

@@ -45,6 +45,8 @@ const NOT_YET_MOVED = new Set<string>([
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+  // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
+  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   "(console)/connect/page.tsx": [115, 81, 0, 0, 24],
   "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],
@@ -66,7 +68,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/explore/page.tsx": [7, 4, 0, 8, 0],
+  "(console)/explore/page.tsx": [7, 4, 0, 6, 0],
   "(console)/grants/[grantId]/page.tsx": [10, 5, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
   "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
@@ -84,22 +86,23 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/settings/remote-access/page.tsx": [113, 81, 0, 0, 23],
   "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
   "(console)/settings/technical/page.tsx": [113, 81, 0, 0, 23],
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [17, 7, 0, 3, 0],
+  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [5, 4, 0, 2, 0],
   "(console)/sources/[connector]/[stream]/health/page.tsx": [27, 17, 3, 1, 0],
   "(console)/sources/[connector]/[stream]/page.tsx": [43, 23, 3, 0, 0],
   "(console)/sources/[connector]/page.tsx": [183, 172, 2, 13, 16],
   "(console)/sources/[connector]/technical/page.tsx": [183, 172, 2, 13, 16],
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 4],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 0],
-  "(console)/sources/page.tsx": [9, 6, 1, 2, 10],
-  "(console)/sources/technical/history/page.tsx": [30, 17, 1, 0, 2],
+  "(console)/sources/page.tsx": [9, 6, 0, 1, 10],
+  "(console)/sources/technical/history/page.tsx": [26, 16, 1, 0, 2],
   "(console)/stream-playground/page.tsx": [59, 39, 0, 1, 10],
   "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],
   "(console)/syncs/[runId]/stream/page.tsx": [56, 38, 0, 1, 11],
   "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
-  "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 4],
-  "(console)/syncs/page.tsx": [2, 1, 0, 0, 3],
-  "consent/page.tsx": [2, 15, 0, 2, 2],
+  "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 2],
+  "(console)/syncs/page.tsx": [2, 1, 0, 0, 1],
+  // Long kind descriptions expand with a button, leaving only the existing native disclosures.
+  "consent/page.tsx": [2, 14, 0, 2, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 
@@ -127,7 +130,6 @@ const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
   "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
   "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": "the page file holds the record panels; not split yet",
   "(console)/sources/[connector]/[stream]/health/page.tsx": "the page file holds the check tables; not split yet",
   "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
 };

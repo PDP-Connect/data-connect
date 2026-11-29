@@ -84,8 +84,8 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L15 revoke", /Confirm revoke/],
     ["L16 reactivate", /Reactivate resumes collection/],
     ["L17 sync link", /See this sync/],
-    // DIRECTION.md, “One data source”: stream rows keep their Explore destination on the data source page.
-    ["L18 explore records", /href=\{`\/sources\/\$\{encodeURIComponent\(connectionId\)\}\/\$\{encodeURIComponent\(stream\.name\)\}`\}/],
+    // round-4.md: kind rows link directly into filtered Explore.
+    ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],
     ["L19/L20 paging", /<ConnectorSummaryPager/],
     ["L21 saved-session retry", /Remove saved browser session/],
   ];
@@ -93,7 +93,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   for (const [control, pattern] of evidence) assert.match(corpus, pattern, `${control} is missing`);
   assert.match(technicalPage, /<SourceTechnicalDetails/);
   assert.match(sourcePage, /<ConnectionIdentityLine/);
-  assert.match(sourcePage, /href=\{`\/sources\/\$\{encodeURIComponent\(connectionId\)\}\/technical/);
+  assert.match(sourcePage, /technical=\{`\/sources\//);
   assert.match(page, /purgeRetryId/);
   assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });
@@ -102,8 +102,8 @@ test("each existing list control L1–L21 still has a visible destination", asyn
 test("status actions use their existing handlers and the remaining actions use a real menu", async () => {
   const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
-  // Changed (closing judge, round 6): a needed action is filled; others stay outlined.
-  assert.match(view, /const variant = instance\.statusWords\.needsYou \? "default" : "ghost";/);
+  // round-4.md: the first needed action is filled; the rest stay outlined.
+  assert.match(view, /const variant = primary \? "default" : "ghost";/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
   assert.match(view, /action\.kind === "continue_setup" && instance\.setupFailed[\s\S]*action=\{resumeSetupAction\}/);

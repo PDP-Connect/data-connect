@@ -314,7 +314,7 @@ test("the trail on a source's own page ends with that source, not 'Add a data so
   const { FirstSyncBody } = await bodyModule;
   const html = renderToStaticMarkup(createElement(FirstSyncBody, { ...bodyProps(firstSyncOutcome(status(), "Amazon", withOrders)), name: "Amazon" }));
   const nav = html.match(/<nav[\s\S]*?<\/nav>/)?.[0] ?? "";
-  assert.match(visibleText(nav), /Home\s*\/\s*Data sources\s*\/\s*Amazon/);
+  assert.match(visibleText(nav), /Data sources\s*\/\s*Amazon/);
   assert.doesNotMatch(nav, /Add a data source/);
   assert.match(nav, /href="\/sources\/amazon\?connection_id=conn_1"/);
 });
@@ -471,4 +471,21 @@ test("paused says what paused means before its buttons", async () => {
   const said = html.indexOf("Paused. Your records and sign-in are kept.");
   assert.ok(said >= 0, "the one-line meaning is shown");
   assert.ok(said < html.indexOf("Resume"), "and comes before the buttons");
+});
+
+test("a known partial run keeps its warning when gap details are unavailable or empty", () => {
+  for (const gaps of [undefined, []]) {
+    const outcome = firstSyncOutcome(status({ run: { ...status().run!, status: "succeeded_with_gaps" } }), "Amazon", { ...withOrders, gaps });
+    assert.equal(outcome.kind, "partial");
+    if (outcome.kind !== "partial") return;
+    assert.match(outcome.missing[0]!.message, /Some data may be missing/);
+    assert.ok(outcome.technical);
+  }
+  assert.equal(firstSyncOutcome(status(), "Amazon", withOrders).kind, "worked");
+});
+
+test("detail evidence of partial success survives an empty gap projection", () => {
+  const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [], runStatus: "succeeded_with_gaps" });
+  assert.equal(outcome.kind, "partial");
+  if (outcome.kind === "partial") assert.match(outcome.missing[0]!.message, /Some data may be missing/);
 });

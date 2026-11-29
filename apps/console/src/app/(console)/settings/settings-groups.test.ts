@@ -23,3 +23,24 @@ test("a row's status goes under its label", () => {
   const row = readFileSync(new URL("../components/row.tsx", import.meta.url), "utf8");
   assert.match(row, /<span className="rr-g-row__name">\{name\}<\/span>\s*\{second \? <span className="rr-g-row__second">/);
 });
+
+function group(label: string) {
+  return page.split(`<RowGroup label="${label}">`)[1]?.split("</RowGroup>")[0] ?? "";
+}
+
+test("Settings places tools and pairing under their tasks", () => {
+  assert.equal(page.includes('label="Advanced"'), false);
+  assert.ok(group("Access and alerts").includes("<DesktopPairingSetting"));
+  for (const name of [
+    "Tokens for scripts and tools",
+    "Collectors on your devices",
+    "Webhooks",
+    "Sign-in apps for data sources",
+  ]) {
+    assert.ok(group("Tools and integrations").includes(name), name);
+  }
+  assert.ok(group("Help and checks").includes('name="Server checks"'));
+  const updates = group("Updates");
+  assert.ok(updates.includes("Data source updates"));
+  assert.equal(updates.includes("<DeveloperModeSetting"), false);
+});

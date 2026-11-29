@@ -94,7 +94,7 @@ export const PATTERNS = {
  */
 export function filledButtons(source: string): number {
   const brand = tags(source, "IcButton").filter((tag) => !/\bvariant=/.test(tag) || /variant="(?:default|human)"/.test(tag)).length;
-  const button = tags(source, "Button").filter((tag) => !/\btone=/.test(tag) || /\btone=(?:"filled"|\{[^}]*"filled")/.test(tag)).length;
+  const button = [...tags(source, "Button"), ...tags(source, "PendingButton")].filter((tag) => !/\btone=/.test(tag) || /\btone=(?:"filled"|\{[^}]*"filled")/.test(tag)).length;
   return brand + button + count(source, /buttonClass\(\{[^)]*\btone: [^,}]*"filled"/g);
 }
 

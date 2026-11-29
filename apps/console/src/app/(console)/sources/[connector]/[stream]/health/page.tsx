@@ -69,7 +69,7 @@ export default async function StreamHealthPage({
       connection.connector_id
     );
     const [manifests, streamHealthResult] = await Promise.all([
-      listConnectorManifests().catch(() => []),
+      listConnectorManifests(),
       streamHealth(connectorId, streamName, {
         connectorInstanceId: connectorInstanceIdForConnection(connection),
         sampleSize,

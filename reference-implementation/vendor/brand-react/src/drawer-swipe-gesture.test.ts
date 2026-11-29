@@ -34,21 +34,23 @@ test("both Android edge zones, desktop widths, and non-touch input are excluded"
   assert.equal(canStartDrawerDrag(100, 390, "pen"), false);
 });
 
-test("position follows travel one for one and clamps in either direction", () => {
+test("position follows travel with friction past either boundary", () => {
   assert.equal(drawerDragPosition(false, 123, 300), 123);
-  assert.equal(drawerDragPosition(false, -50, 300), 0);
-  assert.equal(drawerDragPosition(false, 500, 300), 300);
+  assert.equal(drawerDragPosition(false, -50, 300), -10);
+  assert.equal(drawerDragPosition(false, 500, 300), 340);
   assert.equal(drawerDragPosition(true, -123, 300), 177);
-  assert.equal(drawerDragPosition(true, -500, 300), 0);
-  assert.equal(drawerDragPosition(true, 50, 300), 300);
+  assert.equal(drawerDragPosition(true, -500, 300), -40);
+  assert.equal(drawerDragPosition(true, 50, 300), 310);
 });
 
-test("release uses half distance or velocity toward open; a held flick expires", () => {
+test("release uses signed flick before half distance; a held flick expires", () => {
   assert.equal(drawerDragRelease(150, 300, 0), false);
   assert.equal(drawerDragRelease(151, 300, 0), true);
   assert.equal(drawerDragRelease(20, 300, 0.41), true);
-  assert.equal(drawerDragRelease(20, 300, 0.4), false);
-  assert.equal(drawerDragRelease(20, 300, -0.8), false);
+  assert.equal(drawerDragRelease(20, 300, 0.11), false);
+  assert.equal(drawerDragRelease(250, 300, -0.12), false);
+  assert.equal(drawerDragRelease(20, 300, 0.12), true);
+  assert.equal(drawerDragRelease(250, 300, -0.11), true);
   assert.equal(drawerReleaseVelocity(50, 100, 50), 0.5);
   assert.equal(drawerReleaseVelocity(50, 100, 101), 0);
   assert.equal(drawerReleaseVelocity(50, 0, 0), 0);

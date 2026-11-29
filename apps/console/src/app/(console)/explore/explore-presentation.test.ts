@@ -61,9 +61,9 @@ test("one data-source list keeps account toggles above their own kind toggles", 
   );
 });
 
-test("Explore titles prefer a title, then human text, then the kind", () => {
+test("Explore titles use a declared title or the kind (round-6)", () => {
   assert.equal(exploreRecordTitle(entry({ kind: "generic", title: "My title" })), "My title");
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] })), "A readable sentence");
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Message", name: "body", value: "A readable sentence" }] })), "Top artists");
   assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: [{ label: "Is self", name: "is_self", value: "true" }, { label: "Count", name: "count", value: "145" }] })), "Top artists");
 });
 
@@ -74,7 +74,7 @@ test("Explore titles skip raw lists and objects, whatever the field order", () =
     { label: "Images", name: "images", value: '{"url":"https://example.test/a.jpg"}' },
     { label: "Name", name: "name", value: "Taylor Swift" },
   ];
-  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields })), "Taylor Swift");
+  assert.equal(exploreRecordTitle(entry({ kind: "generic", fields })), "Top artists");
   assert.equal(exploreRecordTitle(entry({ kind: "generic", fields: fields.slice(0, 3) })), "Top artists");
 });
 
@@ -140,4 +140,12 @@ test("empty and failed Explore demos contain no record decorations", () => {
     assert.equal(data.peek, null);
     assert.deepEqual(data.streamSeeAllLinks, []);
   }
+});
+
+// round-4.md: raw identifiers and empty-name placeholders must fall back to the kind.
+test("record names reject placeholders, identifiers and field-name values", () => {
+  for (const title of ["(no name)", "g-user_id", "550e8400-e29b-41d4-a716-446655440000"]) {
+    assert.equal(exploreRecordTitle({ stream: "user_stats", preview: {kind: "generic", title} }), "User stats");
+  }
+  assert.equal(exploreRecordTitle({stream: "user", preview: {kind: "generic", fields: [{name: "login", label: "Login", value: "login"}]}}), "User");
 });

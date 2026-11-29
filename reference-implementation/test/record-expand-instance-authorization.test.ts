@@ -201,6 +201,14 @@ async function runAuthorizationScenario(backend: "sqlite" | "postgres"): Promise
     // serves those frozen grants.
     await registerConnector(manifest);
 
+    const parentOnlyGrant = {streams: [{name: "parents", instance_ids: [instanceA], fields: ["title"]}]};
+    await assert.rejects(
+      () => getRecord(targetA, "parents", "parent-1", parentOnlyGrant, manifest, {expand: "featured_child"}),
+      (error: unknown) => error instanceof Error && "code" in error && error.code === "insufficient_scope",
+    );
+    const parentWithoutParts = await getRecord(targetA, "parents", "parent-1", parentOnlyGrant, manifest, {});
+    assert.equal(parentWithoutParts.expanded, undefined);
+
     const wrongChildInstanceGrant = {
       streams: [
         { fields: ["id", "title"], instance_ids: [instanceA], name: "parents" },

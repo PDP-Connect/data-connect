@@ -213,9 +213,10 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /Longview wants to read your data/);
+    assert.match(html, /<h1[^>]*>Longview wants to read your data<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
-    assert.match(html, /It will read 1 kind of record from Spotify\./);
+    assert.match(html, /Kinds of records[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
+    assert.equal((html.match(/<span aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
     // RAISE-RULES 7: Allow and Don't allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
     assert.doesNotMatch(
@@ -241,7 +242,10 @@ test("hosted-ui: reviewed /consent keeps the same words and folds protocol facts
     assert.equal(resp.status, 200);
     // server-consent.md #1 and #2: reviewed approval repeats the owner copy and hides protocol facts.
     assert.match(html, /Longview wants to read your data/);
-    assert.match(html, /<summary>Details<\/summary>/);
+    // message-order-2.md: protocol facts live behind the Technical details foot link.
+    assert.doesNotMatch(html, /<summary>Details<\/summary>/);
+    assert.match(html, /Technical details<\/a>/);
+    assert.match(visibleTextOutsideDetails(html), /Kinds of records/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -428,5 +432,21 @@ test("hosted-ui: /owner/login disabled state still uses the shared hosted-UI lay
     assert.match(html, /<h1[^>]*>DataConnect<\/h1>/, "shows product heading");
     assert.match(html, /A password is not set\./, "explains that sign-in is off");
     assert.doesNotMatch(html, /hosted-ui-password/, "does not render password field");
+  });
+});
+
+// message-order-2.md: the technical link reads facts without finalizing the approval.
+test("hosted-ui: consent technical facts open one step away from visible record kinds", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
+    const main = await (await fetch(`${asUrl}${path}`)).text();
+    assert.match(main, /Longview wants to read your data/);
+    assert.match(visibleTextOutsideDetails(main), /Kinds of records/);
+    assert.doesNotMatch(main, /<summary>Details<\/summary>/);
+    const technical = await (await fetch(`${asUrl}${path}&technical=1`)).text();
+    assert.match(technical, /Protocol facts/);
+    assert.match(technical, /Back to approval/);
+    assert.match(technical, /action="\/consent\/review"/);
   });
 });

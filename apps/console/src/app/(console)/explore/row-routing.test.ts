@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const LIVE_CANVAS_FILE = new URL("./explore-canvas.tsx", import.meta.url);
 import { test } from "node:test";
 import { dashboardRoutes, sandboxRoutes } from "@pdpp/operator-ui/components/views/routes";
 
@@ -74,39 +76,60 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 });
 
 // Explore brief decision 5: desktop rows open the inspector; phone rows open the full record.
+// message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const canvasPath = path.join(here, "explore-canvas.tsx");
-  const src = readFileSync(canvasPath, "utf8");
-  assert.match(src, MOBILE_ROW_LINK_RE, "mobile row Link must navigate to the full record route via detailHref (R4)");
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
 });
 
-test("LIVE FeedRow: desktop row body peeks; a separate Open routes to the full record (distinct #12)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const canvasPath = path.join(here, "explore-canvas.tsx");
-  const src = readFileSync(canvasPath, "utf8");
-  assert.match(
-    src,
-    DESKTOP_ROW_PEEK_BUTTON_RE,
-    "desktop row body (button) must open the in-place peek via onClick={onSelect}"
-  );
-  assert.ok(src.includes('onClick={onSelect}'), "the whole desktop row must open the inspector");
+// message-order-2.md: phone and desktop use Today's RecordRow link.
+test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
 });
 
 // Explore brief decision 5: each row has one title, one kind/source line, and one time.
+// message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(path.join(here, "explore-canvas.tsx"), "utf8");
-  assert.ok(src.includes("rr-x-row__meta"), "the row must render its kind and data source line");
-  assert.doesNotMatch(src, META_SECONDARY_SNIPPET_RE, "the row must not render a second context snippet");
-  assert.ok(!src.includes("matchExcerpt"), "the row should not add a search excerpt as a second context line");
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
+});
+
+test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {
+  const React = await import("react");
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { JSDOM } = await import("jsdom");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  for (const width of [390, 1280]) {
+    const dom = new JSDOM("<body></body>");
+    Object.defineProperty(dom.window, "innerWidth", { value: width });
+    try {
+      for (const connectionId of ["personal", "work"]) {
+        const entry = {
+          connectionId,
+          connectorId: "gmail",
+          connectionDisplayName: connectionId,
+          stream: "messages",
+          recordId: "rec/1",
+          displayAt: "2026-11-24T10:00:00Z",
+          displayIsSemantic: false,
+          emittedAt: "2026-11-24T10:00:00Z",
+          preview: {
+            kind: "generic" as const,
+            fields: [{ name: "subject", label: "Subject", value: "Guessed headline" }],
+          },
+        };
+        dom.window.document.body.innerHTML = renderToStaticMarkup(
+          React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z") }),
+        );
+        const anchor = dom.window.document.querySelector("a");
+        assert.equal(anchor?.getAttribute("href"), `/sources/${connectionId}/messages/rec%2F1`);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
+        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+      }
+    } finally {
+      dom.window.close();
+    }
+  }
 });

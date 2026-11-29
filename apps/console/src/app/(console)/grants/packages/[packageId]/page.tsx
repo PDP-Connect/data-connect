@@ -15,6 +15,7 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -22,6 +23,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -39,7 +41,7 @@ import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
-import { Button } from "../../../components/button.tsx";
+
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +66,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -90,7 +92,7 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 }).catch(() => null);
+  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
@@ -100,12 +102,8 @@ export default async function GrantPackageDetailPage({
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
   // here must not break the package detail page.
-  let cumulative: CumulativeClientAccess | null = null;
-  try {
-    cumulative = await getCumulativeClientAccess(packageId);
-  } catch {
-    cumulative = null;
-  }
+  const lineageRead = await readServerData(optionalServerData(getCumulativeClientAccess(packageId)));
+  const cumulative: CumulativeClientAccess | null = lineageRead.available ? lineageRead.data : null;
   // Only render the lineage section when the package actually participates in a
   // multi-package lineage; a lone package needs no cumulative pivot.
   const hasLineage = cumulative !== null && (cumulative.package_count > 1 || pkg.parent_package_id !== null);
@@ -160,7 +158,7 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <details className="mt-5 border-t border-border pt-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
+        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
@@ -229,6 +227,7 @@ export default async function GrantPackageDetailPage({
         )}
       </Section>
 
+      {!lineageRead.available ? <p role="alert">Could not load linked package access. Reload this page to try again.</p> : null}
       {hasLineage && cumulative ? (
         <Section
           description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}
@@ -238,7 +237,7 @@ export default async function GrantPackageDetailPage({
             {cumulative.packages.map((member) => (
               <li key={member.package_id}>
                 <Link
-                  className="block px-3 py-2.5 transition-colors hover:bg-muted/40"
+                  className="block px-3 py-2.5 hover:bg-muted/40"
                   href={`/grants/packages/${encodeURIComponent(member.package_id)}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -288,9 +287,9 @@ export default async function GrantPackageDetailPage({
                 grants.
               </span>
             </label>
-            <Button tone="danger" type="submit">
+            <PendingButton tone="danger" type="submit" pendingLabel="Working…">
               Revoke package
-            </Button>
+            </PendingButton>
           </form>
         </Section>
       ) : null}
@@ -312,7 +311,7 @@ function ChildRow({
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
-    <Link className="block px-3 py-2.5 transition-colors hover:bg-muted/40" href={grantHref}>
+    <Link className="block px-3 py-2.5 hover:bg-muted/40" href={grantHref}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <code className="pdpp-caption break-all font-medium font-mono text-foreground">{child.grant_id}</code>
         <div className="flex items-center gap-2">

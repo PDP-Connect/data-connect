@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
 import { findCatalogEntry, readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
 import { addSourceHref, isConnectableEntry } from "../add/add-source-list-model.ts";
@@ -14,7 +15,9 @@ export async function AddAnotherAccount({
   connectorKey: string;
   deadlineMs?: number;
 }) {
-  const catalog = await withinDeadline(readAddSourceCatalog({ withAccounts: false }), deadlineMs).catch(() => null);
+  const read = await readServerData(withinDeadline(readAddSourceCatalog({ withAccounts: false }), deadlineMs));
+  if (!read.available) return <p role="alert">Could not check whether another account can be added. Reload this page to try again.</p>;
+  const catalog = read.data;
   if (!catalog) {
     return null;
   }

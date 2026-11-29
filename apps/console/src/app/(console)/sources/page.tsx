@@ -1,3 +1,5 @@
+import { unstable_rethrow } from "next/navigation";
+import { PendingButton } from "../components/pending-button.tsx";
 import { readPersonOffset } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -64,7 +66,7 @@ import {
   toSourcesView,
 } from "./sources-view-model.ts";
 import { buildUpdatesReadyDemo, isUpdatesReadyDemoScenario, readUpdatesReadySafely } from "./updates-ready-model.ts";
-import { Button, buttonClass } from "../components/button.tsx";
+import { buttonClass } from "../components/button.tsx";
 
 const SOURCES_PATH = "/sources";
 const REFERENCE_REVISION = process.env.PDPP_REFERENCE_REVISION?.trim() || undefined;
@@ -80,7 +82,7 @@ function stripScheme(url: string): string {
 async function resolveHost(): Promise<string> {
   try {
     return stripScheme(await getReferencePublicOrigin());
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return "this server";
   }
 }
@@ -245,9 +247,9 @@ function SourcesPage({
           // session is left. The retry runs the same purge again.
           <form action={purgeBrowserProfileAction} data-testid="sources-purge-retry">
             <input name="connection_id" type="hidden" value={purgeRetryId} />
-            <Button tone="danger" type="submit">
+            <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
               Remove saved browser session
-            </Button>
+            </PendingButton>
           </form>
         ) : null}
         {message && !error ? (

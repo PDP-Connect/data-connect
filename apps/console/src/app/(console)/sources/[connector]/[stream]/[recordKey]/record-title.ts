@@ -11,16 +11,14 @@ import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts"
 export function recordTitlePreview(
   preview: RecordPreview | null,
   kind: PreviewKind,
-  streamName: string
+  streamName: string,
+  recordLabel?: string
 ): RecordPreview {
-  const title = exploreRecordTitle({ preview: preview ?? undefined, stream: streamName });
-  // The header shows one line. Where the row rule falls to the kind name, a
-  // payment's amount says more about this record than "Transactions" does.
-  const amount = preview?.amount?.trim();
+  const title = exploreRecordTitle({ preview: preview ?? undefined, stream: streamName, recordLabel });
   return {
     ...preview,
     kind,
-    title: title === humanizeFieldLabel(streamName) && amount ? amount : title,
+    title,
   };
 }
 

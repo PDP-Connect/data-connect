@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
@@ -21,7 +22,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
-import { Button } from "../../../components/button.tsx";
+
 
 function jsonLabel(value: ApprovalReviewJson | null | undefined): string {
   if (value === null || value === undefined) {
@@ -322,7 +323,7 @@ export function ApprovalReview({
           <input name="approval_id" type="hidden" value={detail.approval_id} />
           <input name="kind" type="hidden" value={detail.kind} />
           <input name="deny_confirmation" type="hidden" value="yes" />
-          <Button tone="outlined" size="large" type="submit">Don't allow</Button>
+          <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">Don't allow</PendingButton>
         </form>
       </div>
     </div>
@@ -343,9 +344,9 @@ export function ApprovalReview({
           </>
         ) : null}
         <div className="rr-g-buttons">
-          <Button tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit">
+          <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
             Allow
-          </Button>
+          </PendingButton>
           <a className={buttonClass({ size: "large" })} href={reviewHref}>
             Back
           </a>

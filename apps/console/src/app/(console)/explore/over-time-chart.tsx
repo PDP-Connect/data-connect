@@ -18,7 +18,8 @@
  * `./explore-over-time-chart.ts`; this file is presentation + pointer handling.
  */
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { chartPointerIndex } from "./chart-pointer.ts";
+import { type PointerEvent, useCallback, useMemo, useRef, useState } from "react";
 import {
   type Bucket,
   type BucketSeries,
@@ -98,6 +99,9 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
   // Transient drag span (desktop brush). Null when not dragging.
   const [drag, setDrag] = useState<DragState | null>(null);
   const draggingRef = useRef(false);
+  const pointerId = useRef<number | null>(null);
+  const pointerDrag = useRef<DragState | null>(null);
+  const suppressClick = useRef(false);
   const [hovered, setHovered] = useState<number | null>(null);
 
   const commitIndices = useCallback(
@@ -126,34 +130,40 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
     [brushable, selectedIndices, commitIndices, onSelectRange]
   );
 
-  const onPointerDown = useCallback(
-    (i: number) => {
-      if (!brushable) {
-        return;
-      }
-      draggingRef.current = true;
-      setDrag({ end: i, start: i });
-    },
-    [brushable]
-  );
+  const onPointerDown = useCallback((i: number, event: PointerEvent) => {
+    if (!brushable || !event.isPrimary || pointerId.current !== null) return;
+    const band = event.currentTarget.parentElement;
+    band?.setPointerCapture(event.pointerId);
+    suppressClick.current = false;
+    pointerId.current = event.pointerId;
+    draggingRef.current = true;
+    pointerDrag.current = { start: i, end: i };
+    setDrag(pointerDrag.current);
+  }, [brushable]);
 
-  const onPointerEnterBar = useCallback((i: number) => {
-    setHovered(i);
-    if (draggingRef.current) {
-      setDrag((d) => (d ? { ...d, end: i } : { end: i, start: i }));
-    }
-  }, []);
+  const onPointerEnterBar = useCallback((i: number) => setHovered(i), []);
 
-  const onPointerUp = useCallback(() => {
-    if (draggingRef.current && drag) {
-      draggingRef.current = false;
-      commitIndices(drag.start, drag.end);
-      setDrag(null);
-      return;
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerId !== pointerId.current || !pointerDrag.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const end = chartPointerIndex(event.clientX, rect.left, rect.width, buckets.length);
+    pointerDrag.current = { ...pointerDrag.current, end };
+    setDrag(pointerDrag.current);
+  };
+  const endPointer = (event: PointerEvent<HTMLDivElement>, cancel: boolean) => {
+    if (event.pointerId !== pointerId.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    const span = pointerDrag.current;
+    suppressClick.current = !cancel;
+    if (!cancel && span) {
+      if (span.start === span.end) onBarClick(span.start);
+      else commitIndices(span.start, span.end);
     }
+    pointerId.current = null;
+    pointerDrag.current = null;
     draggingRef.current = false;
     setDrag(null);
-  }, [drag, commitIndices]);
+  };
 
   // While dragging, the live read-out shows the tentative span.
   const dragSpanLabel = useMemo(() => {
@@ -194,7 +204,13 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
         onPointerLeave={() => {
           setHovered(null);
         }}
-        onPointerUp={onPointerUp}
+        onClickCapture={event => {
+          if (event.detail > 0 && suppressClick.current) event.stopPropagation();
+          suppressClick.current = false;
+        }}
+        onPointerMove={onPointerMove}
+        onPointerUp={event => endPointer(event, false)}
+        onPointerCancel={event => endPointer(event, true)}
         role="group"
       >
         {buckets.map((bucket, i) => (
@@ -207,7 +223,7 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
             key={bucket.key}
             maxCount={maxCount}
             onClick={() => onBarClick(i)}
-            onPointerDown={() => onPointerDown(i)}
+            onPointerDown={event => onPointerDown(i, event)}
             onPointerEnter={() => onPointerEnterBar(i)}
             selected={selectedIndices.has(i)}
           />
@@ -231,7 +247,7 @@ interface ChartBarProps {
   inDrag: boolean;
   maxCount: number;
   onClick: () => void;
-  onPointerDown: () => void;
+  onPointerDown: (event: PointerEvent) => void;
   onPointerEnter: () => void;
   selected: boolean;
 }

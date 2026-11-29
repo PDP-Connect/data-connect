@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Round-6 lead currency correction: units without a declared currency carry no symbol.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -14,25 +15,25 @@ import {
 } from "./record-format.ts";
 
 test("formats a declared `currency` integer as cents (the live chase bug)", () => {
-  assert.deepEqual(formatDeclaredAmount(3000, "currency"), { positive: true, text: "$30.00" });
+  assert.deepEqual(formatDeclaredAmount(3000, "currency"), { positive: true, text: "30.00" });
 });
 
 test("formats a negative declared currency amount with a leading minus", () => {
-  assert.deepEqual(formatDeclaredAmount(-1245, "currency"), { positive: false, text: "-$12.45" });
+  assert.deepEqual(formatDeclaredAmount(-1245, "currency"), { positive: false, text: "-12.45" });
 });
 
 test("a declared currency amount formats as cents regardless of magnitude", () => {
-  assert.deepEqual(formatDeclaredAmount(438_120, "currency"), { positive: true, text: "$4381.20" });
+  assert.deepEqual(formatDeclaredAmount(438_120, "currency"), { positive: true, text: "4381.20" });
 });
 
 test("a declared milliunits type divides by 1000", () => {
-  assert.deepEqual(formatDeclaredAmount(-12_450, "currency_milliunits"), { positive: false, text: "-$12.45" });
+  assert.deepEqual(formatDeclaredAmount(-12_450, "currency_milliunits"), { positive: false, text: "-12.45" });
 });
 
 test("accepts the minor-units aliases case-insensitively", () => {
-  assert.equal(formatDeclaredAmount(3000, "Currency")?.text, "$30.00");
-  assert.equal(formatDeclaredAmount(3000, "minor_units")?.text, "$30.00");
-  assert.equal(formatDeclaredAmount(3000, "cents")?.text, "$30.00");
+  assert.equal(formatDeclaredAmount(3000, "Currency")?.text, "30.00");
+  assert.equal(formatDeclaredAmount(3000, "minor_units")?.text, "30.00");
+  assert.equal(formatDeclaredAmount(3000, "cents")?.text, "30.00");
 });
 
 test("returns null when no monetary unit is declared — no magnitude guess", () => {
@@ -68,7 +69,7 @@ test("formats declared currency and never groups ids, years, codes, phones or ti
   assert.deepEqual(formatRecordFieldValue(3000, "amount", "currency", "integer"), {
     kind: "amount",
     positive: true,
-    text: "$30.00",
+    text: "30.00",
   });
   for (const fieldName of [
     "year",

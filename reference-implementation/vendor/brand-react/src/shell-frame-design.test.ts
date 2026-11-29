@@ -81,9 +81,9 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/deployment/technical": "settings",
   "/deployment/tokens": "settings",
   "/deployment/tokens/technical": "settings",
-  "/device-exporters": "settings",
-  "/event-subscriptions": "settings",
-  "/event-subscriptions/[subscriptionId]": "settings",
+  "/device-exporters": "data-sources",
+  "/event-subscriptions": "apps",
+  "/event-subscriptions/[subscriptionId]": "apps",
   "/explore": null,
   "/grants": "apps",
   "/grants/[grantId]": "apps",
@@ -334,10 +334,8 @@ test("floating record panels use the shared popover fill and shadow", async () =
   }
 });
 
-test("Settings groups Server and device tools under Advanced", async () => {
+test("menu groups contain no Advanced heading", async () => {
   const frame = await readFile(FRAME, "utf8");
-  assert.match(frame, /label: "Server", href: "\/deployment", labelBefore: "Advanced"/);
-  assert.match(frame, /label: "Collectors on your devices", href: "\/device-exporters", labelBefore: "Advanced"/);
-  assert.match(frame, /label: "Webhooks", href: "\/event-subscriptions", labelBefore: "Advanced"/);
-  assert.doesNotMatch(frame, /labelBefore: "Experimental"/);
+  assert.equal(frame.includes('labelBefore: "Advanced"'), false);
+  assert.ok(frame.includes('label: "Server checks", href: "/deployment"'));
 });

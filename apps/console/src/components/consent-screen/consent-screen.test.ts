@@ -214,7 +214,7 @@ test("layout CSS defines no hardcoded color literals — every color is a var(--
 test("address proof adds the self-declared-name explanation without a badge", () => {
   assert.match(CLIENT_SOURCE, /client.trust === "domain"/);
   assert.ok(!CLIENT_SOURCE.includes(">Verified<"));
-  assert.match(CLIENT_SOURCE, /The name is what the app calls itself/);
+  assert.doesNotMatch(CLIENT_SOURCE, /The name is what the app calls itself/);
 });
 
 test("client metadata links render only when the challenge model supplies them", () => {

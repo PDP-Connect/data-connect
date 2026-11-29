@@ -1,8 +1,15 @@
+import { PendingButton } from "../../components/pending-button.tsx";
+import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
+
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { readServerData } from "../../lib/server-read.ts";
+import { StateMark } from "../../components/state-mark.tsx";
+import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
-import { sourceRecordLabel, isOwnerRecordKind } from "../../lib/source-record-label.ts";
+import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
 import { buildAppPractice } from "../../grants/app-practice.ts";
@@ -31,7 +38,7 @@ import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import Link from "next/link";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
-import { notFound, redirect } from "next/navigation";
+import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import {
   canonicalConnectorKey,
   manualUploadSetupFromManifest,
@@ -179,6 +186,9 @@ function manualUploadHrefForConnection(
 }
 
 export interface ConnectorPageModel {
+  newestRecords?: ExplorerFeedEntry[];
+  newestRecordsFailed?: boolean;
+  configurationUnavailable?: boolean;
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -476,6 +486,21 @@ export default async function ConnectorPage({
   // its stall watchdog against real time. This page is `force-dynamic`, so the
   // instant is fresh on every request.
   const now = new Date().toISOString();
+  if (!practiceModel) {
+    try {
+      // Defer the shared assembler until the real route loads; renderer tests
+      // and practice models keep their own data boundary.
+      const [{ assembleExplorerData }, { liveDashboardDataSource }] = await Promise.all([
+        import("@pdpp/operator-ui/explore/explore-data-assembler"),
+        import("../../lib/data-source.ts"),
+      ]);
+      const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
+      model.newestRecords = records.feed.slice(0, 3);
+    } catch (error) {
+      unstable_rethrow(error);
+      model.newestRecordsFailed = true;
+    }
+  }
   const updates = practiceModel
     ? undefined
     : buildSourceUpdateModel(
@@ -547,21 +572,25 @@ export async function loadConnectorPageModel(
   // `connectorInstanceIdForConnection` already falls back to `connection_id`,
   // so this is the concrete instance selector the config routes resolve.
   const configConnectionId = connectorInstanceId;
-  const [diagnostics, providerOrigin, configuration, configRevisions] = await Promise.all([
+  const [diagnostics, originRead, configRead, revisionsRead] = await Promise.all([
     loadConnectorDiagnostics(connectorId, connectorInstanceId),
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
     // copy-paste command), never throws and breaks the page.
-    getReferencePublicOrigin().catch(() => null),
+    readServerData(getReferencePublicOrigin()),
     // Configuration reads join this existing phase rather than adding a serial
     // await — `page-performance.test.ts` pins that shape. Both degrade to null
     // on failure: a connector whose manifest declares a malformed
     // `options_schema` answers 400, and that must cost the owner the
     // configuration panel only, never the health and streams they opened this
     // page for.
-    getConnectionConfig(configConnectionId).catch(() => null),
-    listConnectionConfigRevisions(configConnectionId).catch(() => []),
+    readServerData(getConnectionConfig(configConnectionId)),
+    readServerData(listConnectionConfigRevisions(configConnectionId)),
   ]);
+  const providerOrigin = originRead.available ? originRead.data : null;
+  const configurationUnavailable = !configRead.available || !revisionsRead.available;
+  const configuration = configRead.available && revisionsRead.available ? configRead.data : null;
+  const configRevisions = revisionsRead.available ? revisionsRead.data : [];
   const { schedule } = diagnostics;
   const overview = toConnectorOverview(summary, streams);
   const recentRuns = connectionRecentRuns(summary);
@@ -620,6 +649,7 @@ export async function loadConnectorPageModel(
   return {
     activeRunId: schedule?.active_run_id ?? null,
     configRevisions,
+    configurationUnavailable,
     configuration,
     collectionFactsByStream,
     collectionOwnerActionByStream,
@@ -724,7 +754,7 @@ function resolveCredentialUpdateHref({
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this server view intentionally composes the detail evidence panels and their binding-aware actions in one owner-visible route.
-function ConnectorPageView({
+export function ConnectorPageView({
   addAnotherAccountAction,
   model,
   otherAccounts,
@@ -749,7 +779,7 @@ function ConnectorPageView({
   /** Server render instant (ISO-8601) for the diagnostics recovery stall watchdog. */
   now: string;
   updateDemo: SourceUpdateModel | null;
-  updates?: Promise<SourceUpdateModel | null>;
+  updates?: Promise<SourceUpdateModel | null | "unavailable">;
   practiceState?: string;
   offset?:number;
 }) {
@@ -849,6 +879,7 @@ function ConnectorPageView({
   const recordTotal = sourceRecordCount(source);
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
 
+  const recoveryAction = pageStatusAction !== null || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = scheduleActiveRunId ?? recentRuns.find(isRunningSync)?.run_id ?? null;
   const headerActions = (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
@@ -880,7 +911,7 @@ function ConnectorPageView({
         state={
           <>
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
-            {headerActions || (running && runningRunId) ? <div className="rr-g-buttons" data-testid="source-actions">{headerActions}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
+            {headerActions || (running && runningRunId) ? <div className="rr-g-buttons rr-source-recovery" data-testid="source-actions">{recoveryAction ? headerActions : null}{running && runningRunId ? <StopCopying name={serviceName} preview={Boolean(practiceState)} runId={runningRunId} /> : null}</div> : null}
           </>
         }
         technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
@@ -903,9 +934,11 @@ function ConnectorPageView({
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
       </RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
-      {!archived && !neverConnected ? <RecentRunsSection recentRuns={[...recentRuns.filter(isRunningSync), ...recentRuns.filter((run) => !isRunningSync(run))]} /> : null}
+
+      {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
+          {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings. Reload this page to try again.</StateMark></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}
@@ -915,6 +948,9 @@ function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
+            {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/syncs" /> : null}
+            {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
               currentLabel={connectionLabelSeed}
@@ -936,7 +972,6 @@ function ConnectorPageView({
             <ConnectionDangerZone
               section="manage"
               connectorNotInstalled={connectorNotInstalled}
-              hasRecords={recordTotal.count !== 0}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
@@ -953,7 +988,6 @@ function ConnectorPageView({
           {<ConnectionDangerZone
             section="remove"
             connectorNotInstalled={connectorNotInstalled}
-            hasRecords={recordTotal.count !== 0}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
             connectionId={connectorInstanceId ?? connectionId}
             displayName={displayName}
@@ -979,16 +1013,20 @@ function SourceManage({ neverConnected, children }: { neverConnected: boolean; c
 function SourceRecords({ model }: { model: ConnectorPageModel }) {
   const { connectionId, source, manifest } = model;
   const uniqueStreams = model.streams.filter((stream,index,all) => all.findIndex(candidate=>candidate.name===stream.name)===index);
-  const streams = uniqueStreams.filter(stream=>isOwnerRecordKind(stream.name,canonicalConnectorKey(model.connectorId)));
-  const technicalKinds = uniqueStreams.length - streams.length;
+  const declarations = manifest.streams as FeedStream[];
+  const account = (name: string) => {
+    const declaration = declarations.find(stream => stream.name === name);
+    return declaration ? streamFeedRole(declaration, declarations) === "account" : false;
+  };
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
+  const rows = (streams: typeof uniqueStreams) => streams.map(stream => {
+    const kind = sourceKindLine(source, stream.name);
+    const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
+    return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
+  });
   return <>
-    {streams.map((stream) => {
-      const kind = sourceKindLine(source,stream.name);
-      const newest = kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
-      return <Row href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
-    })}
-    {technicalKinds > 0 ? <p className="rr-g-second"><Link className="underline underline-offset-4 hover:text-foreground" href={`/sources/${encodeURIComponent(connectionId)}/technical`}>and {technicalKinds} technical {technicalKinds === 1 ? "kind" : "kinds"}</Link></p> : null}
+    {rows(uniqueStreams.filter(stream => !account(stream.name)))}
+    {uniqueStreams.some(stream => account(stream.name)) ? <RowGroup label="About this account">{rows(uniqueStreams.filter(stream => account(stream.name)))}</RowGroup> : null}
   </>;
 }
 
@@ -1005,7 +1043,7 @@ function recordDateLabel(value: string | null): string | null {
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
-  const accounts = await listConnectionsByConnector(connectorId).catch(() => []);
+  const accounts = await listConnectionsByConnector(connectorId);
   const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
   if (others.length === 0) return null;
   return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: connectionDisplayName(account.display_name, null, connectorId) }))} />;
@@ -1273,7 +1311,7 @@ function ConnectorPrimaryHeaderAction({
     return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "continue_setup") {
-    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><Button type="submit" tone={statusAction.filled ? "filled" : "outlined"}>{statusAction.label}</Button></form>;
+    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><PendingButton type="submit" tone={statusAction.filled ? "filled" : "outlined"} pendingLabel="Working…">{statusAction.label}</PendingButton></form>;
   }
   if (statusAction?.kind === "install") {
     return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
@@ -1309,7 +1347,7 @@ function ConnectorPrimaryHeaderAction({
 }
 
 function ResumeConnectionButton({ connectionId, filled, label }: { connectionId: string | null; filled: boolean; label: string }) {
-  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><Button type="submit" tone={filled ? "filled" : "outlined"}>{label}</Button></form>;
+  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><PendingButton type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">{label}</PendingButton></form>;
 }
 
 function reauthActionPresentation({
@@ -1488,9 +1526,9 @@ function RenderedVerdictHeaderAction({
       <form action={resumeConnectorScheduleAction}>
         <input name="connector_id" type="hidden" value={connectorId} />
         {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <Button data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"}>
+        <PendingButton data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">
           {label ?? action.cta}
-        </Button>
+        </PendingButton>
       </form>
     );
   }
@@ -1889,8 +1927,8 @@ function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner
   );
 }
 
-export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInstalled = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true }: {
-  notInstalled?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
+export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInstalled = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false }: {
+  asLink?: boolean; notInstalled?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
 }) {
   const text = disconnected ? "Not checked while disconnected." : notInstalled ? `Not checked until ${displayName} is installed again.` : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt) !== null;
@@ -1899,6 +1937,10 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInsta
   const deviceName = device?.device_display_name ?? device?.local_binding_name;
   const heard = sourceTimeLabel(device?.last_heartbeat_at);
   if (!text && !next && !(device && deviceName && heard)) return null;
+  if (asLink) return <>
+    <Row name="Schedule" href="/schedules" second={<span data-testid="source-schedule-summary">{text}{next ? ` Next check ${next}.` : ""}{device && deviceName && heard ? ` It runs on ${deviceName}, last heard from ${heard}.` : ""}</span>} />
+    {device && deviceName && heard && showDeviceLink ? <Row name="View this device" href={`/device-exporters#${encodeURIComponent(device.device_id)}`} /> : null}
+  </>;
   return <RowGroup label="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>
     {text ? <p className="pdpp-body text-muted-foreground" data-testid="source-schedule-summary">{text}</p> : null}
     {next ? <p className="text-sm text-muted-foreground">Next check {next}.</p> : null}

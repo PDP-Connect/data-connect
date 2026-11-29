@@ -21,8 +21,8 @@ export interface ServiceContext {
  */
 export async function loadServiceContext(connectorKey: string, fallbackName?: string | null): Promise<ServiceContext> {
   const [read, accounts] = await Promise.all([
-    readAddSourceCatalog({ withAccounts: false }).catch(() => null),
-    existingSourcesForConnector(connectorKey).catch(() => []),
+    readAddSourceCatalog({ withAccounts: false }),
+    existingSourcesForConnector(connectorKey),
   ]);
   const entry = read ? findCatalogEntry(read, connectorKey) : null;
   return {

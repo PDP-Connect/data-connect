@@ -18,6 +18,8 @@ test("Today keeps its optional app link quiet; Data sources retains the button r
   assert.match(home, /<Link href=\{data.appsHref\}>Connect an app<\/Link>/);
   assert.doesNotMatch(home, /className=\{`\$\{OUTLINED_BUTTON\} col-start-2/);
   const list = read("../sources/sources-view.tsx");
-  assert.match(list, /instance\.statusWords\.needsYou \? "default" : "ghost"/);
+  // round-4.md: only the first attention row is primary.
+  assert.match(list, /primary=\{needsYou && index === 0\}/);
+  assert.match(list, /const variant = primary \? "default" : "ghost"/);
   assert.match(read("../sources/page.tsx"), /actionEmphasis\(/);
 });

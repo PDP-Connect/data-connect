@@ -138,11 +138,11 @@ function TranscriptStep({
 
 function Transcript({ flow }: { flow: FlowState }) {
   const start = JSON.stringify({ client_id: flow.clientId }, null, 2)
-  const approve = JSON.stringify({ user_code: flow.userCode }, null, 2)
+  const approve = JSON.stringify({ user_code: "<user-code>" }, null, 2)
   const exchange = JSON.stringify(
     {
       client_id: flow.clientId,
-      device_code: flow.deviceCode,
+      device_code: "<device-code>",
       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
     },
     null,
@@ -202,7 +202,7 @@ function ReproduceToggle({
   flowId: string
   format: ReproduceFormat
 }) {
-  const base = `/deployment/tokens?flow=${encodeURIComponent(flowId)}`
+  const base = `/deployment/tokens/technical?flow=${encodeURIComponent(flowId)}`
   return (
     <div className="pdpp-caption inline-flex gap-1 rounded-md border border-border p-0.5">
       <Link
@@ -345,7 +345,17 @@ export default async function DeploymentTokensPage({
   searchParams: Promise<Params>
 }) {
   const params = await searchParams
-  const flow = params.flow ? takeOwnerBootstrapFlow(params.flow) : null
+  const storedFlow = params.flow ? takeOwnerBootstrapFlow(params.flow) : null
+  const flow = storedFlow ? {
+    ...storedFlow,
+    userCode: "<user-code>",
+    deviceCode: "<device-code>",
+    token: storedFlow.token ? "<token>" : null,
+    lastError: storedFlow.lastError ? "The last action could not be completed. Try again." : null,
+    introspection: storedFlow.introspection ? Object.fromEntries(
+      Object.entries(storedFlow.introspection).filter(([key]) => ["active", "client_id", "scope", "token_type", "exp", "iat", "nbf", "sub", "aud", "iss", "jti"].includes(key))
+    ) : null,
+  } : null
   const examples = flow ? await buildOwnerBootstrapExamples(flow) : null
   const error = params.error ?? null
   const notice = params.notice ?? null
@@ -359,7 +369,7 @@ export default async function DeploymentTokensPage({
         intro="For scripts and tools that read your data without signing in."
         title="Tokens for scripts and tools"
         trail={[
-          { href: "/deployment", label: "Server" },
+          { href: "/deployment", label: "Server checks" },
           { label: "Tokens for scripts and tools" },
         ]}
       >
@@ -373,7 +383,7 @@ export default async function DeploymentTokensPage({
               Details
             </summary>
             <p className="break-all font-mono text-[12px] text-muted-foreground">
-              {error}
+              The request could not be completed.
             </p>
           </details>
         </div>

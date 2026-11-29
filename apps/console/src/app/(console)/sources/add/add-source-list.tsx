@@ -3,9 +3,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import {
   ADD_SOURCE_COPY,
@@ -63,17 +64,9 @@ export function AddSourceList({
   notFresh?: { readonly fetchedAt: string | null } | null;
   query: string;
 }) {
-  const [searchText, setSearchText] = useState(query);
+  const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => setSearchText(query), [query]);
   useEffect(() => input.current?.focus(), []);
-  const update = (value: string) => {
-    setSearchText(value);
-    const url = new URL(window.location.href);
-    if (value) url.searchParams.set("source_q", value);
-    else url.searchParams.delete("source_q");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  };
   const result = searchAddSourceList(model, searchText);
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
@@ -108,11 +101,11 @@ export function AddSourceList({
           <p className="pdpp-caption text-muted-foreground">
             {result.kind === "cannot-add" ? cannotAddCopy(result.name) : noMatchCopy(result.query)}
           </p>
-          <Button tone="outlined" onClick={() => update("")} type="button">
-            {ADD_SOURCE_COPY.showAll}
-          </Button>
         </div>
       )}
+      {searchText.trim() ? <div>
+        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.showAll}</Button>
+      </div> : null}
     </div>
   );
 }

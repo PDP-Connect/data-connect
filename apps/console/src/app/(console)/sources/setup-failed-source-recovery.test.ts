@@ -22,7 +22,7 @@ test("the detail route keeps setup-failed identity and renders same-connection r
   assert.match(page, /<ConnectionDangerZone[\s\S]*connectionId=\{connectorInstanceId \?\? connectionId\}/);
   // DIRECTION.md status table row 2: the resume-setup action is named "Continue setup". detail-page-2 decision 2:
   // it appears once, in the header, and posts the route's connection ID to the same server action.
-  assert.match(page, /statusAction\?\.kind === "continue_setup"[\s\S]*?<form action=\{resumeSetupConnectionAction\}><input name="connection_id" type="hidden" value=\{routeConnectionId\} \/>[\s\S]*?>\{statusAction\.label\}<\/Button>/);
+  assert.match(page, /statusAction\?\.kind === "continue_setup"[\s\S]*?<form action=\{resumeSetupConnectionAction\}><input name="connection_id" type="hidden" value=\{routeConnectionId\} \/>[\s\S]*?>\{statusAction\.label\}<\/PendingButton>/);
   assert.doesNotMatch(page, /function ResumeSetupSection/);
 });
 

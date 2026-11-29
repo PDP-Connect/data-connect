@@ -24,6 +24,7 @@ import { listStreamsByResolvedBindings, resolveReadRequestBindings } from "./rec
 import {
   buildExpandCapabilities,
   buildFieldCapabilities,
+  buildStreamDisplay,
   buildStreamDiscoveryCapabilities,
 } from "./schema-capabilities.ts";
 
@@ -121,6 +122,7 @@ export function buildStreamMetadataEntry({
       expandStreamGrant as CapabilityStreamGrant,
       manifestStreamNames
     ),
+    display: buildStreamDisplay(manifestStream),
     field_capabilities: buildFieldCapabilities(
       asCapabilityStream(projectedManifestStream),
       streamGrant as CapabilityStreamGrant
@@ -137,6 +139,9 @@ export function buildStreamMetadataEntry({
     views: projectedManifestStream.views || [],
   };
   if (streamGrant) {
+    if (streamGrant.filter_fields) {
+      entry.filter_fields = structuredClone(streamGrant.filter_fields);
+    }
     entry.instance_ids = Array.isArray(streamGrant.instance_ids) ? [...streamGrant.instance_ids] : [];
     if (Array.isArray(streamGrant.resources)) {
       entry.resources = [...streamGrant.resources];

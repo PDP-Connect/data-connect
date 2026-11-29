@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -84,7 +85,7 @@ export default async function DeploymentPage({
     const summary = await getDatasetSummary()
     retainedBytes = retainedBytesFromDatasetSummary(summary)
     projection = summary.projection ?? null
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     retainedBytes = null
     projection = null
   }
@@ -144,7 +145,7 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <TechnicalPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server" }, { label: "Technical details" }]}>
+      <TechnicalPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server checks" }, { label: "Technical details" }]}>
         <NotificationDiagnostics />
         <nav aria-label="Server settings">
           <RowGroup>
@@ -164,7 +165,7 @@ export default async function DeploymentPage({
             Details
           </summary>
           <DeploymentDiagnosticsView
-            breadcrumbs={[{ href: "/", label: "Home" }, { label: "Server" }]}
+            breadcrumbs={[{ href: "/", label: "Home" }, { label: "Server checks" }]}
             description="Full server checks and storage details."
             projection={projection}
             projectionActionError={params.error ?? null}
@@ -193,7 +194,7 @@ async function NotificationDiagnostics() {
   let state;
   try {
     state = await Promise.all([getWebPushConfig(), listWebPushSubscriptions()]);
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return <p>Notification diagnostics could not be loaded.</p>;
   }
   return <WebPushSettings config={state[0]} subscriptions={state[1].data} />;

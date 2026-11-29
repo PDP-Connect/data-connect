@@ -68,6 +68,8 @@ export interface RecordPreview {
   amount?: string | undefined;
   /** True when the amount is a credit / positive value (tints the card). */
   amountPositive?: boolean | undefined;
+  /** False for a bare amount whose schema declares no monetary unit. */
+  amountHasCurrency?: boolean;
   /** Sender / author / role for message rows. */
   author?: string | undefined;
   /** Secondary body text: message content, memo, location, description. */
@@ -130,7 +132,7 @@ function extractAmountForField(
   if (typeof v !== "number" || !Number.isFinite(v)) {
     return null;
   }
-  const declared = formatDeclaredAmount(v, fieldTypes?.[field]);
+  const declared = formatDeclaredAmount(v, fieldTypes?.[field], data);
   if (declared) {
     return declared;
   }
@@ -155,7 +157,7 @@ function formatNeutralNumber(n: number): string {
 // must NEVER become a row's primary line (the live `Id: <uuid>` attachments wall). This
 // is value-ROLE filtering of an identifier (like the empty-collection de-noising below),
 // NOT field-name guessing of MEANING — it never promotes anything, it only drops keys.
-const IDENTIFIER_FIELD_RE = /^(id|uuid|guid)$|(^|_)(id|uuid|guid)$/i;
+const IDENTIFIER_FIELD_RE = /^(?:id|uuid|guid)$|[_-](?:id|uuid|guid)$|(?:Id|ID|Uuid|UUID|Guid|GUID)$/;
 
 // Maximum chars for a generic value cell before truncation.
 const GENERIC_VALUE_MAX = 120;
@@ -251,6 +253,7 @@ function buildMoneyPreview(
   }
   return {
     amount: amt?.text,
+    amountHasCurrency: Boolean(amountField && formatDeclaredAmount(data[amountField], fieldTypes?.[amountField], data)),
     amountPositive: amt?.positive,
     body: body && body !== title ? body : undefined,
     kind: "money",
@@ -519,16 +522,7 @@ function genericFieldLine(field: GenericField): string {
  * preview yields no declared content, and to "Record" only when even `fallback` is empty.
  */
 export function rowPrimary(preview: RecordPreview | null, fallback?: string | null): string {
-  const declared = preview?.title ?? preview?.body ?? preview?.amount ?? preview?.author;
-  if (declared) {
-    return declared;
-  }
-  const firstField = preview?.fields?.[0];
-  if (firstField) {
-    return genericFieldLine(firstField);
-  }
-  const trimmed = fallback?.trim();
-  return trimmed || "Record";
+  return humanRecordTitle(preview?.title) ?? humanRecordTitle(fallback ?? undefined) ?? "Record";
 }
 
 /**
@@ -564,4 +558,17 @@ export function rowSecondary(preview: RecordPreview | null): string | undefined 
     }
   }
   return rest.length > 0 ? rest.join(" · ") : undefined;
+}
+
+const NUMBER_ONLY_RE = /^[-+]?\d+(?:[.,]\d+)?%?$/;
+const BOOLEAN_ONLY_RE = /^(?:true|false)$/i;
+// A serialized list or object (for example `["pop","rock"]`) is data, not words a person would title a record with.
+const STRUCTURED_VALUE_RE = /^[[{]/;
+
+export function humanRecordTitle(value: string | undefined): string | undefined {
+  const text = value?.replace(/\s+/g, " ").trim();
+  if (!text || /^\(no .+\)$/.test(text) || /(?:^|[-_])(id|uuid|guid)$/i.test(text) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text) || NUMBER_ONLY_RE.test(text) || BOOLEAN_ONLY_RE.test(text) || STRUCTURED_VALUE_RE.test(text)) {
+    return undefined;
+  }
+  return text;
 }

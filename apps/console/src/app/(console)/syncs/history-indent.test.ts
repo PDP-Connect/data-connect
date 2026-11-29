@@ -10,7 +10,8 @@ test("a history row's detail lines and next-step button are indented to the sour
   // GRAMMAR.md 3: the lines and the button are what the row opened, under a row with a mark;
   // grammar.css starts that content where the name starts.
   assert.match(src, /mark=\{<ConnectorMark connectorId=\{row\.connector_id\}/);
-  assert.match(src, /\{kinds\.length \|\| action \? <div className="rr-g-stack">/);
+  // round-5.md moves per-kind lines off history; the remaining action still uses Row children.
+  assert.match(src, /\{action \? <div>\{action\}<\/div> : null\}/);
   const css = readFileSync(new URL("../../../styles/grammar.css", import.meta.url), "utf8");
   assert.match(css, /\.rr-g-row\[data-mark\] \+ \.rr-g-row__more \{\s*padding-left: calc\(var\(--row-mark\) \+ var\(--row-gap\)\);/);
 });

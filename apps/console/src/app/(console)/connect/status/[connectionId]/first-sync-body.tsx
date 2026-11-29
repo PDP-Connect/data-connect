@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../../components/pending-button.tsx";
 import { TechnicalDetailsLink } from "../../../components/technical-details-link.tsx";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { Row, RowGroup } from "../../../components/row.tsx";
@@ -78,7 +79,7 @@ function ArrivedList({
 }
 
 import { StopCopying } from "./stop-copying.tsx";
-import { Button, buttonClass } from "../../../components/button.tsx";
+import { buttonClass } from "../../../components/button.tsx";
 
 function Body({
 	name,
@@ -185,11 +186,11 @@ function Body({
 				<div className="rr-g-buttons">
 					<form action={resumeAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
-						<Button tone="filled"
+						<PendingButton tone="filled"
 							type="submit"
-						>
+						 pendingLabel="Working…">
 							Resume
-						</Button>
+						</PendingButton>
 					</form>
 					<LinkButton link={outcome.open} primary={false} />
 				</div>

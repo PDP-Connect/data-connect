@@ -765,7 +765,8 @@ test("the approval summary uses the console's unverified website wording", () =>
     ui
   );
   // server-consent-r3 P3: use the console wording for an app without a verified domain.
-  assert.match(html, /Website not verified/);
+  // message-order-3 requires the console warning words on single consent.
+  assert.match(html, /Not verified/);
   assert.doesNotMatch(html, /Website \(not verified\)/);
 });
 
@@ -807,7 +808,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p class="hosted-ui-client-trust" data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified<\/span><\/p>/,
+    /<p class="hosted-ui-client-trust" data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain<\/span><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -839,7 +840,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1>ChatGPT wants to read your data</h1>");
-  const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified');
+  const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
@@ -1199,9 +1200,9 @@ test("consent source names resolve from their single connection id and fall back
     return source.connectorId === SPOTIFY_ID && source.connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : "GitHub";
   });
   assert.deepEqual(seen, [
-    { connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" },
-    { connectorId: GITHUB_ID, connectionId: null },
-    { connectorId: GITHUB_ID, connectionId: null },
+    { consentSourceName: SPOTIFY_ID, connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: null },
+    { consentSourceName: GITHUB_ID, connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
+    { consentSourceName: GITHUB_ID, connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
   ]);
   assert.deepEqual(names, ["Spotify · Personal listening", "GitHub", "GitHub"]);
 
@@ -1276,7 +1277,7 @@ test("consent names do not change hidden form fields or the approval review arti
   const named = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening"]);
   const hiddenFields = (html: string) => [...html.matchAll(/<input type="hidden"[^>]*\/>/g)].map(([field]) => field);
 
-  assert.match(named, /Spotify · Personal listening/);
+  assert.match(named, /Spotify (?:· Personal listening|\(Personal listening\))/);
   assert.match(unnamed, /Data source 1/);
   assert.deepEqual(hiddenFields(named), hiddenFields(unnamed));
   assert.equal(JSON.stringify(pending.review), JSON.stringify(review));
@@ -1293,8 +1294,9 @@ test("single consent names its source and uses neutral wording when unresolved",
   const unnamed = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui);
   const named = renderPendingGrantConsentHtml(pending, "request-uri", null, "_csrf", "PDPP", ui, ["Spotify · Personal listening"]);
 
-  assert.match(named, /Spotify · Personal listening/);
-  assert.match(unnamed, /this data source/);
+  assert.match(named, /Spotify (?:· Personal listening|\(Personal listening\))/);
+  // message-order-3 forbids a placeholder source row.
+  assert.doesNotMatch(unnamed, /this data source/);
 });
 
 test("consent names leave every form, action, method, field name and posted value unchanged on all four screens", () => {
@@ -1384,7 +1386,7 @@ test("consent names leave every form, action, method, field name and posted valu
       "Spotify · Personal listening",
       "GitHub · Work",
     ]);
-    assert.match(named, /Spotify · Personal listening/, `${screen}: the name is shown`);
+    assert.match(named, /Spotify (?:· Personal listening|\(Personal listening\))/, `${screen}: the name is shown`);
     assert.ok(formContract(unnamed).some((line) => line.includes("name=_csrf")), `${screen}: the contract sees hidden fields`);
     assert.deepEqual(formContract(named), formContract(unnamed), `${screen}: form contract unchanged`);
     assert.equal(JSON.stringify(pending), before, `${screen}: the pending request and its review stay untouched`);

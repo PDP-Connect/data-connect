@@ -31,7 +31,7 @@ interface DeploymentPageParams {
 export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
-  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/deployment/technical" title="Server" trail={settingsTrail("Server")}><ServerChecks inputs={practice.inputs} practice={practice} /><ServerSettingsRows /></CheckPage></RecordroomShellWithPalette>;
+  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/deployment/technical" title="Server checks" trail={settingsTrail("Server checks")}><ServerChecks inputs={practice.inputs} practice={practice} /><ServerSettingsRows /></CheckPage></RecordroomShellWithPalette>;
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
   let loadError = "Server checks could not be loaded";
@@ -49,14 +49,14 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage title="Server" trail={settingsTrail("Server")}><p>This could not be loaded. <Link href="/deployment">Try again</Link>.</p><SupportCopy details={loadError} /></CheckPage>
+        <CheckPage title="Server checks" trail={settingsTrail("Server checks")}><p>This could not be loaded. <Link href="/deployment">Try again</Link>.</p><SupportCopy details={loadError} /></CheckPage>
       </RecordroomShellWithPalette>
     );
   }
 
   return (
     <RecordroomShellWithPalette>
-      <CheckPage technical="/deployment/technical" title="Server" trail={settingsTrail("Server")}>
+      <CheckPage technical="/deployment/technical" title="Server checks" trail={settingsTrail("Server checks")}>
         {params.error ? <div role="status"><p>This could not be completed. Try again from Technical details.</p><SupportCopy details={params.error} /></div> : null}
         {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
         <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />

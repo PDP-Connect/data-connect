@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { Menu } from "@base-ui/react/menu";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -52,9 +53,9 @@ export function ConfirmTokenRevoke({ clientId, tokenIdPublic }: { clientId: stri
         <form action={revokeOwnerClientTokenAction}>
           <input name="client_id" type="hidden" value={clientId} />
           <input name="token_id_public" type="hidden" value={tokenIdPublic} />
-          <Button tone="danger" type="submit">
+          <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
             Confirm revoke
-          </Button>
+          </PendingButton>
         </form>
         <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
           Cancel
@@ -84,7 +85,7 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
         <Menu.Root>
           <Menu.Trigger
             aria-label={`More actions for ${token.client_name ?? "access token"}`}
-            className="inline-flex size-11 items-center justify-center rounded-[6px] text-[20px] text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-11 items-center justify-center rounded-[6px] text-[20px] text-muted-foreground hover:bg-muted"
             type="button"
           >
             …
@@ -112,9 +113,9 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
           <div className="mt-3 flex flex-wrap gap-2">
             <form action={revokeOwnerTokenAction}>
               <input name="client_id" type="hidden" value={token.client_id} />
-              <Button tone="danger" type="submit">
+              <PendingButton tone="danger" type="submit" pendingLabel="Removing…">
                 Revoke access token
-              </Button>
+              </PendingButton>
             </form>
             <Button tone="outlined"
               onClick={() => setConfirmingRevoke(false)}

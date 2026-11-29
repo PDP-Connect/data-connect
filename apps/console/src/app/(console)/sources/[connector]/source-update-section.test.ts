@@ -81,7 +81,7 @@ test("a failed, truncated, ambiguous, or current update read produces no update"
   assert.ok(catalogEntry);
   assert.ok(installedEntry);
 
-  assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => { throw new Error("offline"); }), null);
+  assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); }), "unavailable");
   assert.equal(await buildSourceUpdateModel("claude-code", "Current", async () => updateRead({
     existingSources: { byConnector: {}, truncated: true },
   })), null);
@@ -119,16 +119,16 @@ test("Update is outlined and the shared-source copy names both other sources", a
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
-test("a failed update read falls back to the plain version line", async () => {
+test("a failed update read shows an unavailable alert", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
-  const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw new Error("offline"); });
+  const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
     demoModel: model,
     displayName: "Claude Code",
     version: "1.4.0",
   }));
   // DIRECTION.md, one data source Version: the version line must not claim newness without proof.
-  assert.equal(html, "");
+  assert.match(html, /Could not check for data source updates/);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Version 1\.5\.0 is ready/);
 });
@@ -145,7 +145,7 @@ test("an update read that never resolves leaves the version fallback visible", a
     version: "1.4.0",
   })));
   // DIRECTION.md, one data source Version: an unresolved update check cannot prove newness.
-  assert.equal(html, "");
+  assert.doesNotMatch(html, /Could not check for data source updates/);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Update 1\.5\.0/);
 });
@@ -165,5 +165,6 @@ test("the page names this data source by the shared rule, so it is never listed 
       existingSources: { byConnector: { "claude-code": [{ displayName: "Claude Code" }, { displayName: "Work laptop" }] }, truncated: false },
     })
   );
-  assert.deepEqual(model?.otherSources, ["Work laptop"]);
+  assert.ok(model && model !== "unavailable");
+  assert.deepEqual(model.otherSources, ["Work laptop"]);
 });

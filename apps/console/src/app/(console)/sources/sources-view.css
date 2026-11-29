@@ -60,8 +60,6 @@
 .rr-s-menu-trigger:focus-visible,
 .rr-s-menu__item:focus-visible,
 .rr-s-row__link:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 
 .rr-s-filter__note {
@@ -119,10 +117,13 @@
   text-decoration: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rr-s-row__link:hover .rr-s-row__name {
   text-decoration: underline;
   text-decoration-color: var(--foreground-faint);
   text-underline-offset: 3px;
+}
 }
 
 .rr-s-row__source {
@@ -257,9 +258,12 @@
   line-height: 1;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rr-s-menu-trigger:hover {
   background: var(--muted);
   border-color: var(--border);
+}
 }
 
 .rr-s-menu-positioner {
@@ -293,7 +297,13 @@
   font-size: 13px;
 }
 
-.rr-s-menu__item:hover,
+@media (hover: hover) and (pointer: fine) {
+
+.rr-s-menu__item:hover {
+  background: var(--muted);
+}
+}
+
 .rr-s-menu__item[data-highlighted] {
   background: var(--muted);
 }
@@ -499,4 +509,23 @@
   .rr-s-row__action-form {
     display: none;
   }
+}
+
+/* The list uses the same row as Home; optional actions sit at its foot. */
+.rr-s-shared-row { position: relative; padding-right: 40px; list-style: none; border-bottom: 1px solid var(--border); }
+.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: 12px; right: 0; margin: 0; }
+.rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
+.rr-s-shared-row .rr-s-row__status-parts { display: inline; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 8px 8px 0; }
+
+/* message-order-3: attention actions trail the desktop row and fill the phone row. */
+.rr-s-needs-you { border: 1px solid var(--border); border-radius: var(--radius); padding-inline: var(--pad-block); }
+.rr-s-shared-row { display: flex; align-items: center; gap: var(--gap-tight); }
+.rr-s-shared-row > .rr-g-row { flex: 1; min-width: 0; }
+.rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { flex: none; margin: 0; }
+@media (max-width: 600px) {
+  .rr-s-shared-row { flex-wrap: wrap; padding-right: 0; padding-bottom: var(--pad-block); }
+  .rr-s-shared-row > .rr-g-row { flex-basis: 100%; padding-right: 40px; }
+  .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { width: 100%; max-width: none; }
+  .rr-s-shared-row .rr-s-row__action-form > button, .rr-s-shared-row .rr-s-row__action { width: 100%; min-height: var(--button-large); }
 }

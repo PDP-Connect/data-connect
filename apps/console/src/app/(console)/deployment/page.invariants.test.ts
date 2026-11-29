@@ -43,7 +43,7 @@ test("server page leads with reachability and folds diagnostics under Details", 
   const src = await readFile(PAGE_FILE, "utf8");
   // Brief settings-pages, decision 2: plain server status comes before the checks and technical details.
   // Settings repair brief, decision 1: reachability comes from the browser-side address check.
-  assert.match(src, /title="Server"/);
+  assert.ok(src.includes('title="Server checks"'));
   assert.doesNotMatch(src, /The server is reachable/);
   assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
   assert.doesNotMatch(src, /<details/);

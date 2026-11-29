@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { loadHistoryRuns } from "./load-history-runs.ts";
 import { withCurrentSourceState } from "./current-source-state.ts";
 import { syncDayProblem } from "./daily-syncs-view.tsx";
 import { listRuns, listSyncHistory, type RunSummary } from "../lib/ref-client.ts";
@@ -21,7 +22,7 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
       model.history.data=model.history.data.filter(row=>shown.includes(row.day));
     }
     if (params.connection_id) { model.now = []; }
-    return { ...model, offset };
+    return { ...model, offset, ...await loadHistoryRuns(model.history.mode === "days" ? model.history.data : [],offset,params.demo) };
   }
   const [history,sources,live] = await Promise.all([
     listSyncHistory({ ...historyRange(offset), days: 7, ...(params.before ? {before:params.before} : {}), ...(params.date ? {last:params.date} : {}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
@@ -32,5 +33,5 @@ export async function loadSyncHistory(params: Record<string,string | undefined>)
     name: sources.find(source => source.id === (row.connector_instance_id ?? row.connection_id ?? row.source?.connection_id))?.name ?? "Data source",
     needs: row.needs_input, at: row.first_at,
   }));
-  return { history, sources, now: current, offset };
+  return { history, sources, now: current, offset, ...await loadHistoryRuns(history.mode === "days" ? history.data : [],offset) };
 }

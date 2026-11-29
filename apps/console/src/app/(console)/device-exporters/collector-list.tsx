@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { PendingButton } from "../components/pending-button.tsx";
 import { ReenrollButton } from "./reenroll-button.tsx";
 import Link from "next/link"
 import { useState } from "react"
@@ -106,9 +107,9 @@ export function CollectorList({
                             type="hidden"
                             value="yes"
                           />
-                          <Button tone="danger" disabled={practice} type="submit">
+                          <PendingButton tone="danger" disabled={practice} type="submit" pendingLabel="Removing…">
                             Remove
-                          </Button>
+                          </PendingButton>
                         </form>
                         <Button tone="outlined"
                           onClick={() => setRemoving(null)}

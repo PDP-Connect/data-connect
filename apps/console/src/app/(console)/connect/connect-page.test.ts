@@ -61,3 +61,50 @@ test("pending requests link to approval; failed reads are distinct from waiting"
     /Requests could not be checked/
   );
 });
+
+test("round-4: a pending request completes instructions and makes review current", () => {
+  const app = {...buildAppPractice("several").apps[0]!, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1"};
+  const html = render({origin: "https://data.example", apps: [app], appId: "chatgpt"});
+  assert.match(html, /data-state="done"/);
+  assert.doesNotMatch(html, /Open “Plugins”|This page changes by itself/);
+  assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
+});
+
+test("same-label pending clients each show their host and their own review link", () => {
+  const base = buildAppPractice("several").apps[0]!;
+  const apps = ["real.example", "other.example"].map((place, index) => ({
+    ...base, name: "ChatGPT", state: "waiting" as const,
+    pendingId: `request-${index}`, place, verified: false,
+  }));
+  const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
+  assert.match(html, /Asked from real\.example · not verified/);
+  assert.match(html, /Asked from other\.example · not verified/);
+  for (let index = 0; index < 2; index++) assert.ok(html.includes(`/grants/approvals/request-${index}`));
+});
+
+test("same-label connected clients each show their host and access link", () => {
+  const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
+  const apps = ["real.example", "other.example"].map((place, index) => ({
+    ...base, name: "ChatGPT", hrefId: `grant-${index}`, place, verified: false,
+  }));
+  const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
+  for (const app of apps) {
+    assert.ok(html.includes(app.place));
+    assert.ok(html.includes(`/grants/${app.hrefId}`));
+  }
+});
+
+test("remaining pending requests link to the Apps list", () => {
+  const app = { ...buildAppPractice("several").apps[0]!, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1" };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", moreApprovals: 3 });
+  assert.match(html, /href="\/grants"/);
+  assert.match(html, /3 more requests/);
+});
+
+
+test("a single connected app shows its origin and verification line", () => {
+  const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
+  const app = { ...base, name: "ChatGPT", place: "only.example", verified: false };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
+  assert.match(html, /only\.example · not verified/);
+});

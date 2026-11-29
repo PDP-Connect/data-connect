@@ -178,6 +178,7 @@ interface RawStreamSelection {
 }
 
 interface GrantSelection {
+  grant_version?: "0.1.0" | "0.2.0" | undefined;
   access_mode: string;
   client_claims?: unknown | undefined;
   purpose_code: string;
@@ -970,6 +971,7 @@ const SUPPORTED_NORMALIZED_PENDING_REQUEST_FIELDS = new Set([
 ]);
 const SUPPORTED_PENDING_CLIENT_FIELDS = new Set(["client_display", "client_id", "registration_mode"]);
 const SUPPORTED_PENDING_SELECTION_FIELDS = new Set([
+  "grant_version",
   "access_mode",
   "client_claims",
   "purpose_code",
@@ -1689,6 +1691,7 @@ function isAbsoluteUriPurposeCode(value: unknown): boolean {
 }
 
 interface AuthorizationDetailInput extends Record<string, unknown> {
+  grant_version?: "0.1.0" | "0.2.0";
   access_mode: string;
   selection_preset?: string;
   streams?: RawStreamSelection[];
@@ -1848,6 +1851,7 @@ async function normalizeAuthorizationDetail(
   return {
     selection: {
       access_mode: detail.access_mode,
+      ...(detail.grant_version ? { grant_version: detail.grant_version } : {}),
       client_claims: detail.client_claims || undefined,
       purpose_code: detail.purpose_code as string,
       purpose_description: isNonEmptyString(detail.purpose_description) ? detail.purpose_description : undefined,
@@ -2431,7 +2435,11 @@ function buildUnsupportedLegacyAuthorizationStateError(): AuthError {
 }
 
 function isUnsupportedLegacyGrantShape(grant: DbRow): boolean {
-  if (grant.version !== "0.1.0" || !isRecord(grant.source_declaration) || !Array.isArray(grant.streams)) {
+  if (
+    (grant.version !== "0.1.0" && grant.version !== "0.2.0") ||
+    !isRecord(grant.source_declaration) ||
+    !Array.isArray(grant.streams)
+  ) {
     return true;
   }
   return grant.streams.some(
@@ -2445,7 +2453,7 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     throw bindingError(code, `Resolved grant is invalid: ${contractValidationMessage(validateResolvedGrantContract)}`);
   }
   const resolved = candidate as DbRow;
-  if (resolved.version !== "0.1.0") {
+  if (resolved.version !== "0.1.0" && resolved.version !== "0.2.0") {
     throw bindingError(code, "Resolved grant version is unsupported; fresh consent is required");
   }
   const streams = resolved.streams ?? [];
@@ -2454,6 +2462,10 @@ function requireClosedResolvedGrant(grant: unknown, code: "grant_invalid" | "inv
     throw bindingError(code, "Resolved grant stream names must be unique");
   }
   for (const stream of streams) {
+    const fields = new Set(Array.isArray(stream.fields) ? stream.fields : []);
+    if (Object.keys(stream.filter_fields ?? {}).some((field) => !fields.has(field))) {
+      throw bindingError(code, "Filter fields must be granted");
+    }
     const constraint = isRecord(stream.time_constraint) ? stream.time_constraint : null;
     if (
       constraint &&
@@ -4032,6 +4044,36 @@ function buildApprovalReviewArtifact(input: {
   return { artifactJson, digest, revision: `reference.approval-review.v1:${digest}` };
 }
 
+function buildConsentDeclarationDisplay(
+  request: Partial<PendingRequest>,
+  streams: { name: string }[],
+  reviewed?: Record<string, unknown>
+): Record<string, unknown> {
+  try {
+    if (!request.selection) throw new Error("Pending consent selection is missing");
+    const retained = request.source_declaration_snapshot;
+    const snapshot = readRetainedSourceDeclarationSnapshot(reviewed && retained ? {
+      ...request,
+      source_binding: retained.source,
+    } : request);
+    if (reviewed && buildApprovalReviewSourceDeclaration(snapshot).digest !== reviewed.digest) {
+      throw new Error("Declaration digest differs from the reviewed declaration");
+    }
+    const declaration = snapshot.declaration;
+    const declared = declaration.streams as { name: string; description?: string; display?: { label?: string } }[];
+    const selected = new Set(streams.map(stream => stream.name));
+    return {
+      sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
+      streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
+        stream.display?.label?.trim() || (stream.description && stream.description.trim().length <= 60 && !/[\r\n]/u.test(stream.description) ? stream.description.trim() : null),
+      ])),
+      allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
+    };
+  } catch {
+    throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
+  }
+}
+
 function buildApprovalReviewSourceDeclaration(snapshot: SourceDeclarationSnapshot): Record<string, unknown> {
   return {
     ...(snapshot.accepted_revision_reference
@@ -4146,6 +4188,13 @@ function requireMatchingApprovalReview(
     throw bindingError("invalid_request", "Pending consent review is stale");
   }
   const parsed = parsePersistedApprovalReviewRow(row);
+  const request = JSON.parse(row.params_json as string);
+  if (parsed.version === "reference.batch-approval-review.v1") {
+    if (!isStagedBatchRequest(request)) throw bindingError("invalid_request", "Pending consent review is stale");
+    buildBatchConsentCardsFromReviewArtifact(parsed, request);
+  } else {
+    buildConsentDeclarationDisplay(request, parsed.resolved_streams as StreamSelection[], parsed.source_declaration as Record<string, unknown>);
+  }
   if (!(isRecord(parsed.subject) && isNonEmptyString(parsed.subject.id))) {
     throw bindingError("invalid_request", "Pending consent review subject is malformed; review the request again");
   }
@@ -6847,6 +6896,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
     const snapshot = readRetainedSourceDeclarationSnapshot(slice);
     const resolvedStreams = resolvePendingRequestAgainstSnapshot(slice);
     return {
+      consentDisplay: buildConsentDeclarationDisplay(slice, resolvedStreams),
       access_mode: entry.selection?.access_mode || null,
       client_claims: entry.selection?.client_claims ?? null,
       index,
@@ -6854,6 +6904,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
         ? snapshot.declaration.streams.map((stream) => stream.name).filter((name) => typeof name === "string")
         : null,
       purpose_code: entry.selection?.purpose_code || null,
+      purpose_description: entry.selection?.purpose_description || null,
       resolvedStreams,
       retention: entry.selection?.retention ?? null,
       sensitivity: snapshot.source_sensitivity,
@@ -6863,19 +6914,24 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
 }
 
 function buildBatchConsentCardsFromReviewArtifact(
-  artifact: Record<string, unknown> & { subject?: { id?: unknown } }
+  artifact: Record<string, unknown> & { subject?: { id?: unknown } },
+  request: StagedBatchRequest
 ): Record<string, unknown>[] {
   requireBatchApprovalReviewArtifact(artifact);
   return artifact.sources.map((source) => {
     if (!isRecord(source)) {
       throw bindingError("invalid_request", "Pending batch review has invalid source facts; review the request again");
     }
+    const entry = request.entries[Number(source.index)];
+    if (!entry) throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
     return {
+      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>),
       access_mode: source.access_mode || null,
       client_claims: normalizeApprovalReviewClientClaims(source.client_claims),
       index: source.index,
       manifestStreamNames: null,
       purpose_code: source.purpose_code || null,
+      purpose_description: source.purpose_description || null,
       resolvedStreams: source.resolved_streams,
       retention: source.retention ?? null,
       sensitivity: null,
@@ -7197,14 +7253,14 @@ async function getPendingConsentBatch(
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else if (hasPersistedApprovalReview(row)) {
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else {
       await requirePendingRequestClientRegistration(request, opts);
       cards = await buildBatchConsentCards(request);
@@ -7599,6 +7655,7 @@ async function persistApprovedBatchGrantAtomically({
     const expiresAt = resolved.entry.selection.access_mode === "single_use" ? (reviewPayload.expires_at ?? null) : null;
     const grant = materializeCoreResolvedGrant({
       accessMode: resolved.entry.selection.access_mode,
+      grantVersion: resolved.entry.selection.grant_version,
       clientId: registeredClient.client_id,
       expiresAt,
       grantId,
@@ -8034,6 +8091,7 @@ async function getReviewedPendingConsentProjection(
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
   return {
+    consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames: null,
@@ -8147,6 +8205,7 @@ export async function getPendingConsent(
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames,
+    consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? []),
     request,
     resolvedStreams,
     review,
@@ -8267,6 +8326,7 @@ export async function approveGrant(
 
   const grant = materializeCoreResolvedGrant({
     accessMode: selection.access_mode,
+    grantVersion: selection.grant_version,
     clientId: registeredClient.client_id,
     expiresAt,
     grantId,
@@ -9444,6 +9504,7 @@ function prepareChildGrantForPackage({
 
   const grant = materializeCoreResolvedGrant({
     accessMode: selection.access_mode,
+    grantVersion: selection.grant_version,
     clientId: registeredClient.client_id,
     expiresAt,
     grantId,

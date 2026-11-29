@@ -28,6 +28,7 @@ import { notFound } from "next/navigation";
 import { SignInConnectBody } from "../../../sources/add/connect-bodies.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { loadBrowserConnectSupport } from "../../../lib/load-browser-connect-support.ts";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { getStaticSecretSetup } from "../../../lib/ref-client.ts";
 import { browserSignInCapture } from "../../../lib/source-setup-form-contract.ts";
 
@@ -71,11 +72,13 @@ export default async function BrowserSessionConnectPage({
   };
   const context = await loadServiceContext(connectorId);
 
-  const storedCredentialSetup = await getStaticSecretSetup(connectorId).catch(() => null);
+  const captureRead = await readServerData(optionalServerData(getStaticSecretSetup(connectorId)));
+  const captureUnavailable = !captureRead.available;
+  const storedCredentialSetup = captureRead.available ? captureRead.data : null;
   const capture = browserSignInCapture(storedCredentialSetup);
   const fields = (capture?.fields ?? []).map((field) => ({
     autocomplete: field.autocomplete,
-    defaultValue: firstValue(resolvedSearchParams[`field_${field.name}`]),
+    defaultValue: field.secret ? undefined : firstValue(resolvedSearchParams[`field_${field.name}`]),
     label: field.label,
     name: field.name,
     placeholder: field.placeholder,
@@ -88,6 +91,7 @@ export default async function BrowserSessionConnectPage({
       <SignInConnectBody
         blockedReason={browserConnect.blockedReason}
         canConnect={browserConnect.canAddAccount}
+        captureUnavailable={captureUnavailable}
         capture={capture ? { checkboxName: capture.checkboxName, fields, required: capture.required } : null}
         error={pageParams.error}
         repairConnectionId={pageParams.connectionId}

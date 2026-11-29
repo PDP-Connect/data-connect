@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { formatRelative } from "@pdpp/display";
 import React from "react";
 import {
@@ -16,7 +17,7 @@ import {
 } from "../../lib/generic-confirmation-evidence.ts";
 import type { RefAcknowledgedLossRecord, RefCoverageHorizon } from "../../lib/ref-client.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
-import { Button } from "../../components/button.tsx";
+
 
 type ConfirmationAction = (formData: FormData) => void | Promise<void>;
 
@@ -161,9 +162,9 @@ function HorizonForm({
         />
       </label>
       <div>
-        <Button tone="outlined" type="submit">
+        <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
           Record history boundary
-        </Button>
+        </PendingButton>
       </div>
     </form>
   );
@@ -260,9 +261,9 @@ function LossForm({
         />
       </label>
       <div>
-        <Button tone="outlined" type="submit">
+        <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
           Record loss acknowledgement
-        </Button>
+        </PendingButton>
       </div>
     </form>
   );

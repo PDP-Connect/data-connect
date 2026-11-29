@@ -187,9 +187,10 @@ test("all 24 status rows keep the shared state choice and their actions", async 
   }
 });
 
+// round-4.md: kind rows now open filtered Explore.
 test("record kinds use human names, known counts, and dates", async () => {
   const dom = await renderDemo("atlas");
-  const row = dom.window.document.querySelector('a[href$="/messages"]');
+  const row = dom.window.document.querySelector('a[href$="stream=messages"]');
   assert.match(row?.textContent ?? "", /Messages/);
   assert.match(row?.textContent ?? "", /428/);
   assert.match(row?.textContent ?? "", /newest/);
@@ -297,8 +298,8 @@ test("the main device steps keep exactly the technical page's resolved commands"
 
 test("unknown counts are omitted while known zero remains a fact", async () => {
   const document = (await renderDemo("unknown-count")).window.document;
-  assert.doesNotMatch(document.querySelector('a[href$="/messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
-  assert.match(document.querySelector('a[href$="/sessions"]')?.textContent ?? "", NONE_YET);
+  assert.doesNotMatch(document.querySelector('a[href$="stream=messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
+  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
   assert.match(document.body.textContent ?? "", /SessionsNone yet/);
 });
 
@@ -423,7 +424,7 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.match(document.body.textContent ?? "", /1 record/);
   assert.doesNotMatch(document.body.textContent ?? "", /1 records|0 records/);
   assert.match(document.body.textContent ?? "", /SessionsNone yet/);
-  assert.match(document.querySelector('a[href$="/sessions"]')?.textContent ?? "", NONE_YET);
+  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
   assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
 });
@@ -466,7 +467,7 @@ test("raw gap evidence stays intact under What went wrong on the technical page"
 test("positive kinds never carry the whole-kind failure sentence", async () => {
   for (const state of ["atlas", "partly-some-lost"]) {
     const dom = await renderDemo(state);
-    const row = dom.window.document.querySelector('a[href$="/messages"]');
+    const row = dom.window.document.querySelector('a[href$="stream=messages"]');
     assert.doesNotMatch(row?.textContent ?? "", /Didn't come at the last sync/);
     if (state === "partly-some-lost") assert.match(row?.textContent ?? "", /Some are not copied/);
   }
@@ -623,4 +624,19 @@ test("the source page gives the status words and the state sentence the same opt
   const source = (await import("node:fs")).readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
   assert.match(source, /sourceStatusWords\(answerSource, statusOptions\)/);
   assert.match(source, /sourceStateSentence\(answerSource, \{ \.\.\.statusOptions, name: serviceName \}\)/);
+});
+
+test("newest records distinguish an unavailable feed from a confirmed empty feed", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  for (const failed of [true, false]) {
+    const model = { ...buildRecoveryDemoModel(19), newestRecords: [], newestRecordsFailed: failed };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    assert.match(doc.body.textContent ?? "", /Newest records/);
+    if (failed) {
+      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Reload/);
+    } else {
+      assert.match(doc.body.textContent ?? "", /No records yet/);
+      assert.doesNotMatch(doc.body.textContent ?? "", /Could not load the newest records/);
+    }
+  }
 });

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { unstable_rethrow } from "next/navigation";
 import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-icon-map.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
@@ -15,6 +16,7 @@ export interface AddSourceCatalogRead {
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
   readonly catalogNotFresh: { readonly fetchedAt: string | null } | null;
   readonly catalogTransientlyUnavailable: boolean;
+  readonly existingAccountsUnavailable: boolean;
   /** Number of accounts the person already has, by connector key. Empty when that read failed. */
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
   /** Ids of those accounts, by connector key. Empty when that read failed. */
@@ -43,12 +45,13 @@ export async function readAddSourceCatalog({ withAccounts = true }: { withAccoun
     ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
     : null;
   const existing = withAccounts
-    ? await readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch(() => null)
+    ? await readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
     : null;
   return {
     catalog,
     catalogNotFresh: installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable: installSnapshot?.catalogUnavailableReason !== undefined,
+    existingAccountsUnavailable: withAccounts && existing === null,
     existingConnectionCounts: Object.fromEntries(
       Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.length])
     ),

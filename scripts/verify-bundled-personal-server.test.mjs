@@ -860,6 +860,40 @@ describe("hdiutil mount retries", () => {
     expect(fake.pauses).toEqual([])
   })
 
+  it("finishes after the second failed detach when the volume then disappears", () => {
+    const fake = fakeHdiutil(Infinity, attempt =>
+      attempt === 1 ? "Resource busy" : "No such file or directory"
+    )
+    const probes = [true, false]
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return probes.shift()
+      })
+    ).not.toThrow()
+    expect(paths).toEqual([mountRoot, mountRoot])
+    expect(probes).toEqual([])
+    expect(fake.calls).toEqual([["hdiutil", detachArgs], ["hdiutil", detachArgs]])
+  })
+
+  it("rejects missing-path diagnostics while the volume is still mounted", () => {
+    const fake = fakeHdiutil(Infinity, () => "No such file or directory")
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return true
+      })
+    ).toThrow("No such file or directory")
+    expect(paths).toEqual([mountRoot, mountRoot, mountRoot])
+    expect(fake.calls).toEqual([
+      ["hdiutil", detachArgs],
+      ["hdiutil", detachArgs],
+      ["hdiutil", forceDetachArgs],
+    ])
+  })
+
   describe("with the default mount probe", () => {
     it("stops after one detach error when the mount path is gone", () => {
       const parent = mkdtempSync(join(tmpdir(), "dmg-probe-"))
@@ -998,5 +1032,40 @@ describe("DMG mount root cleanup", () => {
     // A detach that failed leaves the mount root alone: it might still be
     // the mounted image, so cleanup must not attempt to remove it.
     expect(removals).toEqual([])
+  })
+})
+
+describe("packaged connector loader startup diagnostics", () => {
+  const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
+  const checkLoader = (env) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
+      env,
+      encoding: "utf8",
+      timeout: 5_000,
+    })
+
+  it("identifies the missing configured runtime root", () => {
+    const result = checkLoader({})
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("DATACONNECT_PDPP_RUNTIME_ROOT is required")
+  })
+
+  it("identifies a staged Patchright package with no ESM entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "pdpp-loader-invalid-package-"))
+    try {
+      const packageDir = join(root, "node_modules", "patchright")
+      mkdirSync(packageDir, { recursive: true })
+      writeFileSync(join(packageDir, "package.json"), JSON.stringify({
+        name: "patchright",
+        exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
+      }))
+      const result = checkLoader({ DATACONNECT_PDPP_RUNTIME_ROOT: root })
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")
+    } finally {
+      rmSync(root, { force: true, recursive: true })
+    }
   })
 })

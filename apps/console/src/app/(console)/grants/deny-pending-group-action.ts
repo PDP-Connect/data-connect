@@ -19,11 +19,15 @@ export async function denyPendingGroupAction(form: FormData) {
   if (!(Array.isArray(requests) && requests.length)) {
     redirect("/grants");
   }
+  const seen = new Set<string>();
   for (const request of requests) {
     if (!request || typeof request.approvalId !== "string" || !["consent", "owner_device"].includes(request.kind)) {
       failed = true;
       continue;
     }
+    const key = JSON.stringify([request.kind, request.approvalId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
       // biome-ignore lint/performance/noAwaitInLoops: Keep denial writes ordered; each request independently reports failure.
       await denyPendingApproval({ approvalId: request.approvalId, kind: request.kind });

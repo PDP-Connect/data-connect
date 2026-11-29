@@ -16,7 +16,7 @@ const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
 test("the sources page renders one list and no selected-source panel", async () => {
   const [view, css] = await Promise.all([readFile(VIEW_FILE, "utf8"), readFile(CSS_FILE, "utf8")]);
   assert.match(view, /aria-label="Data sources"[\s\S]*<ul className="rr-s-list">/);
-  assert.match(view, /className="rr-s-row__link" href=\{instance\.detailHref\}/);
+  assert.match(view, /<Row href=\{instance\.detailHref\}/);
   assert.doesNotMatch(view, /SourcePassport|rr-s-passport|Streams on this source/);
   assert.doesNotMatch(css, /\.rr-s-(?:item|passport|detail)\b/);
 });
@@ -81,7 +81,8 @@ test("duplicate sources are not collapsed out of the list", async () => {
     readFile(`${HERE}sources-view-model.ts`, "utf8"),
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
-  assert.match(view, /filteredRows\.map\([\s\S]*?<SourceRow/);
+  // message-order-3 partitions the same rows by whether they need the person.
+  assert.match(view, /filteredRows\.filter\(instance => instance.statusWords.needsYou === needsYou\)\.map\([\s\S]*?<SourceRow/);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
   assert.match(model, /return visibleSummaries\.map\(/);
 });

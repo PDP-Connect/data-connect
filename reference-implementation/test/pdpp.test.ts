@@ -57,7 +57,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /top_artists/;
+const REGEXP_3 = /Your most-listened artists/;
 const REGEXP_4 = /Grant is malformed or no longer valid/;
 const REGEXP_5 = /Grant is malformed or no longer valid/;
 const REGEXP_6 = /Client identity/;
@@ -1902,7 +1902,7 @@ test("PDPP reference implementation integration", async (t) => {
         streams: [{ name: "top_artists", view: "basic" }],
       });
 
-      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
+      const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}&technical=1`);
       assert.equal(consentResp.status, 200);
       const consentHtml = await consentResp.text();
       assert.match(consentHtml, REGEXP_6);
@@ -2753,7 +2753,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
 
         const consentResp = await fetch(
-          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
+          `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}&technical=1`
         );
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();

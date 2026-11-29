@@ -40,7 +40,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
   const terminal = getCollectionTerminalEvent(events);
   const kinds = getCollectedKinds(terminal);
   const gaps = classifyKnownGaps(extractKnownGapsFromEventData({ known_gaps: status?.known_gaps ?? terminal?.data.known_gaps }).gaps).coverageGaps;
-  const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection).catch(() => null) : null;
+  const setup = connection && outcome === "failed" ? await getConnectionSetupStatus(connection) : null;
   return { offset, model: { currentSource:sources.find(source=>source.id===connection), id, name: sourceName(sources,connection,connector), connector, connection,
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,

@@ -70,6 +70,7 @@ export interface StreamRecord {
   emitted_at: string;
   id: string;
   object: "record";
+  expanded?: Record<string, StreamRecord | { data: StreamRecord[]; has_more: boolean; total?: number } | null>;
   /**
    * Logical byte length of this record's current `record_json`. Only
    * populated on the single-record-detail read (`getRecord()` below) — the
@@ -259,7 +260,7 @@ async function manifestsDir(): Promise<string | null> {
 }
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
-async function authedFetch(path: string, params?: Record<string, string | number | undefined | null>) {
+async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
   // DAL gate. Memoized via React.cache, so fanned-out sibling fetches verify
   // exactly once per render — see ./verify-session.ts.
   await verifyDashboardSession();
@@ -268,7 +269,9 @@ async function authedFetch(path: string, params?: Record<string, string | number
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== "") {
-        url.searchParams.set(k, String(v));
+        for (const value of Array.isArray(v) ? v : [v]) {
+          url.searchParams.append(k, String(value));
+        }
       }
     }
   }
@@ -375,9 +378,10 @@ export async function queryRecords(
 
 /**
  * One time bucket from the `group_by_time` aggregate (the server's `groups[]`).
- * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month, `…THH:MM` for
- * hour) or null (the null/unparseable bucket). `count` is the TRUE total over
- * the filtered, grant-scoped corpus — not a loaded page.
+ * `key` is the ISO bucket-start (`YYYY-MM-DD` for day/week/month/quarter/year,
+ * `…THH:MM:SS±HH:MM` with the bucket's UTC offset for minute/hour) or null (the
+ * null/unparseable bucket). `count` is the TRUE total over the filtered,
+ * grant-scoped corpus — not a loaded page.
  */
 export interface AggregateTimeBucket {
   count: number;
@@ -533,9 +537,10 @@ export async function getRecord(
   connectorId: string,
   stream: string,
   recordId: string,
-  opts: ConnectionReadOptions = {}
+  opts: ConnectionReadOptions & { expand?: string[] } = {}
 ): Promise<StreamRecord> {
   const body = (await authedFetch(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}`, {
+    "expand[]": opts.expand,
     connection_id: opts.connectionId,
     connector_id: connectorId,
     connector_instance_id: opts.connectionId ? undefined : opts.connectorInstanceId,
@@ -1208,9 +1213,9 @@ async function resolveTotalRecords(
   try {
     const meta = (await getStreamMetadata(connectorId, streamName, opts)) as { record_count?: number };
     return typeof meta.record_count === "number" ? meta.record_count : 0;
-  } catch {
+  } catch (error) {
     // soft: health still works, just unknown total
-    return 0;
+    throw error;
   }
 }
 

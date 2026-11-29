@@ -24,7 +24,7 @@ test("a manifest name or a saved name is used without asking the sources read", 
   assert.equal(await setupStatusName({ ...venmo, display_name: "Work Venmo" }, undefined, never), "Work Venmo");
 });
 
-test("when the sources read fails or lacks the connection, the fallback phrase stays", async () => {
-  assert.equal(await setupStatusName(venmo, undefined, async () => { throw new Error("down"); }), NO_NAME_FALLBACK);
+test("source read failures propagate while confirmed absence uses the fallback phrase", async () => {
+  await assert.rejects(setupStatusName(venmo, undefined, async () => { throw new Error("down"); }), /down/);
   assert.equal(await setupStatusName(venmo, undefined, async () => []), NO_NAME_FALLBACK);
 });

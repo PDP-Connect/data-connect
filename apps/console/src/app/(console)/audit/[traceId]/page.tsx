@@ -41,7 +41,7 @@ import {
   Typed,
   TypedSm,
 } from "@pdpp/brand-react";
-import { notFound } from "next/navigation";
+import { unstable_rethrow, notFound } from "next/navigation";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { formatRelative } from "@pdpp/display";
@@ -66,7 +66,7 @@ async function findTraceSummary(traceId: string): Promise<TraceSummary | null> {
   try {
     const search = await refSearch(traceId);
     return search.traces.find((trace) => trace.trace_id === traceId) ?? null;
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return null;
   }
 }

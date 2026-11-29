@@ -10,7 +10,7 @@ type Frame = typeof import("../../../../../../reference-implementation/vendor/br
 
 let loaded: Promise<Frame> | null = null;
 
-// The real menu on a settings page, where the Advanced links show.
+// The real menu rendered on a settings page.
 function loadFrame(): Promise<Frame> {
   loaded ??= (async () => {
     // The vendor frame compiles to classic JSX here, which reads a global React.
@@ -23,21 +23,28 @@ function loadFrame(): Promise<Frame> {
   return loaded;
 }
 
-test("the menu shows one Advanced group label above Server, Collectors and Webhooks", async () => {
-  const { NAV_ITEMS, RecordroomShell } = await loadFrame();
-  const advanced = NAV_ITEMS.filter((item) => item.labelBefore === "Advanced");
-  assert.equal(advanced.length, 3, "Server, Collectors and Webhooks share the group label");
-
-  const html = renderToStaticMarkup(createElement(RecordroomShell, null, "page"));
-  // The sidebar and the phone drawer each render the menu; the drawer is closed in a static render.
-  const sidebar = html.slice(html.indexOf('aria-label="Primary"'), html.indexOf("rr-side__spacer"));
-  assert.equal((sidebar.match(/>Advanced</g) ?? []).length, 1);
-  assert.doesNotMatch(sidebar, />Experimental</);
-  const label = sidebar.indexOf(">Advanced<");
-  for (const item of advanced) {
-    const link = sidebar.indexOf(`href="${item.href}"`);
-    assert.ok(link > label, `${item.label} sits below the Advanced label`);
+test("the menu places every moved entry beside its task without Advanced", async () => {
+  const { NAV_GROUPS, RecordroomShell, navSectionForPathname } = await loadFrame();
+  const items = NAV_GROUPS.flatMap((group) => group.items);
+  for (const [parent, children] of [
+    ["Data sources", ["Sync history", "Schedules", "Collectors on your devices"]],
+    ["Apps", ["Connect an app", "Activity", "Webhooks"]],
+    ["Settings", ["Notifications", "Server checks"]],
+  ] as const) {
+    assert.deepEqual(
+      items.find((item) => item.label === parent)?.children?.map((item) => item.label),
+      children
+    );
   }
+  for (const path of ["/device-exporters", "/device-exporters/nested"]) {
+    assert.equal(navSectionForPathname(path), "data-sources");
+  }
+  for (const path of ["/event-subscriptions", "/event-subscriptions/123"]) {
+    assert.equal(navSectionForPathname(path), "apps");
+  }
+  const html = renderToStaticMarkup(createElement(RecordroomShell, null, "page"));
+  assert.equal(html.includes(">Advanced<"), false);
+  assert.ok(html.includes(">Server checks<"));
 });
 
 test("Tokens belongs to Settings and does not select Server", async () => {

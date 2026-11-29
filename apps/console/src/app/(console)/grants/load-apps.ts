@@ -20,7 +20,7 @@ export async function loadApps(demo?: string) {
     listAppAccess(),
     listPendingApprovals(),
     loadSourceNames(),
-    listConnectorManifests().catch(() => []),
+    listConnectorManifests(),
     listAppHistory(historyRange(offset)),
   ]);
   const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames);

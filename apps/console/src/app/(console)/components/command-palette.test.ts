@@ -252,10 +252,9 @@ test("live shell menu uses the requested five destinations and section children"
     "Connect an app",
     "Activity",
     "Notifications",
-    "Server",
+    "Server checks",
     "Collectors on your devices",
     "Webhooks",
-    "Advanced",
   ]) {
     assert.match(src, new RegExp(`label(?::|Before:)\\s*["']${label}["']`));
   }

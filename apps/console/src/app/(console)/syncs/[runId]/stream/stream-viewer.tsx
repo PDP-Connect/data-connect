@@ -4730,8 +4730,8 @@ function NekoSurface({
             data-pdpp-stream-ui
           >
             <div className="max-w-sm">
-              <p className="font-medium text-foreground">{COULDNT_REACH_BROWSER}</p>
-              <p className="mt-2">{LOST_BROWSER_MEANS}</p>
+              <p className="font-medium text-foreground">{errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}</p>
+              <p className="mt-2">{errorKind === "viewport" ? "Try again to fit the view." : LOST_BROWSER_MEANS}</p>
               <p className="sr-only">{plainBrowserTrouble(error)}</p>
               <button
                 className="mt-4 rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
@@ -4924,7 +4924,7 @@ function Spinner() {
     <span
       aria-hidden
       className="inline-block h-6 w-6 rounded-full border-2 border-foreground/15 border-t-foreground/55"
-      style={{ animation: "spin 800ms linear infinite" }}
+      style={{ animation: "spin var(--duration-spinner) var(--ease-spin) infinite" }}
     />
   );
 }
@@ -5340,7 +5340,7 @@ function ClipboardSheet({
                 aria-label={`Text to paste into ${connectorName} browser`}
                 autoCapitalize="off"
                 autoCorrect="off"
-                className="pdpp-stream-clipboard-textarea min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="pdpp-stream-clipboard-textarea min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none"
                 data-masked={localInputMasked ? "true" : "false"}
                 onChange={(event) => {
                   setLocalText(event.target.value);
@@ -5393,7 +5393,7 @@ function ClipboardSheet({
               </div>
               <textarea
                 aria-label="Text copied from browser"
-                className="min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground text-sm outline-none"
                 readOnly
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
                 value={remoteClipboard?.text ?? ""}

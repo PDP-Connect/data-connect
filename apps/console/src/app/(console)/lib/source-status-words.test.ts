@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
 import { isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
@@ -92,8 +93,8 @@ function source(overrides: Partial<RefConnectorSummary> = {}): RefConnectorSumma
 
 const healthyState = { evidence_as_of: SUCCESS, owner_of_state: "system" as const, posture: "observed" as const, resolver: "healthy" as const };
 
-test("only the completed-import and up-to-date rows count as up to date", () => {
-  assert.equal(isUpToDateRow(18), true);
+test("only the up-to-date row proves currentness", () => {
+  assert.equal(isUpToDateRow(18), false);
   assert.equal(isUpToDateRow(19), true);
   assert.equal(isUpToDateRow(17), false);
   assert.equal(isUpToDateRow(20), false);
@@ -726,4 +727,77 @@ test("a stale cooling-off schedule promises no retry when the schedule read fail
   const stale = fixture(12);
   const words = sourceStateSentence(stale, { now: NOW, name: "Example source", scheduleConfirmed: false }).text;
   assert.doesNotMatch(words, /try again on its own|Next check/);
+});
+
+test("stale, reported-only and missing evidence never say current or healthy", () => {
+  for (const value of [
+    source({
+      owner_state: { ...healthyState, posture: "frozen-since-last-run" },
+      connection_health: health({
+        badges: { stale: true, syncing: false },
+        axes: { attention: "none", coverage: "complete", freshness: "stale", outbox: "idle" },
+      }),
+    }),
+    source({
+      owner_state: { ...healthyState, resolver: "not_measured" },
+      rendered_verdict: verdict("Collected, not independently checked"),
+      connection_health: health({ unknown_reasons: ["coverage_reported_collected"] }),
+    }),
+    source({ rendered_verdict: undefined, connection_health: health({ state: "unknown", last_success_at: null }) }),
+  ]) {
+    const answer = sourceAnswer(value, { now: NOW });
+    assert.doesNotMatch(`${answer.words} ${answer.sentence.text}`, /up to date|healthy|current/i);
+    assert.notEqual(answer.row, 19);
+  }
+});
+
+test("verified scheduler success outranks a newer local ingest", () => {
+  const value = source({
+    source_kind: "local_device",
+    owner_state: healthyState,
+    connection_health: health({ last_success_at: SUCCESS }),
+    local_device_progress: { last_ingest_at: "2026-11-24T11:59:00Z" } as RefConnectorSummary["local_device_progress"],
+  });
+  assert.match(sourceAnswer(value, { now: NOW }).sentence.text, /2 hours ago/);
+});
+
+test("stalled local work and partial scope never offer a remote sync", () => {
+  const value = source({
+    source_kind: "local_device",
+    owner_state: { ...healthyState, resolver: "needs_owner" },
+    rendered_verdict: verdict("Some records stuck", [
+      requiredAction({
+        kind: "add_info",
+        surface: { kind: "local_device" },
+        remediation: {
+          kind: "local_collector_recovery",
+          cause: "dead_letter_backlog",
+          label: "Recover uploads",
+          summary: "Inspect the device backlog.",
+          target: { kind: "local_device", identity_source: "source_instance_bindings" },
+          commands: [
+            {
+              kind: "local_collector_doctor",
+              command_template: "collector doctor --connection {connectionId}",
+              label: "Inspect device",
+            },
+          ],
+        },
+      }),
+    ]),
+    local_device_progress: { records_pending: 7 } as RefConnectorSummary["local_device_progress"],
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.notEqual(answer.action?.kind, "sync_now");
+  assert.match(answer.action?.label ?? "", /computer/i);
+  const row = toSourceInstanceView(value, { now: NOW });
+  assert.equal(row.statusWords.action?.label, answer.action?.label);
+  assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));
+  const partial = source({
+    owner_state: { ...healthyState, resolver: "system_degraded" },
+    rendered_verdict: verdict("Missing optional data", [
+      requiredAction({ audience: "maintainer", kind: "code_fix", satisfied_when: { kind: "none" } }),
+    ]),
+  });
+  assert.equal(sourceAnswer(partial, { now: NOW }).action, null);
 });
