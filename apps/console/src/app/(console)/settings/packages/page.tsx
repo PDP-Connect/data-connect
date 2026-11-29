@@ -24,14 +24,14 @@ export default async function DataSourcePackagesPage() {
   try {
     const read = await readAddSourceCatalog();
     existingAccountsUnavailable = read.existingAccountsUnavailable;
-    rows = buildPackageRows(read);
+    if (!existingAccountsUnavailable) rows = buildPackageRows(read);
   }
   catch (cause) { unstable_rethrow(cause); error = cause instanceof Error ? cause.message : String(cause); }
   return (
     <RecordroomShellWithPalette>
       <ListPage intro="Each service has its own small piece of DataConnect. An update here applies to every account of that service." title={packagesCopy.heading} trail={settingsTrail(packagesCopy.heading)}>
         {existingAccountsUnavailable ? <p role="alert"><StateMark tone="attention">Could not check which accounts use these services. Reload this page to try again.</StateMark></p> : null}
-        {error ? <div className="rr-g-stack" role="status"><p>Data source updates could not be loaded.</p><Link className={buttonClass()} href="/settings/packages">Try again</Link><SupportCopy details={error} /></div> : <PackageTable rows={rows} />}
+        {error ? <div className="rr-g-stack" role="status"><p>Data source updates could not be loaded.</p><Link className={buttonClass()} href="/settings/packages">Try again</Link><SupportCopy details={error} /></div> : existingAccountsUnavailable ? null : <PackageTable rows={rows} />}
       </ListPage>
     </RecordroomShellWithPalette>
   );
