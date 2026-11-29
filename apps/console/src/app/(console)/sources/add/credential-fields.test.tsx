@@ -92,3 +92,36 @@ test("a field's long help sits behind 'More help', not a second 'Where to find i
   assert.match(html, /<summary[^>]*>More help<\/summary>/);
   assert.doesNotMatch(html, /Where to find it/);
 });
+
+
+test("optional sign-in capture starts unchecked and promises no automatic login", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(OptionalSignIn, { checkboxName: "save_credentials", fields: [], name: "Example" }),
+  );
+  assert.match(html, /type="checkbox"/);
+  assert.doesNotMatch(html, /checked|automatically log|automatically sign/i);
+  assert.doesNotMatch(html, /type="password"/);
+});
+test("static secrets preserve field name, password type and required contract", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(CredentialFields, {
+      fields: [
+        {
+          name: "api_key",
+          label: "API key",
+          secret: true,
+          type: "password",
+          required: true,
+          autocomplete: null,
+          placeholder: null,
+        },
+      ],
+      idPrefix: "key",
+      required: true,
+    }),
+  );
+  assert.match(html, /name="api_key"/);
+  assert.match(html, /type="password"/);
+  assert.match(html, /required/);
+  assert.doesNotMatch(html, /value="/);
+});
