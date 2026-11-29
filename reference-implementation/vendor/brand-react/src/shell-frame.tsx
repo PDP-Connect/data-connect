@@ -81,6 +81,7 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "Sync history", href: "/syncs" },
           { label: "Schedules", href: "/schedules" },
+          { label: "Collectors on your devices", href: "/device-exporters" },
         ],
       },
       { label: "Explore", href: "/explore", icon: Compass },
@@ -92,6 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
         children: [
           { label: "Connect an app", href: "/connect" },
           { label: "Activity", href: "/audit" },
+          { label: "Webhooks", href: "/event-subscriptions" },
         ],
       },
       {
@@ -101,9 +103,7 @@ export const NAV_GROUPS: NavGroup[] = [
         section: "settings",
         children: [
           { label: "Notifications", href: "/notifications" },
-          { label: "Server", href: "/deployment", labelBefore: "Advanced" },
-          { label: "Collectors on your devices", href: "/device-exporters", labelBefore: "Advanced" },
-          { label: "Webhooks", href: "/event-subscriptions", labelBefore: "Advanced" },
+          { label: "Server checks", href: "/deployment" },
         ],
       },
     ],
@@ -165,6 +165,8 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path.startsWith("/sources/") ||
     path === "/syncs" ||
     path.startsWith("/syncs/") ||
+    path === "/device-exporters" ||
+    path.startsWith("/device-exporters/") ||
     path === "/schedules" ||
     path.startsWith("/schedules/") ||
     isConnectSourceSetupRoute(path)
@@ -177,6 +179,8 @@ export function navSectionForPathname(pathname: string): NavSection | null {
   if (
     path === "/grants" ||
     path.startsWith("/grants/") ||
+    path === "/event-subscriptions" ||
+    path.startsWith("/event-subscriptions/") ||
     path === "/audit" ||
     path.startsWith("/audit/")
   ) {
@@ -188,11 +192,7 @@ export function navSectionForPathname(pathname: string): NavSection | null {
     path === "/notifications" ||
     path.startsWith("/notifications/") ||
     path === "/deployment" ||
-    path.startsWith("/deployment/") ||
-    path === "/device-exporters" ||
-    path.startsWith("/device-exporters/") ||
-    path === "/event-subscriptions" ||
-    path.startsWith("/event-subscriptions/")
+    path.startsWith("/deployment/")
   ) {
     return "settings";
   }

@@ -148,7 +148,7 @@ function buildNavigationCommands(basePath: string, segments: DashboardSegments):
       keywords: ["server", "deployment", "deploy", "tokens", "owner"],
       kind: "jump",
       section: "Navigate",
-      title: "Server",
+      title: "Server checks",
     },
   ];
 }
@@ -193,7 +193,7 @@ function buildLiveOnlyNavigationCommands(basePath: string): DashboardCommand[] {
       title: "Collectors on your devices",
     },
     {
-      description: "Experimental. Tell another program when new data arrives.",
+      description: "Experimental. Event notices sent to apps.",
       href: `${basePath}/event-subscriptions`,
       id: "nav-event-subscriptions",
       keywords: ["event", "subscription", "subscriptions", "webhook"],
