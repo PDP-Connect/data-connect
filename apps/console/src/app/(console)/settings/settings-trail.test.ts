@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { navTrail } from "../components/navigation-trail.ts";
 import { settingsTrail } from "./settings-trail.ts";
 
 const APP = fileURLToPath(new URL("..", import.meta.url));
@@ -17,8 +18,8 @@ const SUB_PAGES = [
   "privacy/page.tsx",
 ];
 
-test("the trail is Settings, then the page", () => {
-  assert.deepEqual(settingsTrail("Webhooks"), [{ href: "/settings", label: "Settings" }, { label: "Webhooks" }]);
+test("the trail uses the current Settings menu label, then the page", () => {
+  assert.deepEqual(settingsTrail("Privacy"), navTrail("/settings", { label: "Privacy" }));
 });
 
 test("every Settings sub-page has the same way back, and no page has a second one", async () => {
