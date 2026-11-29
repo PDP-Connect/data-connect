@@ -56,7 +56,17 @@ test("hosted fonts serve only content-addressed brand files", async () => {
 test("approval pages and console grammar share the approval type roles", () => {
   const tokens = readFileSync(new URL("../vendor/brand/styles/tokens/approval-type.css", import.meta.url), "utf8");
   assert.ok(HOSTED_UI_CSS.includes(tokens));
-  for (const role of ["title-size", "row-size", "meta-size", "action-size", "control-size"]) {
+  for (const role of [
+    "title-size",
+    "row-size",
+    "meta-size",
+    "action-size",
+    "control-size",
+    "title-tracking",
+    "row-weight",
+    "font-synthesis",
+    "action-leading",
+  ]) {
     assert.ok(HOSTED_UI_CSS.includes(`var(--approval-${role})`), role);
   }
   assert.match(HOSTED_UI_CSS, TOKEN_FONT_FAMILY);
@@ -69,6 +79,25 @@ test("approval pages and console grammar share the approval type roles", () => {
     new URL("../../apps/console/src/components/consent-screen/consent-screen.module.css", import.meta.url),
     "utf8"
   );
+  for (const role of [
+    "font-features",
+    "font-variations",
+    "optical-sizing",
+    "font-synthesis",
+    "text-rendering",
+    "control-rendering",
+    "font-smoothing",
+    "font-stretch",
+    "font-kerning",
+    "row-weight",
+    "intro-size",
+    "intro-leading",
+    "action-leading",
+  ]) {
+    assert.ok(HOSTED_UI_CSS.includes(`var(--approval-${role})`), `server ${role}`);
+    assert.ok(picker.includes(`var(--approval-${role})`), `picker ${role}`);
+  }
+  assert.ok(grammar.includes("var(--approval-title-tracking)"));
   assert.ok(picker.includes("--text-title: var(--approval-title-size)"));
   assert.doesNotMatch(picker, LOCAL_TITLE_SIZE);
 });

@@ -1351,10 +1351,20 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 
 /* Approval-only type roles. Other hosted pages retain their existing size scale. */
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+  letter-spacing: var(--approval-tracking);
+  font-feature-settings: var(--approval-font-features);
+  font-variation-settings: var(--approval-font-variations);
+  font-optical-sizing: var(--approval-optical-sizing);
+  font-synthesis: var(--approval-font-synthesis);
+  text-rendering: var(--approval-text-rendering);
+  -webkit-font-smoothing: var(--approval-font-smoothing);
+  font-stretch: var(--approval-font-stretch);
+  font-kerning: var(--approval-font-kerning);
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-display {
+  letter-spacing: var(--approval-title-tracking);
   font-size: var(--approval-title-size);
   font-weight: var(--approval-title-weight);
   line-height: var(--approval-title-leading);
@@ -1363,15 +1373,26 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
   font-size: var(--approval-row-size);
   line-height: var(--approval-row-leading);
 }
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-identity [data-authorship="client"] p {
+  font-size: var(--approval-intro-size);
+  font-weight: var(--approval-intro-weight);
+  line-height: var(--approval-intro-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-option-title,.hosted-ui-consent-kinds [data-authorship="protocol"] .hosted-ui-consent-source) {
+  font-weight: var(--approval-row-weight);
+}
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,.pdpp-eyebrow,.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer,.hosted-ui-client-identity-domain,.hosted-ui-client-trust,.hosted-ui-client-policy-links) {
+  font-weight: var(--approval-meta-weight);
   font-size: var(--approval-meta-size);
   line-height: var(--approval-meta-leading);
 }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-button,.hosted-ui-source-toggle,label) {
+  text-rendering: var(--approval-control-rendering);
   font-size: var(--approval-control-size);
   font-weight: var(--approval-control-weight);
 }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+  line-height: var(--approval-action-leading);
   font-size: var(--approval-action-size);
   font-weight: var(--approval-action-weight);
 }

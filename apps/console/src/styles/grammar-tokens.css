@@ -58,7 +58,6 @@
   --measure-42: 42rem;
   --measure-64: 64rem;
   --round-full: 999px;
-  --tracking-tight: -0.022em;
 
   /* ─── Tier 2: the roles ──────────────────────────────────────────────── */
   /* Page: the shell pads the page by --page-margin; a page never adds its own. */
@@ -106,7 +105,7 @@
   --weight-label: var(--wght-500);
   --weight-emphasis: var(--wght-500);
   --weight-title: var(--approval-title-weight);
-  --title-tracking: var(--tracking-tight);
+  --title-tracking: var(--approval-title-tracking);
   --underline-offset: var(--scale-4);
   --underline-offset-tight: var(--scale-3);
   /* Buttons: two sizes. Chips: one height. */

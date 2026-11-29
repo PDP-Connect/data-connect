@@ -6,6 +6,15 @@
 /* The hosted consent page has no console shell, so it pads itself with the shell's own page margin
    (GRAMMAR.md 1); the TaskPage inside owns the head, the width and the spacing. */
 .page {
+  letter-spacing: var(--approval-tracking);
+  font-feature-settings: var(--approval-font-features);
+  font-variation-settings: var(--approval-font-variations);
+  font-optical-sizing: var(--approval-optical-sizing);
+  font-synthesis: var(--approval-font-synthesis);
+  text-rendering: var(--approval-text-rendering);
+  -webkit-font-smoothing: var(--approval-font-smoothing);
+  font-stretch: var(--approval-font-stretch);
+  font-kerning: var(--approval-font-kerning);
   --text-title: var(--approval-title-size);
   --text-small: var(--approval-meta-size);
   --text-small--line-height: var(--approval-meta-leading);
@@ -250,7 +259,7 @@
   min-width: 0;
   flex: 1 1 auto;
   overflow: hidden;
-  font-weight: 500;
+  font-weight: var(--approval-row-weight);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -653,3 +662,19 @@
 
 .hiddenTicked { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; }
 .hiddenTicked > button { min-height: 44px; }
+
+.identity > p:not(:global(.rr-g-second)):not(.identityWarning) {
+  font-size: var(--approval-intro-size);
+  font-weight: var(--approval-intro-weight);
+  line-height: var(--approval-intro-leading);
+}
+.page :global(.pdpp-btn) {
+  text-rendering: var(--approval-control-rendering);
+}
+.page :global(.pdpp-btn--lg) {
+  line-height: var(--approval-action-leading);
+}
+
+.page :global(.rr-g-second), .page :global(.pdpp-caption) {
+  font-weight: var(--approval-meta-weight);
+}
