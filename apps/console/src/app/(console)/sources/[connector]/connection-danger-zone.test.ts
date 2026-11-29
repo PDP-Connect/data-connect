@@ -188,12 +188,10 @@ test("successful revoke redirects to the visible connections list instead of a n
   assert.match(actions, ACT_REVOKE_REDIRECT_LIST_RE);
 });
 
-test("Copy everything again is hidden when the source has no records (hasRecords gates the form)", async () => {
+test("Copy everything again stays available after a zero-record copy", async () => {
   const source = await readFile(DANGER_ZONE_FILE, "utf8");
-  assert.match(source, /hasRecords = true,/);
-  assert.match(source, /setupFailed \|\| inactive \|\| !hasRecords \? null/);
-  const page = await readFile(PAGE_FILE, "utf8");
-  assert.match(page, /hasRecords=\{recordTotal\.count !== 0\}/);
+  assert.doesNotMatch(source, /setupFailed \|\| inactive \|\| !hasRecords/);
+  assert.match(source, /setupFailed \|\| inactive \? null/);
 });
 
 test("on a rejected key the Manage section does not repeat the top button", async () => {

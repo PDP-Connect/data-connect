@@ -133,3 +133,14 @@ test("record inspector hides only identifier fields, not content fields that end
     assert.ok(details.includes(value), `${value} must be under Details`);
   }
 });
+
+test("withheld fields explain the missing content beside the readable record", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const html = renderToStaticMarkup(createElement(RecordInspector, { record: { ...RECORD, fields: [...RECORD.fields, { name: "private_note", state: "withheld", type: "string", valueJson: null }] } }));
+  assert.match(html.slice(0, html.indexOf("<details")), /Some fields are hidden because this view does not allow access to them/);
+});
+test("record errors offer a concrete next step without an absent retry control", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const html = renderToStaticMarkup(createElement(RecordInspector, { record: { ...RECORD, error: "offline" } }));
+  assert.match(html, /Reload this page to try again/);
+});

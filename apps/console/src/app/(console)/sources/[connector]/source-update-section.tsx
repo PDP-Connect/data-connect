@@ -22,11 +22,12 @@ export function SourceUpdateSlot({
   updates,
   version,
 }: {
-  demoModel: SourceUpdateModel | null;
+  demoModel: SourceUpdateModel | null | "unavailable";
   displayName: string;
-  updates?: Promise<SourceUpdateModel | null>;
+  updates?: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
+  if (demoModel === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
   if (demoModel) {
     return <SourceUpdateSection displayName={displayName} model={demoModel} />;
   }
@@ -40,7 +41,7 @@ function ResolvedSourceUpdate({
   version,
 }: {
   displayName: string;
-  updates: Promise<SourceUpdateModel | null>;
+  updates: Promise<SourceUpdateModel | null | "unavailable">;
   version: string | null;
 }) {
   return <SourceUpdateSlotResolved displayName={displayName} model={use(updates)} version={version} />;
@@ -51,9 +52,10 @@ function SourceUpdateSlotResolved({
   model,
 }: {
   displayName: string;
-  model: SourceUpdateModel | null;
+  model: SourceUpdateModel | null | "unavailable";
   version: string | null;
 }) {
+  if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
   return model ? <SourceUpdateSection displayName={displayName} model={model} /> : null;
 }
 

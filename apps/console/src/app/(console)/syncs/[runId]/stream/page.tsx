@@ -3,7 +3,8 @@
 
 import { buttonClass } from "../../../components/button.tsx";
 import type { Viewport } from "next";
-import { notFound, redirect } from "next/navigation";
+import { unstable_rethrow, notFound, redirect } from "next/navigation";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import {
   getStaticSecretSetup,
@@ -100,7 +101,7 @@ async function resolveConnectorContext(
       connectionRouteId: resolveConnectorSummaryRouteId(connectorId, connectorInstanceId),
     });
     return buildConnectorContext(connectorId, match);
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return buildConnectorContext(connectorId, undefined);
   }
 }
@@ -192,7 +193,7 @@ export default async function RunInteractionStreamPage({
     ? {
         ...connector,
         icon:
-          (await listConnectorManifests().catch(() => []))
+          (await listConnectorManifests())
             .find(
               (manifest) =>
                 manifest.connector_id === connector.connectorId || manifest.connector_key === connector.connectorId
@@ -200,8 +201,12 @@ export default async function RunInteractionStreamPage({
       }
     : null;
 
+  const credentialSetup = currentAssistance?.kind === "credentials" && connectorId
+    ? await readServerData(optionalServerData(getStaticSecretSetup(connectorId)))
+    : { available: true as const, data: null };
+  if (!credentialSetup.available) return <SignInFrame connector={connector} title="Sign-in options could not be loaded."><p role="alert">Sign-in options could not be loaded. <a href={`/syncs/${encodeURIComponent(runId)}/stream`}>Try again</a>.</p></SignInFrame>;
   const credentialFields = currentAssistance?.kind === "credentials"
-    ? projectCredentialInteraction(currentAssistance.fields, connectorId ? await getStaticSecretSetup(connectorId).catch(() => null) : null).fields
+    ? projectCredentialInteraction(currentAssistance.fields, credentialSetup.data).fields
     : [];
   if (!streamableAssistance) {
     return renderNoAssistanceSurface({

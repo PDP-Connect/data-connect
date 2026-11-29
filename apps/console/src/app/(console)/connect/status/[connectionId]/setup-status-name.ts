@@ -21,6 +21,6 @@ export async function setupStatusName(
 ): Promise<string> {
   const name = connectionDisplayName(status.display_name, manifestName, status.connector_id);
   if (name !== NO_NAME_FALLBACK) return name;
-  const sources = await sourcesFor(status.connector_id).catch(() => []);
+  const sources = await sourcesFor(status.connector_id);
   return sources.find((source) => source.connectionId === status.connection_id)?.displayName ?? name;
 }

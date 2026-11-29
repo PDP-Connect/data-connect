@@ -1,3 +1,4 @@
+import { optionalServerData } from "../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -89,7 +90,6 @@ export async function buildPeekRelationships(
   input: PeekRelationshipInput,
   dataSource: DashboardDataSource
 ): Promise<PeekRelationships> {
-  const empty: PeekRelationships = { parentBackLinks: [], relatedLinks: [], reverseChildListLinks: [] };
   const { connectionId, connectorId, stream, recordId, data } = input;
 
   // Resolve the connection's instance id so metadata reads scope to the right
@@ -106,8 +106,8 @@ export async function buildPeekRelationships(
     });
     const match = summaries.data.find((s) => s.connection_id === connectionId);
     connectorInstanceId = match?.connector_instance_id ?? match?.connection_id ?? connectionId;
-  } catch {
-    connectorInstanceId = connectionId;
+  } catch (error) {
+    throw error;
   }
 
   let expandCapabilities: ExpandCapability[] = [];
@@ -116,8 +116,8 @@ export async function buildPeekRelationships(
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
   try {
     const [metadata, manifests] = await Promise.all([
-      dataSource.getStreamMetadata(connectorId, stream, { connectorInstanceId }).catch(() => null),
-      dataSource.listConnectorManifests().catch(() => []),
+      optionalServerData(dataSource.getStreamMetadata(connectorId, stream, { connectorInstanceId })),
+      dataSource.listConnectorManifests(),
     ]);
     expandCapabilities = Array.isArray(metadata?.expand_capabilities) ? metadata.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connectorId);
@@ -125,9 +125,7 @@ export async function buildPeekRelationships(
     childManifestStream = connectorStreams.find((s) => s.name === stream);
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, stream).map(async (parentStream) => {
-        const parentMeta = await dataSource
-          .getStreamMetadata(connectorId, parentStream, { connectorInstanceId })
-          .catch(() => null);
+        const parentMeta = await optionalServerData(dataSource.getStreamMetadata(connectorId, parentStream, { connectorInstanceId }));
         return {
           expandCapabilities: Array.isArray(parentMeta?.expand_capabilities) ? parentMeta.expand_capabilities : [],
           parentStream,
@@ -135,8 +133,8 @@ export async function buildPeekRelationships(
       })
     );
     parentRelations = parentRelationsForChild(parentMetadata, stream);
-  } catch {
-    return empty;
+  } catch (error) {
+    throw error;
   }
 
   // Parent → child relations declared on THIS (parent) stream.

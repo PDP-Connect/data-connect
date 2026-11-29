@@ -49,7 +49,7 @@ export default async function BrowserSessionLaunchPage({
   }
 
   const displayName = formatConnectorKeyForDisplay(connectorId);
-  const connectorIcon = findManifestForConnectorId(await listConnectorManifests().catch(() => []), connectorId)?.icon;
+  const connectorIcon = findManifestForConnectorId(await listConnectorManifests(), connectorId)?.icon;
 
   return (
     <RecordroomShellWithPalette>

@@ -141,7 +141,7 @@ export default async function RecordsExplorerPage({
 
   try {
     const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
-    const manifests = await listConnectorManifests().catch(() => []);
+    const manifests = await listConnectorManifests();
     const connectorIcons = await buildConnectorIconMap(manifests, []);
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the

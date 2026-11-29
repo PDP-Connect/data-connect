@@ -20,13 +20,13 @@ const DERIVES_STREAMS_FROM_SUMMARY = /const streams = streamsFromConnectorSummar
 // `loadConnectorDiagnostics` must remain its FIRST element so no read is
 // promoted ahead of it into a serial await.
 const RACES_SECOND_PHASE =
-  /const \[diagnostics, providerOrigin(?:, \w+)*\] = await Promise\.all\(\[\s*loadConnectorDiagnostics\(/;
+  /const \[diagnostics, (?:providerOrigin|originRead)(?:, \w+)*\] = await Promise\.all\(\[\s*loadConnectorDiagnostics\(/;
 /** The same destructuring, without pinning the first element, for offset math. */
 const CALLS_LIST_STREAMS = /listStreams\(/;
 const AWAITS_DIAGNOSTICS_SERIALLY = /const diagnostics = await loadConnectorDiagnostics\(/;
 // Configuration is an owner-visible panel, not a gate on first paint: its two
 // reads must ride the existing race rather than block the page ahead of it.
-const SECOND_PHASE_START_RE = /const \[diagnostics, providerOrigin(?:, \w+)*\] = await Promise\.all\(\[/;
+const SECOND_PHASE_START_RE = /const \[diagnostics, (?:providerOrigin|originRead)(?:, \w+)*\] = await Promise\.all\(\[/;
 const AWAITS_CONFIG_SERIALLY = /const configuration = await getConnectionConfig\(/;
 const AWAITS_CONFIG_REVISIONS_SERIALLY = /const configRevisions = await listConnectionConfigRevisions\(/;
 const DECLARED_STREAMS = /for \(const name of summary\.streams\)/;

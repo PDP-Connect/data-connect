@@ -70,9 +70,9 @@ export default async function TokensPage({
             <SupportCopy details={params.error || flow?.lastError || ""} />
           </div>
         ) : null}
-        {params.notice ? (
+        {["renamed", "revoked", "token_revoked"].includes(params.notice ?? "") ? (
           <p role="status">
-            {params.notice === "renamed" ? "Token renamed." : "Token removed."}
+            {params.notice === "renamed" ? "Token renamed." : params.notice === "token_revoked" ? "Token removed. Other tokens on this credential still work." : "Credential revoked. Its tokens no longer work."}
           </p>
         ) : null}
         {inventoryFailed ? (

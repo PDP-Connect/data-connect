@@ -1,3 +1,4 @@
+import { readServerData } from "../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -163,16 +164,12 @@ export interface ConnectorUpdatesRead {
  * The list never waits on, or fails with, the update read: a rejected read, a
  * thrown read or a partial kind map all become "no update line".
  */
-export function readUpdatesReadySafely(read: () => Promise<ConnectorUpdatesRead>): Promise<UpdatesReadyModel | null> {
-  try {
-    return read()
-      .then(({ existingSources, snapshot }) =>
-        existingSources.truncated ? null : buildUpdatesReadyModel(snapshot, existingSources.byConnector)
-      )
-      .catch(() => null);
-  } catch {
-    return Promise.resolve(null);
-  }
+export function readUpdatesReadySafely(read: () => Promise<ConnectorUpdatesRead>): Promise<UpdatesReadyModel | null | "unavailable"> {
+  return readServerData(Promise.resolve().then(read)).then((result) => {
+    if (!result.available) return "unavailable" as const;
+    const { existingSources, snapshot } = result.data;
+    return existingSources.truncated ? null : buildUpdatesReadyModel(snapshot, existingSources.byConnector);
+  });
 }
 
 export function formatUpdateResult(results: readonly UpdateResult[]): string {

@@ -76,3 +76,9 @@ test("Settings carries the one-line link in a Data sources section above Remote 
   assert.ok(settings.indexOf('name="Remote access"') < link, "Updates follows Remote access");
   assert.equal((settings.match(/href="\/settings\/packages"/g) ?? []).length, 1);
 });
+
+test("an unknown account inventory cannot prove that a package is unused", () => {
+  const unknown = buildPackageRows({ catalog: ALL_ENTRIES, existingConnectionCounts: {}, existingAccountsUnavailable: true, lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null });
+  assert.ok(unknown.length);
+  assert.ok(unknown.every(row => !row.canUninstall));
+});

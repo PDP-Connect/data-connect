@@ -5,6 +5,9 @@ import { SupportCopy } from "../components/support-copy.tsx";
 
 import { ListPage } from "../components/page-kinds.tsx"
 import Link from "next/link"
+import { unstable_rethrow } from "next/navigation"
+import { readServerData } from "../lib/server-read.ts"
+import { StateMark } from "../components/state-mark.tsx"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"
 import { appNamesByClientId } from "../grants/app-access.ts"
 import {
@@ -40,6 +43,12 @@ export default async function WebhooksPage({
   let rows: Array<ClientEventSubscriptionSummary & { scope?: WebhookScope }>
   let peek: ClientEventSubscriptionDetail | null = null
   let names: Record<string, string> = {}
+  let detailReadFailed = false
+  let labelsFailed = false
+  let scopesUnavailable = false
+  const retryParams = new URLSearchParams();
+  for (const key of ["peek", "client_id", "grant_id", "status"] as const) if (params[key]) retryParams.set(key, params[key]);
+  const retryDetailHref = `/event-subscriptions?${retryParams}`;
   let failed = false
   let loadError = "Webhooks could not be loaded"
   if (practice) {
@@ -69,17 +78,25 @@ export default async function WebhooksPage({
           grant_id: params.grant_id,
           status: params.status,
         }),
-        listGrants({ limit: 200 }).catch(() => ({ data: [] })),
-        listOwnerIssuedClients().catch(() => ({ data: [] })),
+        listGrants({ limit: 200 }).catch((error) => { unstable_rethrow(error); return null; }),
+        listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; }),
       ])
       rows = await Promise.all(list.data.map(async row => {
-        const detail = await getClientEventSubscription(row.subscription_id).catch(() => null);
+        const detailRead = await readServerData(getClientEventSubscription(row.subscription_id));
+        if (!detailRead.available) scopesUnavailable = true;
+        const detail = detailRead.available ? detailRead.data : null;
         return { ...row, ...(detail ? { scope: detail.scope } : {}) };
       }))
-      names = Object.fromEntries(appNamesByClientId(grants.data, clients.data))
-      if (params.peek)
-        peek = await getClientEventSubscription(params.peek).catch(() => null)
+      labelsFailed = grants === null || clients === null;
+      names = Object.fromEntries(appNamesByClientId(grants?.data ?? [], clients?.data ?? []))
+      if (params.peek) {
+        const detailRead = await readServerData(getClientEventSubscription(params.peek));
+        detailReadFailed = !detailRead.available;
+        peek = detailRead.available ? detailRead.data : null;
+      }
     } catch (error) {
+      unstable_rethrow(error);
+      if (!(error instanceof Error && error.name === "ReferenceServerUnreachableError")) throw error;
       rows = []
       failed = true
       loadError = error instanceof Error ? error.message : String(error)
@@ -116,6 +133,9 @@ export default async function WebhooksPage({
             Apply
           </PendingButton>
         </form> : null}
+        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
+        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={retryDetailHref}>Try again</Link>.</StateMark></p> : null}
+        {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
         {failed ? (
           <div>
           <p>

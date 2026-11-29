@@ -632,6 +632,7 @@ export function WebPushSettings({
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [confirmingEndpoint, setConfirmingEndpoint] = useState<string | null>(null);
+  const [pendingLocalCleanup, setPendingLocalCleanup] = useState<string | null>(null);
   const [removedEndpoints, setRemovedEndpoints] = useState<string[]>([]);
 
   async function refreshSubscriptions() {
@@ -782,9 +783,13 @@ export function WebPushSettings({
       if (targetEndpoint === endpoint && hasNavigatorFeature("serviceWorker")) {
         const registration = await navigator.serviceWorker.getRegistration("/");
         const subscription = await registration?.pushManager.getSubscription();
-        if (subscription?.endpoint === targetEndpoint) {
-        await subscription.unsubscribe();
+        if (subscription?.endpoint === targetEndpoint && !(await subscription.unsubscribe())) {
+          throw new Error("Could not turn off notifications on this browser.");
         }
+        dispatch({ status: "Off on this browser. Confirming removal from the server…", type: "disabled" });
+        setRemovedEndpoints((current) => [...current, targetEndpoint]);
+        setPendingLocalCleanup(targetEndpoint);
+        setConfirmingEndpoint(null);
       }
       const response = await fetch("/_ref/web-push/subscriptions", {
         body: JSON.stringify({ endpoint: targetEndpoint }),
@@ -796,6 +801,7 @@ export function WebPushSettings({
         throw await webPushResponseError(response, "Unsubscribe failed");
       }
       setRemovedEndpoints((current) => [...current, targetEndpoint]);
+      setPendingLocalCleanup((current) => current === targetEndpoint ? null : current);
       setConfirmingEndpoint(null);
       if (targetEndpoint === endpoint) {
         dispatch({ status: "Web Push is disabled for this browser.", type: "disabled" });
@@ -835,6 +841,8 @@ export function WebPushSettings({
     (subscription) => !subscription.revoked_at && !removedEndpoints.includes(subscription.endpoint)
   );
 
+  const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
+
   if (plain || practice) {
     const insecure = practice ? practice === "insecure" : unavailable === "Web Push needs HTTPS or localhost.";
     const blocked = !insecure && (practice ? practice === "blocked" : permission === "denied");
@@ -856,15 +864,17 @@ export function WebPushSettings({
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
       </>}
+      {cleanupNotice}
       {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
-      {status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
+      {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
   }
 
   return (
     <section aria-label="Notification settings" className="grid gap-4">
+      {cleanupNotice}
       {unavailable ? (
         <p className="text-[15px] text-muted-foreground">
           {unavailableSentence(unavailable, !(config.enabled && config.public_key))}

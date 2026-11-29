@@ -20,7 +20,7 @@ export function UpdatesReadySlot({
   demoModel?: UpdatesReadyModel | null;
   initialResult?: string | null;
   interactive: boolean;
-  updates?: Promise<UpdatesReadyModel | null>;
+  updates?: Promise<UpdatesReadyModel | null | "unavailable">;
 }) {
   if (demoModel) {
     return <UpdatesReady initialResult={initialResult} interactive={interactive} model={demoModel} />;
@@ -36,9 +36,10 @@ function ResolvedUpdates({
 }: {
   initialResult?: string | null;
   interactive: boolean;
-  updates: Promise<UpdatesReadyModel | null>;
+  updates: Promise<UpdatesReadyModel | null | "unavailable">;
 }) {
   const model = use(updates);
+  if (model === "unavailable") return <p role="alert">Could not check for data source updates. Reload this page to try again.</p>;
   return model ? <UpdatesReady initialResult={initialResult} interactive={interactive} model={model} /> : null;
 }
 

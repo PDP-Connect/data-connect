@@ -4,6 +4,8 @@ import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
+import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
@@ -29,8 +31,10 @@ export default async function AppsPage({
     const key = app ? JSON.stringify(app.clientIds) : approval.client_id || approval.approval_id;
     waiting.set(key, [...(waiting.get(key) || []), approval]);
   }
-  const keys = demo ? [] : (await listOwnerIssuedClients().catch(() => ({ data: [] }))).data.filter(client => client.active_token_count > 0);
-  const empty = apps.length === 0 && approvals.length === 0 && keys.length === 0;
+  const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
+  const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
+  const keysIncomplete = keyPage === null || keyPage.has_more === true;
+  const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   return (
     <RecordroomShellWithPalette>
       <ListPage
@@ -46,6 +50,7 @@ export default async function AppsPage({
         {query.approval_error ? (
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Could not check all sign-in keys. Reload this page to try again.</StateMark></p> : null}
         {keys.length ? <RowGroup label="Can read everything">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name="Sign-in key" second="Can read everything" />)}</RowGroup> : null}
         {empty ? (
           <RowGroup label="No app can read your data yet.">

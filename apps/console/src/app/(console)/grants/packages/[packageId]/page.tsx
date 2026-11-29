@@ -23,6 +23,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -65,7 +66,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests().catch(() => []);
+  const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -91,7 +92,7 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 }).catch(() => null);
+  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
   const activeChildren = activePackageAccesses(pkg.children);
   const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
@@ -101,12 +102,8 @@ export default async function GrantPackageDetailPage({
   // Reference-experimental cumulative per-client view across the lineage this
   // package belongs to (linked by parent_package_id). Best-effort: a failure
   // here must not break the package detail page.
-  let cumulative: CumulativeClientAccess | null = null;
-  try {
-    cumulative = await getCumulativeClientAccess(packageId);
-  } catch {
-    cumulative = null;
-  }
+  const lineageRead = await readServerData(optionalServerData(getCumulativeClientAccess(packageId)));
+  const cumulative: CumulativeClientAccess | null = lineageRead.available ? lineageRead.data : null;
   // Only render the lineage section when the package actually participates in a
   // multi-package lineage; a lone package needs no cumulative pivot.
   const hasLineage = cumulative !== null && (cumulative.package_count > 1 || pkg.parent_package_id !== null);
@@ -230,6 +227,7 @@ export default async function GrantPackageDetailPage({
         )}
       </Section>
 
+      {!lineageRead.available ? <p role="alert">Could not load linked package access. Reload this page to try again.</p> : null}
       {hasLineage && cumulative ? (
         <Section
           description={`Reference-experimental. This client holds ${cumulative.active_child_count} active child grant(s) across ${cumulative.package_count} linked package(s). Each child grant remains independently revocable; the link carries no source authority.`}

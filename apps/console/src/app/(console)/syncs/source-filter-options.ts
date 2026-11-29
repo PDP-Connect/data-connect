@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -43,7 +44,8 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
     try {
       // The next cursor is returned by this page, so the server requests must stay sequential.
       page = await loadPage(page.nextCursor);
-    } catch {
+    } catch (error) {
+      unstable_rethrow(error);
       note = "Some data sources could not be loaded for this filter.";
       break;
     }

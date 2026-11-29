@@ -1,3 +1,4 @@
+import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -151,7 +152,7 @@ export default async function RunDetailPage({
   const connectionId = resolveRunConnectionId(runStatus, events);
   const sourceHref = connectionId ? `/sources/${encodeURIComponent(connectionId)}` : null;
   const connectorId = events.find((e) => e.actor_type === "runtime")?.actor_id ?? null;
-  const connectorManifests = sample ? [] : await listConnectorManifests().catch(() => []);
+  const connectorManifests = sample ? [] : await listConnectorManifests();
   const connectorManifest = connectorId ? findManifestForConnectorId(connectorManifests, connectorId) : null;
   const connectorName = sample ? "Northwind" : connectorManifest?.display_name ?? "Data source";
 
@@ -173,7 +174,7 @@ export default async function RunDetailPage({
   const currentAssistance = active ? getCurrentRunAssistance(events) : null;
   const credentialSetup =
     currentAssistance?.kind === "credentials" && connectorId
-      ? await getStaticSecretSetup(connectorId).catch(() => null)
+      ? await optionalServerData(getStaticSecretSetup(connectorId))
       : null;
   const latestProgress = getLatestProgress(events);
   // The server totals the run's rejected and unaccounted records over every
@@ -184,7 +185,7 @@ export default async function RunDetailPage({
   const recordOutcomes = runStatus?.record_outcomes ?? null;
   const rejectionReceipts =
     connectionId && recordOutcomes?.permanently_rejected !== 0
-      ? await listRunRecordRejectionReceipts(connectionId, runId, receiptsCursor).catch(() => null)
+      ? await readServerData(listRunRecordRejectionReceipts(connectionId, runId, receiptsCursor)).then(read => read.available ? read.data : null)
       : null;
   const failure = events.find((e) => e.event_type === "run.failed");
   const terminalKnownGaps = extractTerminalKnownGaps(events);

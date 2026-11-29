@@ -1444,6 +1444,7 @@ export interface WebPushSubscriptionSummary {
 }
 
 class RefNotFoundError extends Error {
+  readonly name = "RefNotFoundError";
   readonly status = 404;
 }
 
@@ -3218,7 +3219,11 @@ export interface OwnerIssuedClient {
  *       reference-implementation-architecture/spec.md
  */
 export async function listOwnerIssuedClients(): Promise<ListResponse<OwnerIssuedClient>> {
-  return (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  const inventory = (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  if (!inventory || inventory.object !== "list" || inventory.has_more !== false || !Array.isArray(inventory.data)) {
+    throw new Error("Owner-issued client inventory is incomplete or invalid.");
+  }
+  return inventory;
 }
 
 export interface UpdatedOwnerClient {

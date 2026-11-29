@@ -477,7 +477,7 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
   const {sentence: _sentence, problem: _problem, ...status} = sourceAnswer(source, options);
   return status;
 }
-export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 18 || row === 19; }
+export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 19; }
 function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string): string {
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";

@@ -31,7 +31,7 @@ interface SourcesViewProps {
   revokeAction: FormAction;
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
-  updatesReady?: Promise<UpdatesReadyModel | null>;
+  updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
   updatesReadyDemo?: { initialResult: string | null; model: UpdatesReadyModel };
 }
 
@@ -65,7 +65,7 @@ export function SourcesView({
     !instance.archived && !instance.revoked && !instance.setupFailed
   ));
   const filteredRows = filterSourcesForList(listRows, query);
-  const showFilter = listRows.length > 10;
+  const showFilter = listRows.length > 10 || pagingInPlay;
   // Nothing is connected: the disconnected group is the page, so it starts open.
   const onlyDisconnected = listRows.length === 0 && disconnected.length > 0;
 

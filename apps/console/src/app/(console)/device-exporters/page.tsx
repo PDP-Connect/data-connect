@@ -90,7 +90,7 @@ export default async function DeviceExportersPage({
     loaded = await Promise.all([
       listDeviceExporterDiagnostics(),
       getReferencePublicOrigin(),
-      listConnectorManifests().catch(() => []),
+      listConnectorManifests(),
       !defaultConnectorId && requestedConnector ? loadBrowserBoundVerdict(requestedConnector) : null,
     ])
   } catch (err) {

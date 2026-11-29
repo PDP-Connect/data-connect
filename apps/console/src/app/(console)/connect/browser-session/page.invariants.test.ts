@@ -102,7 +102,7 @@ test("required manifest capture posts through the credential route and does not 
   assert.match(page, /<CredentialFields errorId=\{error \? CONNECT_ERROR_ID : undefined\} fields=\{capture\.fields\} idPrefix="sign-in" required \/>/);
   assert.match(fields, /required=\{required && field\.required\}/);
   assert.match(fields, /defaultValue=\{field\.secret \? undefined : field\.defaultValue\}/);
-  assert.match(page, /defaultValue: firstValue\(resolvedSearchParams\[`field_\$\{field\.name\}`\]\)/);
+  assert.match(page, /defaultValue: field.secret \? undefined : firstValue\(resolvedSearchParams\[`field_\$\{field\.name\}`\]\)/);
   assert.match(route, /formData\.get\("credential_capture_required"\) !== "1"/);
   assert.match(route, /await captureStaticSecretCredential\(/);
 });

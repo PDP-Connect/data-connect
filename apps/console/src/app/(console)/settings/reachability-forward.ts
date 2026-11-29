@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // The server half of the console's remote access transport. The browser calls the
@@ -62,7 +63,8 @@ export async function forwardReachability(
       return { status: response.status, result: { ok: false, ...publicError(payload.error?.code, payload.error?.message, "turn-on", payload.error?.reason) } };
     }
     return { status: 200, result: { ok: true, data: payload.data } };
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     // A request that outlived its deadline is slow, not proof the service is down: the owner may try again.
     return timedOut
       ? { status: 504, result: { ok: false, ...publicError("reachability_unavailable") } }

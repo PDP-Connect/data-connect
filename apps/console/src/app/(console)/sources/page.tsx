@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { PendingButton } from "../components/pending-button.tsx";
 import { readPersonOffset } from "../history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -81,7 +82,7 @@ function stripScheme(url: string): string {
 async function resolveHost(): Promise<string> {
   try {
     return stripScheme(await getReferencePublicOrigin());
-  } catch {
+  } catch (error) { unstable_rethrow(error);
     return "this server";
   }
 }

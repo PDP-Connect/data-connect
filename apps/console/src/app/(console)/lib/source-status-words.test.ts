@@ -92,8 +92,8 @@ function source(overrides: Partial<RefConnectorSummary> = {}): RefConnectorSumma
 
 const healthyState = { evidence_as_of: SUCCESS, owner_of_state: "system" as const, posture: "observed" as const, resolver: "healthy" as const };
 
-test("only the completed-import and up-to-date rows count as up to date", () => {
-  assert.equal(isUpToDateRow(18), true);
+test("only the up-to-date row proves currentness", () => {
+  assert.equal(isUpToDateRow(18), false);
   assert.equal(isUpToDateRow(19), true);
   assert.equal(isUpToDateRow(17), false);
   assert.equal(isUpToDateRow(20), false);

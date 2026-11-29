@@ -10,7 +10,7 @@ export { sourceName, type HistorySource } from "./source-names.ts";
 export async function loadHistorySources(current = false, offset?:number): Promise<HistorySource[]> {
   const sources: HistorySource[] = [];
   const allRows: (import("../lib/ref-client.ts").RefConnectorSummary|import("../lib/ref-client.ts").RefConnectorIdentitySummary)[] = [];
-  const manifests = await listConnectorManifests().catch(()=>[]);
+  const manifests = await listConnectorManifests();
   let cursor: string | undefined;
   do {
     const page = current

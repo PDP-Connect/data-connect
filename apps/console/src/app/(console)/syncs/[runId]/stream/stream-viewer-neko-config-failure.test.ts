@@ -42,3 +42,9 @@ test("NekoSurface config-load source contract retains inline retry handling", as
   assert.match(src, INLINE_RETRY_BUTTON);
   assert.match(src, RETRY_RELOADS_CONFIG);
 });
+
+test("viewport failure is visibly distinct from lost connectivity", async () => {
+  const src = await readFile(VIEWER_FILE, "utf8");
+  assert.match(src, /errorKind === "viewport" \? "The browser opened, but its view could not be fitted\." : COULDNT_REACH_BROWSER/);
+  assert.match(src, /errorKind === "viewport" \? "Try again to fit the view\." : LOST_BROWSER_MEANS/);
+});

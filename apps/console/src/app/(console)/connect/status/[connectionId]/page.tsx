@@ -1,3 +1,4 @@
+import { readServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -40,17 +41,20 @@ function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEv
 async function readFacts(
   status: Awaited<ReturnType<typeof getConnectionSetupStatus>>,
   streams: FirstSyncFacts["streams"]
-): Promise<FirstSyncFacts> {
+): Promise<FirstSyncFacts & { readUnavailable: boolean }> {
   const runId = status.run?.run_id;
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
-  const [timeline, schedule, runStatus] = await Promise.all([
-    runId ? getRunTimeline(runId).catch(() => null) : Promise.resolve(null),
-    getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id }).catch(() => undefined),
-    runId ? getRunStatus(runId).catch(() => null) : Promise.resolve(null),
+  const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
+    readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
+    readServerData(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
+  const timeline = timelineRead.available ? timelineRead.data : null;
+  const schedule = scheduleRead.available ? scheduleRead.data : undefined;
+  const runStatus = runStatusRead.available ? runStatusRead.data : null;
   const kinds = timeline ? getCollectedKinds(getCollectionTerminalEvent(timeline.events)) : null;
-  return { streams, kinds, schedule, gaps: runStatus ? extractKnownGapsFromEventData(runStatus).gaps : timeline ? extractTerminalKnownGaps(timeline.events).gaps : [], failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason, connectorError: timeline ? terminalConnectorError(getCollectionTerminalEvent(timeline.events)) : undefined, runStatus: runStatus?.status, signedIn: timeline ? hasResolvedBrowserSurfaceAssistance(timeline.events) : false };
+  return { readUnavailable: !timelineRead.available || !scheduleRead.available || !runStatusRead.available, streams, kinds, schedule, gaps: runStatus ? extractKnownGapsFromEventData(runStatus).gaps : timeline ? extractTerminalKnownGaps(timeline.events).gaps : [], failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason, connectorError: timeline ? terminalConnectorError(getCollectionTerminalEvent(timeline.events)) : undefined, runStatus: runStatus?.status, signedIn: timeline ? hasResolvedBrowserSurfaceAssistance(timeline.events) : false };
 }
 
 export default async function ConnectionSetupStatusPage({
@@ -74,11 +78,13 @@ export default async function ConnectionSetupStatusPage({
     throw err;
   });
 
-  const manifest = findManifestForConnectorId(await listConnectorManifests().catch(() => []), status.connector_id);
+  const manifest = findManifestForConnectorId(await listConnectorManifests(), status.connector_id);
   const name = await setupStatusName(status, manifest?.display_name, existingSourcesForConnector);
-  const outcome = firstSyncOutcome(status, name, await readFacts(status, manifest?.streams as FirstSyncFacts["streams"]));
+  const facts = await readFacts(status, manifest?.streams as FirstSyncFacts["streams"]);
+  const outcome = firstSyncOutcome(status, name, facts);
   return (
     <RecordroomShellWithPalette>
+      {facts.readUnavailable ? <p role="alert">Some sync details could not be loaded. Reload this page to try again.</p> : null}
       <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
         connectionId={status.connection_id}

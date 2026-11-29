@@ -2,6 +2,8 @@ import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { readServerData } from "../../lib/server-read.ts";
+import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -36,7 +38,7 @@ import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import Link from "next/link";
 import { Suspense } from "react";
 import type { ReactNode } from "react";
-import { notFound, redirect } from "next/navigation";
+import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import {
   canonicalConnectorKey,
   manualUploadSetupFromManifest,
@@ -185,6 +187,8 @@ function manualUploadHrefForConnection(
 
 export interface ConnectorPageModel {
   newestRecords?: ExplorerFeedEntry[];
+  newestRecordsFailed?: boolean;
+  configurationUnavailable?: boolean;
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -492,8 +496,9 @@ export default async function ConnectorPage({
       ]);
       const records = await assembleExplorerData({ connection: model.connectionId }, liveDashboardDataSource, model.providerOrigin ?? "");
       model.newestRecords = records.feed.slice(0, 3);
-    } catch {
-      model.newestRecords = undefined;
+    } catch (error) {
+      unstable_rethrow(error);
+      model.newestRecordsFailed = true;
     }
   }
   const updates = practiceModel
@@ -567,21 +572,25 @@ export async function loadConnectorPageModel(
   // `connectorInstanceIdForConnection` already falls back to `connection_id`,
   // so this is the concrete instance selector the config routes resolve.
   const configConnectionId = connectorInstanceId;
-  const [diagnostics, providerOrigin, configuration, configRevisions] = await Promise.all([
+  const [diagnostics, originRead, configRead, revisionsRead] = await Promise.all([
     loadConnectorDiagnostics(connectorId, connectorInstanceId),
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
     // copy-paste command), never throws and breaks the page.
-    getReferencePublicOrigin().catch(() => null),
+    readServerData(getReferencePublicOrigin()),
     // Configuration reads join this existing phase rather than adding a serial
     // await — `page-performance.test.ts` pins that shape. Both degrade to null
     // on failure: a connector whose manifest declares a malformed
     // `options_schema` answers 400, and that must cost the owner the
     // configuration panel only, never the health and streams they opened this
     // page for.
-    getConnectionConfig(configConnectionId).catch(() => null),
-    listConnectionConfigRevisions(configConnectionId).catch(() => []),
+    readServerData(getConnectionConfig(configConnectionId)),
+    readServerData(listConnectionConfigRevisions(configConnectionId)),
   ]);
+  const providerOrigin = originRead.available ? originRead.data : null;
+  const configurationUnavailable = !configRead.available || !revisionsRead.available;
+  const configuration = configRead.available && revisionsRead.available ? configRead.data : null;
+  const configRevisions = revisionsRead.available ? revisionsRead.data : [];
   const { schedule } = diagnostics;
   const overview = toConnectorOverview(summary, streams);
   const recentRuns = connectionRecentRuns(summary);
@@ -640,6 +649,7 @@ export async function loadConnectorPageModel(
   return {
     activeRunId: schedule?.active_run_id ?? null,
     configRevisions,
+    configurationUnavailable,
     configuration,
     collectionFactsByStream,
     collectionOwnerActionByStream,
@@ -744,7 +754,7 @@ function resolveCredentialUpdateHref({
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this server view intentionally composes the detail evidence panels and their binding-aware actions in one owner-visible route.
-function ConnectorPageView({
+export function ConnectorPageView({
   addAnotherAccountAction,
   model,
   otherAccounts,
@@ -769,7 +779,7 @@ function ConnectorPageView({
   /** Server render instant (ISO-8601) for the diagnostics recovery stall watchdog. */
   now: string;
   updateDemo: SourceUpdateModel | null;
-  updates?: Promise<SourceUpdateModel | null>;
+  updates?: Promise<SourceUpdateModel | null | "unavailable">;
   practiceState?: string;
   offset?:number;
 }) {
@@ -924,10 +934,11 @@ function ConnectorPageView({
           <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
         </div> : null}
       </RowGroup> : null}
-      {!neverConnected && model.newestRecords?.length ? <RowGroup label="Newest records">{model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />)}</RowGroup> : null}
+      {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
+          {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings. Reload this page to try again.</StateMark></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}
@@ -961,7 +972,6 @@ function ConnectorPageView({
             <ConnectionDangerZone
               section="manage"
               connectorNotInstalled={connectorNotInstalled}
-              hasRecords={recordTotal.count !== 0}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
@@ -978,7 +988,6 @@ function ConnectorPageView({
           {<ConnectionDangerZone
             section="remove"
             connectorNotInstalled={connectorNotInstalled}
-            hasRecords={recordTotal.count !== 0}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
             connectionId={connectorInstanceId ?? connectionId}
             displayName={displayName}
@@ -1034,7 +1043,7 @@ function recordDateLabel(value: string | null): string | null {
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
-  const accounts = await listConnectionsByConnector(connectorId).catch(() => []);
+  const accounts = await listConnectionsByConnector(connectorId);
   const others = accounts.filter((account) => account.connector_instance_id !== connectionId && account.connector_instance_id !== connectorInstanceId && account.status !== "revoked" && Boolean(account.display_name?.trim()) && account.display_name !== "this data source");
   if (others.length === 0) return null;
   return <OtherAccountsLine accounts={others.map((account) => ({ connectionId: account.connector_instance_id, displayName: connectionDisplayName(account.display_name, null, connectorId) }))} />;
