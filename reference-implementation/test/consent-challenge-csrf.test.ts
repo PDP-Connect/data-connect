@@ -100,14 +100,14 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
     assert.equal(modelResponse.status, 200);
     const model = (await modelResponse.json()) as HostedMcpConsentChallengeModel;
     await t.test("both review surfaces disclose identifiers outside selected fields", async () => {
-      assert.match((model as { recordIdentifiers?: string }).recordIdentifiers ?? "", /Hiding matching fields does not hide those details/);
+      assert.match((model as { recordIdentifiers?: string }).recordIdentifiers ?? "", /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
         body: JSON.stringify({ ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
       });
       assert.equal(fallback.status, 400);
-      assert.match(await fallback.text(), /Hiding matching fields does not hide those details/);
+      assert.match(await fallback.text(), /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
     });
     const source = model.sources[0];
     assert.ok(source, "registered active source must appear in the real model");
