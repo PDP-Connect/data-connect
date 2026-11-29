@@ -628,6 +628,13 @@ export async function startPeopleWorld(
 		});
 	}
 	let scratchDir: string | null = null;
+	// Pairing creates <PDPP_DATA_DIR>/instance-identity.json on first use. Unset, that
+	// is reference-implementation/data inside the repo; a world gets its own temp dir.
+	let dataDir: string | null = null;
+	if (!process.env.PDPP_DATA_DIR) {
+		dataDir = await mkdtemp(join(tmpdir(), "pdpp-people-world-data-"));
+		process.env.PDPP_DATA_DIR = dataDir;
+	}
 	let dbPath = ":memory:";
 	if (options.appManagedPassword) {
 		if (!postgresUrl) {
@@ -672,6 +679,10 @@ export async function startPeopleWorld(
 			closeDb();
 		}
 		if (scratchDir) await rm(scratchDir, { force: true, recursive: true });
+		if (dataDir) {
+			delete process.env.PDPP_DATA_DIR;
+			await rm(dataDir, { force: true, recursive: true });
+		}
 	};
 	try {
 		assert.equal(
