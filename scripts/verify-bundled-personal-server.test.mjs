@@ -9,8 +9,10 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
+  existsSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -26,7 +28,10 @@ import {
   assertPackagedNode,
   assertPackagedReferenceStacks,
   assertPackagedRuntime,
+  attachDmg,
+  cleanupDmgMount,
   collectRelevantWindowsInstallerEntries,
+  detachDmg,
   listDebEntries,
   parseArgs,
   readMacBundleExecutable,
@@ -120,6 +125,37 @@ function writePackagedConsoleStack(consoleRoot, bundleOptions) {
 }
 
 describe("bundled personal-server verifier", () => {
+  it("hashes a nested manifest.json that the stager recorded; only the root manifest is excluded", () => {
+    const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
+    try {
+      const riRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "ri")
+      const consoleRoot = join(root, "usr", "lib", "DataConnect", "reference-stack", "console")
+      mkdirSync(join(riRoot, "node_modules", "pkg", "adapters"), { recursive: true })
+      mkdirSync(consoleRoot, { recursive: true })
+      const launch = "#!/usr/bin/env node\n"
+      const nested = '{"adapters":[]}'
+      writeFileSync(join(riRoot, "launch.mjs"), launch)
+      writeFileSync(join(riRoot, "node_modules", "pkg", "adapters", "manifest.json"), nested)
+      writeFileSync(
+        join(riRoot, "manifest.json"),
+        JSON.stringify({
+          files: [
+            { path: "launch.mjs", sha256: hashFile(launch, false), size: Buffer.byteLength(launch) },
+            {
+              path: "node_modules/pkg/adapters/manifest.json",
+              sha256: hashFile(nested, false),
+              size: Buffer.byteLength(nested),
+            },
+          ],
+        })
+      )
+      writePackagedConsoleStack(consoleRoot)
+      expect(() => assertPackagedReferenceStacks(root, "DataConnect.deb")).not.toThrow()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("requires both packaged reference stacks and verifies their manifests", () => {
     const root = mkdtempSync(join(tmpdir(), "bundled-reference-stacks-"))
     try {
@@ -602,7 +638,7 @@ describe("bundled personal-server verifier", () => {
   it.runIf(hasDpkgDeb)(
     "lists a package with a large payload without buffering its archive",
     () => {
-      const temporaryRoot = mkdtempSync(join(process.cwd(), ".verify-deb-"))
+      const temporaryRoot = mkdtempSync(join(tmpdir(), "verify-deb-"))
       try {
         const packageRoot = join(temporaryRoot, "package")
         const resources = join(packageRoot, "usr", "lib", "DataConnect")
@@ -725,6 +761,311 @@ describe("assertMacFrameworkLayout", () => {
       )
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("hdiutil mount retries", () => {
+  const mountRoot = "/mnt/dataconnect-dmg"
+  const dmg = "DataConnect.dmg"
+  const attachArgs = [
+    "attach",
+    "-readonly",
+    "-nobrowse",
+    "-mountpoint",
+    mountRoot,
+    dmg,
+  ]
+  const detachArgs = ["detach", mountRoot]
+  const forceDetachArgs = ["detach", "-force", mountRoot]
+
+  // Fails the first `failures` calls with `message(attempt)`, worded like the
+  // verifier's own `run` errors, then succeeds. Records each call and pause.
+  function fakeHdiutil(failures, message) {
+    const calls = []
+    const pauses = []
+    const runCommand = (command, args) => {
+      calls.push([command, args])
+      if (calls.length > failures) return ""
+      throw new Error(
+        `${command} ${args.join(" ")} failed: ${message(calls.length)}`
+      )
+    }
+    return { calls, pauses, runCommand, pause: ms => pauses.push(ms) }
+  }
+
+  function errorFrom(action) {
+    try {
+      action()
+    } catch (error) {
+      return error
+    }
+    throw new Error("expected the action to throw")
+  }
+
+  it("attaches once two transient failures clear", () => {
+    const fake = fakeHdiutil(2, attempt => `attach stderr ${attempt}`)
+
+    expect(() =>
+      attachDmg(dmg, mountRoot, fake.runCommand, fake.pause)
+    ).not.toThrow()
+    expect(fake.calls).toEqual([
+      ["hdiutil", attachArgs],
+      ["hdiutil", attachArgs],
+      ["hdiutil", attachArgs],
+    ])
+  })
+
+  it("names hdiutil and lists every attempt when attach never succeeds", () => {
+    const fake = fakeHdiutil(Infinity, attempt => `attach stderr ${attempt}`)
+
+    const error = errorFrom(() =>
+      attachDmg(dmg, mountRoot, fake.runCommand, fake.pause)
+    )
+    expect(error.message).toContain("hdiutil attach")
+    for (const attempt of [1, 2, 3]) {
+      expect(error.message).toContain(`attach stderr ${attempt}`)
+    }
+    expect(fake.calls).toHaveLength(3)
+    expect(fake.pauses).toHaveLength(2)
+    expect(fake.pauses[1]).toBeGreaterThan(fake.pauses[0])
+  })
+
+  it("detaches once two Resource busy failures clear", () => {
+    const fake = fakeHdiutil(2, () => `couldn't eject "disk9" - Resource busy`)
+
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, () => true)
+    ).not.toThrow()
+    expect(fake.calls.map(([, args]) => args)).toEqual([
+      detachArgs,
+      detachArgs,
+      forceDetachArgs,
+    ])
+  })
+
+  it("stops after a detach error when the mount has already disappeared", () => {
+    const fake = fakeHdiutil(Infinity, attempt =>
+      attempt === 1 ? "Resource busy" : "No such file or directory"
+    )
+    const probes = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        probes.push(path)
+        return false
+      })
+    ).not.toThrow()
+    expect(probes).toEqual([mountRoot])
+    expect(fake.calls).toEqual([["hdiutil", detachArgs]])
+    expect(fake.pauses).toEqual([])
+  })
+
+  it("finishes after the second failed detach when the volume then disappears", () => {
+    const fake = fakeHdiutil(Infinity, attempt =>
+      attempt === 1 ? "Resource busy" : "No such file or directory"
+    )
+    const probes = [true, false]
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return probes.shift()
+      })
+    ).not.toThrow()
+    expect(paths).toEqual([mountRoot, mountRoot])
+    expect(probes).toEqual([])
+    expect(fake.calls).toEqual([["hdiutil", detachArgs], ["hdiutil", detachArgs]])
+  })
+
+  it("rejects missing-path diagnostics while the volume is still mounted", () => {
+    const fake = fakeHdiutil(Infinity, () => "No such file or directory")
+    const paths = []
+    expect(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, path => {
+        paths.push(path)
+        return true
+      })
+    ).toThrow("No such file or directory")
+    expect(paths).toEqual([mountRoot, mountRoot, mountRoot])
+    expect(fake.calls).toEqual([
+      ["hdiutil", detachArgs],
+      ["hdiutil", detachArgs],
+      ["hdiutil", forceDetachArgs],
+    ])
+  })
+
+  describe("with the default mount probe", () => {
+    it("stops after one detach error when the mount path is gone", () => {
+      const parent = mkdtempSync(join(tmpdir(), "dmg-probe-"))
+      const gone = join(parent, "volume")
+      const fake = fakeHdiutil(Infinity, () => "No such file or directory")
+      try {
+        expect(() =>
+          detachDmg(gone, fake.runCommand, fake.pause)
+        ).not.toThrow()
+        expect(fake.calls).toEqual([["hdiutil", ["detach", gone]]])
+      } finally {
+        rmSync(parent, { recursive: true, force: true })
+      }
+    })
+
+    it("stops after one detach error when only the empty directory remains", () => {
+      const leftover = mkdtempSync(join(tmpdir(), "dmg-probe-"))
+      const fake = fakeHdiutil(Infinity, () => "Resource busy")
+      try {
+        expect(() =>
+          detachDmg(leftover, fake.runCommand, fake.pause)
+        ).not.toThrow()
+        expect(fake.calls).toEqual([["hdiutil", ["detach", leftover]]])
+      } finally {
+        rmSync(leftover, { recursive: true, force: true })
+      }
+    })
+
+    // /dev is its own filesystem on Linux and macOS, so it stands in for a
+    // volume that is still mounted.
+    it.skipIf(statSync("/dev").dev === statSync("/").dev)(
+      "keeps retrying while the path is still a separate filesystem",
+      () => {
+        const fake = fakeHdiutil(Infinity, () => "Resource busy")
+
+        expect(() =>
+          detachDmg("/dev", fake.runCommand, fake.pause)
+        ).toThrow("hdiutil detach")
+        expect(fake.calls).toHaveLength(3)
+      }
+    )
+  })
+
+  it("tries detach -force last and lists every attempt if the volume stays busy", () => {
+    const fake = fakeHdiutil(Infinity, attempt => `detach stderr ${attempt}`)
+
+    const error = errorFrom(() =>
+      detachDmg(mountRoot, fake.runCommand, fake.pause, () => true)
+    )
+    expect(fake.calls.map(([, args]) => args)).toEqual([
+      detachArgs,
+      detachArgs,
+      forceDetachArgs,
+    ])
+    for (const attempt of [1, 2, 3]) {
+      expect(error.message).toContain(`detach stderr ${attempt}`)
+    }
+  })
+})
+
+describe("DMG mount root cleanup", () => {
+  // These tests use the default `remove` (the real rmdirSync) wherever a
+  // directory is involved, so they exercise the actual removal semantics.
+  function errorFrom(action) {
+    try {
+      action()
+    } catch (error) {
+      return error
+    }
+    throw new Error("expected the action to throw")
+  }
+
+  it("treats a mount root that is already gone as cleaned up", () => {
+    const parent = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      expect(() =>
+        cleanupDmgMount(join(parent, "gone"), null, false)
+      ).not.toThrow()
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
+    }
+  })
+
+  it("fails on a populated mount root without deleting its contents", () => {
+    const populated = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      const payload = join(populated, "payload")
+      writeFileSync(payload, "maybe still the mounted image")
+      const error = errorFrom(() => cleanupDmgMount(populated, null, false))
+      // The non-recursive removal refusing an occupied directory, not some
+      // other failure: rmdirSync's own ENOTEMPTY.
+      expect(error.code).toBe("ENOTEMPTY")
+      expect(existsSync(payload)).toBe(true)
+    } finally {
+      rmSync(populated, { recursive: true, force: true })
+    }
+  })
+
+  it("surfaces the verification's error when the removal also fails", () => {
+    const populated = mkdtempSync(join(tmpdir(), "dmg-cleanup-"))
+    try {
+      const payload = join(populated, "payload")
+      writeFileSync(payload, "maybe still the mounted image")
+      const primaryError = new Error(
+        "hdiutil attach failed: mountpoint refused"
+      )
+      const error = errorFrom(() =>
+        cleanupDmgMount(populated, primaryError, false)
+      )
+      expect(error.message).toBe(primaryError.message)
+      expect(error.errors[0]).toBe(primaryError)
+      expect(existsSync(payload)).toBe(true)
+    } finally {
+      rmSync(populated, { recursive: true, force: true })
+    }
+  })
+
+  it("surfaces the verification's error when detach also fails", () => {
+    const primaryError = new Error("verification failed before detach")
+    const detachError = new Error("hdiutil detach failed after 3 attempts")
+    const removals = []
+    const error = errorFrom(() =>
+      cleanupDmgMount(
+        "/mnt/dataconnect-dmg",
+        primaryError,
+        true,
+        () => {
+          throw detachError
+        },
+        path => removals.push(path)
+      )
+    )
+    expect(error.message).toBe(primaryError.message)
+    expect(error.errors[0]).toBe(primaryError)
+    expect(error.errors[1]).toBe(detachError)
+    // A detach that failed leaves the mount root alone: it might still be
+    // the mounted image, so cleanup must not attempt to remove it.
+    expect(removals).toEqual([])
+  })
+})
+
+describe("packaged connector loader startup diagnostics", () => {
+  const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
+  const checkLoader = (env) =>
+    spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
+      env,
+      encoding: "utf8",
+      timeout: 5_000,
+    })
+
+  it("identifies the missing configured runtime root", () => {
+    const result = checkLoader({})
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain("DATACONNECT_PDPP_RUNTIME_ROOT is required")
+  })
+
+  it("identifies a staged Patchright package with no ESM entry", () => {
+    const root = mkdtempSync(join(tmpdir(), "pdpp-loader-invalid-package-"))
+    try {
+      const packageDir = join(root, "node_modules", "patchright")
+      mkdirSync(packageDir, { recursive: true })
+      writeFileSync(join(packageDir, "package.json"), JSON.stringify({
+        name: "patchright",
+        exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
+      }))
+      const result = checkLoader({ DATACONNECT_PDPP_RUNTIME_ROOT: root })
+      expect(result.error).toBeUndefined()
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")
+    } finally {
+      rmSync(root, { force: true, recursive: true })
     }
   })
 })

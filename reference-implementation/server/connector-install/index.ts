@@ -22,7 +22,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { crashPoint } from "../crash-point.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
+import { BindingDeclarationError, parseManifestJsonText } from "../../runtime/binding-declarations.ts";
+import { snapshotSourceDeclaration } from "../source-declaration.ts";
 import {
   assertConnectorLifecycleAvailable,
   clearConnectorLifecycleUninstalled,
@@ -36,16 +40,21 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
+import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
+  checkConfinedFile,
   createFileLocalConnectorSourceStore,
+  inspectActiveLocalConnectorSource,
   type LocalConnectorSourceRecord,
   type LocalConnectorSourceStore,
+  readConfinedFile,
 } from "./local-source.ts";
 
 const CORE_MODULE = "@opendatalabs/data-connectors-tools/installer-core";
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const CONNECTOR_ID = /^[a-z0-9][a-z0-9-]*$/;
+const SOURCE_DECLARATION_PATH = "source-declaration.json";
 const MANIFEST_REQUEST = /\/manifests\/(sha256:[0-9a-f]{64})$/;
 const BLOB_REQUEST = /\/blobs\/(sha256:[0-9a-f]{64})$/;
 
@@ -62,6 +71,11 @@ export interface ConnectorInstallRecord {
   readonly manifestSha256: string;
   readonly provenancePath: string;
   readonly provenanceSha256: string;
+  /**
+   * Digest of the verified `source-declaration.json` sidecar. Absent on legacy records: those keep their
+   * retained registry identity, and their sidecar bytes are never read as trusted.
+   */
+  readonly sourceDeclarationSha256?: string;
   readonly registry: "ghcr.io";
   readonly repository: string;
   readonly root: string;
@@ -92,13 +106,13 @@ export interface ConnectorCatalogSnapshot {
 
 interface InstallerCore {
   DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY: string;
-  fetchCatalog?: (options: Record<string, unknown>) => Promise<unknown>;
-  fetchResolvedArtifact?: (
-    source: Record<string, unknown>,
+  fetchCatalog: (options: Record<string, unknown>) => Promise<unknown>;
+  fetchResolvedArtifact: (
+    source: null,
     entry: Record<string, unknown>,
     options: Record<string, unknown>
   ) => Promise<unknown>;
-  installFromLock: (options: Record<string, unknown>) => Promise<unknown>;
+  installFromLock: (options: Record<string, unknown> & { source: null }) => Promise<unknown>;
 }
 
 export interface ConnectorInstallStore {
@@ -119,11 +133,18 @@ export async function reconcileConnectorUninstalls(
 ): Promise<void> {
   for (const connectorId of listConnectorUninstallJournalIds(dataDir)) {
     await withConnectorLifecycleLock(dataDir, connectorId, async () => {
-      await reconcileConnectorUninstallJournal(dataDir, connectorId, {
+      const result = await reconcileConnectorUninstallJournal(dataDir, connectorId, {
         clearUninstalledMarker: (id) => clearConnectorLifecycleUninstalled(dataDir, id),
+        cleanupActivation: async (id) => {
+          await store.deactivate(id);
+          await removeActivation(id);
+        },
         getActive: (id) => store.getActive(id),
         restoreActive: (record) => store.activate(record),
       });
+      if (result.status === "cleaned") {
+        return;
+      }
       if (!(await store.getActive(connectorId))) {
         await store.deactivate(connectorId);
         await removeActivation(connectorId);
@@ -317,7 +338,19 @@ export function createConnectorInstallStore(): ConnectorInstallStore {
           .map(parse)
           .filter((row): row is ConnectorInstallRecord => row !== null);
       }
-      const db = await sqlite();
+      // Read-only: owner summary GETs list installs and must stay write-free,
+      // so this path never runs the CREATE TABLE in `sqlite()`. A missing
+      // table means nothing was ever installed.
+      const db = await import("../../lib/db.ts");
+      const tableExists =
+        [
+          ...db.iterateDynamicSqlAcknowledged<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'connector_installs'"
+          ),
+        ].length > 0;
+      if (!tableExists) {
+        return [];
+      }
       return [
         ...db.iterateDynamicSqlAcknowledged<InstallRow>(
           "SELECT record_json FROM connector_installs ORDER BY connector_id"
@@ -399,103 +432,38 @@ function assertStoredRecordMetadata(active: ConnectorInstallRecord): void {
     active.repository !== `pdp-connect/connector/${active.connectorId}` ||
     active.manifestPath !== "profile/collection-profile.json" ||
     active.entrypointPath !== "dist/collection-profile.mjs" ||
-    active.provenancePath !== "provenance.json"
+    active.provenancePath !== "provenance.json" ||
+    (active.sourceDeclarationSha256 !== undefined && !DIGEST.test(active.sourceDeclarationSha256))
   ) {
     throw new Error("Active connector record is invalid.");
   }
 }
 
-function assertStoredFileHashes(root: string, active: ConnectorInstallRecord): void {
-  const checks: readonly [string, string][] = [
-    [active.manifestPath, active.manifestSha256],
-    [active.entrypointPath, active.entrypointSha256],
-    [active.provenancePath, active.provenanceSha256],
-  ];
-  for (const [path, expected] of checks) {
-    const file = confinedFile(root, path);
-    if (!(file && DIGEST.test(expected)) || sha256(file) !== expected) {
-      throw new Error("Active connector bytes failed integrity verification.");
-    }
+function readVerifiedStoredFile(root: string, path: string, expected: string, maxBytes?: number): Buffer {
+  const file = confinedFile(root, path);
+  const refusal = "Active connector bytes failed integrity verification.";
+  if (!(file && DIGEST.test(expected))) throw new Error(refusal);
+  const bytes = maxBytes === undefined ? readFileSync(file)
+    : readConfinedFile(checkConfinedFile(root, path, "Active connector metadata"), maxBytes, refusal);
+  if (sha256(bytes) !== expected) {
+    throw new Error(refusal);
   }
+  return bytes;
 }
 
-function readLockOwner(lockDir: string): number | null {
-  try {
-    const parsed = Number.parseInt(readFileSync(join(lockDir, "pid"), "utf8").trim(), 10);
-    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-  } catch {
-    // A process may have created the directory but not written its pid yet.
-    return null;
-  }
-}
-
-function reclaimStaleLock(lockDir: string, ownerPid: number): boolean {
-  try {
-    process.kill(ownerPid, 0);
-    return false;
-  } catch (probeError) {
-    if ((probeError as NodeJS.ErrnoException).code !== "ESRCH") {
-      throw probeError;
-    }
-    const staleLockDir = `${lockDir}.stale.${ownerPid}.${Date.now()}`;
-    try {
-      renameSync(lockDir, staleLockDir);
-    } catch (renameError) {
-      if ((renameError as NodeJS.ErrnoException).code === "ENOENT") {
-        return false;
-      }
-      throw renameError;
-    }
-    rmSync(staleLockDir, { force: true, recursive: true });
-    return true;
-  }
-}
-
-function acquireDirectoryLock(dataDir: string, lockName: string, busyMessage: string): () => void {
+function acquireInstallLock(dataDir: string): DirectoryLock {
   assertNoSymlinkComponents(dataDir);
-  mkdirSync(dataDir, { recursive: true });
-  const lockDir = join(dataDir, lockName);
-  for (;;) {
-    try {
-      mkdirSync(lockDir);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
-      }
-      const ownerPid = readLockOwner(lockDir);
-      if (ownerPid === null) {
-        throw new Error(busyMessage, { cause: error });
-      }
-      if (reclaimStaleLock(lockDir, ownerPid)) {
-        continue;
-      }
-      throw new Error(busyMessage, { cause: error });
-    }
-  }
-  writeFileSync(join(lockDir, "pid"), `${String(process.pid)}\n`, {
-    mode: 0o600,
-  });
-  let released = false;
-  return () => {
-    if (released) {
-      return;
-    }
-    released = true;
-    rmSync(lockDir, { force: true, recursive: true });
-  };
-}
-
-function acquireInstallLock(dataDir: string): () => void {
   return acquireDirectoryLock(dataDir, ".connector-install.lock", "Another connector installation is in progress.");
 }
 
 function acquireCatalogStateLock(dataDir: string): () => void {
-  return acquireDirectoryLock(dataDir, ".connector-catalog.lock", "Another connector catalog refresh is in progress.");
+  assertNoSymlinkComponents(dataDir);
+  return acquireDirectoryLock(dataDir, ".connector-catalog.lock", "Another connector catalog refresh is in progress.")
+    .release;
 }
 
-function sha256(path: string): string {
-  return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+function sha256(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
 function confinedFile(root: string, path: string): string | null {
@@ -598,6 +566,60 @@ export async function listVerifiedActiveConnectors(store: ConnectorInstallStore)
   return { invalid, verified };
 }
 
+/**
+ * The artifact a run would execute for this connector: a selected
+ * developer-local source first (an invalid one blocks, there is no fallback),
+ * then the installed active version, as the run path chooses between those two.
+ * The run path has a third fallback, the built-in seed connectors; they are not
+ * browser-bound connectors, so this inspection does not consider them. Both
+ * kinds are re-verified against their recorded bytes. A store that throws is
+ * not handled here: the caller decides what "could not inspect" means.
+ */
+export type SelectedConnectorArtifact =
+  | { readonly status: "none" }
+  | {
+      readonly status: "active";
+      readonly source: "installed" | "developer_local";
+      readonly version: string | null;
+      readonly digest: string | null;
+      readonly manifest: Record<string, unknown>;
+    }
+  | { readonly status: "invalid"; readonly source: "installed" | "developer_local"; readonly reason: string };
+
+export async function inspectSelectedConnectorArtifact(
+  store: ConnectorInstallStore,
+  localStore: LocalConnectorSourceStore,
+  connectorId: string
+): Promise<SelectedConnectorArtifact> {
+  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
+  if (local.status === "invalid") {
+    return { reason: local.reason, source: "developer_local", status: "invalid" };
+  }
+  if (local.status === "active") {
+    return {
+      digest: local.record.entrypointSha256,
+      manifest: local.record.manifest,
+      source: "developer_local",
+      status: "active",
+      version: local.record.version,
+    };
+  }
+  const installed = await inspectActiveConnector(store, connectorId);
+  if (installed.status === "invalid") {
+    return { reason: installed.reason, source: "installed", status: "invalid" };
+  }
+  if (installed.status === "active") {
+    return {
+      digest: installed.record.digest,
+      manifest: installed.record.manifest,
+      source: "installed",
+      status: "active",
+      version: installed.record.version,
+    };
+  }
+  return { status: "none" };
+}
+
 /** Returns a runnable installed entrypoint only after every recorded byte check passes. */
 export async function resolveActiveConnectorPath(
   store: ConnectorInstallStore,
@@ -615,6 +637,22 @@ export async function resolveActiveConnectorPath(
   });
 }
 
+/**
+ * Parses a Collection Profile from the text on disk. A repeated object key is rejected, as on the HTTP and
+ * local-source paths: `JSON.parse` alone keeps the last value and the repeat is gone before registration. The
+ * error names no key or path, because the profile text is not trusted and an install error reaches the owner.
+ */
+function parseProfileText(text: string): unknown {
+  try {
+    return parseManifestJsonText(text);
+  } catch (error) {
+    if (error instanceof BindingDeclarationError) {
+      throw new Error("Connector profile repeats an object key.", { cause: error });
+    }
+    throw new Error("Connector profile is not valid JSON.", { cause: error });
+  }
+}
+
 function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDir?: string): ConnectorInstallRecord {
   assertStoredRecordMetadata(active);
   const normalizedRoot = resolve(root);
@@ -624,17 +662,79 @@ function verifyStoredRecord(root: string, active: ConnectorInstallRecord, dataDi
     throw new Error("Active connector root is outside the connector data directory.");
   }
   assertNoSymlinkComponents(normalizedRoot);
-  assertStoredFileHashes(normalizedRoot, active);
-  const manifestFile = confinedFile(normalizedRoot, active.manifestPath);
-  if (!manifestFile) {
-    throw new Error("Active connector manifest path is invalid.");
-  }
-  const manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as Record<string, unknown>;
+  const manifestBytes = readVerifiedStoredFile(
+    normalizedRoot, active.manifestPath, active.manifestSha256, MAX_CONFIG_BYTES
+  );
+  readVerifiedStoredFile(normalizedRoot, active.entrypointPath, active.entrypointSha256);
+  readVerifiedStoredFile(normalizedRoot, active.provenancePath, active.provenanceSha256);
+  const manifest = parseProfileText(manifestBytes.toString("utf8")) as Record<string, unknown>;
   const manifestKey = canonicalManifestKey(manifest);
   if (manifestKey !== active.connectorId) {
     throw new Error("Active connector manifest identity does not match its record.");
   }
-  return { ...active, manifest, root: normalizedRoot };
+  return {
+    ...active,
+    manifest: withVerifiedSourceDeclaration(normalizedRoot, active, manifest),
+    root: normalizedRoot,
+  };
+}
+
+/**
+ * Binds the verified Core source declaration to the profile manifest that registration reads. Only a
+ * record that carries the sidecar digest may supply it, so a legacy record (no digest) keeps its
+ * retained registry identity and its sidecar bytes are never trusted.
+ */
+function withVerifiedSourceDeclaration(
+  root: string,
+  active: ConnectorInstallRecord,
+  manifest: Record<string, unknown>
+): Record<string, unknown> {
+  if (active.sourceDeclarationSha256 === undefined) {
+    return manifest;
+  }
+  const file = confinedFile(root, SOURCE_DECLARATION_PATH);
+  if (!file) {
+    throw new Error("Active source declaration bytes failed integrity verification.");
+  }
+  const bytes = readConfinedFile(
+    checkConfinedFile(root, SOURCE_DECLARATION_PATH, "Active source declaration"),
+    MAX_CONFIG_BYTES, "Active source declaration bytes failed integrity verification."
+  );
+  if (sha256(bytes) !== active.sourceDeclarationSha256) {
+    throw new Error("Active source declaration bytes failed integrity verification.");
+  }
+  const declaration = snapshotSourceDeclaration(JSON.parse(bytes.toString("utf8")));
+  if (manifest.source_declaration !== undefined && !isDeepStrictEqual(manifest.source_declaration, declaration)) {
+    throw new Error(
+      "Connector profile embeds a source declaration that conflicts with the verified source declaration."
+    );
+  }
+  return { ...manifest, source_declaration: declaration };
+}
+
+/**
+ * The sidecar digest when a source declaration file is present; undefined only when it is genuinely absent
+ * (ENOENT). Any other inspection error propagates: an unreadable sidecar is not a legacy root.
+ */
+function sourceDeclarationDigestOf(root: string): string | undefined {
+  const path = join(root, SOURCE_DECLARATION_PATH);
+  try {
+    lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+  const file = confinedFile(root, SOURCE_DECLARATION_PATH);
+  if (!file) {
+    throw new Error("Verified source declaration is invalid.");
+  }
+  const bytes = readConfinedFile(
+    checkConfinedFile(root, SOURCE_DECLARATION_PATH, "Verified source declaration"),
+    MAX_CONFIG_BYTES, "Verified source declaration is invalid."
+  );
+  return sha256(bytes);
 }
 
 function assertCatalogEntry(entry: ConnectorCatalogEntry, connectorId: string, digest?: string): void {
@@ -654,7 +754,35 @@ function assertCatalogEntry(entry: ConnectorCatalogEntry, connectorId: string, d
   }
 }
 
-function readVerifiedRecord(root: string, entry: ConnectorCatalogEntry): ConnectorInstallRecord {
+/**
+ * A pinned install must carry exactly the sidecar its installer core verified. Absence and any other digest are
+ * refusals; no pinned digest means a legacy install, which accepts no sidecar check here.
+ */
+function assertPinnedSourceDeclaration(observed: string | undefined, pinned: string | undefined): void {
+  if (pinned === undefined) {
+    return;
+  }
+  if (!DIGEST.test(pinned)) {
+    throw new Error("Pinned source declaration digest is invalid.");
+  }
+  if (observed === undefined) {
+    throw new Error("Verified source declaration is missing for a pinned install.");
+  }
+  if (observed !== pinned) {
+    throw new Error("Verified source declaration does not match installer-core verification.");
+  }
+}
+
+/**
+ * Reads a root into an install record. `pinnedSourceDeclarationSha256` is the digest the pinned installer core
+ * verified: the sidecar must then exist and match it, and the record takes that digest as its authority. Without
+ * it (legacy installers), the sidecar is optional and its digest is observed from the staged bytes.
+ */
+function readVerifiedRecord(
+  root: string,
+  entry: ConnectorCatalogEntry,
+  pinnedSourceDeclarationSha256?: string
+): ConnectorInstallRecord {
   const manifestPath = "profile/collection-profile.json";
   const entrypointPath = "dist/collection-profile.mjs";
   const provenancePath = "provenance.json";
@@ -668,15 +796,19 @@ function readVerifiedRecord(root: string, entry: ConnectorCatalogEntry): Connect
   if (!(manifestFile && entrypointFile && provenanceFile)) {
     throw new Error("Verified connector layout is incomplete.");
   }
-  if (lstatSync(manifestFile).size > MAX_CONFIG_BYTES) {
-    throw new Error("Connector profile exceeds the 1 MiB RI limit.");
-  }
-  const manifest: unknown = JSON.parse(readFileSync(manifestFile, "utf8"));
+  const manifestBytes = readConfinedFile(
+    checkConfinedFile(root, manifestPath, "Connector profile"),
+    MAX_CONFIG_BYTES, "Connector profile exceeds the 1 MiB RI limit."
+  );
+  const manifest: unknown = parseProfileText(manifestBytes.toString("utf8"));
   if (!manifest || typeof manifest !== "object") {
     throw new Error("Connector profile is invalid.");
   }
   const manifestRecord = manifest as Record<string, unknown>;
   const manifestKey = canonicalManifestKey(manifestRecord);
+  const observedSourceDeclarationSha256 = sourceDeclarationDigestOf(root);
+  assertPinnedSourceDeclaration(observedSourceDeclarationSha256, pinnedSourceDeclarationSha256);
+  const sourceDeclarationSha256 = pinnedSourceDeclarationSha256 ?? observedSourceDeclarationSha256;
   if (manifestKey !== entry.connector_key) {
     throw new Error("Connector profile identity does not match the catalog target.");
   }
@@ -691,12 +823,13 @@ function readVerifiedRecord(root: string, entry: ConnectorCatalogEntry): Connect
     connectorId: entry.connector_id,
     digest: entry.digest,
     entrypointPath,
-    entrypointSha256: sha256(entrypointFile),
+    entrypointSha256: sha256(readFileSync(entrypointFile)),
     manifest: manifestRecord,
     manifestPath,
-    manifestSha256: sha256(manifestFile),
+    manifestSha256: sha256(manifestBytes),
     provenancePath,
-    provenanceSha256: sha256(provenanceFile),
+    provenanceSha256: sha256(readFileSync(provenanceFile)),
+    ...(sourceDeclarationSha256 === undefined ? {} : { sourceDeclarationSha256 }),
     registry: "ghcr.io",
     repository: `pdp-connect/connector/${entry.connector_key}`,
     root,
@@ -705,14 +838,30 @@ function readVerifiedRecord(root: string, entry: ConnectorCatalogEntry): Connect
   };
 }
 
+/** What registration may trust about an installed manifest. */
+export interface InstalledManifestProvenance {
+  /** The manifest's `source_declaration` is the sidecar the pinned installer core verified. */
+  readonly sourceDeclarationVerified: boolean;
+}
+
+export type RegisterInstalledManifest = (
+  manifest: Record<string, unknown>,
+  provenance: InstalledManifestProvenance
+) => Promise<unknown>;
+
+function installedManifestProvenance(record: ConnectorInstallRecord): InstalledManifestProvenance {
+  return { sourceDeclarationVerified: record.sourceDeclarationSha256 !== undefined };
+}
+
 async function reuseExistingInstall(
   root: string,
   entry: ConnectorCatalogEntry,
   existing: ConnectorInstallRecord | null,
   previousActive: ConnectorInstallRecord | null,
   dataDir: string,
-  registerManifest: (manifest: Record<string, unknown>) => Promise<unknown>,
-  store: ConnectorInstallStore
+  registerManifest: RegisterInstalledManifest,
+  store: ConnectorInstallStore,
+  signal: AbortSignal
 ): Promise<ConnectorInstallRecord> {
   if (existing) {
     if (
@@ -725,9 +874,16 @@ async function reuseExistingInstall(
   }
   const reusable = existing ?? { ...readVerifiedRecord(root, entry), root };
   const verified = verifyStoredRecord(root, reusable, dataDir);
+  signal.throwIfAborted();
   await store.activate(verified);
+  crashPoint("connector-install:after-activate");
   try {
-    await registerManifest(verified.manifest);
+    // Last abort point. registerManifest commits the registry manifest on its
+    // own connection; rolling back the activation after that would leave the
+    // two disagreeing, so a deadline during or after it lets the install finish.
+    signal.throwIfAborted();
+    await registerManifest(verified.manifest, installedManifestProvenance(verified));
+    crashPoint("connector-install:after-register");
   } catch (error) {
     if (previousActive) {
       await store.activate(previousActive);
@@ -739,8 +895,37 @@ async function reuseExistingInstall(
   return verified;
 }
 
-// biome-ignore lint/suspicious/noConfusingVoidType: Test fixtures may use synchronous installers.
-type InstallArtifact = (root: string, entry: ConnectorCatalogEntry) => Promise<string | void> | string | void;
+/**
+ * A pinned installer reports the config digest it verified and the digest of the source-declaration bytes it
+ * verified. The staged install must then carry exactly those bytes; a missing or different sidecar is refused.
+ */
+interface PinnedInstallResult {
+  readonly configDigest: string;
+  readonly sourceDeclarationSha256: string;
+}
+
+type InstallArtifactResult =
+  | string
+  | PinnedInstallResult
+  // biome-ignore lint/suspicious/noConfusingVoidType: Test fixtures may use synchronous installers.
+  | void;
+
+/** Legacy installers report a config digest string or nothing; the sidecar digest is then optional. */
+type InstallArtifact = (
+  root: string,
+  entry: ConnectorCatalogEntry,
+  signal: AbortSignal
+) => Promise<InstallArtifactResult> | InstallArtifactResult;
+
+function installResultOf(result: InstallArtifactResult): {
+  readonly configDigest?: string;
+  readonly sourceDeclarationSha256?: string;
+} {
+  if (typeof result === "string") {
+    return { configDigest: result };
+  }
+  return result ? { configDigest: result.configDigest, sourceDeclarationSha256: result.sourceDeclarationSha256 } : {};
+}
 
 async function installStagedEntry(options: {
   readonly connectorId: string;
@@ -748,26 +933,32 @@ async function installStagedEntry(options: {
   readonly entry: ConnectorCatalogEntry;
   readonly existing: ConnectorInstallRecord | null;
   readonly installArtifact: InstallArtifact;
-  readonly registerManifest: (manifest: Record<string, unknown>) => Promise<unknown>;
+  readonly registerManifest: RegisterInstalledManifest;
   readonly root: string;
+  readonly signal: AbortSignal;
   readonly store: ConnectorInstallStore;
 }): Promise<ConnectorInstallRecord> {
   const transaction = mkdtempSync(join(dirname(options.root), `.${options.entry.digest.replace(":", "-")}-install-`));
   const staged = join(transaction, "next");
   let published = false;
   try {
-    const discoveredConfigDigest = await options.installArtifact(staged, options.entry);
-    const verifiedEntry = discoveredConfigDigest
-      ? { ...options.entry, config_digest: discoveredConfigDigest }
+    const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
+    options.signal.throwIfAborted();
+    const verifiedEntry = installed.configDigest
+      ? { ...options.entry, config_digest: installed.configDigest }
       : options.entry;
     assertCatalogEntry(verifiedEntry, options.connectorId, options.entry.digest);
-    const record = readVerifiedRecord(staged, verifiedEntry);
+    const record = readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256);
     renameSync(staged, options.root);
     published = true;
     const active = { ...record, root: options.root };
     const verifiedActive = verifyStoredRecord(options.root, active, options.dataDir);
     await options.store.activate(verifiedActive);
-    await options.registerManifest(verifiedActive.manifest);
+    crashPoint("connector-install:after-activate");
+    // Last abort point: see reuseExistingInstall.
+    options.signal.throwIfAborted();
+    await options.registerManifest(verifiedActive.manifest, installedManifestProvenance(verifiedActive));
+    crashPoint("connector-install:after-register");
     return verifiedActive;
   } catch (error) {
     if (published) {
@@ -788,6 +979,9 @@ export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
+  inspectSelected: (connectorId: string) => Promise<SelectedConnectorArtifact>;
+  /** Ids of active installs, read from the store without verifying their bytes. */
+  installedConnectorIds?: () => Promise<readonly string[]>;
   addLocalSource?: (sourcePath: string) => Promise<LocalConnectorSourceRecord>;
   listLocalSources?: () => Promise<readonly LocalConnectorSourceRecord[]>;
   reloadLocalSource?: (sourceId: string) => Promise<LocalConnectorSourceRecord>;
@@ -805,7 +999,17 @@ export function createConnectorInstallService(options: {
   /** Test seam; production always delegates OCI verification to the pinned core. */
   readonly installArtifact?: InstallArtifact;
   readonly localSourceStore?: LocalConnectorSourceStore;
-  readonly registerManifest: (manifest: Record<string, unknown>) => Promise<unknown>;
+  /** Runs inside the install locks, so it must be bounded: persist the manifest, nothing O(records). */
+  readonly registerManifest: RegisterInstalledManifest;
+  /**
+   * Repairs state derived from the connector's existing records. It is
+   * O(records), so it runs after the install locks are released and the
+   * install has returned. A failure is reported, not rolled back.
+   */
+  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>) => Promise<unknown>;
+  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => void;
+  /** Wall-clock bound for one install or update, lock waits included. */
+  readonly installTimeoutMs?: number;
   readonly assertUninstallAllowed?: (connectorId: string) => Promise<void>;
   readonly removeActivation?: (connectorId: string) => Promise<void>;
 }): ConnectorInstallService {
@@ -820,7 +1024,9 @@ export function createConnectorInstallService(options: {
   // Local sources are owner state, read by the run path from PDPP_DATA_DIR, not
   // preloaded install state: do not follow PDPP_CONNECTOR_PRELOAD_DIR here.
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
+  let verifiedCatalog: { entries: readonly ConnectorCatalogEntry[]; refreshAt: number } | undefined;
   let catalogRefresh: Promise<readonly ConnectorCatalogEntry[]> | undefined;
+  const catalogTtlMs = connectorCatalogTtlMs();
   const loadCatalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
     const release = acquireCatalogStateLock(dataDir);
     try {
@@ -860,20 +1066,53 @@ export function createConnectorInstallService(options: {
       release();
     }
   };
-  const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
-    const refresh = catalogRefresh ?? loadCatalog();
-    catalogRefresh = refresh;
-    try {
-      return await refresh;
-    } finally {
-      if (catalogRefresh === refresh) {
+  const refreshCatalog = (): Promise<readonly ConnectorCatalogEntry[]> => {
+    // Concurrent callers share one fetch. Only verified output reaches
+    // verifiedCatalog (refreshAt: epoch ms when catalog() fetches again). A
+    // failure throws, so install and update never act on an older copy; it is
+    // logged and moves refreshAt once, whoever started the fetch.
+    catalogRefresh ??= loadCatalog()
+      .then(
+        (entries) => {
+          verifiedCatalog = { entries, refreshAt: Date.now() + catalogTtlMs };
+          return entries;
+        },
+        (error: unknown) => {
+          if (verifiedCatalog) {
+            verifiedCatalog = { entries: verifiedCatalog.entries, refreshAt: Date.now() + catalogTtlMs };
+            console.error(
+              "[connector-install] Connector catalog refresh failed; serving the last verified copy.",
+              error
+            );
+          }
+          throw error;
+        }
+      )
+      .finally(() => {
         catalogRefresh = undefined;
+      });
+    return catalogRefresh;
+  };
+  const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
+    // Read path for GET /v1/owner/connector-install/catalog, which the console
+    // requests on every render of Add a source. If a refresh fails, the last
+    // verified copy keeps being served. The failure is logged once, in refreshCatalog.
+    if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
+      return verifiedCatalog.entries;
+    }
+    try {
+      return await refreshCatalog();
+    } catch (error) {
+      if (!verifiedCatalog) {
+        throw error;
       }
+      return verifiedCatalog.entries;
     }
   };
   const installEntryCore = async (
     connectorId: string,
-    entry: ConnectorCatalogEntry
+    entry: ConnectorCatalogEntry,
+    signal: AbortSignal
   ): Promise<ConnectorInstallRecord> => {
       const root = join(dataDir, "connectors", connectorId, entry.digest);
       const existing = await store.getActive(connectorId);
@@ -881,14 +1120,32 @@ export function createConnectorInstallService(options: {
         if (existing && existing.digest === entry.digest && resolve(existing.root) === resolve(root)) {
           const inspected = await inspectActiveConnector(store, connectorId);
           if (inspected.status === "active") {
-          return await reuseExistingInstall(root, entry, existing, existing, dataDir, options.registerManifest, store);
+          return await reuseExistingInstall(
+            root,
+            entry,
+            existing,
+            existing,
+            dataDir,
+            options.registerManifest,
+            store,
+            signal
+          );
           }
           removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
           if (existsSync(root)) {
             throw new Error("Connector digest root already exists without a matching active record.");
           }
         } else if (existing) {
-          return await reuseExistingInstall(root, entry, null, existing, dataDir, options.registerManifest, store);
+          return await reuseExistingInstall(
+            root,
+            entry,
+            null,
+            existing,
+            dataDir,
+            options.registerManifest,
+            store,
+            signal
+          );
         } else {
           // A crash can leave the published directory between rename and the
           // active-record commit. Do not delete a valid retained root only
@@ -926,23 +1183,67 @@ export function createConnectorInstallService(options: {
         installArtifact: options.installArtifact ?? installPinnedArtifact,
         registerManifest: options.registerManifest,
         root,
+        signal,
         store,
       });
   };
-  const installEntry = async (connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord> => {
-    const release = acquireInstallLock(dataDir);
-    try {
-      return await withConnectorLifecycleLock(dataDir, connectorId, async () => {
-        const record = await installEntryCore(connectorId, entry);
-        clearConnectorLifecycleUninstalled(dataDir, connectorId);
-        return record;
-      });
-    } finally {
-      release();
+  const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
+  const derivedRepairs = new Map<string, Promise<void>>();
+  const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
+    const repair = options.repairManifestDerivedState;
+    if (!repair) {
+      return;
     }
+    // One repair per connector at a time; a newer install queues behind the older one.
+    const previous = derivedRepairs.get(record.connectorId) ?? Promise.resolve();
+    const next = previous
+      .then(() => repair(record.manifest))
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          (options.onDerivedRepairError ?? reportDerivedRepairError)(record.connectorId, error);
+        }
+      );
+    derivedRepairs.set(record.connectorId, next);
+    void next.finally(() => {
+      if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
+    });
+  };
+  const installEntry = async (connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord> => {
+    const lock = acquireInstallLock(dataDir);
+    const deadline = new AbortController();
+    // A deadline that passes while the install still waits for the lifecycle
+    // lock ends the wait, and the install fence goes with it. Once the work
+    // has started, the fence is released only when the work settles: an
+    // operation still in flight must keep the one-install-at-a-time fence.
+    const work = (async () => {
+      try {
+        return await withConnectorLifecycleLock(
+          dataDir,
+          connectorId,
+          async () => {
+            deadline.signal.throwIfAborted();
+            const record = await installEntryCore(connectorId, entry, deadline.signal);
+            clearConnectorLifecycleUninstalled(dataDir, connectorId);
+            return record;
+          },
+          { signal: deadline.signal }
+        );
+      } finally {
+        lock.release();
+      }
+    })();
+    // Registered here, outside the lifecycle lock, so the repair never inherits it.
+    work.then(scheduleDerivedRepair, () => undefined);
+    return await settleBeforeDeadline(work, installTimeoutMs, () => {
+      const error = new ConnectorInstallTimeoutError(connectorId, installTimeoutMs);
+      lock.markTimedOut();
+      deadline.abort(error);
+      return error;
+    });
   };
   const install = async (connectorId: string, digest: string): Promise<ConnectorInstallRecord> => {
-    const entry = (await catalog()).find(
+    const entry = (await refreshCatalog()).find(
       (candidate) => candidate.connector_id === connectorId && candidate.digest === digest
     );
     if (!entry) {
@@ -958,7 +1259,7 @@ export function createConnectorInstallService(options: {
     }
     const assertUninstallAllowed = options.assertUninstallAllowed;
     const removeActivation = options.removeActivation;
-    const release = acquireInstallLock(dataDir);
+    const lock = acquireInstallLock(dataDir);
     try {
       const record = (await store.listActive()).find(
         (candidate) =>
@@ -986,6 +1287,7 @@ export function createConnectorInstallService(options: {
           rootMoves,
         });
         markConnectorLifecycleUninstalled(dataDir, connectorId);
+        crashPoint("connector-uninstall:after-marker");
         const staged: Array<{ original: string; moved: string }> = [];
         let restoreActiveRecord = false;
         try {
@@ -993,6 +1295,7 @@ export function createConnectorInstallService(options: {
             assertNoSymlinkComponents(move.original);
             renameSync(move.original, move.moved);
             staged.push(move);
+            crashPoint("connector-uninstall:after-root-move");
           }
           if (store.deactivateAndRemoveActivation) {
             await store.deactivateAndRemoveActivation(connectorId);
@@ -1001,6 +1304,7 @@ export function createConnectorInstallService(options: {
             restoreActiveRecord = true;
             await removeActivation(connectorId);
           }
+          crashPoint("connector-uninstall:after-active-removed");
         } catch (error) {
           for (const item of [...staged].reverse()) {
             if (existsSync(item.moved)) renameSync(item.moved, item.original);
@@ -1043,23 +1347,21 @@ export function createConnectorInstallService(options: {
         } catch {
           // The install and activation pointers are gone; an empty parent is inert.
         }
+        crashPoint("connector-uninstall:after-staged-removal");
         deleteConnectorUninstallJournal(dataDir, connectorId);
       });
     } finally {
-      release();
+      lock.release();
     }
   };
   const resolveManifestFromCatalog = async (connectorId: string): Promise<Record<string, unknown> | null> => {
-    const entry = (await catalog()).find(
+    const entry = (await refreshCatalog()).find(
       (candidate) => candidate.connector_id === connectorId && candidate.latest === true
     );
     if (!entry) {
       return null;
     }
     const core = await loadPinnedCore();
-    if (!core.fetchResolvedArtifact) {
-      throw new Error("Pinned connector installer core does not expose fetchResolvedArtifact.");
-    }
     const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {
       if (registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`) {
         return core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY;
@@ -1068,7 +1370,7 @@ export function createConnectorInstallService(options: {
     };
     const limitedTransport = createConfigLimitedFetch(fetch, entry.digest);
     const artifact = await core.fetchResolvedArtifact(
-      { doc: {}, mode: "locked" },
+      null,
       {
         artifactKind: "pdpp-collection-profile",
         connectorId: entry.connector_id,
@@ -1103,10 +1405,12 @@ export function createConnectorInstallService(options: {
     reloadLocalSource: (sourceId) => localSourceStore.reload(sourceId),
     removeLocalSource: (sourceId) => localSourceStore.remove(sourceId),
     selectLocalSource: (connectorKey, sourceId) => localSourceStore.select(connectorKey, sourceId),
+    inspectSelected: (connectorId) => inspectSelectedConnectorArtifact(store, localSourceStore, connectorId),
+    installedConnectorIds: async () => (await store.listActive()).map((record) => record.connectorId),
     status: async () => (await listVerifiedActiveConnectors(store)).verified,
     uninstall,
     async update(connectorId) {
-      const entries = await catalog();
+      const entries = await refreshCatalog();
       const candidates = entries.filter((entry) => entry.connector_id === connectorId);
       const candidate = candidates.find((entry) => entry.latest === true);
       if (!candidate) {
@@ -1118,15 +1422,62 @@ export function createConnectorInstallService(options: {
   };
 }
 
+const DEFAULT_CONNECTOR_INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
+
+function connectorInstallTimeoutMs(): number {
+  const configured = Number(process.env.PDPP_CONNECTOR_INSTALL_TIMEOUT_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONNECTOR_INSTALL_TIMEOUT_MS;
+}
+
+const DEFAULT_CONNECTOR_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+function connectorCatalogTtlMs(): number {
+  const configured = Number(process.env.PDPP_CONNECTOR_CATALOG_TTL_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONNECTOR_CATALOG_TTL_MS;
+}
+
+export class ConnectorInstallTimeoutError extends Error {
+  readonly code = "connector_install_timeout";
+  constructor(connectorId: string, timeoutMs: number) {
+    super(`Connector installation of ${connectorId} exceeded ${String(timeoutMs)} ms and was aborted.`);
+    this.name = "ConnectorInstallTimeoutError";
+  }
+}
+
+/** Reject at the deadline; the work keeps running until it observes the abort. */
+async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } catch (error) {
+    if (error instanceof ConnectorInstallTimeoutError) {
+      work.then(
+        () => console.error(`[connector-install] ${error.message} It then completed and stays installed.`),
+        (lateError: unknown) =>
+          lateError === error
+            ? console.error(`[connector-install] ${error.message} It then stopped without activating.`)
+            : console.error(`[connector-install] ${error.message} It then failed:`, lateError)
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function reportDerivedRepairError(connectorId: string, error: unknown): void {
+  console.error(`[connector-install] Derived-state repair for ${connectorId} failed after install:`, error);
+}
+
 async function loadPinnedCore(): Promise<InstallerCore> {
   return (await import(CORE_MODULE)) as InstallerCore;
 }
 
 async function loadCatalogFromPinnedCore(lastAcceptedGeneratedAt: string | null): Promise<ConnectorCatalogSnapshot> {
   const core = await loadPinnedCore();
-  if (!core.fetchCatalog) {
-    throw new Error("Pinned connector installer core does not expose fetchCatalog.");
-  }
   const value = (await core.fetchCatalog({
     identity: core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
     registry: "ghcr.io",
@@ -1296,20 +1647,23 @@ export function createConfigLimitedFetch(
   return { configDigest: () => discoveredConfigDigest, fetchImpl };
 }
 
-async function installPinnedArtifact(root: string, entry: ConnectorCatalogEntry): Promise<string> {
+async function installPinnedArtifact(
+  root: string,
+  entry: ConnectorCatalogEntry,
+  signal: AbortSignal
+): Promise<PinnedInstallResult> {
   const core = await loadPinnedCore();
-  if (!core.fetchResolvedArtifact) {
-    throw new Error("Pinned connector installer core does not expose fetchResolvedArtifact.");
-  }
+  const abortableFetch: FetchLike = (input, init) =>
+    fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal });
   const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {
     if (registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`) {
       return core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY;
     }
     return null;
   };
-  const preflightTransport = createConfigLimitedFetch(fetch, entry.digest);
+  const preflightTransport = createConfigLimitedFetch(abortableFetch, entry.digest);
   const preflight = await core.fetchResolvedArtifact(
-    { doc: {}, mode: "locked" },
+    null,
     {
       artifactKind: "pdpp-collection-profile",
       connectorId: entry.connector_id,
@@ -1344,9 +1698,8 @@ async function installPinnedArtifact(root: string, entry: ConnectorCatalogEntry)
       `OCI preflight config digest does not match the verified install identity (catalog=${entry.config_digest ?? "none"}, manifest=${configDigest ?? "none"}).`
     );
   }
-  const limitedTransport = createConfigLimitedFetch(fetch, entry.digest);
+  const limitedTransport = createConfigLimitedFetch(abortableFetch, entry.digest);
   await core.installFromLock({
-    artifactCertificateIdentityResolver: () => null,
     fetchImpl: limitedTransport.fetchImpl,
     installRoot: root,
     layout: "source",
@@ -1375,7 +1728,7 @@ async function installPinnedArtifact(root: string, entry: ConnectorCatalogEntry)
       registry === "ghcr.io" && repository === `pdp-connect/connector/${entry.connector_key}`
         ? core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY
         : null,
-    source: { doc: {}, mode: "locked" },
+    source: null,
   });
   const installedConfigDigest = limitedTransport.configDigest();
   if (!installedConfigDigest || installedConfigDigest !== configDigest) {
@@ -1384,7 +1737,10 @@ async function installPinnedArtifact(root: string, entry: ConnectorCatalogEntry)
     );
   }
   normalizeCoreInstallLayout(root, entry.connector_id, verifiedSourceDeclaration);
-  return configDigest;
+  return {
+    configDigest,
+    sourceDeclarationSha256: sha256(verifiedSourceDeclaration),
+  };
 }
 
 export function normalizeCoreInstallLayout(
@@ -1393,11 +1749,15 @@ export function normalizeCoreInstallLayout(
   verifiedSourceDeclaration: Uint8Array
 ): void {
   const coreRoot = join(root, "collection-profiles", connectorId);
-  const sourceDeclarationPath = join(coreRoot, "source-declaration.json");
-  if (!existsSync(sourceDeclarationPath)) {
+  const sourceDeclarationPath = confinedFile(coreRoot, SOURCE_DECLARATION_PATH);
+  if (!sourceDeclarationPath) {
     throw new Error("Pinned installer core produced an incomplete collection-profile layout.");
   }
-  if (!readFileSync(sourceDeclarationPath).equals(Buffer.from(verifiedSourceDeclaration))) {
+  const sidecar = readConfinedFile(
+    checkConfinedFile(coreRoot, SOURCE_DECLARATION_PATH, "Staged source declaration"),
+    MAX_CONFIG_BYTES, "Staged source declaration exceeds the 1 MiB RI limit."
+  );
+  if (!sidecar.equals(Buffer.from(verifiedSourceDeclaration))) {
     throw new Error("Staged source declaration does not match installer-core verification.");
   }
 

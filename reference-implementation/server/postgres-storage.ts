@@ -16,6 +16,12 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { type Pool as PgPool, Pool, type PoolClient, type QueryResultRow } from "pg";
 import {
+  CONNECTOR_ID_RENAME_MIGRATION_ID,
+  type ConnectorIdRenameResult,
+  describeConnectorIdRename,
+  migrateRenamedConnectorIdsPostgres,
+} from "./connector-id-rename-migration.ts";
+import {
   hashKey,
   makeConnectorInstanceId,
   makeConnectorInstanceSourceBindingKey,
@@ -36,6 +42,7 @@ import {
   ensurePostgresMigrationLedger,
   LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID,
   readPostgresMigrationLedgerRow,
+  RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID,
 } from "./postgres-migration-ledger.ts";
 import {
   assertTestDatabase,
@@ -120,6 +127,43 @@ const POSTGRES_INTERACTIVE_POOL_MAX = 8;
 const POSTGRES_BULK_POOL_MAX = 3;
 
 /**
+ * PostgreSQL notices that a client has gone only when it next reads from the
+ * socket, and a long statement such as VACUUM, REINDEX or a bulk DELETE never
+ * does. When this process dies, its statements keep their locks and run to
+ * completion. Observed in production on v0.7.62: a stopped container left
+ * `VACUUM (ANALYZE) semantic_search_blob` running for more than 41 minutes,
+ * and the next boot's schema batch waited behind it on an AccessExclusiveLock
+ * until an operator cancelled it. `client_connection_check_interval`
+ * (PostgreSQL 14+, Linux) makes the server poll the socket while a statement
+ * runs and end the backend when the client is gone, so a dead process's work
+ * releases its locks within this interval.
+ */
+const POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS = 5_000;
+
+/**
+ * A pooled client whose backend is terminated (`pg_terminate_backend`,
+ * `idle_in_transaction_session_timeout`, a Postgres restart) emits `error`.
+ * pg-pool listens only while the client is idle, and then re-emits on the pool.
+ * An `error` event with no listener throws, and the process exits. The pool
+ * reports it instead: the query in flight already rejects, the client is no
+ * longer queryable, and pg-pool discards it on release.
+ */
+function createPostgresPool(databaseUrl: string, max: number, log: StorageLog): PgPool {
+  const created = new Pool({ connectionString: databaseUrl, max });
+  const reportLostConnection = (error: Error) => log(`[postgres] pooled connection lost: ${error.message}`);
+  created.on("error", reportLostConnection);
+  created.on("connect", (client) => {
+    client.on("error", reportLostConnection);
+    // Best effort: a server older than PostgreSQL 14, or a platform without
+    // socket polling, rejects the setting. Those servers keep the old behavior.
+    client
+      .query(`SET client_connection_check_interval = ${POSTGRES_CLIENT_CONNECTION_CHECK_INTERVAL_MS}`)
+      .catch(() => undefined);
+  });
+  return created;
+}
+
+/**
  * Hard per-statement ceiling for the bulk lane. Postgres cannot preempt a
  * transaction once admitted (see the PostgreSQL wiki's own "Priorities"
  * page: there are no facilities to limit or prioritize resources per
@@ -143,7 +187,17 @@ const POSTGRES_BULK_POOL_MAX = 3;
  * into a failed backfill. 15s is ~14x the observed write cost and still an
  * order of magnitude under the 44.5s incident.
  */
-const POSTGRES_BULK_STATEMENT_TIMEOUT_MS = 15_000;
+const DEFAULT_POSTGRES_BULK_STATEMENT_TIMEOUT_MS = 15_000;
+
+/**
+ * The bulk-lane statement ceiling. `PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS`
+ * overrides the default, so an operator can raise it on a slow database
+ * without a release. It is read per transaction, so a test can lower it.
+ */
+export function postgresBulkStatementTimeoutMs(): number {
+  const configured = Number(process.env.PDPP_POSTGRES_BULK_STATEMENT_TIMEOUT_MS);
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_POSTGRES_BULK_STATEMENT_TIMEOUT_MS;
+}
 /**
  * Bulk work must not sit in a lock queue either. Kept well under the
  * statement bound so a contended chunk fails fast and is retried on the next
@@ -584,7 +638,13 @@ const POSTGRES_LEASE_PRIORITY_MIGRATION_LOCK = [482_571, 151];
 // individually concurrency-safe. Keep their DDL from racing a fully
 // bootstrapped legacy-priority starter; the priority migration retains its own
 // transaction-scoped lock below so its catalog decision is independently safe.
-const POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK = [482_571, 150];
+//
+// Derived-index maintenance (VACUUM, REINDEX CONCURRENTLY) holds this same key
+// in SHARED mode for its whole run. Maintenance therefore never starts while a
+// bootstrap is in progress, and a bootstrap that finds the key held in shared
+// mode cancels that maintenance instead of waiting behind it. See
+// cancelDerivedIndexMaintenanceBlockingBootstrap.
+export const POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK = [482_571, 150];
 const POSTGRES_BOOTSTRAP_LOCK_INITIAL_DELAY_MS = 25;
 const POSTGRES_BOOTSTRAP_LOCK_MAX_DELAY_MS = 250;
 // The bootstrap DDL batch takes an AccessExclusiveLock on tables (connectors,
@@ -1018,6 +1078,7 @@ async function migratePostgresRecordRejectionBytePayload(client: PoolClient): Pr
 
 // Postgres SQLSTATE raised when a statement is cancelled by `statement_timeout`.
 const POSTGRES_STATEMENT_TIMEOUT_SQLSTATE = "57014";
+const POSTGRES_LOCK_TIMEOUT_SQLSTATE = "55P03";
 
 /**
  * Thrown by `postgresQueryBounded` when Postgres itself cancelled the
@@ -1130,7 +1191,7 @@ export async function postgresBulkQuery<Row extends QueryResultRow = QueryResult
     // SET LOCAL, never bare SET: it reverts at COMMIT/ROLLBACK and so cannot
     // leak this bulk ceiling onto whichever caller the pool hands this
     // physical connection to next.
-    await client.query(`SET LOCAL statement_timeout = ${POSTGRES_BULK_STATEMENT_TIMEOUT_MS}`);
+    await client.query(`SET LOCAL statement_timeout = ${postgresBulkStatementTimeoutMs()}`);
     await client.query(`SET LOCAL lock_timeout = ${POSTGRES_BULK_LOCK_TIMEOUT_MS}`);
     const result = await client.query<Row>(sql, params);
     await client.query("COMMIT");
@@ -1370,13 +1431,81 @@ export async function withPostgresTransaction<T>(
   }
 }
 
+/**
+ * Run `fn` against one REPEATABLE READ, read-only snapshot on a single client.
+ * Every statement inside sees the same committed state, so a multi-statement
+ * read cannot straddle a concurrent writer's commit.
+ */
+export async function withPostgresSnapshotRead<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const value = await fn(client);
+    await client.query("COMMIT");
+    return value;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Rollback failure must not hide the original read error.
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export interface BulkChunkBudget {
+  chunkSize: number;
+}
+
+/**
+ * Run `items` through `runChunk` in chunks that keep each bulk statement well
+ * under `postgresBulkStatementTimeoutMs()`. A chunk slower than a quarter of
+ * the timeout halves the next chunk. A chunk that the timeout cancels is
+ * retried at half its size; a single item that still times out is rethrown.
+ * `runChunk` must commit each chunk on its own and be idempotent, so a crash
+ * keeps every committed chunk. The caller keeps one budget across calls, so
+ * a learned size carries over to its later pages.
+ */
+export async function runBulkChunksWithinStatementBudget<T>(
+  items: readonly T[],
+  budget: BulkChunkBudget,
+  runChunk: (chunk: readonly T[]) => Promise<unknown>
+): Promise<void> {
+  let offset = 0;
+  while (offset < items.length) {
+    const chunk = items.slice(offset, offset + Math.max(1, budget.chunkSize));
+    const startedAt = Date.now();
+    try {
+      await runChunk(chunk);
+    } catch (error) {
+      if (!(error instanceof PostgresStatementTimeoutError) || chunk.length === 1) {
+        throw error;
+      }
+      budget.chunkSize = Math.max(1, Math.floor(chunk.length / 2));
+      continue;
+    }
+    offset += chunk.length;
+    if (Date.now() - startedAt > postgresBulkStatementTimeoutMs() / 4) {
+      budget.chunkSize = Math.max(1, Math.floor(chunk.length / 2));
+    }
+  }
+}
+
 /** Keep a bounded derived-index page on the bulk lane while it shares its manifest fence and write transaction. */
-export async function withPostgresBulkTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function withPostgresBulkTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>,
+  options?: { lockConnectorInstanceId?: string }
+): Promise<T> {
   const client = await getPostgresBulkPool().connect();
   try {
     await client.query("BEGIN");
-    await client.query(`SET LOCAL statement_timeout = ${POSTGRES_BULK_STATEMENT_TIMEOUT_MS}`);
+    await client.query(`SET LOCAL statement_timeout = ${postgresBulkStatementTimeoutMs()}`);
     await client.query(`SET LOCAL lock_timeout = ${POSTGRES_BULK_LOCK_TIMEOUT_MS}`);
+    if (options?.lockConnectorInstanceId) {
+      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
+    }
     const value = await fn(client);
     await client.query("COMMIT");
     return value;
@@ -1437,10 +1566,10 @@ export async function initExistingPostgresRepairStorage(
   if (pool) {
     await closePostgresStorage();
   }
-  pool = new Pool({ connectionString: config.databaseUrl, max: POSTGRES_INTERACTIVE_POOL_MAX });
-  bulkPool = new Pool({ connectionString: config.databaseUrl, max: POSTGRES_BULK_POOL_MAX });
+  pool = createPostgresPool(config.databaseUrl, POSTGRES_INTERACTIVE_POOL_MAX, NOOP_STORAGE_LOG);
+  bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, NOOP_STORAGE_LOG);
   lockPoolCapacity = 1;
-  lockPool = new Pool({ connectionString: config.databaseUrl, max: lockPoolCapacity });
+  lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, NOOP_STORAGE_LOG);
   activeBackend = "postgres";
   try {
     const result = await pool.query<{ table_name: string }>(
@@ -1496,10 +1625,10 @@ export async function initPostgresStorage(
   }
 
   // Two lanes, not one shared pool: see POSTGRES_INTERACTIVE_POOL_MAX.
-  pool = new Pool({ connectionString: config.databaseUrl, max: POSTGRES_INTERACTIVE_POOL_MAX });
-  bulkPool = new Pool({ connectionString: config.databaseUrl, max: POSTGRES_BULK_POOL_MAX });
+  pool = createPostgresPool(config.databaseUrl, POSTGRES_INTERACTIVE_POOL_MAX, log);
+  bulkPool = createPostgresPool(config.databaseUrl, POSTGRES_BULK_POOL_MAX, log);
   lockPoolCapacity = 1;
-  lockPool = new Pool({ connectionString: config.databaseUrl, max: lockPoolCapacity });
+  lockPool = createPostgresPool(config.databaseUrl, lockPoolCapacity, log);
   activeBackend = "postgres";
   // Storage-lifecycle fence (server/storage-generation.ts): a fresh pool
   // means any deferred work scheduled against a prior pool (this function's
@@ -1594,6 +1723,13 @@ async function bootstrapPostgresSchemaOnce({
         connector_id TEXT PRIMARY KEY,
         manifest JSONB NOT NULL,
         created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+      );
+
+      CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
+        connector_id TEXT NOT NULL,
+        declaration_version TEXT NOT NULL,
+        content_digest TEXT NOT NULL,
+        PRIMARY KEY (connector_id, declaration_version)
       );
 
       CREATE TABLE IF NOT EXISTS connector_installs (
@@ -1738,6 +1874,40 @@ async function bootstrapPostgresSchemaOnce({
       -- capabilities.record_identity.generation at reconcile time).
       ALTER TABLE connector_instances
         ADD COLUMN IF NOT EXISTS record_identity_generation BIGINT NOT NULL DEFAULT 0;
+      -- Per-connection collection revision: see ensureCollectionRevisionColumns
+      -- in db.ts and server/stores/collection-revision-store.ts.
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS collection_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS collection_revision_event TEXT;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS collection_revision_run_id TEXT;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS collection_revision_at TEXT;
+      -- Run order: see ensureCollectionRevisionColumns in db.ts.
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS run_sequence_issued BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS storage_epoch BIGINT NOT NULL DEFAULT 1;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS run_order_sequence BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS run_order_event TEXT;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS run_order_run_id TEXT;
+      ALTER TABLE connector_instances
+        ADD COLUMN IF NOT EXISTS run_order_revision BIGINT;
+      CREATE TABLE IF NOT EXISTS collection_run_sequences (
+        connector_instance_id TEXT NOT NULL
+          REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL,
+        run_sequence BIGINT NOT NULL,
+        storage_epoch BIGINT NOT NULL,
+        device_id TEXT NOT NULL,
+        source_instance_id TEXT NOT NULL,
+        issued_at TEXT NOT NULL,
+        PRIMARY KEY (connector_instance_id, run_id)
+      );
 
       -- Existing Postgres deployments may have been bootstrapped before the
       -- static-secret draft lifecycle existed. Widen the status CHECK in place
@@ -1914,7 +2084,7 @@ async function bootstrapPostgresSchemaOnce({
         file_name TEXT NOT NULL,
         staging_path TEXT NOT NULL,
         final_path TEXT,
-        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        file_size_bytes BIGINT NOT NULL DEFAULT 0,
         artifact_sha256 TEXT,
         status TEXT NOT NULL CHECK (status IN ('uploaded', 'validating', 'staged', 'duplicate', 'failed')),
         acquisition_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL,
@@ -1930,6 +2100,22 @@ async function bootstrapPostgresSchemaOnce({
       -- backfill to NULL, which the sweep also treats as orphaned.
       ALTER TABLE manual_upload_artifacts
         ADD COLUMN IF NOT EXISTS owner_epoch TEXT;
+      -- Widen legacy upload sizes without taking an ACCESS EXCLUSIVE lock
+      -- for this type change again on every boot after the upgrade.
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+            FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'manual_upload_artifacts'
+             AND column_name = 'file_size_bytes'
+             AND data_type = 'integer'
+        ) THEN
+          ALTER TABLE manual_upload_artifacts
+            ALTER COLUMN file_size_bytes TYPE BIGINT;
+        END IF;
+      END $$;
       CREATE INDEX IF NOT EXISTS idx_pg_manual_upload_artifacts_connection_created
         ON manual_upload_artifacts(connector_instance_id, created_at DESC);
 
@@ -2145,6 +2331,22 @@ async function bootstrapPostgresSchemaOnce({
         client_id TEXT NOT NULL,
         client_sector TEXT NOT NULL,
         PRIMARY KEY (issuer, client_id)
+      );
+      CREATE TABLE IF NOT EXISTS pairwise_as_instance_authority (
+        subject_id TEXT NOT NULL,
+        internal_instance_id TEXT NOT NULL,
+        canonical_source_id TEXT NOT NULL,
+        declaration_version TEXT NOT NULL,
+        accepted_legacy_source_aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        PRIMARY KEY (subject_id, internal_instance_id)
+      );
+      CREATE TABLE IF NOT EXISTS pairwise_as_instance_authority_versions (
+        subject_id TEXT NOT NULL,
+        internal_instance_id TEXT NOT NULL,
+        canonical_source_id TEXT NOT NULL,
+        declaration_version TEXT NOT NULL,
+        accepted_legacy_source_aliases_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+        PRIMARY KEY (subject_id, internal_instance_id, declaration_version)
       );
       CREATE TABLE IF NOT EXISTS pairwise_identity_root_keys (
         issuer TEXT PRIMARY KEY,
@@ -2679,6 +2881,23 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_pg_connector_coverage_horizons_instance
         ON connector_coverage_horizons(connector_instance_id);
 
+      -- Collection Profile v0.2.0 diagnostic record per completed run. See the
+      -- matching SQLite DDL comment in server/db.ts (connector_observation_runs).
+      -- The store keeps 8 rows per connector_id and prunes in its write transaction.
+      CREATE TABLE IF NOT EXISTS connector_observation_runs (
+        connector_id TEXT NOT NULL,
+        connector_instance_id TEXT NOT NULL REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL,
+        recorded_seq BIGINT NOT NULL,
+        record_version INTEGER NOT NULL CHECK (record_version = 1),
+        recorded_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (connector_id, connector_instance_id, run_id)
+      );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pg_connector_observation_runs_seq
+        ON connector_observation_runs(connector_id, recorded_seq);
+
       -- Cross-invocation STREAM_EVIDENCE duplicate registry — see the
       -- matching SQLite DDL comment in server/db.ts
       -- (stream_evidence_run_registry) for the full rationale. Primary key
@@ -2699,6 +2918,19 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE INDEX IF NOT EXISTS idx_pg_stream_evidence_run_registry_instance
         ON stream_evidence_run_registry(connector_instance_id);
+
+      -- See the SQLite DDL comment in server/db.ts (connector_checkpoint_withholds).
+      CREATE TABLE IF NOT EXISTS connector_checkpoint_withholds (
+        connector_id TEXT NOT NULL,
+        connector_instance_id TEXT NOT NULL,
+        grant_id TEXT NOT NULL,
+        state_stream TEXT NOT NULL,
+        reason_key TEXT NOT NULL,
+        consecutive_runs INTEGER NOT NULL CHECK(consecutive_runs >= 1),
+        last_run_id TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, connector_instance_id, grant_id, state_stream)
+      );
 
       CREATE TABLE IF NOT EXISTS connector_attention_records (
         attention_id TEXT PRIMARY KEY,
@@ -2953,7 +3185,9 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS profile_volume TEXT;
 
       ALTER TABLE browser_surfaces
-        ADD COLUMN IF NOT EXISTS browser_generation_hash TEXT;
+        ADD COLUMN IF NOT EXISTS browser_generation_hash TEXT,
+        ADD COLUMN IF NOT EXISTS allocator_metadata_json TEXT,
+        ADD COLUMN IF NOT EXISTS retained INTEGER CHECK (retained IS NULL OR retained IN (0, 1));
 
       -- Kind-neutral, run-grain durable projection. Historically
       -- scheduler-only (scheduler_run_history); generalized so the
@@ -2991,7 +3225,12 @@ async function bootstrapPostgresSchemaOnce({
         -- (server/stores/run-history-writer.ts) sets this false. Scheduler
         -- cadence/backoff readers filter on this column — see
         -- terminal-read-architecture-fable-0730.md R7.5.
-        scheduler_managed BOOLEAN NOT NULL DEFAULT false
+        scheduler_managed BOOLEAN NOT NULL DEFAULT false,
+        -- Run provenance: the actor_type of the run's terminal spine event, or
+        -- 'runtime' for a scheduler append. NULL = not known (still running,
+        -- predates the column and not yet backfilled, or spine events but no
+        -- terminal one). See the SQLite twin in db.ts.
+        actor_type TEXT
       );
 
       CREATE INDEX IF NOT EXISTS idx_pg_run_history_connector_completed
@@ -3050,6 +3289,7 @@ async function bootstrapPostgresSchemaOnce({
         connector_instance_id TEXT NOT NULL,
         stream TEXT NOT NULL,
         max_version BIGINT NOT NULL DEFAULT 0,
+        changes_floor BIGINT NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -3087,6 +3327,18 @@ async function bootstrapPostgresSchemaOnce({
       -- schema layer protects against future drift.
       CREATE UNIQUE INDEX IF NOT EXISTS uniq_blobs_sha256
         ON blobs(sha256);
+
+      CREATE TABLE IF NOT EXISTS rs_opaque_cursors (
+        token_digest TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('page', 'changes_page', 'changes_since')),
+        scope_digest TEXT NOT NULL,
+        context_digest TEXT NOT NULL,
+        internal_cursor TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_expiry ON rs_opaque_cursors(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_rs_opaque_cursors_scope ON rs_opaque_cursors(scope_digest, kind, created_at);
 
       CREATE TABLE IF NOT EXISTS spine_events (
         event_id TEXT PRIMARY KEY,
@@ -3132,6 +3384,14 @@ async function bootstrapPostgresSchemaOnce({
         ON spine_events(run_id, event_type, event_seq DESC)
         WHERE run_id IS NOT NULL
           AND event_type IN ('run.completed', 'run.failed', 'run.cancelled', 'run.abandoned');
+      -- Run-history provenance backfill probes all five terminal types by
+      -- run_id and event_seq. The existing index above omits browser-surface
+      -- failures, so this narrower purpose-built index keeps that lookup off
+      -- the general run index too.
+      CREATE INDEX IF NOT EXISTS idx_pg_spine_events_run_actor_terminal
+        ON spine_events(run_id, event_seq DESC)
+        WHERE run_id IS NOT NULL
+          AND event_type IN ('run.completed', 'run.failed', 'run.browser_surface_failed', 'run.cancelled', 'run.abandoned');
       -- Boot-epoch reconciliation idempotency: at most one run.abandoned
       -- per orphan run.started.event_id. The constraint name
       -- spine_run_abandoned_cause_unique is referenced by the runtime
@@ -3182,8 +3442,10 @@ async function bootstrapPostgresSchemaOnce({
         scope_key TEXT NOT NULL,
         record_key TEXT NOT NULL,
         embedding JSONB NOT NULL,
+        input_identity TEXT,
         PRIMARY KEY(connector_instance_id, scope_key, record_key)
       );
+      ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
         query TEXT NOT NULL,
@@ -3369,6 +3631,18 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_pg_connector_summary_evidence_connector
         ON connector_summary_evidence(connector_id);
 
+      -- Runtime-observed provider-invalidation proofs (see the SQLite DDL in
+      -- server/db.ts). repaired_at records replay suppression per proof key.
+      CREATE TABLE IF NOT EXISTS provider_invalidation_proofs (
+        seq BIGINT GENERATED ALWAYS AS IDENTITY,
+        connection_id TEXT NOT NULL REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        repaired_at TEXT,
+        PRIMARY KEY (connection_id, run_id)
+      );
+
       -- Scheduling state only: name-keyed cursors resume bounded maintenance
       -- passes after restart without becoming evidence or owner-visible data.
       CREATE TABLE IF NOT EXISTS connector_maintenance_cursor (
@@ -3434,13 +3708,62 @@ async function bootstrapPostgresSchemaOnce({
         last_error TEXT,
         attempts INTEGER NOT NULL DEFAULT 0,
         next_attempt_at TEXT,
+        operator_parked INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(connector_instance_id, stream)
       );
       CREATE INDEX IF NOT EXISTS idx_pg_search_index_dirty_pending
         ON search_index_dirty(dirty);
+      -- Pending re-derivation of manifest-derived record columns
+      -- (cursor_value, primary_key_text, semantic_time) for one stream of one
+      -- connection, queued with a manifest publication. job_id is new on every
+      -- queue write and is never reused, so a round holding an older job can
+      -- not move or delete a newer one. after_record_key is the durable
+      -- resume cursor; the row is deleted once the stream is done.
+      CREATE TABLE IF NOT EXISTS record_derived_repair_pending (
+        connector_instance_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        after_record_key TEXT,
+        marked_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at TEXT,
+        last_error TEXT,
+        PRIMARY KEY(connector_instance_id, stream)
+      );
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS next_attempt_at TEXT;
       ALTER TABLE search_index_dirty ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0;
+      -- Before the operator-park flag existed nothing could park a scope on
+      -- purpose, so every delay from before it is an automatic failure backoff.
+      -- Every eligibility query reads operator_parked = 0, so a row left NULL
+      -- by an older migration was never retried. The column's NOT NULL state
+      -- is the marker that this ran: once it holds, the block does nothing, so
+      -- a restart takes no table scan. The ADD COLUMN default is a catalog
+      -- change (no table rewrite), and only rows that carry a delay (or a NULL
+      -- flag) are written. revision + 1 makes an in-flight attempt on the old
+      -- state lose its clear, like a rearm.
+      DO $$
+      DECLARE flag_nullable TEXT;
+      BEGIN
+        SELECT is_nullable INTO flag_nullable
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'search_index_dirty'
+          AND column_name = 'operator_parked';
+        IF flag_nullable IS NULL THEN
+          ALTER TABLE search_index_dirty ADD COLUMN operator_parked INTEGER NOT NULL DEFAULT 0;
+          UPDATE search_index_dirty
+          SET attempts = 0, next_attempt_at = NULL, revision = revision + 1
+          WHERE next_attempt_at IS NOT NULL;
+        ELSIF flag_nullable = 'YES' THEN
+          UPDATE search_index_dirty
+          SET operator_parked = 0, attempts = 0, next_attempt_at = NULL, revision = revision + 1
+          WHERE operator_parked IS NULL;
+          ALTER TABLE search_index_dirty ALTER COLUMN operator_parked SET DEFAULT 0;
+          ALTER TABLE search_index_dirty ALTER COLUMN operator_parked SET NOT NULL;
+        END IF;
+      END $$;
 
       ALTER TABLE connector_summary_evidence
         ADD COLUMN IF NOT EXISTS last_record_updated_at TEXT;
@@ -3526,6 +3849,8 @@ async function bootstrapPostgresSchemaOnce({
         ADD COLUMN IF NOT EXISTS lease_expires_at TEXT;
       ALTER TABLE connector_state
         ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE connector_state
+        ADD COLUMN IF NOT EXISTS collection_revision BIGINT;
       ALTER TABLE grant_connector_state
         ADD COLUMN IF NOT EXISTS manifest_generation BIGINT NOT NULL DEFAULT 0;
       -- Terminal-run events are the fold source for per-stream evidence; the
@@ -3739,6 +4064,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresSchedulerInstanceColumns(client);
     await migratePostgresRunHistoryRename(client);
     await migratePostgresRunHistoryCompletedAtNullable(client);
+    await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
     await migratePostgresRecordsBlobSearchInstanceColumns(client);
     // Legacy blob tables gain connector_instance_id in the migration above.
@@ -3749,7 +4075,33 @@ async function bootstrapPostgresSchemaOnce({
     // A migration that reads a missing ledger table would have to guess its
     // own completion, which is the defect the ledger exists to remove.
     await ensurePostgresMigrationLedger(client);
+    await client.query(`ALTER TABLE acquisition_batches ADD COLUMN IF NOT EXISTS superseded_by_batch_id TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL`);
+    const batchIndex = await client.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_pg_acquisition_batches_owner_connector_artifact'");
+    if (!batchIndex.rows[0]?.indexdef.includes("superseded_by_batch_id")) {
+      await client.query(`DROP INDEX IF EXISTS idx_pg_acquisition_batches_owner_connector_artifact;
+        CREATE UNIQUE INDEX idx_pg_acquisition_batches_owner_connector_artifact
+        ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
+        WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
+    }
+    await migratePostgresRenamedConnectorIds(client, { log });
     await migratePostgresLocalDeviceConnectorInstances(client, { log });
+    await migratePostgresRunHistoryDeviceRunProvenance(client, { log });
+    // After the rename/rebuild migrations and the scheduler_managed repairs
+    // above (the rename/rebuild can swap run_history for the legacy table). A nullable ADD COLUMN with no default is
+    // catalog-only (no table rewrite), but it still needs a momentary
+    // ACCESS EXCLUSIVE lock, so it gets the same bounded lock wait as the
+    // scheduler_managed repairs, which run first so a contended run_history
+    // fails boot through their own typed, resumable error paths.
+    await client.query("BEGIN");
+    try {
+      await client.query("SET LOCAL lock_timeout = '5s'");
+      await client.query("SET LOCAL statement_timeout = '30s'");
+      await client.query("ALTER TABLE run_history ADD COLUMN IF NOT EXISTS actor_type TEXT");
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
     await migratePostgresLegacyConnectorInstancesToDefaultAccount(client);
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
@@ -4158,6 +4510,62 @@ async function describeBootstrapLockHolders(client: PoolClient): Promise<string>
   }
 }
 
+/**
+ * Cancels derived-index maintenance that holds the bootstrap key in shared
+ * mode, in this database only. Maintenance is rebuildable work and records the
+ * cancellation as a failed window; the schema bootstrap gates the listener.
+ * Observed cost of waiting instead: a 41-minute VACUUM of a 14 GB
+ * semantic_search_blob held its ShareUpdateExclusiveLock, the boot batch
+ * queued for an AccessExclusiveLock on the same table, and the app served 503
+ * for six minutes until an operator cancelled the VACUUM.
+ *
+ * Called on every failed poll: a cancel that reaches a maintenance session
+ * between two statements has no effect, and the next poll repeats it.
+ */
+interface MaintenanceCancellationLog {
+  cancelledPids: Set<number>;
+  failureLogged: boolean;
+}
+
+async function cancelDerivedIndexMaintenanceBlockingBootstrap(
+  client: PoolClient,
+  log: StorageLog,
+  logged: MaintenanceCancellationLog
+): Promise<void> {
+  try {
+    // The holders are filtered in a materialized CTE so pg_cancel_backend runs
+    // only on rows that passed every predicate.
+    const result = await client.query<{ cancelled: boolean; pid: number }>(
+      `WITH holders AS MATERIALIZED (
+         SELECT l.pid
+           FROM pg_locks AS l
+          WHERE l.locktype = 'advisory'
+            AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+            AND l.classid = $1::int::oid
+            AND l.objid = $2::int::oid
+            AND l.objsubid = 2
+            AND l.mode = 'ShareLock'
+            AND l.granted
+            AND l.pid <> pg_backend_pid()
+       )
+       SELECT pid, pg_cancel_backend(pid) AS cancelled FROM holders`,
+      POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK
+    );
+    for (const row of result.rows.filter((holder) => holder.cancelled && !logged.cancelledPids.has(holder.pid))) {
+      logged.cancelledPids.add(row.pid);
+      log(`postgres bootstrap cancelled derived-index maintenance in backend pid ${row.pid} to proceed`);
+    }
+  } catch (error) {
+    // A role without permission to signal the holder keeps the old behavior:
+    // wait for the lock within the bootstrap budget.
+    if (!logged.failureLogged) {
+      logged.failureLogged = true;
+      const reason = error instanceof Error ? error.message : String(error);
+      log(`postgres bootstrap could not cancel derived-index maintenance: ${reason}`);
+    }
+  }
+}
+
 interface BootstrapLockWaitOptions {
   budget: PostgresBootstrapLockBudget;
   log?: StorageLog;
@@ -4178,6 +4586,7 @@ async function acquirePostgresBootstrapLock(
   const deadline = startedAt + budget.timeoutMs;
   let attempt = 0;
   let nextProgressAt = startedAt;
+  const maintenanceCancellationLog: MaintenanceCancellationLog = { cancelledPids: new Set(), failureLogged: false };
 
   for (;;) {
     // biome-ignore lint/performance/noAwaitInLoops: This is the bounded polling loop whose deadline is the behavior under test.
@@ -4189,6 +4598,8 @@ async function acquirePostgresBootstrapLock(
       log(`postgres bootstrap lock acquired after ${now() - startedAt}ms (attempt=${attempt})`);
       return;
     }
+
+    await cancelDerivedIndexMaintenanceBlockingBootstrap(client, log, maintenanceCancellationLog);
 
     // pg_try_advisory_lock completes before this application-side sleep. A
     // contender therefore has no active virtual transaction that could block
@@ -5363,6 +5774,240 @@ async function migratePostgresRunHistoryCompletedAtNullable(client: PoolClient):
   await client.query("ALTER TABLE run_history ALTER COLUMN completed_at DROP NOT NULL");
 }
 
+// `run_history.scheduler_managed` is false for every row the spine-driven
+// writer inserts (fresh schemas default it to false). A database that
+// predates the column got it through ADD COLUMN ... DEFAULT true, and that
+// default outlived the backfill it was written for: the spine writer, which
+// leaves the column unset, then stamped true on every run it recorded. Set the
+// default to the fresh-schema value. Only the default changes; rows are
+// repaired by migratePostgresRunHistoryDeviceRunProvenance. The ALTER takes
+// an exclusive table lock, so it runs only when the default differs.
+const PG_RUN_HISTORY_PROVENANCE_BATCH_ROWS = 2000;
+const PG_RUN_HISTORY_PROVENANCE_LEASE_MS = 15 * 60 * 1000;
+const PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS = 3;
+const PG_RUN_HISTORY_MIGRATION_RETRY_INITIAL_DELAY_MS = 100;
+const PG_RUN_HISTORY_MIGRATION_RETRY_MAX_DELAY_MS = 500;
+const PG_RUN_HISTORY_DEFAULT_LOCK_TIMEOUT_MS = 5_000;
+const PG_RUN_HISTORY_DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+const PG_RUN_HISTORY_PROVENANCE_LOCK_TIMEOUT_MS = 1_000;
+const PG_RUN_HISTORY_PROVENANCE_STATEMENT_TIMEOUT_MS = 30_000;
+
+interface PostgresMigrationTimeouts {
+  readonly lockTimeoutMs: number;
+  readonly statementTimeoutMs: number;
+}
+
+const PG_RUN_HISTORY_DEFAULT_TIMEOUTS: PostgresMigrationTimeouts = {
+  lockTimeoutMs: PG_RUN_HISTORY_DEFAULT_LOCK_TIMEOUT_MS,
+  statementTimeoutMs: PG_RUN_HISTORY_DEFAULT_STATEMENT_TIMEOUT_MS,
+};
+
+const PG_RUN_HISTORY_PROVENANCE_TIMEOUTS: PostgresMigrationTimeouts = {
+  lockTimeoutMs: PG_RUN_HISTORY_PROVENANCE_LOCK_TIMEOUT_MS,
+  statementTimeoutMs: PG_RUN_HISTORY_PROVENANCE_STATEMENT_TIMEOUT_MS,
+};
+
+async function withPostgresMigrationTimeouts<T>(
+  client: PoolClient,
+  timeouts: PostgresMigrationTimeouts,
+  operation: () => Promise<T>
+): Promise<T> {
+  await client.query("BEGIN");
+  try {
+    // SET LOCAL reverts on COMMIT and ROLLBACK, so bootstrap never changes the
+    // session settings of the pooled connection it releases afterwards.
+    await client.query(`SET LOCAL lock_timeout = ${timeouts.lockTimeoutMs}`);
+    await client.query(`SET LOCAL statement_timeout = ${timeouts.statementTimeoutMs}`);
+    const result = await operation();
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // Rollback failure must not hide the original migration error.
+    }
+    throw err;
+  }
+}
+
+function postgresMigrationTimeoutKind(err: unknown): "lock_timeout" | "statement_timeout" | null {
+  const code = (err as { code?: string } | null)?.code;
+  if (code === POSTGRES_LOCK_TIMEOUT_SQLSTATE) {
+    return "lock_timeout";
+  }
+  return code === POSTGRES_STATEMENT_TIMEOUT_SQLSTATE ? "statement_timeout" : null;
+}
+
+function postgresRunHistoryMigrationRetryDelayMs(attempt: number): number {
+  return Math.min(
+    PG_RUN_HISTORY_MIGRATION_RETRY_MAX_DELAY_MS,
+    PG_RUN_HISTORY_MIGRATION_RETRY_INITIAL_DELAY_MS * 2 ** (attempt - 1)
+  );
+}
+
+async function retryPostgresRunHistoryMigrationTimeout<T>(
+  operationName: string,
+  timeouts: PostgresMigrationTimeouts,
+  log: StorageLog,
+  operation: () => Promise<T>
+): Promise<T> {
+  for (let attempt = 1; attempt <= PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      return await operation();
+    } catch (err) {
+      const timeoutKind = postgresMigrationTimeoutKind(err);
+      if (!timeoutKind) {
+        throw err;
+      }
+      if (attempt === PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS) {
+        throw new Error(
+          `Postgres boot migration ${operationName} timed out after ${attempt} attempts (${timeoutKind}; lock_timeout=${timeouts.lockTimeoutMs}ms; statement_timeout=${timeouts.statementTimeoutMs}ms). The timed-out transaction rolled back and the last committed migration cursor remains intact. Bootstrap stopped to avoid serving with incomplete run_history ownership data. Resolve transactions blocking run_history or spine_events (inspect pg_stat_activity/pg_locks), then restart.`,
+          { cause: err }
+        );
+      }
+      const delayMs = postgresRunHistoryMigrationRetryDelayMs(attempt);
+      log(
+        `[PDPP] ${operationName}: ${timeoutKind} on attempt ${attempt}/${PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS}; retrying in ${delayMs}ms`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw new Error(`Postgres boot migration ${operationName} exhausted its retry loop unexpectedly.`);
+}
+
+async function migratePostgresRunHistorySchedulerManagedDefault(
+  client: PoolClient,
+  { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
+): Promise<void> {
+  await retryPostgresRunHistoryMigrationTimeout(
+    "run_history scheduler_managed default repair",
+    PG_RUN_HISTORY_DEFAULT_TIMEOUTS,
+    log,
+    () =>
+      withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
+        const result = await client.query<{ column_default: string | null }>(
+          `SELECT column_default FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'run_history' AND column_name = 'scheduler_managed'`
+        );
+        const columnDefault = result.rows[0]?.column_default;
+        if (columnDefault === undefined || columnDefault === "false") {
+          return;
+        }
+        await client.query("ALTER TABLE run_history ALTER COLUMN scheduler_managed SET DEFAULT false");
+      })
+  );
+}
+
+/**
+ * Correct `scheduler_managed` on the run_history rows a device wrote.
+ *
+ * A device terminal commit writes a spine event with `actor_type =
+ * 'local_device'`; the run-history writer turns it into the run_history row.
+ * While the column default was true (see the default migration above) every
+ * such row was stamped true, and the coverage projection read it as scheduler
+ * history. A row is set false when a `local_device` spine event names the same
+ * (run_id, connector_instance_id): run_id alone is not unique across
+ * connections.
+ *
+ * Server rows are not touched. A row for a server-side run was stamped true by
+ * the default whether or not the scheduler wrote it, and nothing stored
+ * separates a scheduler run from a manual one, so no correct value can be
+ * rebuilt for it.
+ *
+ * Pages run in id order, and each page is its own short transaction that also
+ * advances the ledger cursor, so a crash resumes at the last committed page.
+ * Each page probes the run_id/event_type terminal-event partial index once per
+ * still-true row; a COMPLETE receipt skips the whole pass on later boots.
+ */
+async function migratePostgresRunHistoryDeviceRunProvenance(
+  client: PoolClient,
+  { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
+): Promise<{ changedRows: number; skippedByReceipt: boolean }> {
+  const claim = await claimPostgresMigration(client, RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID, {
+    leaseDurationMs: PG_RUN_HISTORY_PROVENANCE_LEASE_MS,
+    leaseOwner: `${process.pid}@${POSTGRES_MIGRATION_LEASE_OWNER_NONCE}`,
+    nowIso: new Date().toISOString(),
+  });
+  if (!claim) {
+    return { changedRows: 0, skippedByReceipt: true };
+  }
+  let cursor = claim.cursor ?? "0";
+  let changedRows = 0;
+  for (;;) {
+    try {
+      // Pages are sequential by contract: each cursor is valid only after the previous page committed.
+      const page = await retryPostgresRunHistoryMigrationTimeout(
+        `run_history device-run provenance page after id ${cursor}`,
+        PG_RUN_HISTORY_PROVENANCE_TIMEOUTS,
+        log,
+        () =>
+          withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_PROVENANCE_TIMEOUTS, async () => {
+            const pageRows = await client.query<{ upper_id: string | null }>(
+              `SELECT MAX(id)::text AS upper_id
+                 FROM (SELECT id FROM run_history WHERE id > $1::bigint ORDER BY id LIMIT $2) page`,
+              [cursor, PG_RUN_HISTORY_PROVENANCE_BATCH_ROWS]
+            );
+            const upperId = pageRows.rows[0]?.upper_id;
+            if (!upperId) {
+              return null;
+            }
+            const updated = await client.query(
+              `UPDATE run_history rh
+                  SET scheduler_managed = false
+                WHERE rh.id > $1::bigint AND rh.id <= $2::bigint
+                  AND rh.scheduler_managed
+                  AND rh.run_id IS NOT NULL
+                  AND EXISTS (
+                    SELECT 1 FROM spine_events s
+                     WHERE s.run_id = rh.run_id
+                       AND s.event_type IN ('run.completed', 'run.failed', 'run.cancelled', 'run.abandoned')
+                       AND s.actor_type = 'local_device'
+                       AND COALESCE(
+                         NULLIF(s.connector_instance_id, ''),
+                         NULLIF(s.data_json->>'connector_instance_id', ''),
+                         NULLIF(s.data_json->>'connection_id', '')
+                       ) = rh.connector_instance_id
+                  )`,
+              [cursor, upperId]
+            );
+            const batchChangedRows = updated.rowCount ?? 0;
+            await advancePostgresMigrationCursor(client, RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID, {
+              changedRows: batchChangedRows,
+              cursor: upperId,
+              nowIso: new Date().toISOString(),
+            });
+            return { upperId, batchChangedRows };
+          })
+      );
+      if (!page) {
+        break;
+      }
+      cursor = page.upperId;
+      changedRows += page.batchChangedRows;
+    } catch (err) {
+      try {
+        await withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_PROVENANCE_TIMEOUTS, () =>
+          blockPostgresMigration(client, RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID, {
+            error: err instanceof Error ? err.message : String(err),
+            nowIso: new Date().toISOString(),
+          })
+        );
+      } catch {
+        // A ledger write failure must not hide the original migration error.
+      }
+      throw err;
+    }
+  }
+  await completePostgresMigration(client, RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID, {
+    nowIso: new Date().toISOString(),
+  });
+  if (changedRows > 0) {
+    log(`[PDPP] run_history device-run provenance: ${changedRows} device runs set scheduler_managed = false`);
+  }
+  return { changedRows, skippedByReceipt: false };
+}
+
 // Widens `connector_maintenance_cursor.name`'s CHECK to admit the
 // `run_history_backfill` cursor row alongside the existing
 // `connector_summary_evidence` one. No-op once the constraint already
@@ -5414,6 +6059,7 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
   );
   await client.query("ALTER TABLE semantic_search_backfill_progress ADD COLUMN IF NOT EXISTS fields_fingerprint TEXT");
   if (checks.every(Boolean)) {
+    await ensurePostgresChangesFloor(client);
     await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
     return;
   }
@@ -5549,7 +6195,48 @@ async function migratePostgresRecordsBlobSearchInstanceColumns(client: PoolClien
     }
     throw err;
   }
+  await ensurePostgresChangesFloor(client);
   await ensurePostgresRecordsBlobSearchInstanceIndexes(client);
+}
+
+// Oldest reconstructible changes_since watermark. A database that predates the
+// column may already have pruned or compacted history, which the floor cannot
+// tell, so seed each stream's floor at its head: every older token expires once
+// and the client re-syncs from `beginning`. The column and its seed commit in one
+// transaction, so an interrupted seed cannot leave a column that makes the next
+// startup skip it. Runs after the instance-namespace migration so both tables
+// carry connector_instance_id.
+async function ensurePostgresChangesFloor(client: PoolClient): Promise<void> {
+  if (await hasPostgresColumn(client, "version_counter", "changes_floor")) {
+    return;
+  }
+  await client.query("BEGIN");
+  try {
+    // Serialize concurrent starters: the loser re-checks after the winner commits.
+    await client.query("LOCK TABLE version_counter IN ACCESS EXCLUSIVE MODE");
+    if (!(await hasPostgresColumn(client, "version_counter", "changes_floor"))) {
+      await client.query("ALTER TABLE version_counter ADD COLUMN changes_floor BIGINT NOT NULL DEFAULT 0");
+      await client.query(
+        `UPDATE version_counter
+            SET changes_floor = GREATEST(
+              max_version,
+              COALESCE((SELECT MAX(rc.version) FROM record_changes rc
+                         WHERE rc.connector_instance_id = version_counter.connector_instance_id
+                           AND rc.stream = version_counter.stream), 0),
+              COALESCE((SELECT MAX(r.version) FROM records r
+                         WHERE r.connector_instance_id = version_counter.connector_instance_id
+                           AND r.stream = version_counter.stream), 0))`
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // The original error is what the caller needs.
+    }
+    throw err;
+  }
 }
 
 async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient): Promise<void> {
@@ -5627,6 +6314,14 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
         "CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope ON semantic_search_blob(connector_instance_id, scope_key)",
       expectedFragments: ["semantic_search_blob USING btree (connector_instance_id, scope_key)"],
       name: "idx_pg_semantic_search_scope",
+    });
+    await ensurePostgresIndexDefinition(client, {
+      createSql:
+        'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
+      expectedFragments: [
+        'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
+      ],
+      name: "idx_pg_semantic_search_scope_c",
     });
   });
 }
@@ -6462,12 +7157,14 @@ async function enqueuePostgresLocalDeviceProjectionRepair(
     // equivalent, so a drift in either shows up as a test failure rather
     // than a silently un-reconciled scope.
     await client.query(
-      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision)
-       VALUES ($1, $2, $3, 1, $4, 1)
+      `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
+       VALUES ($1, $2, $3, 1, $4, 1, 0)
        ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
          connector_id = excluded.connector_id,
          dirty = 1,
          marked_at = excluded.marked_at,
+         attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
+         next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
          revision = search_index_dirty.revision + 1`,
       [repairConnectorInstanceId, newConnectorId, stream, nowIso]
     );
@@ -6934,6 +7631,44 @@ async function coalesceExactPostgresLocalDeviceBindingDuplicates(client: PoolCli
       }
       throw err;
     }
+  }
+}
+
+/**
+ * One-time rename of connector ids that older collectors spelled with
+ * underscores. The receipt makes later boots skip the scan; a failure leaves
+ * the receipt `blocked`, never `complete`, so the next boot tries again.
+ */
+async function migratePostgresRenamedConnectorIds(
+  client: PoolClient,
+  { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
+): Promise<void> {
+  const claim = await claimPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {
+    leaseDurationMs: PG_LOCAL_DEVICE_MIGRATION_LEASE_MS,
+    leaseOwner: `${process.pid}@${POSTGRES_MIGRATION_LEASE_OWNER_NONCE}`,
+    nowIso: new Date().toISOString(),
+  });
+  if (!claim) {
+    return;
+  }
+  let result: ConnectorIdRenameResult;
+  try {
+    result = await migrateRenamedConnectorIdsPostgres(client);
+  } catch (err) {
+    try {
+      await blockPostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, {
+        error: err instanceof Error ? err.message : String(err),
+        nowIso: new Date().toISOString(),
+      });
+    } catch {
+      // A ledger write failure must not hide the original migration error.
+    }
+    throw err;
+  }
+  await completePostgresMigration(client, CONNECTOR_ID_RENAME_MIGRATION_ID, { nowIso: new Date().toISOString() });
+  const summary = describeConnectorIdRename(result);
+  if (summary) {
+    log(`[PDPP] ${summary}`);
   }
 }
 

@@ -30,8 +30,7 @@ const SUPERVISOR_CONTRACT_PATTERN = /PDPP_LOCAL_TRANSFORMER_SUPERVISOR_RESTART_C
 
 class FakeChild extends EventEmitter {
   readonly stdout = new PassThrough();
-  // biome-ignore lint/style/noIncrementDecrement: localized test assertion preserves its explicit contract.
-  readonly pid = nextPid++;
+  readonly pid: number;
   readonly signals: NodeJS.Signals[] = [];
   readonly writes: string[] = [];
   readonly stdin = new EventEmitter() as EventEmitter & {
@@ -44,8 +43,10 @@ class FakeChild extends EventEmitter {
   onKill: ((signal: NodeJS.Signals) => void) | null = null;
   onWrite: ((value: string) => void) | null = null;
 
-  constructor() {
+  constructor(pid?: number) {
     super();
+    // biome-ignore lint/style/noIncrementDecrement: localized test assertion preserves its explicit contract.
+    this.pid = pid ?? nextPid++;
     this.stdin.end = () => this.onEnd?.();
     this.stdin.write = (value) => {
       this.writes.push(value);
@@ -96,16 +97,18 @@ async function afterIo() {
 function executorFor(
   children: FakeChild[],
   options: Omit<LocalTransformerExecutorOptions, "spawnChild"> = {},
-  onSpawnEnv?: (env: NodeJS.ProcessEnv) => void
+  onSpawnEnv?: (env: NodeJS.ProcessEnv) => void,
+  fakePid?: number
 ) {
   return new LocalTransformerExecutor({
     deadlineMs: 100,
     killGraceMs: 10,
     termGraceMs: 10,
     ...options,
+    readChildRssBytes: options.readChildRssBytes ?? (() => null),
     spawnChild: (_command, _args, spawnOptions) => {
       onSpawnEnv?.(spawnOptions.env);
-      const child = new FakeChild();
+      const child = new FakeChild(fakePid);
       children.push(child);
       return child as unknown as TransformerChild;
     },
@@ -227,10 +230,24 @@ test("PDPP_LOCAL_TRANSFORMER_WORK_LIMIT=2 forwards that value to the child env (
 
 test("unexpected child exit fences and rejects the generation after confirmed exit", async () => {
   const children: FakeChild[] = [];
-  const executor = executorFor(children);
+  const sampledPids: number[] = [];
+  const executor = executorFor(
+    children,
+    {
+      readChildRssBytes: (pid) => {
+        if (pid !== undefined) {
+          sampledPids.push(pid);
+        }
+        return null;
+      },
+    },
+    undefined,
+    process.pid
+  );
   const work = executor.embed("input", "backend-a", {});
   children[0]?.exit();
   await assert.rejects(work, assertCode("transformer_child_exited"));
+  assert.ok(sampledPids.includes(process.pid), "the fake PID collision must reach the injected reader");
   assert.deepEqual(executor.telemetry(), {
     childHighWater: 0,
     childPid: null,
@@ -247,7 +264,10 @@ test("unexpected child exit fences and rejects the generation after confirmed ex
 
 test("deadline fences immediately, then rejects only after confirmed TERM exit", async () => {
   const children: FakeChild[] = [];
-  const executor = executorFor(children, { deadlineMs: 5, termGraceMs: 30 });
+  // The grace period never elapses here: the test confirms the exit by hand, so
+  // a slow host cannot push the executor from TERM to KILL. The KILL-after-grace
+  // path is covered by the TERM-ignore test below.
+  const executor = executorFor(children, { deadlineMs: 5, termGraceMs: 60_000 });
   const work = executor.embed("input", "backend-a", {});
   // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const child = children[0];
@@ -266,12 +286,15 @@ test("deadline fences immediately, then rejects only after confirmed TERM exit",
 
 test("TERM-ignore uses KILL and still waits for confirmed exit before cleanup", async () => {
   const children: FakeChild[] = [];
-  const executor = executorFor(children, { deadlineMs: 5, killGraceMs: 15, termGraceMs: 5 });
+  const termGraceMs = 50;
+  const executor = executorFor(children, { deadlineMs: 5, killGraceMs: 15, termGraceMs });
   const work = executor.embed("input", "backend-a", {});
   // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const child = children[0];
   assert.ok(child);
+  const sentAt = new Map<NodeJS.Signals, number>();
   child.onKill = (signal) => {
+    sentAt.set(signal, performance.now());
     if (signal === "SIGKILL") {
       child.exit(0, signal);
     }
@@ -279,6 +302,13 @@ test("TERM-ignore uses KILL and still waits for confirmed exit before cleanup", 
 
   await assert.rejects(work, assertCode("transformer_deadline"));
   assert.deepEqual(child.signals, ["SIGTERM", "SIGKILL"]);
+  // A lower bound only: a slow host can delay KILL, never bring it forward.
+  // Timers may fire up to 1 ms early, hence the 1 ms allowance.
+  const graceObservedMs = (sentAt.get("SIGKILL") ?? 0) - (sentAt.get("SIGTERM") ?? 0);
+  assert.ok(
+    graceObservedMs >= termGraceMs - 1,
+    `KILL came ${graceObservedMs.toFixed(1)} ms after TERM, before the ${termGraceMs} ms grace ended`
+  );
   assert.equal(executor.telemetry().childPid, null, "KILL exit is confirmed before child state is released");
 });
 
@@ -323,6 +353,7 @@ test("local backend keeps semantic preflight available across a confirmed deadli
       executorOptions: {
         deadlineMs: 5,
         killGraceMs: 20,
+        readChildRssBytes: () => null,
         spawnChild: () => {
           const child = new FakeChild();
           children.push(child);
@@ -401,6 +432,7 @@ test("local backend coalesces concurrent warmers into one provider job", async (
     },
     {
       executorOptions: {
+        readChildRssBytes: () => null,
         spawnChild: () => {
           const child = new FakeChild();
           children.push(child);
@@ -447,6 +479,7 @@ test("download-disabled local mode is ready lexical-only and does not spawn a wa
     },
     {
       executorOptions: {
+        readChildRssBytes: () => null,
         spawnChild: () => {
           const child = new FakeChild();
           children.push(child);
@@ -485,6 +518,7 @@ test("warmup failure is recorded without turning preparation into a boot rejecti
     },
     {
       executorOptions: {
+        readChildRssBytes: () => null,
         spawnChild: () => {
           const child = new FakeChild();
           children.push(child);
@@ -531,6 +565,7 @@ test("a restart with a complete cache reports ready and reuses it without spawni
     },
     {
       executorOptions: {
+        readChildRssBytes: () => null,
         spawnChild: () => {
           const child = new FakeChild();
           children.push(child);
@@ -579,6 +614,7 @@ test("spawn and stdin failure fence safely without exposing source input", async
   const writingExecutor = new LocalTransformerExecutor({
     deadlineMs: 100,
     killGraceMs: 10,
+    readChildRssBytes: () => null,
     spawnChild: () => {
       children.push(child);
       return child as unknown as TransformerChild;
@@ -612,14 +648,24 @@ test("spawn and stdin failure fence safely without exposing source input", async
 test("KILL-unconfirmed invokes fail-stop and deliberately retains generation promises", async () => {
   const children: FakeChild[] = [];
   const failStops: string[] = [];
+  let failStopped!: () => void;
+  // Wait for the fail-stop itself rather than a fixed delay: under CPU
+  // contention the deadline -> TERM -> KILL -> fail-stop timer chain can take
+  // longer than any fixed sleep.
+  const failStopReached = new Promise<void>((resolve) => {
+    failStopped = resolve;
+  });
   const executor = executorFor(children, {
     deadlineMs: 5,
-    failStop: (reason) => failStops.push(reason),
+    failStop: (reason) => {
+      failStops.push(reason);
+      failStopped();
+    },
     killGraceMs: 5,
     termGraceMs: 5,
   });
   const work = executor.embed("input", "backend-a", {});
-  await delay(30);
+  await failStopReached;
   assert.deepEqual(children[0]?.signals, ["SIGTERM", "SIGKILL"]);
   assert.deepEqual(failStops, ["transformer_exit_unconfirmed"]);
   assert.equal(await promiseState(work), "pending", "unconfirmed compute must retain its permit-bearing promise");
@@ -630,15 +676,23 @@ test("KILL-unconfirmed invokes fail-stop and deliberately retains generation pro
 
 test("close handles an already-exited child without waiting a full grace period", async () => {
   const children: FakeChild[] = [];
-  const executor = executorFor(children, { termGraceMs: 80 });
+  // A grace far longer than the bound below: a close that waited for it would
+  // lose the race no matter how loaded the host is.
+  const executor = executorFor(children, { termGraceMs: 60_000 });
   const work = executor.embed("input", "backend-a", {});
   // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const child = children[0];
   assert.ok(child);
   child.onEnd = () => child.exit();
-  const started = performance.now();
-  await executor.close();
-  assert.ok(performance.now() - started < 40, "already-exited child must not consume a full termination grace");
+  let bound: NodeJS.Timeout | undefined;
+  const outcome = await Promise.race([
+    executor.close().then(() => "closed"),
+    new Promise<string>((resolve) => {
+      bound = setTimeout(() => resolve("waited for the grace"), 10_000);
+    }),
+  ]);
+  clearTimeout(bound);
+  assert.equal(outcome, "closed", "already-exited child must not consume a full termination grace");
   await assert.rejects(work, assertCode("transformer_closed"));
   await assert.rejects(executor.embed("new input", "backend-a", {}), assertCode("transformer_closed"));
   assert.equal(executor.telemetry().childPid, null);
@@ -661,4 +715,102 @@ test("production local mode reads the supplied supervisor contract environment",
       PDPP_SEMANTIC_EMBEDDING_BACKEND: "local",
     })
   );
+});
+
+test("a deadline tears the child down for everyone, but only the job that ran past it is told it timed out", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 60, termGraceMs: 60_000 });
+  const slow = executor.embed("slow input", "backend-a", {});
+  const slowOutcome = slow.then(
+    () => "resolved",
+    (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+  );
+  await delay(30);
+  const queuedA = executor.embed("queued a", "backend-a", {});
+  const queuedB = executor.embed("queued b", "backend-a", {});
+  const queuedOutcomes = [queuedA, queuedB].map((job) =>
+    job.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+    )
+  );
+  const child = children[0];
+  assert.ok(child);
+  await delay(45);
+  assert.deepEqual(child.signals, ["SIGTERM"], "the slow job's deadline began the teardown");
+  child.exit(0, "SIGTERM");
+
+  assert.equal(await slowOutcome, "transformer_deadline", "the job that ran past the deadline is the one that timed out");
+  assert.deepEqual(
+    await Promise.all(queuedOutcomes),
+    ["transformer_session_restarted", "transformer_session_restarted"],
+    "jobs that were only waiting on the same child are told the session restarted, not that they timed out"
+  );
+});
+
+test("a job's deadline runs from when the child starts it, not from when it was queued", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 60, termGraceMs: 60_000 });
+  const work = executor.embed("input", "backend-a", {});
+  const child = children[0];
+  assert.ok(child);
+  await delay(40);
+  child.reply({ ...child.job(), started: true });
+  await delay(40);
+  assert.deepEqual(child.signals, [], "80 ms after submit, 40 ms after start: inside the 60 ms run budget");
+  child.reply({ ...child.job(), vector: [1] });
+  assert.deepEqual(Array.from(await work), [1]);
+});
+
+test("a job the child never starts still times out, and the deadline log names queue wait, run time and text length", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 20, termGraceMs: 60_000 });
+  const logged: string[] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    logged.push(args.join(" "));
+  };
+  try {
+    const work = executor.embed("twelve chars", "backend-a", {});
+    const child = children[0];
+    assert.ok(child);
+    await delay(30);
+    child.exit(0, "SIGTERM");
+    await assert.rejects(work, assertCode("transformer_deadline"));
+  } finally {
+    console.warn = originalWarn;
+  }
+  const line = logged.find((entry) => entry.includes("[local-transformer] deadline"));
+  assert.ok(line, "one line per deadline firing");
+  const detail = JSON.parse(line.slice(line.indexOf("{"))) as Record<string, number>;
+  assert.equal(detail.text_chars, 12, "a length, never the text");
+  assert.ok((detail.queue_wait_ms ?? 0) >= 15, "never started: all of the wait was queue wait");
+  assert.equal(detail.run_ms, 0);
+  assert.ok(!line.includes("twelve chars"));
+});
+
+test("a waiting job's queue timer does not tear down a child that is busy running another job; the running job takes the blame", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 60, termGraceMs: 60_000 });
+  const outcome = (job: Promise<unknown>) =>
+    job.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+    );
+  const running = executor.embed("running", "backend-a", {});
+  const runningOutcome = outcome(running);
+  const child = children[0];
+  assert.ok(child);
+  await delay(10);
+  const waiting = executor.embed("waiting", "backend-a", {});
+  const waitingOutcome = outcome(waiting);
+  await delay(30);
+  child.reply({ ...JSON.parse(child.writes[0] ?? "{}"), started: true });
+  await delay(40);
+  assert.deepEqual(child.signals, [], "the waiting job's queue timer (60 ms after its submit) passed; the child is busy, not silent");
+  await delay(45);
+  assert.deepEqual(child.signals, ["SIGTERM"], "the running job's own run deadline began the teardown");
+  child.exit(0, "SIGTERM");
+  assert.equal(await runningOutcome, "transformer_deadline");
+  assert.equal(await waitingOutcome, "transformer_session_restarted");
 });

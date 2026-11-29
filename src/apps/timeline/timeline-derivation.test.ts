@@ -150,6 +150,39 @@ describe("deriveTimeline", () => {
     expect(timeline.isTruncated).toBe(true)
   })
 
+  it("projects zoned sub-millisecond timestamps at millisecond precision", () => {
+    const stream = read.streams[0]!.stream
+    const timeline = deriveTimeline(
+      {
+        streams: [
+          {
+            stream,
+            records: [
+              {
+                id: "microseconds",
+                data: { createdAt: "2026-07-30T00:30:00.123456+01:00" },
+              },
+              {
+                id: "unqualified",
+                data: { createdAt: "2026-07-30T00:30:00.123456" },
+              },
+            ],
+            hasMore: false,
+          },
+        ],
+      },
+      { maxRecords: 100, maxStreams: 24 }
+    )
+
+    expect(timeline.dayGroups[0]?.dayKey).toBe("2026-07-29")
+    expect(timeline.dayGroups[0]?.events[0]?.timestampMs).toBe(
+      Date.UTC(2026, 6, 29, 23, 30, 0, 123)
+    )
+    expect(timeline.undatedRecords.map(record => record.recordId)).toEqual([
+      "unqualified",
+    ])
+  })
+
   it("uses UTC day groups at a midnight boundary", () => {
     const timeline = deriveTimeline(
       {
@@ -179,5 +212,71 @@ describe("deriveTimeline", () => {
     )
 
     expect(timeline.dayGroups[0]?.dayKey).toBe("2026-07-30")
+  })
+})
+
+describe("timeline read failure states", () => {
+  const stream = {
+    id: "demo.events",
+    label: "Demo",
+    fields: [{ name: "event_time", type: "string", format: "date-time" }],
+    primaryKey: ["id"],
+    timestampFields: ["event_time"],
+  }
+  const limits = { maxRecords: 20, maxStreams: 2 }
+
+  it("keeps unusable timestamps listed separately instead of losing their records", () => {
+    const read = deriveTimeline({ streams: [{
+      stream, hasMore: false, records: [
+        { id: "missing-zone", data: { title: "Missing zone", event_time: "2025-02-28T09:15:00" } },
+        { id: "impossible-date", data: { title: "Impossible date", event_time: "2025-02-30T09:15:00Z" } },
+      ],
+    }] }, limits)
+    expect(read.dayGroups).toEqual([])
+    expect(read.undatedRecords).toHaveLength(2)
+    expect(read.undatedRecords.every(record => record.reason === "no-usable-timestamp")).toBe(true)
+    expect(read.processedRecordCount).toBe(2)
+  })
+
+  it("does not present an empty partial page as a complete timeline", () => {
+    const read = deriveTimeline({ streams: [{ stream, hasMore: true, records: [] }] }, limits)
+    expect(read.dayGroups).toEqual([])
+    expect(read.omittedRecordCount).toBe(0)
+    expect(read.isTruncated).toBe(true)
+  })
+})
+
+describe("four-digit early calendar years", () => {
+  it("places valid years 0000-0099 on their own day and rejects impossible days", () => {
+    const timeline = deriveTimeline(
+      {
+        streams: [
+          {
+            stream: {
+              id: "archive",
+              label: "Archive",
+              fields: [{ name: "date", format: "date" }],
+              primaryKey: [],
+              timestampFields: ["date"],
+            },
+            records: [
+              { id: "date", data: { date: "0099-01-01" } },
+              { id: "datetime", data: { date: "0004-02-29T12:00:00Z" } },
+              { id: "invalid", data: { date: "0003-02-29" } },
+            ],
+            hasMore: false,
+          },
+        ],
+      },
+      { maxRecords: 10, maxStreams: 1 }
+    )
+
+    expect(timeline.dayGroups.map(group => group.dayKey)).toEqual([
+      "0099-01-01",
+      "0004-02-29",
+    ])
+    expect(timeline.undatedRecords.map(record => record.recordId)).toEqual([
+      "invalid",
+    ])
   })
 })

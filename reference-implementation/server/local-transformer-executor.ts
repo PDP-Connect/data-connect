@@ -23,7 +23,11 @@ interface PendingJob {
   readonly generation: number;
   readonly reject: (error: Error) => void;
   readonly resolve: (vector: Float32Array) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
+  readonly submittedAt: number;
+  /** Set when the child reports it began the job; the deadline restarts there. */
+  startedAt: number | null;
+  readonly textChars: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface ChildTelemetry {
@@ -39,6 +43,7 @@ interface ChildReply {
   readonly error?: string;
   readonly generation?: number;
   readonly jobId?: string;
+  readonly started?: boolean;
   readonly telemetry?: ChildTelemetry;
   readonly vector?: unknown;
 }
@@ -75,6 +80,7 @@ export interface LocalTransformerExecutorOptions {
   readonly failStop?: (reason: string) => void;
   readonly killGraceMs?: number;
   readonly queueLimit?: number;
+  readonly readChildRssBytes?: (pid: number | undefined) => number | null;
   readonly spawnChild?: (
     command: string,
     args: readonly string[],
@@ -99,6 +105,8 @@ export interface LocalTransformerExecutionTelemetry {
 
 interface ChildSession {
   readonly child: TransformerChild;
+  /** The job whose deadline began this session's teardown; the only job that timed out. */
+  deadlineJobId: string | null;
   exitConfirmed: boolean;
   readonly exited: Promise<void>;
   fenced: boolean;
@@ -192,6 +200,7 @@ export class LocalTransformerExecutor {
   readonly #failStop: (reason: string) => void;
   readonly #killGraceMs: number;
   readonly #queueLimit: number;
+  readonly #readChildRssBytes: (pid: number | undefined) => number | null;
   readonly #spawnChild: (
     command: string,
     args: readonly string[],
@@ -233,6 +242,7 @@ export class LocalTransformerExecutor {
       DEFAULT_QUEUE_LIMIT,
       MAX_QUEUE_LIMIT
     );
+    this.#readChildRssBytes = options.readChildRssBytes ?? safeChildRssBytes;
     this.#failStop = options.failStop ?? defaultFailStop;
     this.#spawnChild = options.spawnChild ?? defaultSpawnChild;
     this.#workerPath = options.workerPath ?? fileURLToPath(new URL("./local-transformer-child.ts", import.meta.url));
@@ -271,16 +281,16 @@ export class LocalTransformerExecutor {
     // replacement generation cannot accidentally reuse an old job ordinal.
     const attempt = this.#jobNumber;
     const job = new Promise<Float32Array>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#beginTermination(session, "transformer_deadline").catch(() => undefined);
-      }, this.#deadlineMs);
       this.#pending.set(jobId, {
         attempt,
         backendIdentity,
         generation: session.generation,
         reject,
         resolve,
-        timer,
+        startedAt: null,
+        submittedAt: Date.now(),
+        textChars: text.length,
+        timer: this.#deadlineTimer(session, jobId),
       });
     });
 
@@ -307,6 +317,46 @@ export class LocalTransformerExecutor {
     return job;
   }
 
+  /**
+   * The deadline bounds a job from submit until the child starts it (queue
+   * wait) and again from start until its reply (run time). Queue wait behind
+   * healthy work must not eat the run budget.
+   */
+  #deadlineTimer(session: ChildSession, jobId: string): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      const pending = this.#pending.get(jobId);
+      if (pending && pending.startedAt === null && this.#childIsRunningAJob(session)) {
+        // Still queued behind a job the child is working on. That job's own
+        // run deadline bounds the wait, so this is not a silent child.
+        pending.timer = this.#deadlineTimer(session, jobId);
+        return;
+      }
+      if (pending) {
+        const now = Date.now();
+        const startedAt = pending.startedAt;
+        console.warn(
+          `[local-transformer] deadline ${JSON.stringify({
+            pending_jobs: this.#pending.size,
+            queue_wait_ms: (startedAt ?? now) - pending.submittedAt,
+            run_ms: startedAt === null ? 0 : now - startedAt,
+            text_chars: pending.textChars,
+          })}`
+        );
+      }
+      session.deadlineJobId ??= jobId;
+      this.#beginTermination(session, "transformer_deadline").catch(() => undefined);
+    }, this.#deadlineMs);
+  }
+
+  #childIsRunningAJob(session: ChildSession): boolean {
+    for (const job of this.#pending.values()) {
+      if (job.generation === session.generation && job.startedAt !== null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async close(): Promise<void> {
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
     if (this.#closed) {
@@ -331,7 +381,7 @@ export class LocalTransformerExecutor {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       childPid: session?.child.pid ?? null,
       childQueueDepth: this.#childQueueDepth,
-      childRssBytes: session ? safeChildRssBytes(session.child.pid) : null,
+      childRssBytes: session ? this.#readChildRssBytes(session.child.pid) : null,
       generation: this.#generation,
       peakChildRssBytes: this.#peakChildRssBytes,
       pendingJobs: this.#pending.size,
@@ -387,6 +437,7 @@ export class LocalTransformerExecutor {
     });
     const session: ChildSession = {
       child,
+      deadlineJobId: null,
       exitConfirmed: false,
       exited,
       fenced: false,
@@ -435,6 +486,12 @@ export class LocalTransformerExecutor {
       pending.attempt !== reply.attempt ||
       pending.backendIdentity !== reply.backendIdentity
     ) {
+      return;
+    }
+    if (reply.started) {
+      clearTimeout(pending.timer);
+      pending.startedAt = Date.now();
+      pending.timer = this.#deadlineTimer(session, reply.jobId);
       return;
     }
     this.#pending.delete(reply.jobId);
@@ -564,7 +621,10 @@ export class LocalTransformerExecutor {
       }
       this.#pending.delete(jobId);
       clearTimeout(pending.timer);
-      pending.reject(new LocalTransformerExecutorError(reason));
+      // A deadline tears the whole child down, but only the job whose timer
+      // fired ran past it. The others were waiting on the same child.
+      const collateral = reason === "transformer_deadline" && jobId !== session.deadlineJobId;
+      pending.reject(new LocalTransformerExecutorError(collateral ? "transformer_session_restarted" : reason));
     }
   }
 
@@ -588,7 +648,7 @@ export class LocalTransformerExecutor {
   }
 
   #sampleChildRss(session: ChildSession) {
-    const rssBytes = safeChildRssBytes(session.child.pid);
+    const rssBytes = this.#readChildRssBytes(session.child.pid);
     if (rssBytes !== null) {
       this.#peakChildRssBytes = Math.max(this.#peakChildRssBytes, rssBytes);
     }

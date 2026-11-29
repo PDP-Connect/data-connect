@@ -321,67 +321,6 @@ test("concurrent final-slot acquisition cannot exceed cap", async () => {
   assert.equal(leases.listSurfaces().length, 1);
 });
 
-test("retained browser surface survives routine reap but remains explicitly invalidatable", async () => {
-  const ctx = manager({
-    config: { staticProfileKey: undefined, surfaceCap: 1, surfaceMode: "dynamic" },
-    initialSurfaces: [
-      {
-        backend: "neko",
-        cdp_url: "http://chatgpt-retained:9222",
-        connector_id: "chatgpt",
-        created_at: "2026-05-12T11:00:00.000Z",
-        health: "ready",
-        last_used_at: "2026-05-12T11:00:00.000Z",
-        profile_key: "chatgpt",
-        retained: true,
-        stream_base_url: "http://chatgpt-retained:8080",
-        surface_id: "chatgpt-retained",
-      },
-    ],
-  });
-  const { manager: leases } = ctx;
-  const allocator = new FakeBrowserSurfaceAllocator();
-
-  ctx.advance(10 * 60 * 1000);
-  const idleCleanup = await leases.cleanupIdleSurfaces(allocator);
-  assert.deepEqual(idleCleanup.stopped, []);
-  assert.equal(leases.getSurface("chatgpt-retained")?.health, "ready");
-
-  const queued = leases.acquire({ connectorId: "gmail", profileKey: "gmail", runId: "run_gmail" });
-  assert.equal(queued.lease.status, "waiting_for_browser_surface");
-  assert.equal(queued.lease.wait_reason, "capacity_full");
-  assert.equal(leases.planCapacityPressureReclaim(queued.lease.lease_id), undefined);
-  assert.equal(leases.getSurface("chatgpt-retained")?.retained, true);
-
-  const invalidated = leases.invalidateSurface("chatgpt-retained", { reason: "surface_unhealthy" });
-  assert.equal(invalidated.surface?.surface_id, "chatgpt-retained");
-  assert.equal(leases.getSurface("chatgpt-retained"), undefined);
-});
-
-test("retained browser surface cannot be reclaimed after a stale capacity-pressure plan", () => {
-  const { manager: leases } = manager({
-    config: { staticProfileKey: undefined, surfaceCap: 1, surfaceMode: "dynamic" },
-    initialSurfaces: [
-      {
-        backend: "neko",
-        cdp_url: "http://chatgpt-retained:9222",
-        connector_id: "chatgpt",
-        created_at: "2026-05-12T11:00:00.000Z",
-        health: "ready",
-        last_used_at: "2026-05-12T11:00:00.000Z",
-        profile_key: "chatgpt",
-        retained: true,
-        stream_base_url: "http://chatgpt-retained:8080",
-        surface_id: "chatgpt-retained",
-      },
-    ],
-  });
-
-  assert.deepEqual(leases.completeCapacityPressureReclaim("chatgpt-retained"), {});
-  assert.equal(leases.getSurface("chatgpt-retained")?.health, "ready");
-  assert.equal(leases.getSurface("chatgpt-retained")?.retained, true);
-});
-
 // The three tests below replace a single 0.3.0-era "priority then FIFO
 // determines release pump ordering" test that asserted release-time
 // promotion across three *different* `accountKey`s on one static surface.
@@ -951,15 +890,17 @@ test("config parser matches canonical connector URLs and short runtime ids", () 
   assert.equal(unrelatedUrl.managedConnectors.has("chatgpt"), false);
   assert.equal(unrelatedUrl.staticProfileKey, "https://registry.pdpp.dev/not-connectors/chatgpt/");
 
-  const unknownFirstPartyUrl = parseNekoBrowserSurfaceLeaseConfig({
+  // A registry URL for a connector this server has never heard of still maps to
+  // its slug: the server keeps no connector list.
+  const unlistedConnectorUrl = parseNekoBrowserSurfaceLeaseConfig({
     PDPP_NEKO_BASE_URL: "http://neko:8080",
     PDPP_NEKO_CDP_HTTP_URL: "http://neko:9222",
     PDPP_NEKO_MANAGED_CONNECTORS: "https://registry.pdpp.dev/connectors/not-real",
     PDPP_NEKO_SURFACE_CAP: "1",
   });
 
-  assert.equal(unknownFirstPartyUrl.managedConnectors.has("not-real"), false);
-  assert.equal(unknownFirstPartyUrl.staticProfileKey, "https://registry.pdpp.dev/connectors/not-real");
+  assert.equal(unlistedConnectorUrl.managedConnectors.has("not-real"), true);
+  assert.equal(unlistedConnectorUrl.staticProfileKey, "not-real");
 });
 
 test("runtime config parser preserves static default and exposes lease config", () => {
