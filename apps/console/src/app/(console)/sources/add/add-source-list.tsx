@@ -101,11 +101,11 @@ export function AddSourceList({
           <p className="pdpp-caption text-muted-foreground">
             {result.kind === "cannot-add" ? cannotAddCopy(result.name) : noMatchCopy(result.query)}
           </p>
-          <Button tone="outlined" onClick={() => update("")} type="button">
-            {ADD_SOURCE_COPY.showAll}
-          </Button>
         </div>
       )}
+      {searchText.trim() ? <div>
+        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.showAll}</Button>
+      </div> : null}
     </div>
   );
 }
