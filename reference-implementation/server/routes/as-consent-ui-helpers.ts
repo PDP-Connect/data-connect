@@ -192,7 +192,7 @@ export const HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION =
 export const HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE = "continuous";
 export const HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES: ReadonlySet<string> = new Set(["single_use", "continuous"]);
 
-const RECORD_IDENTIFIER_DISCLOSURE = "Each record comes with its ID, its kind and the ID of its data source. Hiding matching fields does not hide those details. Leave out those records or choose Don’t allow if you do not want to share them.";
+const RECORD_IDENTIFIER_DISCLOSURE = "Each record also shows its ID, its kind and which source it came from, even when you hide fields.";
 
 function renderRecordIdentifierDisclosure(ui: ConsentUiRenderer): string {
   return `<p class="pdpp-body"><bdi>${ui.escapeHtml(RECORD_IDENTIFIER_DISCLOSURE)}</bdi></p>`;

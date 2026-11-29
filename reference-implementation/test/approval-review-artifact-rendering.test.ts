@@ -522,7 +522,7 @@ test("default initial and final approval show retention separately from read dur
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
       const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
-      assert.match(html, /Hiding matching fields does not hide those details/);
+      assert.match(html, /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
       assert.match(html, /App promises to delete its copy after 30 days/);
       assert.match(html, /Ongoing access/);
       assert.match(html, /Verification code/);
