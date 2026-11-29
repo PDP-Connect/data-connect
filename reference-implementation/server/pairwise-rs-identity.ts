@@ -290,6 +290,11 @@ export function parsePairwiseReadSelector(
 	return { handle, internalId };
 }
 
+const CLIENT_EXPANSION_REFUSAL =
+	/^(?:expand\[\]|expand_limit\[\.\.\.\]) is not supported for client-token reads in PDPP v0\.1$/;
+const MANIFEST_INVALID =
+	/^Connector manifest for [\w.:/-]{1,200} is malformed or no longer valid$/;
+
 /** Keep translated storage identifiers and backend messages out of HTTP errors. */
 export function safePairwiseDetailError(value: unknown): Error & {
 	code: string;
@@ -303,15 +308,23 @@ export function safePairwiseDetailError(value: unknown): Error & {
 		/^[a-z_]{1,64}$/.test(source.param)
 			? source.param
 			: undefined;
+	const message = String((source as { message?: unknown } | null)?.message ?? "");
 	if (code === "invalid_request") {
-		return Object.assign(new Error("The record detail request is invalid"), {
+		// The client-token expansion refusal is fixed text that names only the parameter, and a caller
+		// needs it to learn that expansion is unavailable to its token rather than malformed.
+		const text = CLIENT_EXPANSION_REFUSAL.test(message)
+			? message
+			: "The record detail request is invalid";
+		return Object.assign(new Error(text), {
 			code,
 			...(param ? { param } : {}),
 		});
 	}
-	const unknownField = /^Unknown field: [\w.-]{1,128}$/.exec(
-		String((source as { message?: unknown } | null)?.message ?? ""),
-	);
+	if (code === "connector_invalid" && MANIFEST_INVALID.test(message)) {
+		// Names only the connector key the caller read through; the owner must repair that manifest.
+		return Object.assign(new Error(message), { code });
+	}
+	const unknownField = /^Unknown field: [\w.-]{1,128}$/.exec(message);
 	if (code === "unknown_field" && unknownField) {
 		// The message repeats only the field name the caller sent.
 		return Object.assign(new Error(unknownField[0]), { code });

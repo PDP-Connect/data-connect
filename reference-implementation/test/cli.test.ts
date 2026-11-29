@@ -109,10 +109,10 @@ const TOP_LEVEL_REGEX_CLIENT_FILTER_UNSUPPORTED =
   /filter\[\.\.\.\] is not supported for client-token reads in PDPP v0\.1/;
 const TOP_LEVEL_REGEX_STREAM_RECENTLY_PLAYED_NOT_IN_GRANT = /Stream 'recently_played' not in grant/;
 const TOP_LEVEL_REGEX_STREAM_SAVED_TRACKS_NOT_IN_GRANT = /Stream 'saved_tracks' not in grant/;
-const TOP_LEVEL_REGEX_77 = /Record not found/;
-const TOP_LEVEL_REGEX_78 = /Record not found/;
-const TOP_LEVEL_REGEX_82 = /Record not found/;
-const TOP_LEVEL_REGEX_83 = /Record not found/;
+const TOP_LEVEL_REGEX_77 = /Record or source not found/;
+const TOP_LEVEL_REGEX_78 = /Record or source not found/;
+const TOP_LEVEL_REGEX_82 = /Record or source not found/;
+const TOP_LEVEL_REGEX_83 = /Record or source not found/;
 const TOP_LEVEL_REGEX_84 = /invalid INTERACTION.kind/;
 const TOP_LEVEL_REGEX_85 = /invalid INTERACTION\.schema/;
 const TOP_LEVEL_REGEX_86 = /invalid PROGRESS\.total/;

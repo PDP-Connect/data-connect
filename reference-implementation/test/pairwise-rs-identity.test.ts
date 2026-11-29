@@ -7,6 +7,7 @@ import {
 	pairwiseClientReadMap,
 	pairwiseOwnerReadMap,
 	parsePairwiseReadSelector,
+	safePairwiseDetailError,
 } from "../server/pairwise-rs-identity.ts";
 
 const ownerBindings = [
@@ -60,4 +61,23 @@ test("client detail map rejects an invalid unselected binding before narrowing",
 		],
 	};
 	assert.throws(() => pairwiseClientReadMap(token, "source-a", "items"));
+});
+
+test("record detail errors keep two fixed, caller-actionable messages and hide every other backend text", () => {
+	const refusal = "expand[] is not supported for client-token reads in PDPP v0.1";
+	const expansion = safePairwiseDetailError({ code: "invalid_request", message: refusal, param: "expand" });
+	assert.equal(expansion.message, refusal);
+	assert.equal(expansion.param, "expand");
+
+	const manifest = "Connector manifest for spotify is malformed or no longer valid";
+	assert.equal(safePairwiseDetailError({ code: "connector_invalid", message: manifest }).message, manifest);
+
+	// The same codes with text that is not the fixed wording stay generic.
+	assert.equal(
+		safePairwiseDetailError({ code: "invalid_request", message: "expand[] is not supported for cin_secret" }).message,
+		"The record detail request is invalid",
+	);
+	const other = safePairwiseDetailError({ code: "connector_invalid", message: "Instance cin_other is broken" });
+	assert.equal(other.message, "Record detail request failed");
+	assert.equal(other.code, "api_error");
 });
