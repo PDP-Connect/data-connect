@@ -124,3 +124,17 @@ test("an unavailable key store retains the existing startup fallback", async () 
   assert.equal(config.enabled, false)
   assert.equal(config.unavailableReason, "VAPID public/private keys are not configured")
 })
+
+
+test("stored short private scalars load at fixed width without rotating the public key", async () => {
+  const privateKey = Buffer.alloc(31, 7)
+  const saved = JSON.stringify({ publicKey: "same-public-key", privateKey: privateKey.toString("base64url") })
+  for (let boot = 0; boot < 2; boot++) {
+    const config = await resolvePersistentWebPushConfig({
+      env: { PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key" },
+      store: { getOrCreate: async () => saved },
+    })
+    assert.equal(config.publicKey, "same-public-key")
+    assert.deepEqual(Buffer.from(config.privateKey!, "base64url"), Buffer.concat([Buffer.alloc(1), privateKey]))
+  }
+})

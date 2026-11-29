@@ -8,6 +8,11 @@ import {
   type WebPushConfig,
 } from "./web-push-notifications.ts"
 
+function fixedWidthPrivateKey(key: Buffer): string {
+  if (key.length < 1 || key.length > 32) throw new Error("Invalid Web Push private key width")
+  return Buffer.concat([Buffer.alloc(32 - key.length), key]).toString("base64url")
+}
+
 /** One sealed value keeps the public/private pair indivisible across concurrent starts. */
 export async function resolvePersistentWebPushConfig({
   env = process.env,
@@ -30,7 +35,7 @@ export async function resolvePersistentWebPushConfig({
         key.generateKeys()
         return JSON.stringify({
           publicKey: key.getPublicKey().toString("base64url"),
-          privateKey: key.getPrivateKey().toString("base64url"),
+          privateKey: fixedWidthPrivateKey(key.getPrivateKey()),
         })
       },
     })
@@ -53,7 +58,7 @@ export async function resolvePersistentWebPushConfig({
     return resolveWebPushConfig({
       ...env,
       PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: pair.publicKey,
-      PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: pair.privateKey,
+      PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: fixedWidthPrivateKey(Buffer.from(pair.privateKey, "base64url")),
     })
   } catch {
     return invalid
