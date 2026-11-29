@@ -41,6 +41,7 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
+import { installTransactionPrefix, replaceRoot, restoreAbandonedRoot } from "./root-swap.ts";
 import {
   checkConfinedFile,
   createFileLocalConnectorSourceStore,
@@ -853,46 +854,95 @@ function installedManifestProvenance(record: ConnectorInstallRecord): InstalledM
   return { sourceDeclarationVerified: record.sourceDeclarationSha256 !== undefined };
 }
 
-async function reuseExistingInstall(
+/**
+ * Retained records are copies of active records, kept when another digest becomes active. Selecting
+ * that digest again then reuses its root, which a run may still be using, instead of deleting it and
+ * downloading it again. Only a record that was trusted as active is retained: a root that was never
+ * active has none, so nothing it contains vouches for itself. The record is read only as a regular
+ * file inside the retained directory; a symbolic link reads as absent, because whoever planted it
+ * chose the hashes.
+ */
+function retainedRecordDir(dataDir: string): string {
+  return join(dataDir, "connectors", ".retained");
+}
+
+function retainedRecordName(connectorId: string, digest: string): string {
+  return `${connectorId}-${digest.replace(":", "-")}.json`;
+}
+
+function retainRecord(dataDir: string, record: ConnectorInstallRecord): void {
+  const dir = retainedRecordDir(dataDir);
+  assertNoSymlinkComponents(dir);
+  mkdirSync(dir, { recursive: true });
+  assertNoSymlinkComponents(dir);
+  const path = join(dir, retainedRecordName(record.connectorId, record.digest));
+  writeFileSync(`${path}.${process.pid}.tmp`, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  renameSync(`${path}.${process.pid}.tmp`, path);
+}
+
+/** The retained record of `entry`'s digest, verified against the bytes now at `root`; null otherwise. */
+function verifiedRetainedRecord(
   root: string,
   entry: ConnectorCatalogEntry,
-  existing: ConnectorInstallRecord | null,
-  previousActive: ConnectorInstallRecord | null,
-  dataDir: string,
-  registerManifest: RegisterInstalledManifest,
-  store: ConnectorInstallStore,
-  signal: AbortSignal
-): Promise<ConnectorInstallRecord> {
-  if (existing) {
-    if (
-      existing.digest !== entry.digest ||
-      (entry.config_digest !== undefined && existing.configDigest !== entry.config_digest) ||
-      resolve(existing.root) !== resolve(root)
-    ) {
-      throw new Error("Connector digest root already exists without a matching active record.");
-    }
-  }
-  const reusable = existing ?? { ...readVerifiedRecord(root, entry), root };
-  const verified = verifyStoredRecord(root, reusable, dataDir);
-  signal.throwIfAborted();
-  await store.activate(verified);
-  crashPoint("connector-install:after-activate");
+  dataDir: string
+): ConnectorInstallRecord | null {
   try {
+    const dir = retainedRecordDir(dataDir);
+    assertNoSymlinkComponents(dir);
+    const file = checkConfinedFile(dir, retainedRecordName(entry.connector_id, entry.digest), "Retained record");
+    // The record holds the profile (at most MAX_CONFIG_BYTES) and a few short fields.
+    const retained: ConnectorInstallRecord = JSON.parse(readConfinedFile(file, 2 * MAX_CONFIG_BYTES).toString("utf8"));
+    if (
+      retained.digest !== entry.digest ||
+      (entry.config_digest !== undefined && retained.configDigest !== entry.config_digest)
+    ) {
+      return null;
+    }
+    return verifyStoredRecord(root, { ...retained, root }, dataDir);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Makes a verified record the active install and registers its manifest. Every install path ends here:
+ * a fresh publication, the reuse of an active or retained record and a repair. The record's hashes come
+ * from a verified artifact or from a record that was trusted as active, never from the folder they
+ * describe. The record it replaces is retained. A failure before the registry commits puts the previous
+ * active record (or none) back.
+ */
+async function activateVerifiedRecord(options: {
+  readonly dataDir: string;
+  readonly previousActive: ConnectorInstallRecord | null;
+  readonly record: ConnectorInstallRecord;
+  readonly registerManifest: RegisterInstalledManifest;
+  readonly signal: AbortSignal;
+  readonly store: ConnectorInstallStore;
+}): Promise<ConnectorInstallRecord> {
+  const { previousActive, record, signal, store } = options;
+  try {
+    const verified = verifyStoredRecord(record.root, record, options.dataDir);
+    signal.throwIfAborted();
+    if (previousActive && previousActive.digest !== verified.digest) {
+      retainRecord(options.dataDir, previousActive);
+    }
+    await store.activate(verified);
+    crashPoint("connector-install:after-activate");
     // Last abort point. registerManifest commits the registry manifest on its
     // own connection; rolling back the activation after that would leave the
     // two disagreeing, so a deadline during or after it lets the install finish.
     signal.throwIfAborted();
-    await registerManifest(verified.manifest, installedManifestProvenance(verified));
+    await options.registerManifest(verified.manifest, installedManifestProvenance(verified));
     crashPoint("connector-install:after-register");
+    return verified;
   } catch (error) {
     if (previousActive) {
       await store.activate(previousActive);
     } else {
-      await store.deactivate(entry.connector_id);
+      await store.deactivate(record.connectorId);
     }
     throw error;
   }
-  return verified;
 }
 
 /**
@@ -927,7 +977,7 @@ function installResultOf(result: InstallArtifactResult): {
   return result ? { configDigest: result.configDigest, sourceDeclarationSha256: result.sourceDeclarationSha256 } : {};
 }
 
-async function installStagedEntry(options: {
+interface PublicationOptions {
   readonly connectorId: string;
   readonly dataDir: string;
   readonly entry: ConnectorCatalogEntry;
@@ -937,41 +987,72 @@ async function installStagedEntry(options: {
   readonly root: string;
   readonly signal: AbortSignal;
   readonly store: ConnectorInstallStore;
-}): Promise<ConnectorInstallRecord> {
-  const transaction = mkdtempSync(join(dirname(options.root), `.${options.entry.digest.replace(":", "-")}-install-`));
-  const staged = join(transaction, "next");
-  let published = false;
+}
+
+/**
+ * Stages the artifact in a transaction beside the root and reads its verified record (rooted at the
+ * staged copy), then hands it to `use`. The transaction is removed when `use` settles.
+ */
+async function withStagedArtifact<T>(
+  options: PublicationOptions,
+  use: (staged: ConnectorInstallRecord) => Promise<T>
+): Promise<T> {
+  const transaction = mkdtempSync(join(dirname(options.root), installTransactionPrefix(options.root)));
   try {
+    const staged = join(transaction, "next");
     const installed = installResultOf(await options.installArtifact(staged, options.entry, options.signal));
     options.signal.throwIfAborted();
     const verifiedEntry = installed.configDigest
       ? { ...options.entry, config_digest: installed.configDigest }
       : options.entry;
     assertCatalogEntry(verifiedEntry, options.connectorId, options.entry.digest);
-    const record = readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256);
-    renameSync(staged, options.root);
-    published = true;
-    const active = { ...record, root: options.root };
-    const verifiedActive = verifyStoredRecord(options.root, active, options.dataDir);
-    await options.store.activate(verifiedActive);
-    crashPoint("connector-install:after-activate");
-    // Last abort point: see reuseExistingInstall.
-    options.signal.throwIfAborted();
-    await options.registerManifest(verifiedActive.manifest, installedManifestProvenance(verifiedActive));
-    crashPoint("connector-install:after-register");
-    return verifiedActive;
-  } catch (error) {
-    if (published) {
-      if (options.existing) {
-        await options.store.activate(options.existing);
-      } else {
-        await options.store.deactivate(options.connectorId);
-      }
-      removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
-    }
-    throw error;
+    return await use(readVerifiedRecord(staged, verifiedEntry, installed.sourceDeclarationSha256));
   } finally {
     rmSync(transaction, { force: true, recursive: true });
+  }
+}
+
+/** Ordinary publication: move the staged copy to the free root, then activate. A failure removes the root. */
+async function publishStaged(
+  staged: ConnectorInstallRecord,
+  options: PublicationOptions
+): Promise<ConnectorInstallRecord> {
+  renameSync(staged.root, options.root);
+  crashPoint("connector-install:after-publish");
+  try {
+    const record = { ...staged, root: options.root };
+    return await activateVerifiedRecord({ ...options, previousActive: options.existing, record });
+  } catch (error) {
+    removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
+    throw error;
+  }
+}
+
+function prepareConnectorDir(dataDir: string, connectorId: string): string {
+  assertNoSymlinkComponents(dataDir);
+  const connectorsDir = join(dataDir, "connectors");
+  assertNoSymlinkComponents(connectorsDir);
+  mkdirSync(connectorsDir, { recursive: true });
+  const connectorDir = join(connectorsDir, connectorId);
+  assertNoSymlinkComponents(connectorDir);
+  mkdirSync(connectorDir, { recursive: true });
+  assertNoSymlinkComponents(connectorDir);
+  return connectorDir;
+}
+
+/**
+ * A kill during a repair, after the recorded root was moved aside and before the replacement was
+ * published, leaves the active record naming a missing root. Put the saved root back before the
+ * install looks at the root, so the retry does not depend on a new download.
+ */
+function restoreAbandonedActiveRoot(existing: ConnectorInstallRecord | null, connectorDir: string): void {
+  if (!existing || existsSync(existing.root) || resolve(existing.root) !== resolve(connectorDir, existing.digest)) {
+    return;
+  }
+  try {
+    restoreAbandonedRoot(existing.root);
+  } catch {
+    // The install then publishes the verified artifact, as it does for any missing root.
   }
 }
 
@@ -1115,67 +1196,10 @@ export function createConnectorInstallService(options: {
     signal: AbortSignal
   ): Promise<ConnectorInstallRecord> => {
       const root = join(dataDir, "connectors", connectorId, entry.digest);
+      const connectorDir = prepareConnectorDir(dataDir, connectorId);
       const existing = await store.getActive(connectorId);
-      if (existsSync(root)) {
-        if (existing && existing.digest === entry.digest && resolve(existing.root) === resolve(root)) {
-          const inspected = await inspectActiveConnector(store, connectorId);
-          if (inspected.status === "active") {
-          return await reuseExistingInstall(
-            root,
-            entry,
-            existing,
-            existing,
-            dataDir,
-            options.registerManifest,
-            store,
-            signal
-          );
-          }
-          removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
-          if (existsSync(root)) {
-            throw new Error("Connector digest root already exists without a matching active record.");
-          }
-        } else if (existing) {
-          return await reuseExistingInstall(
-            root,
-            entry,
-            null,
-            existing,
-            dataDir,
-            options.registerManifest,
-            store,
-            signal
-          );
-        } else {
-          // A crash can leave the published directory between rename and the
-          // active-record commit. Do not delete a valid retained root only
-          // because its active record is missing.
-          try {
-            readVerifiedRecord(root, entry);
-            throw new Error("Connector digest root already exists without a matching active record.");
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              error.message === "Connector digest root already exists without a matching active record."
-            ) {
-              throw error;
-            }
-          }
-          removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
-          if (existsSync(root)) {
-            throw new Error("Connector digest root already exists without a matching active record.");
-          }
-        }
-      }
-      assertNoSymlinkComponents(dataDir);
-      const connectorsDir = join(dataDir, "connectors");
-      assertNoSymlinkComponents(connectorsDir);
-      mkdirSync(connectorsDir, { recursive: true });
-      const connectorDir = join(connectorsDir, connectorId);
-      assertNoSymlinkComponents(connectorDir);
-      mkdirSync(connectorDir, { recursive: true });
-      assertNoSymlinkComponents(connectorDir);
-      return await installStagedEntry({
+      restoreAbandonedActiveRoot(existing, connectorDir);
+      const publication: PublicationOptions = {
         connectorId,
         dataDir,
         entry,
@@ -1185,7 +1209,38 @@ export function createConnectorInstallService(options: {
         root,
         signal,
         store,
-      });
+      };
+      const recorded = existing?.digest === entry.digest && resolve(existing.root) === resolve(root);
+      if (recorded && existsSync(root)) {
+        if (entry.config_digest !== undefined && existing.configDigest !== entry.config_digest) {
+          throw new Error("Connector digest root already exists without a matching active record.");
+        }
+        if ((await inspectActiveConnector(store, connectorId)).status === "active") {
+          return await activateVerifiedRecord({ ...publication, previousActive: existing, record: existing });
+        }
+        // The recorded root no longer verifies. It is set aside only once the replacement is staged.
+        try {
+          assertNoSymlinkComponents(root);
+        } catch (error) {
+          throw new Error("Connector digest root already exists without a matching active record.", {
+            cause: error,
+          });
+        }
+        return await withStagedArtifact(publication, (staged) =>
+          replaceRoot(root, () => publishStaged(staged, publication))
+        );
+      }
+      // No active record covers a root found here. An earlier active digest has a retained record;
+      // otherwise a kill between publish and activation left it, and its own bytes cannot vouch for it.
+      const retained = verifiedRetainedRecord(root, entry, dataDir);
+      if (retained) {
+        return await activateVerifiedRecord({ ...publication, previousActive: existing, record: retained });
+      }
+      removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
+      if (existsSync(root)) {
+        throw new Error("Connector digest root already exists without a matching active record.");
+      }
+      return await withStagedArtifact(publication, (staged) => publishStaged(staged, publication));
   };
   const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
   const derivedRepairs = new Map<string, Promise<void>>();

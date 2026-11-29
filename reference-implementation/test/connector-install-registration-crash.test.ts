@@ -56,6 +56,7 @@ import {
   createConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
+import { installTransactionPrefix } from "../server/connector-install/root-swap.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { listPendingRecordDerivedRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
@@ -149,6 +150,17 @@ const unregistrableGmail = {
   ...updatedGmail,
   runtime_requirements: { bindings: "not-an-object" },
 };
+
+const CORRUPTED_EXECUTABLE = "process.exit(1);\n";
+
+function executableOf(root: string): string {
+  return readFileSync(join(root, "dist", "collection-profile.mjs"), "utf8");
+}
+
+/** Install transactions and repair backups left beside gmail's roots. */
+function installLeftovers(dataDir: string): string[] {
+  return readdirSync(join(dataDir, "connectors", "gmail")).filter((name) => name.startsWith("."));
+}
 
 function rootOf(dataDir: string, digest: string): string {
   return join(dataDir, "connectors", "gmail", digest);
@@ -543,7 +555,7 @@ test("killed after the root is published and before the pointer write: a retried
   });
 });
 
-// A root with no active record has no retained verification, so nothing it contains can vouch for
+// A root with no active record was never verified in place, so nothing it contains can vouch for
 // itself. Hashing its bytes into a fresh record would make the altered bytes the verified ones, so
 // the install removes the leftover and takes the bytes from the verified artifact again.
 test("a root left by a crash and then altered is not adopted: the retry installs the verified bytes", async () => {
@@ -588,8 +600,8 @@ test("a root left by a crash with only its executable altered is not adopted", a
 });
 
 // An update killed after publishing B leaves an orphan B root while A is still active. The active
-// record is A's, so nothing retained vouches for B's bytes: the retry must take them from the
-// verified artifact, not hash whatever is on disk.
+// record is A's, so nothing vouches for B's bytes: the retry must take them from the verified
+// artifact, not hash whatever is on disk.
 test("an update orphan root that was altered is not adopted: the retry installs the verified bytes", async () => {
   await withSandbox(async ({ dataDir, dbPath }) => {
     const env = { PDPP_DATA_DIR: dataDir };
@@ -633,7 +645,7 @@ test("repairing a corrupted active root: an installer that rejects leaves the re
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), "process.exit(1);\n");
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
 
     await assert.rejects(
       installService(dataDir, {
@@ -646,7 +658,9 @@ test("repairing a corrupted active root: an installer that rejects leaves the re
 
     const active = await activeRecord();
     assert.equal(active?.digest, GMAIL_INSTALL_DIGEST);
-    assert.equal(existsSync(active?.root ?? ""), true, "the active pointer does not name a missing directory");
+    assert.equal(active?.root, first.root, "the active pointer still names the recorded root");
+    assert.equal(executableOf(first.root), CORRUPTED_EXECUTABLE, "the recorded root's bytes are untouched");
+    assert.deepEqual(installLeftovers(dataDir), [], "no transaction is left beside the root");
   });
 });
 
@@ -654,7 +668,7 @@ test("repairing a corrupted active root: a registration rejection restores the r
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), "process.exit(1);\n");
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
 
     await assert.rejects(
       installService(dataDir, { manifest: unregistrableGmail }).install("gmail", GMAIL_INSTALL_DIGEST)
@@ -663,7 +677,9 @@ test("repairing a corrupted active root: a registration rejection restores the r
     const active = await activeRecord();
     assert.equal(active?.digest, GMAIL_INSTALL_DIGEST);
     assert.equal(active?.manifest.version, installedGmail.version, "the previous record is back");
-    assert.equal(existsSync(active?.root ?? ""), true, "the restored record's root still exists");
+    assert.equal(active?.root, first.root);
+    assert.equal(executableOf(first.root), CORRUPTED_EXECUTABLE, "the saved root, not the replacement, is back");
+    assert.deepEqual(installLeftovers(dataDir), [], "the backup is removed once the root is restored");
   });
 });
 
@@ -671,11 +687,13 @@ test("repairing a corrupted active root with a good artifact replaces the root a
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), "process.exit(1);\n");
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
 
     const repaired = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
 
-    assert.equal(readFileSync(join(repaired.root, "dist", "collection-profile.mjs"), "utf8"), "export {};\n");
+    assert.equal(repaired.root, first.root);
+    assert.equal(executableOf(repaired.root), "export {};\n");
+    assert.deepEqual(installLeftovers(dataDir), [], "the replaced root is not kept");
     assert.equal((await agreement()).agree, true);
   });
 });
@@ -720,7 +738,7 @@ test("a failed rollback of a repair keeps the previous root in its transaction",
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), "process.exit(1);\n");
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
     const realRename = fs.renameSync;
     let injected = false;
     fs.renameSync = ((from: string, to: string) => {
@@ -731,20 +749,25 @@ test("a failed rollback of a repair keeps the previous root in its transaction",
       return realRename(from, to);
     }) as typeof fs.renameSync;
     syncBuiltinESMExports();
+    let failure: unknown;
     try {
-      await assert.rejects(
-        installService(dataDir, { manifest: unregistrableGmail }).install("gmail", GMAIL_INSTALL_DIGEST)
-      );
+      failure = await installService(dataDir, { manifest: unregistrableGmail })
+        .install("gmail", GMAIL_INSTALL_DIGEST)
+        .then(
+          () => assert.fail("the repair should fail"),
+          (error: unknown) => error
+        );
     } finally {
       fs.renameSync = realRename;
       syncBuiltinESMExports();
     }
 
     assert.equal(injected, true);
-    const kept = readdirSync(join(dataDir, "connectors", "gmail")).some((name) =>
-      existsSync(join(dataDir, "connectors", "gmail", name, "previous"))
-    );
-    assert.equal(existsSync(first.root) || kept, true, "the old root or its transaction still exists");
+    const kept = installLeftovers(dataDir);
+    assert.equal(kept.length, 1, "the backup holding the only copy is kept");
+    const backup = join(dataDir, "connectors", "gmail", kept[0] ?? "");
+    assert.equal(executableOf(join(backup, "previous")), CORRUPTED_EXECUTABLE, "it holds the recorded bytes");
+    assert.ok(failure instanceof Error && failure.message.includes(backup), "the error names where the copy is");
   });
 });
 
@@ -754,12 +777,7 @@ test("a root moved aside by a killed repair is restored before a retry, so a fai
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    const transaction = join(
-      dataDir,
-      "connectors",
-      "gmail",
-      `.${GMAIL_INSTALL_DIGEST.replace(":", "-")}-install-abc123`
-    );
+    const transaction = join(dataDir, "connectors", "gmail", `${installTransactionPrefix(first.root)}abc123`);
     mkdirSync(transaction);
     renameSync(first.root, join(transaction, "previous"));
 
@@ -770,7 +788,8 @@ test("a root moved aside by a killed repair is restored before a retry, so a fai
       },
     }).install("gmail", GMAIL_INSTALL_DIGEST);
 
-    assert.equal(existsSync(first.root), true, "the recorded root is back");
+    assert.equal(executableOf(first.root), "export {};\n", "the recorded root is back");
+    assert.deepEqual(installLeftovers(dataDir), [], "its transaction is gone");
     assert.equal((await activeRecord())?.root, first.root);
     assert.equal((await agreement()).agree, true);
   });
