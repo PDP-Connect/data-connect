@@ -527,9 +527,10 @@ export function buildHostedMcpAuthorizationDetailForConnector(
   } else {
     streams = [withPin("*")];
   }
-  const resolvedAccessMode = HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES.has(accessMode ?? "")
-    ? (accessMode as string)
-    : HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE;
+  if (!HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES.has(accessMode ?? "")) {
+    throw new Error("Choose how this access should work.");
+  }
+  const resolvedAccessMode = accessMode as string;
   return {
     access_mode: resolvedAccessMode,
     purpose_code: HOSTED_MCP_PICKER_PURPOSE_CODE,

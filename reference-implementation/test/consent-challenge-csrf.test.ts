@@ -154,6 +154,34 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
     };
     const initialCount = await countGrantPackagesForOwner();
 
+    for (const accessMode of ["one_time", "banana"]) {
+      await t.test(`unsupported access mode ${accessMode} cannot issue a grant`, async () => {
+        const response = await fetch(`${endpoint}/accept`, {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/json", cookie: session },
+          body: JSON.stringify({
+            ...body,
+            access_mode: accessMode,
+            decision_digest: computeHostedMcpDecisionDigest({
+              clientId: client.client_id,
+              accessMode,
+              grantExpiry: model.grantExpiry.defaultId,
+              sources: [{ sourceKey: source.id, streamNames: [stream.name] }],
+            }),
+          }),
+        });
+        assert.equal(response.status, 400, await response.clone().text());
+        const error = await response.json() as { error: string; error_description: string };
+        assert.equal(error.error, "invalid_request");
+        assert.equal(error.error_description, "access_mode must be 'single_use' or 'continuous'");
+        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(
+          getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status,
+          "pending",
+        );
+      });
+    }
+
     for (const contentType of ["text/plain", "application/x-www-form-urlencoded"]) {
       await t.test(
         `${contentType} is rejected without a valid CSRF pair and leaves the challenge pending`,

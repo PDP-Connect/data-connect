@@ -140,7 +140,7 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.getByText(/· not verified$/));
+  assert.ok(view.getByText("not verified", { exact: true }));
   assertPlainCopy(view.container);
 });
 
@@ -889,6 +889,7 @@ test("operator registration names the server as the verifier", () => {
   const registered = buildConsentDemoModel("normal");
   registered.client.trust = "verified";
   registered.client.domain = "app.example";
+  registered.client.returnTo = "return.example";
   const view = render(
     createElement(ConsentScreen, {
       model: registered,
@@ -897,7 +898,8 @@ test("operator registration names the server as the verifier", () => {
     })
   );
   assert.equal(view.queryByText("Verified"), null);
-  assert.ok(view.getByText(/· Verified by this server$/));
+  assert.ok(view.getByText("Verified by this server", { exact: true }));
+  assert.equal(view.queryByText(/return\.example · Verified by this server/), null);
   assert.doesNotMatch(view.container.textContent ?? "", /could not confirm/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
@@ -1145,7 +1147,7 @@ test("an unknown client trust value stays unverified", () => {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.ok(view.getByText(/· not verified$/));
+  assert.ok(view.getByText("not verified", { exact: true }));
   assert.match(view.container.textContent ?? "", /could not confirm/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });
