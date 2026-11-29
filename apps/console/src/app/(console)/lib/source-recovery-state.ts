@@ -387,7 +387,7 @@ export function buildRecoveryPanelViewModel(
     blocker: blockerFor(step, nextEligibleAt),
     evidence,
     nextEligibleAt: step === "active" ? null : nextEligibleAt,
-    primarySentence: PRIMARY_SENTENCE[step],
+    primarySentence: !backlog && step === "none" ? "Recovery evidence unavailable." : PRIMARY_SENTENCE[step],
     progress,
     step,
   };
