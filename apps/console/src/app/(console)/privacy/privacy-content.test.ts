@@ -48,13 +48,18 @@ test("without a confirmed built-in server Privacy states both storage conditions
   const text = render().querySelector("#where")?.textContent ?? "";
   assert.ok(text.includes("If you use the built-in desktop server"));
   assert.ok(text.includes("If your server uses its own database"));
+  assert.ok(text.includes("PostgreSQL disk and backup encryption are managed separately."));
 });
 
 test("Privacy distinguishes future access, copies already read, and retained history", () => {
   const text = render().body.textContent;
   assert.ok(text.includes("It does not delete copies an app already has"));
-  assert.ok(text.includes("keeps activity and run-history records"));
-  assert.ok(text.includes("supplied Docker images disable them by default"));
+  assert.ok(text.includes("keeps activity and run history"));
+  assert.ok(text.includes("The server downloads models only when the operator enables model downloads."));
+  assert.ok(text.includes("A tool holding your owner access token can read records as you, without app-specific approvals. Keep it private."));
+  assert.ok(text.includes("A successful delete removes collected records and the schedule for that data source"));
+  assert.ok(text.includes("DataConnect won't delete a source while a sync is running."));
+  assert.ok(text.includes("After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain."));
   for (const words of ["Hugging Face", "[F", "records and sync history"]) {
     assert.equal(text.includes(words), false);
   }

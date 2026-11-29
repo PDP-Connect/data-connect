@@ -17,8 +17,9 @@ const sections = [
       "For the built-in desktop server, DataConnect stores the database key in your operating system's secret store when it can. Otherwise it saves the key in a file in its app folder. Browser sign-in profiles and logs are separate from the encrypted records database.",
       "A separate server can use a database file or PostgreSQL, a database service. DataConnect does not set up encryption for that database service's disks or backups. The person running it controls those protections.",
       "Some source sign-in details are encrypted with a server key before storage. The server uses that key when it needs those details.",
-      "A tool with an owner access token—a key that lets it act as you—can read all your records through DataConnect. Keep that token private.",
-      "Disconnecting a source stops future collection; records already collected remain. Deleting the source removes its collected records and schedule, but keeps activity and run-history records. DataConnect also tries to remove its saved browser sign-in profile.",
+      "A tool holding your owner access token can read records as you, without app-specific approvals. Keep it private.",
+      "Disconnecting a source stops future collection; records already collected remain. A successful delete removes collected records and the schedule for that data source, but keeps activity and run history. DataConnect won't delete a source while a sync is running.",
+      "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
       "The recovery kit restores keys. It does not contain a backup of your records.",
     ],
   },
@@ -30,7 +31,7 @@ const sections = [
       "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your collected records.",
       "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
       "Downloading collection software contacts GitHub's package service. Downloading a browser for collection contacts the browser download service.",
-      "Model downloads depend on server settings. The built-in desktop server and the supplied Docker images disable them by default.",
+      "The server downloads models only when the operator enables model downloads.",
     ],
   },
 ] as const;
@@ -59,6 +60,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
             <p>
               If your server uses its own database, your records are stored in the database configured for your server.
               That database may run on a separate computer. Its protection depends on how it is set up.
+              PostgreSQL disk and backup encryption are managed separately.
             </p>
           </>
         )}
