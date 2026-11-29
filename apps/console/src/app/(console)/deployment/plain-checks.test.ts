@@ -95,3 +95,15 @@ test("every check that needs attention names a step", () => {
     }
   }
 });
+
+for (const state of [null, "building"] as const) {
+  test(`storage with index state ${state} cannot claim everything is working`, () => {
+    const model = buildServerPractice("fine")!;
+    const rows = plainServerChecks({ ...model.inputs, vectorIndexState: state }, model.address, model.probe);
+    const storage = rows.find(row => row.name === "Storage")!;
+    assert.equal(storage.status, "warn");
+    assert.doesNotMatch(storage.sentence, /stored and indexed/);
+    assert.doesNotMatch(checksHeadline(rows), /Everything is working/);
+    assert.ok(storage.action || storage.href);
+  });
+}

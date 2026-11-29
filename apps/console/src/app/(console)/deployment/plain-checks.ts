@@ -62,7 +62,7 @@ export function plainServerChecks(
     },
     {
       name: "Storage",
-      status: inputs.vectorIndexState === "stale" ? "warn" : "ok",
+      status: inputs.vectorIndexState === "stale" || inputs.vectorIndexState === "building" || (inputs.vectorIndexKind !== null && inputs.vectorIndexState === null) ? "warn" : "ok",
       sentence:
         inputs.vectorIndexState === "building"
           ? "The search index is being rebuilt. Search may miss recent records until it finishes."
@@ -71,8 +71,12 @@ export function plainServerChecks(
             : inputs.vectorIndexKind === null &&
                 inputs.vectorIndexState === null
               ? "Your data is stored. A search index has not been set up yet."
-              : "Your data is stored and indexed.",
-      ...(inputs.vectorIndexState === "stale"
+              : inputs.vectorIndexState === null
+                ? "Your data is stored. DataConnect could not check the search index."
+                : "Your data is stored and indexed.",
+      ...(inputs.vectorIndexState === "building"
+        ? { action: "Check again.", href: "/deployment" }
+        : inputs.vectorIndexState === "stale" || (inputs.vectorIndexKind !== null && inputs.vectorIndexState === null)
         ? { action: "Restart DataConnect." }
         : {}),
     },
