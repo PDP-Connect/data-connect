@@ -35,7 +35,7 @@ import { IcInput } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -229,28 +229,59 @@ function StreamRow({
   stream: ConsentStreamModel;
 }) {
   const [limiting, setLimiting] = useState(false);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [descriptionClamped, setDescriptionClamped] = useState(false);
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const kindSummaryRef = useRef<HTMLDivElement>(null);
   const rangeKey = stream.id;
   const tickId = `consent-${stream.id}-tick`;
+  const labelId = `consent-${stream.id}-label`;
+  const descriptionId = `consent-${stream.id}-description`;
   const sinceInputId = `consent-${stream.id}-since`;
   const untilInputId = `consent-${stream.id}-until`;
   const range = ranges[rangeKey] ?? { since: "", until: "" };
+
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    const summary = kindSummaryRef.current;
+    if (!description || !summary || descriptionExpanded) return;
+    let active = true;
+    const measure = () => {
+      if (active && summary.clientWidth > 0) {
+        // Use the full row so the More button cannot create its own overflow.
+        setDescriptionClamped(description.scrollWidth > summary.clientWidth);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(summary);
+    document.fonts?.ready.then(measure);
+    return () => { active = false; observer.disconnect(); };
+  }, [descriptionExpanded, stream.sentence]);
 
   return (
     <div className={styles.streamRow}>
       <input
         id={tickId}
-        aria-label={`Share ${stream.label} from ${source.name}, ${sourceAccountLabel(source.name, source.account) || source.connectionId || source.id}`}
+        aria-labelledby={labelId}
+        aria-describedby={descriptionId}
         checked={selected}
         onChange={onToggle}
         type="checkbox"
       />
       <div className={styles.streamContent}>
-        <div className={styles.kindSummary}>
+        <div className={styles.kindSummary} ref={kindSummaryRef}>
           <label className={styles.kindLabel} htmlFor={tickId}>
-            <span>{stream.label}</span>
-            <span className={styles.kindDescription}>{plainCopy(stream.sentence)}</span>
+            <span id={labelId}>{stream.label}</span>
+            <span className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</span>
           </label>
-          {stream.sentence.length > 40 ? <details className={styles.description}><summary aria-label={`More about ${stream.label}`}>More</summary></details> : null}
+          {descriptionClamped || descriptionExpanded ? <button
+            aria-controls={descriptionId}
+            aria-expanded={descriptionExpanded}
+            className={styles.description}
+            onClick={() => setDescriptionExpanded(expanded => !expanded)}
+            type="button"
+          >{descriptionExpanded ? "Less" : "More"}</button> : null}
         </div>
         {selected ? (
           <Button tone="link"
