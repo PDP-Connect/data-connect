@@ -18,7 +18,7 @@
 
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { AriaAttributes, ReactNode } from "react";
 
 type Trailing =
   | { time: ReactNode; action?: never; control?: never }
@@ -26,7 +26,7 @@ type Trailing =
   | { time?: never; action?: never; control: ReactNode }
   | { time?: never; action?: never; control?: never };
 
-export type RowProps = Trailing & {
+export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   name: ReactNode;
   second?: ReactNode;
   mark?: ReactNode;
@@ -89,6 +89,7 @@ export function Row(props: RowProps) {
     "data-row": label,
     "data-testid": testId,
     "data-tone": tone,
+    "aria-current": props["aria-current"],
   };
   const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
