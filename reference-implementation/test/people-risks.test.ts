@@ -1,0 +1,548 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Several people on one install: the places where the wrong person succeeds.
+ *
+ * Person A is the configured owner. Person B is a second person with a real
+ * session. Every test asserts what the product SHOULD do when B acts on A's
+ * thing. Entries in `fixtures/people/people-tests.json` say which of them are
+ * red today (`known_red`, with the slice that fixes it) and which already hold
+ * (`green_guard`). See `helpers/people/known-red.ts` for the ratchet.
+ *
+ * FACTS §7 numbers the places P1 to P10. The password (P5) and push (P6)
+ * places run their own worlds in `people-risk-password.test.ts` and
+ * `people-risk-push.test.ts`, because each needs a different server set-up.
+ */
+
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before } from "node:test";
+
+import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
+import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
+import {
+	actAs,
+	credentialActor,
+	personActor,
+} from "./helpers/people/actors.ts";
+import {
+	type ConsoleHarness,
+	startConsoleHarness,
+} from "./helpers/people/console-harness.ts";
+import {
+	peopleTest,
+	registerCompletenessCheck,
+} from "./helpers/people/known-red.ts";
+import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+
+
+let world: PeopleWorld;
+let consoleHarness: ConsoleHarness;
+
+before(async () => {
+	world = await startPeopleWorld();
+	consoleHarness = await startConsoleHarness(world);
+});
+
+after(async () => {
+	await world.close();
+});
+
+const A = () => world.people.A;
+const B = () => world.people.B;
+const asB = () => actAs(world, personActor(world, "B"));
+
+/** Names from A's objects that must never appear in an answer given to B. */
+function leakedFromA(text: string): string[] {
+	const a = A();
+	return [
+		a.connectionId,
+		a.collector.connectorInstanceId,
+		a.recordKey,
+		"private to a",
+		a.runs.running,
+		a.runs.finished,
+		a.webhook.subscriptionId,
+		a.app.grantId,
+	].filter((needle) => text.includes(needle));
+}
+
+// P1. The console keeps one owner bearer for the whole process. B passes the
+// session check and is then handed whatever bearer is cached.
+peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () =>
+		consoleHarness.ownerToken.getOwnerToken(),
+	);
+	const tokenForB = await consoleHarness.asRequest("B", () =>
+		consoleHarness.ownerToken.getOwnerToken(),
+	);
+	const response = await fetch(`${world.rsUrl}/v1/owner/connections`, {
+		headers: {
+			Accept: "application/json",
+			Authorization: `Bearer ${tokenForB}`,
+		},
+	});
+	const text = await response.text();
+	assert.equal(
+		response.status,
+		200,
+		`control: the bearer the console gave B's request must read connections at all, got ${response.status}`,
+	);
+	const seen = leakedFromA(text);
+	assert.equal(
+		seen.length,
+		0,
+		`the console gave B's request a bearer that reads A's connections: ${seen.join(", ")}`,
+	);
+	assert.ok(
+		text.includes(B().connectionId),
+		"after the fix, B's bearer must read B's own connection",
+	);
+});
+
+// P2. Consent resolves the configured install owner, not the person signed in.
+// Review and approval are separate handlers, so each is asserted on its own:
+// fixing the review alone must not turn this green.
+peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
+	const pending = A().pendingConsent;
+	const asA = actAs(world, personActor(world, "A"));
+	const own = await asA.as("/consent/review", {
+		body: { request_uri: pending.requestUri },
+		method: "POST",
+	});
+	assert.equal(
+		own.status,
+		200,
+		`control: A must be able to review A's own pending request, got ${own.status}`,
+	);
+	const revision = (own.body as { approval_review_revision?: string })
+		.approval_review_revision;
+	assert.ok(revision, "control: A's review must return a revision");
+	const refused = (status: number) => [401, 403, 404].includes(status);
+
+	const review = await asB().as("/consent/review", {
+		body: { request_uri: pending.requestUri },
+		method: "POST",
+	});
+	assert.ok(
+		refused(review.status),
+		`B reviewed A's pending request over A's connection (review ${review.status})`,
+	);
+	const approve = await asB().as("/consent/approve", {
+		body: {
+			approval_review_revision: revision,
+			request_uri: pending.requestUri,
+		},
+		method: "POST",
+	});
+	assert.ok(
+		refused(approve.status),
+		`B approved A's pending request over A's connection with A's review revision (approve ${approve.status})`,
+	);
+});
+
+// P3. The MCP authorize path reads `req.ownerAuth`, which the cookie path does
+// not set, so it falls back to the default owner and offers A's connections.
+peopleTest(
+	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
+	async () => {
+		const redirectUri = "https://client.example.test/cb";
+		const registered = await fetch(`${world.asUrl}/oauth/register`, {
+			body: JSON.stringify({
+				application_type: "web",
+				client_name: "People test client",
+				grant_types: ["authorization_code"],
+				redirect_uris: [redirectUri],
+				response_types: ["code"],
+				token_endpoint_auth_method: "none",
+			}),
+			headers: { "Content-Type": "application/json" },
+			method: "POST",
+		});
+		const { client_id: clientId } = (await registered.json()) as {
+			client_id: string;
+		};
+		const { createHash, randomBytes } = await import("node:crypto");
+		const challenge = createHash("sha256")
+			.update(randomBytes(32).toString("base64url"))
+			.digest("base64url");
+		const query = new URLSearchParams({
+			client_id: clientId,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+			redirect_uri: redirectUri,
+			response_type: "code",
+			state: "people",
+		});
+		const authorize = await asB().as(`/oauth/authorize?${query}`);
+		const location = authorize.headers.get("location") ?? "";
+		const challengeId = new URL(location, world.asUrl).searchParams.get(
+			"challenge",
+		);
+		assert.ok(
+			challengeId,
+			`authorize as B must park a consent challenge, got ${authorize.status}`,
+		);
+		const model = await asB().as(
+			`/oauth/authorize/consent-challenges/${challengeId}`,
+		);
+		assert.equal(
+			model.status,
+			200,
+			`control: B must be able to read the consent picker, got ${model.status}`,
+		);
+		const seen = leakedFromA(model.text);
+		assert.equal(
+			seen.length,
+			0,
+			`the authorize picker offered B a connection that is A's: ${seen.join(", ")}`,
+		);
+		assert.ok(
+			model.text.includes(B().connectionId),
+			"after the fix, B's picker must offer B's own connection",
+		);
+	},
+);
+
+// P4. History and audit reads have no acting-person filter. Lists, details
+// and timelines are separate handlers, so each is read on its own.
+peopleTest(
+	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
+	async () => {
+		const a = A();
+		const asA = actAs(world, personActor(world, "A"));
+		const lists = ["/_ref/runs", "/_ref/traces", "/_ref/grants"];
+		const details = [
+			`/_ref/runs/${a.runs.finished}`,
+			`/_ref/runs/${a.runs.finished}/timeline`,
+			`/_ref/grants/${a.app.grantId}/timeline`,
+		];
+		for (const path of [...lists, ...details]) {
+			const own = await asA.as(path);
+			assert.equal(
+				own.status,
+				200,
+				`control: A must read ${path}, got ${own.status}`,
+			);
+		}
+		for (const path of lists) {
+			const own = await asB().as(path);
+			assert.equal(
+				own.status,
+				200,
+				`control: B must read their own ${path}, got ${own.status}`,
+			);
+		}
+		const leaks: string[] = [];
+		for (const path of [...lists, ...details]) {
+			const response = await asB().as(path);
+			for (const needle of leakedFromA(response.text)) {
+				leaks.push(`${path} -> ${needle}`);
+			}
+		}
+		assert.equal(
+			leaks.length,
+			0,
+			`B's session read A's activity: ${leaks.join("; ")}`,
+		);
+	},
+);
+
+// P7. The token-reveal flow store is a process-wide map keyed by flow id.
+peopleTest(
+	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
+	async () => {
+		const { bootstrap } = consoleHarness;
+		const flow = await consoleHarness.asRequest("A", async () => {
+			const started = await bootstrap.startOwnerBootstrapFlow(
+				bootstrap.DASHBOARD_BOOTSTRAP_CLIENT_ID,
+				"people test token",
+			);
+			await bootstrap.approveOwnerBootstrapFlow(started.flowId, A().subject);
+			return bootstrap.exchangeOwnerBootstrapToken(started.flowId);
+		});
+		assert.ok(flow.token, "set-up: A's flow must have issued a token");
+		const seenByB = await consoleHarness.asRequest("B", async () =>
+			bootstrap.getOwnerBootstrapFlow(flow.flowId),
+		);
+		assert.ok(
+			!seenByB?.token,
+			"B's request read the bearer A just issued, because flow ids carry no owner check",
+		);
+		const takenByB = await consoleHarness
+			.asRequest("B", async () => bootstrap.exchangeOwnerBootstrapToken(flow.flowId))
+			.catch(() => null);
+		assert.ok(
+			!takenByB?.token,
+			"B's request took the bearer A's flow issued, because flow ids carry no owner check",
+		);
+		const own = await consoleHarness.asRequest("B", async () => {
+			const started = await bootstrap.startOwnerBootstrapFlow(
+				bootstrap.DASHBOARD_BOOTSTRAP_CLIENT_ID,
+				"people test own token",
+			);
+			await bootstrap.approveOwnerBootstrapFlow(started.flowId, B().subject);
+			return bootstrap.exchangeOwnerBootstrapToken(started.flowId);
+		});
+		assert.ok(own.token, "after the fix, B's own flow must still issue B's token");
+	},
+);
+
+// P8. The webhook list passes client, grant and status filters, never a
+// person. List, detail and disable are separate handlers.
+peopleTest(
+	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",
+	async () => {
+		const subscriptionId = A().webhook.subscriptionId;
+		const asA = actAs(world, personActor(world, "A"));
+		const ownList = await asA.as("/_ref/event-subscriptions");
+		assert.equal(ownList.status, 200, "control: A must list her webhooks");
+		assert.ok(
+			ownList.text.includes(subscriptionId),
+			"control: A's list must show A's webhook",
+		);
+		const response = await asB().as("/_ref/event-subscriptions");
+		assert.equal(response.status, 200);
+		const seen = leakedFromA(response.text);
+		assert.equal(
+			seen.length,
+			0,
+			`B's webhook list shows A's subscriptions: ${seen.join(", ")}`,
+		);
+		const detail = await asB().as(
+			`/_ref/event-subscriptions/${subscriptionId}`,
+		);
+		assert.ok(
+			[403, 404].includes(detail.status),
+			`B's webhook detail shows A's subscription (status ${detail.status})`,
+		);
+		const before = (await asA.as(`/_ref/event-subscriptions/${subscriptionId}`))
+			.text;
+		const disable = await asB().as(
+			`/_ref/event-subscriptions/${subscriptionId}/disable`,
+			{ body: {}, method: "POST" },
+		);
+		const after = (await asA.as(`/_ref/event-subscriptions/${subscriptionId}`))
+			.text;
+		assert.ok(
+			[403, 404].includes(disable.status) && after === before,
+			`B's request disabled A's webhook (status ${disable.status})`,
+		);
+	},
+);
+
+// P11. The schedule list reads every connection's schedule, not the signed-in
+// person's. Each person lists schedules to manage their own sources.
+peopleTest(
+	"P11-schedule-list-shows-only-the-signed-in-persons-schedules",
+	async () => {
+		const asA = actAs(world, personActor(world, "A"));
+		const ownList = await asA.as("/_ref/schedules");
+		assert.equal(ownList.status, 200, "control: A must list her schedules");
+		assert.ok(
+			ownList.text.includes(A().connectionId),
+			"control: A's list must show A's schedule",
+		);
+		const response = await asB().as("/_ref/schedules");
+		assert.equal(response.status, 200);
+		assert.ok(
+			response.text.includes(B().connectionId),
+			"control: B's list must show B's own schedule",
+		);
+		const seen = leakedFromA(response.text);
+		assert.equal(
+			seen.length,
+			0,
+			`B's schedule list shows A's schedules: ${seen.join(", ")}`,
+		);
+	},
+);
+
+// P12. The resource server's webhook routes act for one trusted owner agent,
+// the same for every person's owner token, so subscriptions are not per person.
+peopleTest(
+	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+	async () => {
+		const aToken = actAs(
+			world,
+			credentialActor("A", A().subject, "owner_token"),
+		);
+		const bToken = actAs(
+			world,
+			credentialActor("B", B().subject, "owner_token"),
+		);
+		const created = await aToken.rs("/v1/event-subscriptions", {
+			body: { callback_url: "https://hook.example.invalid/p12-a" },
+			method: "POST",
+		});
+		assert.equal(created.status, 201, "control: A must create her webhook");
+		const id = (created.body as { subscription_id: string }).subscription_id;
+		const own = await aToken.rs("/v1/event-subscriptions");
+		assert.ok(own.text.includes(id), "control: A's list must show her webhook");
+		const list = await bToken.rs("/v1/event-subscriptions");
+		assert.equal(list.status, 200);
+		assert.ok(!list.text.includes(id), "B's webhook list shows A's webhook");
+		const detail = await bToken.rs(`/v1/event-subscriptions/${id}`);
+		assert.ok(
+			[403, 404].includes(detail.status),
+			`B reads A's webhook (status ${detail.status})`,
+		);
+		const removed = await bToken.rs(`/v1/event-subscriptions/${id}`, {
+			method: "DELETE",
+		});
+		assert.ok(
+			[403, 404].includes(removed.status),
+			`B deleted A's webhook (status ${removed.status})`,
+		);
+	},
+);
+
+// P9. Records, blobs and search sit behind connection ownership, not row
+// owner filters. The session-side explorer skips that check.
+peopleTest(
+	"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections",
+	async () => {
+		const leaks: string[] = [];
+		const paths = [
+			"/_ref/explore/records?stream=messages&connector_id=gmail",
+			`/_ref/explore/records?stream=messages&connector_id=gmail&connector_instance_id=${A().connectionId}`,
+			`/_ref/records/timeline?connector_id=gmail&connector_instance_id=${A().connectionId}`,
+		];
+		const own = await actAs(world, personActor(world, "A")).as(paths[0] as string);
+		assert.equal(own.status, 200, `control: A must read the explorer, got ${own.status}`);
+		assert.ok(
+			own.text.includes(A().recordKey),
+			"control: A's explorer must show A's own record",
+		);
+		const ownB = await asB().as(
+			`/_ref/explore/records?stream=messages&connector_id=gmail&connector_instance_id=${B().connectionId}`,
+		);
+		assert.equal(ownB.status, 200, `control: B must read their own explorer, got ${ownB.status}`);
+		for (const path of paths) {
+			const response = await asB().as(path);
+			for (const needle of leakedFromA(response.text)) {
+				leaks.push(`${path.split("?")[0]} -> ${needle}`);
+			}
+		}
+		assert.equal(
+			leaks.length,
+			0,
+			`B's session read A's records: ${leaks.join("; ")}`,
+		);
+	},
+);
+
+// P9, resource-server side. Already enforced: the owner-token read path
+// resolves the connection's owner and refuses another person's.
+peopleTest(
+	"P9b-owner-token-record-reads-refuse-another-persons-connection",
+	async () => {
+		const bToken = actAs(
+			world,
+			credentialActor("B", B().subject, "owner_token"),
+		);
+		const a = A();
+		const aToken = actAs(
+			world,
+			credentialActor("A", a.subject, "owner_token"),
+		);
+		const ownReads = [
+			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+		];
+		for (const path of ownReads) {
+			const own = await aToken.rs(path);
+			assert.equal(own.status, 200, `control: A's own read ${path} gave ${own.status}`);
+		}
+		const bOwn = await bToken.rs(
+			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${B().connectionId}`,
+		);
+		assert.equal(bOwn.status, 200, `control: B's own read gave ${bOwn.status}`);
+		const reads = [
+			`/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/streams/messages/records/${a.recordKey}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+			`/v1/blobs/${a.blobId}?connector_id=gmail&connector_instance_id=${a.connectionId}`,
+		];
+		for (const path of reads) {
+			const response = await bToken.rs(path);
+			assert.ok(
+				response.status === 403 || response.status === 404,
+				`${path} gave ${response.status}`,
+			);
+			assert.deepEqual(
+				leakedFromA(response.text).filter((n) => n !== a.connectionId),
+				[],
+				`${path} leaked A's data`,
+			);
+		}
+		const ownSearch = await aToken.rs("/v1/search?q=private");
+		assert.ok(
+			ownSearch.text.includes(a.recordKey),
+			"control: A's search must find A's indexed record",
+		);
+		const search = await bToken.rs("/v1/search?q=private");
+		assert.equal(search.status, 200);
+		assert.ok(
+			search.text.includes("msg_b_1"),
+			"control: B's search must find B's own indexed record",
+		);
+		assert.ok(
+			!search.text.includes(a.recordKey),
+			"B's search returned A's record",
+		);
+	},
+);
+
+// P10. Host and collector state is keyed by source instance and connection,
+// which are unique per person's connection, so two people sharing an OS user
+// do not collide. The Rust host credential and vault are not reachable from
+// this harness (see the manifest entry).
+peopleTest(
+	"P10-collector-queues-and-browser-profiles-do-not-cross-people",
+	async () => {
+		const stateRoot = await mkdtemp(join(tmpdir(), "pdpp-people-state-"));
+		try {
+			const queueA = canonicalCollectorQueuePath({
+				connectorId: "claude-code",
+				sourceInstanceId: A().collector.sourceInstanceId,
+				stateRoot,
+			});
+			const queueB = canonicalCollectorQueuePath({
+				connectorId: "claude-code",
+				sourceInstanceId: B().collector.sourceInstanceId,
+				stateRoot,
+			});
+			assert.notEqual(
+				queueA,
+				queueB,
+				"two people's collectors must not share a queue file",
+			);
+
+			const profileRoot = join(stateRoot, "profiles");
+			for (const person of [A(), B()]) {
+				await mkdir(join(profileRoot, `chromium__${person.connectionId}`), {
+					recursive: true,
+				});
+			}
+			const purge = await purgeLocalBrowserProfiles(
+				profileRoot,
+				B().connectionId,
+			);
+			assert.equal(purge.status, "purged");
+			assert.deepEqual(
+				await readdir(profileRoot),
+				[`chromium__${A().connectionId}`],
+				"B's purge removed only B's profile",
+			);
+		} finally {
+			await rm(stateRoot, { force: true, recursive: true });
+		}
+	},
+);
+
+registerCompletenessCheck("people-risks.test.ts");
