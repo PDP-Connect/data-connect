@@ -25,6 +25,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const MARKED_AT = "2026-11-29T10:00:00.000Z";
 
 async function assertBlockedConnectors(mark: (connector: string, instance: string) => Promise<void>, nullPark: (instance: string) => Promise<void>): Promise<void> {
@@ -61,7 +62,7 @@ test("blocked connectors: failing repeatedly, parked, and legacy NULL-parked (SQ
   }
 });
 
-test("blocked connectors: failing repeatedly, parked, and legacy NULL-parked (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, async () => {
+test("blocked connectors: failing repeatedly, parked, and legacy NULL-parked (PostgreSQL)", { skip: POSTGRES_SKIP }, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_blocked_connectors_${randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {

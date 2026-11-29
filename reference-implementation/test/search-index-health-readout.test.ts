@@ -19,6 +19,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const NOW = new Date("2026-11-29T12:00:00.000Z");
 const FIVE_MINUTES_AGO = "2026-11-29T11:55:00.000Z";
 const TWO_HOURS_AGO = "2026-11-29T10:00:00.000Z";
@@ -76,7 +77,7 @@ test("search index health reads real progress and blocked scopes (SQLite)", asyn
   }
 });
 
-test("search index health reads real progress and blocked scopes (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, async () => {
+test("search index health reads real progress and blocked scopes (PostgreSQL)", { skip: POSTGRES_SKIP }, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_index_health_${randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
