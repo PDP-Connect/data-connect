@@ -778,3 +778,21 @@ test("listed account summaries refer to the rows without repeating their names",
   for(const name of names) assert.ok(initialSummary.includes(name));
  }
 });
+
+test("single final approve requires browser confirmation while deny stays independent", async () => {
+ const {createRequire}=await import("node:module");
+ type Form = {checkValidity():boolean;querySelectorAll(selector:string):Array<{getAttribute(name:string):string|null}>};
+ type Tick = {form:Form|null;checked:boolean};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string)=>{window:{document:{querySelector<T>(selector:string):T|null};close():void}}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>`<form action="${a.action}">${(a.hidden||[]).map(h=>`<input type="hidden" name="${h.name}" value="${h.value}">`).join("")}<button>${a.label}</button></form>`).join("")};
+ const dom=new JSDOM(renderPendingGrantConsentHtml(PENDING,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]));
+ try {
+  const doc=dom.window.document,allow=doc.querySelector<Form>('form[action="/consent/approve"]')!,deny=doc.querySelector<Form>('form[action="/consent/deny"]')!;
+  assert.ok(allow);assert.equal(allow.checkValidity(),false);
+  const tick=doc.querySelector<Tick>('[name="confirm_reviewed_decision"]')!;
+  assert.equal(tick.form,allow);assert.equal(deny.checkValidity(),true);
+  tick.checked=true;assert.equal(allow.checkValidity(),true);
+  assert.deepEqual([...allow.querySelectorAll('input[type="hidden"]')].map(e=>[e.getAttribute("name"),e.getAttribute("value")]),[["approval_review_revision","review-revision"],["request_uri","request-uri"]]);
+ } finally {dom.window.close();}
+});

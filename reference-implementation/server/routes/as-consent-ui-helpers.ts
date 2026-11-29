@@ -1164,7 +1164,7 @@ export function createConsentSourceNameLookup(
     let displayConnectorId = connectorId;
     let manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
     if (matchSourceDeclaration && !declares(manifest)) manifest = null;
-    // A reviewed batch source never searches other manifests; it only refuses one that declares a different source.
+    // Refuse a different source; when matching a frozen declaration, search registered manifests by exact source ID and kind.
     if (sourceKind && manifest?.source_declaration?.source && !declares(manifest)) manifest = null;
     if (!manifest && matchSourceDeclaration) {
       // A source declaration may use a different ID from its storage connector.
@@ -2690,15 +2690,10 @@ function buildSingleConsentActions({
     ? [{ name: "approval_review_revision", value: pending.reviewRevision }]
     : [];
   const allowAction = pending.reviewRevision
-    ? ui.renderActionRow([
-        {
-          action: "/consent/approve",
-          hidden: [...csrfHidden, ...reviewHidden, { name: "request_uri", value: requestUri }],
-          label: "Allow",
-          method: "POST",
-          variant: "primary",
-        },
-      ])
+    ? `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed decision">
+${hiddenInputs([...csrfHidden, ...reviewHidden, { name: "request_uri", value: requestUri }], ui)}
+<button type="submit" class="hosted-ui-button" data-variant="primary">Allow</button>
+</form>`
     : `<form class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Finalize consent review">
 ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
 ${
@@ -2717,7 +2712,7 @@ ${
       variant: "ghost",
     },
   ]);
-  return renderConsentActionPair([allowAction, denyAction].join("\n"));
+  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "");
 }
 
 function reviewedSourceName(review: SingleApprovalReviewArtifact, accounts = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))]): string {

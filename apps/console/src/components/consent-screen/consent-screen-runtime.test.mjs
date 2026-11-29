@@ -765,17 +765,39 @@ test("Choose fields and dates hides narrowing until pressed and preserves the de
   assert.equal(JSON.stringify(decisions[0]), JSON.stringify(decisions[1]));
 });
 
- test("bulk tick with search selects only shown accounts", async () => {
-  const sample = structuredClone(buildConsentDemoModel("normal"));
-  sample.sources = Array.from({length: 9}, (_, i) => ({...sample.sources[0], id: `account-${i}`, account: `person-${i}`, streams: sample.sources[0].streams.map(s => ({...s, id: `account-${i}:${s.name}`}))}));
-  let posted;
-  const view = render(createElement(ConsentScreen, {model: sample, acceptAction: async d => {posted=d; return {ok:false,message:"captured"}}, rejectAction: async () => ({ok:true,redirectUrl:""})}));
-  fireEvent.change(view.getByRole("searchbox"), {target:{value:"person-0"}});
-  const bulk = view.getAllByRole("checkbox").find(e => !e.getAttribute("aria-label")?.startsWith("Share"));
-  fireEvent.click(bulk);
-  await act(async () => fireEvent.click(view.getByRole("button", {name:"Allow"})));
-  assert.deepEqual(posted.sources.map(s=>s.sourceId), ["account-0"]);
- });
+test("bulk search unticks only Alice and reports hidden Bob", async () => {
+ const sample=structuredClone(buildConsentDemoModel("normal"));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:i===0?"Alice":i===1?"Bob":`Person ${i}`,streams:sample.sources[0].streams.map(s=>({...s,id:`account-${i}:${s.name}`}))}));
+ let posted;
+ const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async d=>{posted=d;return {ok:false,message:"captured"}},rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ fireEvent.click(view.getByRole("checkbox",{name:/Share data from Spotify, Alice/}));
+ fireEvent.click(view.getByRole("checkbox",{name:/Share data from Spotify, Bob/}));
+ fireEvent.change(view.getByRole("searchbox"),{target:{value:"Alice"}});
+ fireEvent.click(view.getByRole("checkbox",{name:"All 1 shown"}));
+ assert.ok(view.getByText("1 more ticked, not shown."));
+ await act(async()=>fireEvent.click(view.getByRole("button",{name:"Allow"})));
+ assert.deepEqual(posted.sources.map(s=>s.sourceId),["account-1"]);
+ fireEvent.click(view.getByRole("button",{name:"Show all"}));
+ assert.equal(view.getByRole("searchbox").value,"");
+ assert.equal(view.queryByText(/more ticked, not shown/),null);
+});
+
+test("search announces its active account, restores focus and disables empty bulk", () => {
+ const sample=structuredClone(buildConsentDemoModel("normal"));
+ sample.sources=Array.from({length:9},(_,i)=>({...sample.sources[0],id:`account-${i}`,account:`Person ${i}`}));
+ const view=render(createElement(ConsentScreen,{model:sample,acceptAction:async()=>({ok:false,message:"captured"}),rejectAction:async()=>({ok:true,redirectUrl:""})}));
+ const search=view.getByRole("searchbox");search.focus();
+ fireEvent.keyDown(search,{key:"ArrowDown"});
+ assert.match(view.getByRole("status").textContent,/Spotify, Person 0.*Enter ticks it/);
+ fireEvent.keyDown(search,{key:"Enter"});
+ assert.match(view.getByRole("status").textContent,/Enter unticks it/);
+ assert.equal(document.activeElement,search);
+ fireEvent.change(search,{target:{value:"no-such-account"}});
+ assert.equal(view.getByRole("checkbox",{name:"All 0 shown"}).disabled,true);
+ const clear=view.getByRole("button",{name:"Clear search"});clear.focus();fireEvent.click(clear);
+ assert.equal(document.activeElement,search);
+ assert.equal(search.value,"");
+});
 
 test("grouped accounts retain separate choices and account accessible names", async () => {
  const sample = structuredClone(buildConsentDemoModel("normal"));
@@ -807,3 +829,14 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
  assert.ok(!view.queryByText("cin-private-0"));
  assert.ok(view.getByText("Account id cin-private-0"));
 });
+ test("bulk tick with search selects only shown accounts", async () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  sample.sources = Array.from({length: 9}, (_, i) => ({...sample.sources[0], id: `account-${i}`, account: `person-${i}`, streams: sample.sources[0].streams.map(s => ({...s, id: `account-${i}:${s.name}`}))}));
+  let posted;
+  const view = render(createElement(ConsentScreen, {model: sample, acceptAction: async d => {posted=d; return {ok:false,message:"captured"}}, rejectAction: async () => ({ok:true,redirectUrl:""})}));
+  fireEvent.change(view.getByRole("searchbox"), {target:{value:"person-0"}});
+  const bulk = view.getAllByRole("checkbox").find(e => !e.getAttribute("aria-label")?.startsWith("Share"));
+  fireEvent.click(bulk);
+  await act(async () => fireEvent.click(view.getByRole("button", {name:"Allow"})));
+  assert.deepEqual(posted.sources.map(s=>s.sourceId), ["account-0"]);
+ });

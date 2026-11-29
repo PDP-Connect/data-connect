@@ -649,3 +649,6 @@
 .dateInput:not(:focus)::-webkit-datetime-edit { color: transparent; }
 .fieldList > p { margin-bottom: 8px; }
 .fieldOption:has(.fieldRequired) { padding-bottom: 8px; }
+
+.hiddenTicked { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; }
+.hiddenTicked > button { min-height: 44px; }

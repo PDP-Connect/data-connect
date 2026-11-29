@@ -35,7 +35,7 @@ import { IcInput } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -522,6 +522,7 @@ export function ConsentScreen({
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
   const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [expiry, setExpiry] = useState(() => {
     const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
@@ -557,6 +558,14 @@ export function ConsentScreen({
       return text.includes(query);
     });
   }, [model.sources, query]);
+
+  const hiddenTickedCount = model.sources.filter(source => !visibleSources.includes(source) && source.streams.some(stream => selection[source.id]?.[stream.name])).length;
+  const activeSource = visibleSources[activeIndex];
+  function clearSearch() {
+    setSearch("");
+    setActiveIndex(-1);
+    searchRef.current?.focus();
+  }
 
   function toggleStream(sourceId: string, streamName: string) {
     setSelection((prev) => ({
@@ -806,6 +815,7 @@ export function ConsentScreen({
                     <div className={styles.searchRow}>
                       <IcInput
                         aria-label="Find a data source"
+                        ref={searchRef}
                         onChange={(e) => {
                           setSearch(e.target.value);
                           setActiveIndex(-1);
@@ -819,16 +829,16 @@ export function ConsentScreen({
                         <button
                           aria-label="Clear search"
                           className={styles.searchClear}
-                          onClick={() => {
-                            setSearch("");
-                            setActiveIndex(-1);
-                          }}
+                          onClick={clearSearch}
                           type="button"
                         >
                           ×
                         </button>
                       )}
                     </div>
+                    <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                      {activeSource ? `${activeSource.name}, ${sourceAccountLabel(activeSource.name, activeSource.account) || activeSource.connectionId || activeSource.id}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+                    </span>
                     {query ? <div className={styles.searchCount}>
                       {visibleSources.length} of {model.sources.length} data sources match
                     </div> : null}
@@ -838,6 +848,7 @@ export function ConsentScreen({
                   <label className={`${styles.sourceLabel} ${styles.bulkLabel}`}>
                     <input
                       aria-label={query ? `All ${visibleSources.length} shown` : `All ${model.sources.length} data sources`}
+                      disabled={visibleSources.length === 0}
                       checked={visibleSources.length > 0 && visibleSources.every(source => source.streams.every(stream => selection[source.id]?.[stream.name]))}
                       onChange={(event) => {
                         const checked = event.target.checked;
@@ -854,6 +865,10 @@ export function ConsentScreen({
                     {query ? `All ${visibleSources.length} shown` : `All ${model.sources.length} data sources`}
                   </label>
                 ) : null}
+                {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
+                  <span>{hiddenTickedCount} more ticked, not shown.</span>
+                  <button type="button" className={styles.fieldBulkAction} onClick={clearSearch}>Show all</button>
+                </div> : null}
                 {visibleSources.length === 0 && (
                   <div className={styles.searchEmpty}>
                     No data sources match &ldquo;{search}&rdquo;. Clear the search to see everything.
