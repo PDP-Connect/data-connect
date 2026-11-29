@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomBytes } from "node:crypto";
-import { type ClientFilter, type FilterField, compileClientRequestFilters, parseFilterRecordJson, passesClientFilter } from "./client-request-filters.ts";
+import {
+  type ClientFilter,
+  compileClientRequestFilters,
+  type FilterField,
+  parseFilterRecordJson,
+  passesClientFilter,
+} from "./client-request-filters.ts";
 
 export interface Schema {
   format?: string;
@@ -86,7 +92,11 @@ export function invalidQueryError(message: string, code = "invalid_request"): Er
  * Other client endpoints continue rejecting filters. Expansion is unsupported
  * for all client grants. Keep these checks independent of current metadata.
  */
-export function rejectUnsupportedClientQuery(tokenKind: string | null | undefined, requestParams: unknown, streamGrant?: StreamGrant): void {
+export function rejectUnsupportedClientQuery(
+  tokenKind: string | null | undefined,
+  requestParams: unknown,
+  streamGrant?: StreamGrant
+): void {
   if (tokenKind !== "client" || !requestParams || typeof requestParams !== "object" || Array.isArray(requestParams)) {
     return;
   }

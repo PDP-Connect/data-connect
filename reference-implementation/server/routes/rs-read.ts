@@ -79,22 +79,34 @@ import {
 } from "../../operations/rs-streams-list/index.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
-import { clientFilterBinding, compileClientRequestFilters, parseClientFilterParameters } from "../client-request-filters.ts";
+import {
+  clientFilterBinding,
+  compileClientRequestFilters,
+  type FilterField,
+  parseClientFilterParameters,
+} from "../client-request-filters.ts";
 import { issueRsCursor, resolveRsCursor } from "../rs-opaque-cursors.ts";
-
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
-function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, params: Record<string, unknown>): void {
+/** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
+function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | undefined) {
   if (tokenInfo.pdpp_token_kind !== "client") {
-    return;
+    return undefined;
   }
   const stream = tokenInfo.grant?.streams?.find((entry) => entry.name === streamName);
-  rejectUnsupportedClientQuery("client", params, stream);
+  return stream?.filter_fields ? stream : undefined;
+}
+
+/**
+ * Validate a client list or aggregate read in Core's error order. A grant
+ * without frozen filter capability keeps the 0.1.0 behavior: every filter is
+ * rejected. A 0.2.0 grant checks fields, then filters, against the grant alone.
+ */
+function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, params: Record<string, unknown>): void {
+  const stream = frozenFilterStream(tokenInfo, streamName);
+  rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, params, stream);
   if (!stream) {
-    throw Object.assign(new Error(`Stream '${streamName}' not in grant`), { code: "grant_stream_not_allowed" });
-  }
-  if (!stream.filter_fields) {
     return;
   }
   parseClientFilterParameters(params.filter);
@@ -184,7 +196,7 @@ interface TokenInfo {
 }
 
 interface GrantStreamLike {
-  readonly filter_fields?: Record<string, import("../client-request-filters.ts").FilterField>;
+  readonly filter_fields?: Record<string, FilterField>;
   readonly fields?: string[];
   readonly instance_ids?: string[] | null;
   readonly name?: string | null;
@@ -1723,7 +1735,8 @@ function buildStreamAggregateDeps(
     validateRequest: (params: Record<string, unknown>) => {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const mStream = manifest?.streams?.find((stream) => stream.name === streamName);
-      ctx.validateRequestedQueryFieldParams(params, tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant?.streams?.find((stream) => stream.name === streamName)?.filter_fields ? undefined : mStream);
+      // A frozen grant is checked against itself, never the current declaration.
+      ctx.validateRequestedQueryFieldParams(params, frozenFilterStream(tokenInfo, streamName) ? undefined : mStream);
     },
   };
 }
@@ -1875,7 +1888,10 @@ function buildRecordsListDeps(
       });
     },
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) =>
-      ctx.validateRequestedQueryFieldParams(params, tokenInfo.pdpp_token_kind === "client" && tokenInfo.grant?.streams?.find((stream) => stream.name === manifestStream?.name)?.filter_fields ? undefined : manifestStream),
+      ctx.validateRequestedQueryFieldParams(
+        params,
+        frozenFilterStream(tokenInfo, manifestStream?.name) ? undefined : manifestStream
+      ),
   };
 }
 
@@ -1920,14 +1936,12 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
 
         validateClientListFilters(tokenInfo, req.params.stream as string, requestParams);
 
-        const cursorContext =
-          tokenInfo.pdpp_token_kind === "client"
-            ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
-            : null;
+        // A 0.2.0 grant binds its cursors to the filters that produced them.
+        const bindCursors = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
+        const cursorContext = bindCursors
+          ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
+          : null;
         const pageCursorContext = { context: cursorContext, changes_since: requestParams.changes_since ?? null };
-        const bindCursors =
-          tokenInfo.pdpp_token_kind === "client" &&
-          Boolean(tokenInfo.grant?.streams?.find((entry) => entry.name === req.params.stream)?.filter_fields);
         if (bindCursors) {
           for (const param of ["cursor", "changes_since"] as const) {
             const token = requestParams[param];

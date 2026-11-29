@@ -279,16 +279,29 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(aggregateDenied.body.error.param, "filter[secret]");
       const aggregateLegacy = await request(`${base}/aggregate?metric=count&filter[status]=active`, legacy.token);
       assert.equal(aggregateLegacy.status, 400);
-      // Freeze the request capability across a current declaration replacement.
+      // Freeze the request capability across a current declaration replacement:
+      // what the source changes, adds or drops after approval does not move it.
       const replacement = structuredClone(native);
-      replacement.source_declaration.streams[0].schema.properties.amount = { type: "string" };
-      Reflect.deleteProperty(replacement.source_declaration.streams[0].query, "range_filters");
+      const replacedStream = replacement.source_declaration.streams[0];
+      replacedStream.schema.properties.amount = { type: "string" };
+      replacedStream.schema.properties.opaque = { type: "string" };
+      replacedStream.schema.properties.region = { type: "string" };
+      replacedStream.query.range_filters = { time: ["gt"] };
       replacement.streams = replacement.source_declaration.streams;
       Object.assign(native, replacement);
       configureNativeManifest(replacement);
       const after = await request(`${base}/records?${filters}`, modern.token);
       assert.equal(after.status, 200, JSON.stringify(after.body));
       assert.equal(after.body.data.length, 2);
+      const addedField = await request(`${base}/records?filter[region]=north`, modern.token);
+      assert.equal(addedField.status, 403, JSON.stringify(addedField.body));
+      assert.equal(addedField.body.error.code, "field_not_granted");
+      const nowScalar = await request(`${base}/records?filter[opaque]=x`, modern.token);
+      assert.equal(nowScalar.status, 400, JSON.stringify(nowScalar.body));
+      assert.equal(nowScalar.body.error.param, "filter[opaque]");
+      const addedOperator = await request(`${base}/records?filter[time][gt]=2026-01-01T00:00:00Z`, modern.token);
+      assert.equal(addedOperator.status, 400, JSON.stringify(addedOperator.body));
+      assert.equal(addedOperator.body.error.param, "filter[time][gt]");
       const afterMetadata = await request(base, modern.token);
       assert.deepEqual(afterMetadata.body.filter_fields, metadata.body.filter_fields);
       assert.deepEqual(afterMetadata.body.field_capabilities, metadata.body.field_capabilities);
@@ -320,6 +333,40 @@ for (const backend of ["sqlite", "postgres"] as const) {
       );
       assert.equal(preciseAggregate.status, 200, JSON.stringify(preciseAggregate.body));
       assert.equal(preciseAggregate.body.value, 1);
+      // Integers past 2^53 compare exactly; a float comparison would match both.
+      const bigRaw = '{"id":"big","status":"active","amount":9007199254740993,"time":"2026-02-01T00:00:00Z"}';
+      await write("big", "active", 0);
+      if (backend === "sqlite") {
+        getDb()
+          .prepare("UPDATE records SET record_json = ? WHERE connector_instance_id = ? AND record_key = ?")
+          .run(bigRaw, instance, "big");
+      } else {
+        await postgresQuery(
+          "UPDATE records SET record_json = $1::jsonb WHERE connector_instance_id = $2 AND record_key = $3",
+          [bigRaw, instance, "big"]
+        );
+      }
+      const big = await request(`${base}/records?filter[amount]=9007199254740993`, modern.token);
+      assert.equal(big.status, 200, JSON.stringify(big.body));
+      assert.deepEqual(
+        big.body.data.map((record) => record.id),
+        ["big"]
+      );
+      const bigNeighbour = await request(`${base}/records?filter[amount]=9007199254740992`, modern.token);
+      assert.equal(bigNeighbour.status, 200, JSON.stringify(bigNeighbour.body));
+      assert.equal(bigNeighbour.body.data.length, 0);
+      // Date-time filters compare instants: an offset spelling of the same
+      // instant matches, and a sub-millisecond difference is kept.
+      await write("fraction", "active", 10, "2026-02-01T00:00:00.0000001Z");
+      const instants = await request(
+        `${base}/records?filter[time][gte]=${encodeURIComponent("2026-02-01T01:00:00.0000001+01:00")}&filter[time][lt]=2026-02-01T00:00:00.0000002Z`,
+        modern.token
+      );
+      assert.equal(instants.status, 200, JSON.stringify(instants.body));
+      assert.deepEqual(
+        instants.body.data.map((record) => record.id),
+        ["fraction"]
+      );
       // A selective filter must find a match that sorts past any internal read batch.
       // The second match sorts past 500 rows, so a filtered read that works in
       // batches must carry its position across a batch boundary.

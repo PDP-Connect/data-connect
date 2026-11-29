@@ -28,7 +28,6 @@
 //     Spec review still pending — see
 //     design-notes/express-5-query-parser-open-question-2026-04-22.md.
 
-import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
@@ -63,6 +62,7 @@ import {
   isRequestValidationEnforced,
   isResponseCanary,
 } from "./contract-validation.ts";
+import { retainClientFilterEntries } from "./client-request-filters.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
 

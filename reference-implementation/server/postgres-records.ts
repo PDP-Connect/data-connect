@@ -11,7 +11,6 @@
  * Spec: openspec/changes/add-postgres-runtime-storage/
  */
 
-import { parseFilterRecordJson, type FilterField } from "./client-request-filters.ts";
 import { createHash } from "node:crypto";
 import {
   buildLimitClampedWarning,
@@ -20,6 +19,7 @@ import {
   projectStorageDisplayName,
   resolveRequestConnectionId,
 } from "./connection-id-request.ts";
+import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 import { assertConnectorInstanceWritableStatus } from "./connector-instance-admission.ts";
 import { crashPoint } from "./crash-point.ts";
 import {

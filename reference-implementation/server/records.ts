@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { parseFilterRecordJson, type FilterField } from "./client-request-filters.ts";
 import { setImmediate as yieldImmediate } from "node:timers/promises";
+import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
