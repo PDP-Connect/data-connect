@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { HOSTED_UI_CSS } from "../server/hosted-ui.ts";
 import { mountHostedUiCss } from "../server/routes/hosted-ui-asset.ts";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 
 const SWAP_FONT = /font-display:\s*swap/;
 const ITALIC_FONT = /font-style:\s*italic/;
@@ -48,8 +49,7 @@ test("hosted fonts serve only content-addressed brand files", async () => {
     assert.match(HOSTED_UI_CSS, ITALIC_FONT);
     assert.match(HOSTED_UI_CSS, TOKEN_FONT_FAMILY);
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await closeHttpServer(server);
   }
 });
 
