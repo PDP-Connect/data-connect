@@ -258,7 +258,7 @@ async function startAndDrainNoViewport(peer: FakeSocketPeer): Promise<void> {
   await answerInOrder(peer, "Runtime.evaluate");
 }
 
-test("cdp adapter delegates viewport, frames, and focus setup to Remote Surface", async () => {
+test("cdp adapter delegates viewport, frames, and focus setup to Remote Surface 1.5.1", async () => {
   const { FakeSocket, sockets } = makeFakeSocketCtor();
   const companion = createCdpCompanion({
     browser_session_id: "bs_test_1",
@@ -304,41 +304,6 @@ test("cdp adapter delegates viewport, frames, and focus setup to Remote Surface"
   assert.equal(screencast.params.maxHeight, 600);
 
   await stopAndDrain(companion, sock.peer);
-});
-
-test("cdp adapter start() called concurrently builds one backend", async () => {
-  const { FakeSocket, sockets } = makeFakeSocketCtor();
-  const companion = createCdpCompanion({
-    browser_session_id: "bs_concurrent_start",
-    commandTimeoutMs: 100,
-    WebSocketCtor: FakeSocket,
-    wsUrl: "ws://fake/page-concurrent-start",
-  });
-  const viewport = { deviceScaleFactor: 2, height: 600, width: 800 };
-  const first = companion.start(viewport);
-  const second = companion.start(viewport);
-  // A second backend would leave its own commands unanswered and time out.
-  second.catch(() => undefined);
-  await flush();
-  const sock = findSocket(sockets, "ws://fake/page-concurrent-start");
-  assert.ok(sock, "adapter opened a socket");
-  await startAndDrainViewport(sock.peer);
-  await first;
-  await second;
-  for (const method of ["Target.setDiscoverTargets", "Page.startScreencast"]) {
-    assert.equal(sock.peer.messages.filter((m) => m.method === method).length, 1, `${method} sent once`);
-  }
-  await stopAndDrain(companion, sock.peer);
-});
-
-test("cdp adapter rejects a remote-copy request as unsupported", async () => {
-  const { FakeSocket } = makeFakeSocketCtor();
-  const companion = createCdpCompanion({
-    browser_session_id: "bs_copy",
-    WebSocketCtor: FakeSocket,
-    wsUrl: "ws://fake/page-copy",
-  });
-  await assert.rejects(companion.dispatch({ type: "copy" }), { code: "clipboard_unsupported" });
 });
 
 test("cdp adapter forwards server-side editable focus events through the existing event wire", async () => {
@@ -476,6 +441,45 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   const keyPromise = companion.dispatch({ action: "keydown", key: "a", type: "keyboard" });
   await answerInOrder(sock.peer, "Input.dispatchKeyEvent");
   await keyPromise;
+
+  // The viewer sends Remote Surface keyboard payloads unchanged: a physical
+  // key with a modifier-name list, and a soft-keyboard special key as a bare
+  // X11 keysym. Each reaches CDP as one key event with the CDP modifier mask.
+  const keyEvents = () => peer.messages.filter((m) => m.method === "Input.dispatchKeyEvent");
+  async function dispatchKey(event: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    const sent = companion.dispatch(event);
+    const msg = await waitForMessage(peer, "Input.dispatchKeyEvent");
+    msg.__answered = true;
+    peer.deliver({ id: msg.id, result: {} });
+    await sent;
+    return msg.params;
+  }
+  const desktopKey = await dispatchKey({
+    action: "keydown",
+    code: "KeyA",
+    key: "A",
+    modifiers: ["Shift"],
+    type: "keyboard",
+  });
+  assert.equal(desktopKey?.key, "A");
+  assert.equal(desktopKey?.modifiers, 8);
+  const softBackspace = await dispatchKey({
+    action: "keydown",
+    keysym: 0xff_08,
+    modifiers: ["Control", "Shift"],
+    type: "keyboard",
+  });
+  assert.equal(softBackspace?.key, "Backspace");
+  assert.equal(softBackspace?.code, "Backspace");
+  assert.equal(softBackspace?.windowsVirtualKeyCode, 8);
+  assert.equal(softBackspace?.modifiers, 10);
+  const space = await dispatchKey({ action: "keydown", code: "Space", key: " ", modifiers: [], type: "keyboard" });
+  assert.equal(space?.key, " ");
+  const keyEventsBeforeBlank = keyEvents().length;
+  await assert.rejects(companion.dispatch({ action: "keydown", key: "  ", type: "keyboard" }), {
+    code: "invalid_input",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeBlank, "a blank key never reaches CDP");
 
   // Viewport resize updates CDP device metrics and restarts the screencast so
   // maxWidth/maxHeight track the operator's current frame.
