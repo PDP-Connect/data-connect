@@ -2411,14 +2411,18 @@
 			"evidence": "read: import graph"
 		},
 		"console action consent/actions.ts#acceptConsentChallenge": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Approves one challenge through AS POST .../accept and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"console action consent/actions.ts#rejectConsentChallenge": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Rejects one challenge through AS POST .../reject and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"console page /": {
 			"result": "known_red",
@@ -2486,9 +2490,11 @@
 			"evidence": "read: import graph"
 		},
 		"console page /consent": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Shows the consent model for one challenge id (the client's identity and the owner's connections), read from AS GET /oauth/authorize/consent-challenges/:challenge. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"console page /deployment": {
 			"result": "known_red",
@@ -2679,8 +2685,10 @@
 		},
 		"console route DELETE /mcp": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to RS /mcp and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the RS MCP answer for the caller's own token (an owner token gets 403). Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "RS /mcp",
+			"class": "person"
 		},
 		"console route GET /api/origin-proof": {
 			"result": "not_applicable",
@@ -2713,8 +2721,10 @@
 		},
 		"console route GET /device": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to AS /device and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS device-code entry page, which shows no person content. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /device",
+			"class": "public"
 		},
 		"console route GET /device/*path": {
 			"class": "person",
@@ -2735,8 +2745,10 @@
 		},
 		"console route GET /mcp": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to RS /mcp and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the RS MCP answer for the caller's own token (an owner token gets 403). Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "RS /mcp",
+			"class": "person"
 		},
 		"console route GET /oauth/*path": {
 			"class": "person",
@@ -2746,9 +2758,11 @@
 			"upstream": "AS /oauth/"
 		},
 		"console route GET /owner": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS GET /owner, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has /owner/login, /owner/session and others, but no bare /owner). Not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"console route GET /owner/*path": {
 			"class": "person",
@@ -2759,8 +2773,10 @@
 		},
 		"console route GET /setup": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to AS /setup and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the one-time setup form of an unclaimed server. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /setup",
+			"class": "public"
 		},
 		"console route GET /v1/*path": {
 			"class": "person",
@@ -2771,13 +2787,17 @@
 		},
 		"console route GET /well-known/oauth-authorization-server": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to AS /.well-known/oauth-authorization-server and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the public OAuth server metadata document. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /.well-known/oauth-authorization-server",
+			"class": "public"
 		},
 		"console route GET /well-known/oauth-protected-resource/:[...path]": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to RS /.well-known/oauth-protected-resource and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the public protected-resource metadata document. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "RS /.well-known/oauth-protected-resource",
+			"class": "public"
 		},
 		"console route GET /well-known/skills/*path": {
 			"class": "public",
@@ -2816,18 +2836,24 @@
 		},
 		"console route POST /introspect": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to AS /introspect and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS token-introspection answer for the token the caller sends. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /introspect",
+			"class": "public"
 		},
 		"console route POST /mcp": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to RS /mcp and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the RS MCP answer for the caller's own token (an owner token gets 403). Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "RS /mcp",
+			"class": "person"
 		},
 		"console route POST /revoke": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS POST /revoke, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has no /revoke route; token revoke is under other paths). Not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"job handle abortStartupBackfill": {
 			"result": "not_applicable",
@@ -3071,29 +3097,39 @@
 			"upstream": "AS /device"
 		},
 		"console route POST /device": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS POST /device, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (AS has only /device/approve and /device/deny). Not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"console route POST /owner": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"note": "Forwards to AS POST /owner, which has no route in the server's route table, so every caller gets 404 and no person's data is reached (same). Not replayed.",
+			"result": "refused",
+			"status": 404
 		},
 		"console route POST /setup": {
 			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"reason": "Pass-through: forwards the caller's own request to AS /setup and adds no credential (reference-proxy.ts, route file calls proxyReferenceRequest); returns the AS answer to claiming an unclaimed server with the setup token. Isolation is that of the upstream route, which has its own entry.",
+			"evidence": "read: import graph",
+			"upstream": "AS /setup",
+			"class": "public"
 		},
 		"console action consent/page.tsx#acceptAction": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Calls acceptConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"console action consent/page.tsx#rejectAction": {
-			"result": "not_applicable",
-			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
-			"evidence": "read: import graph"
+			"class": "person",
+			"evidence": "read: import graph",
+			"note": "Calls rejectConsentChallenge for the challenge on the page and returns the client redirect URL. It sends the caller's own session cookie, but the AS consent-challenge routes it calls are known_red S2 (a challenge is bound to the default owner, P3, so a second person can read or decide the first person's challenge); this entry stays red until those routes are fixed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /setup": {
 			"class": "public",
