@@ -4157,7 +4157,7 @@ a.rr-x-row {
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-progress {
     /* Token-based one-shot fade-in; only when motion is allowed. */
-    animation: fade-in var(--duration-enter) var(--ease-enter) both;
+    animation: none;
   }
   .rr-x-progress__bar {
     animation: rr-x-progress-slide calc(var(--duration-slow) * 3)
@@ -4215,7 +4215,7 @@ a.rr-x-row {
 }
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-loadmore__spinner {
-    animation: spin var(--duration-slow) var(--ease-spin) infinite;
+    animation: spin var(--duration-spinner) var(--ease-spin) infinite;
   }
 }
 
@@ -4245,9 +4245,7 @@ a.rr-x-row {
     );
     background-size: 200% 100%;
     animation:
-      fade-in var(--duration-enter) var(--ease-enter) both,
-      rr-x-row-pending-sweep calc(var(--duration-slow) * 3) var(--ease-standard)
-      infinite;
+      none;
   }
 }
 
@@ -4297,7 +4295,7 @@ a.rr-x-row {
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-loadmore-skeleton {
     /* One-shot token fade-in on appear (matches rr-x-progress / rr-x-row__pending). */
-    animation: fade-in var(--duration-enter) var(--ease-enter) both;
+    animation: none;
   }
   .rr-x-skel-bar {
     /* Reuse the existing brand shimmer sweep keyframe + cadence (the documented
@@ -4310,8 +4308,7 @@ a.rr-x-row {
       var(--muted) 100%
     );
     background-size: 200% 100%;
-    animation: rr-x-row-pending-sweep calc(var(--duration-slow) * 3)
-      var(--ease-standard) infinite;
+    animation: none;
   }
 }
 
@@ -4404,17 +4401,7 @@ a.rr-x-row {
   .rr-x-upcoming__body,
   .rr-x-burst__rows,
   .rr-x-day {
-    animation: rr-x-reveal var(--duration-enter) var(--ease-enter) both;
-  }
-}
-@keyframes rr-x-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    animation: none;
   }
 }
 

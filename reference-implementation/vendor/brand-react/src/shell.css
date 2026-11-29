@@ -337,7 +337,7 @@ html:has(.rr-app) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdpp-dialog-backdrop.rr-drawer-overlay {
-    animation: rr-fade-in var(--duration-fast) var(--ease-enter) both;
+    animation: none;
   }
 }
 /* The portaled dialog needs a more specific selector to own the drawer geometry. */
@@ -374,7 +374,7 @@ html:has(.rr-app) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdpp-dialog.rr-drawer {
-    animation: rr-drawer-in var(--duration-base) var(--ease-enter) both;
+    animation: none;
   }
 }
 .rr-drawer__nav {
@@ -400,25 +400,6 @@ html:has(.rr-app) {
 }
 .pdpp-dialog.rr-drawer .rr-side__foot {
   margin-top: auto;
-}
-
-@keyframes rr-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes rr-drawer-in {
-  from {
-    transform: translateX(-14px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
 }
 
 /* ─── Phone grammar (≤860px) — rack folds into the drawer ─────────── */
@@ -498,12 +479,6 @@ html:has(.rr-app) {
 }
 .rr-drag-backdrop.rr-drag-settling {
   transition: opacity var(--duration-small) var(--ease-enter);
-}
-@media (prefers-reduced-motion: reduce) {
-  .rr-drag-panel.rr-drag-settling,
-  .rr-drag-backdrop.rr-drag-settling {
-    transition: none;
-  }
 }
 
 .rr-drag-committed .rr-drawer,
