@@ -69,7 +69,7 @@ function makeHarness(): Harness {
 
 function capture(h: Harness, body: Buffer, recordKey = "tool_result_file:drain") {
   return captureBlobArtifact({
-    connectorId: "claude_code",
+    connectorId: "claude-code",
     content: [body],
     mimeType: "text/plain",
     outbox: h.outbox,
@@ -93,7 +93,7 @@ function drain(h: Harness, blobUpload: DrainBlobUploadFn, spoolReclaimMinAgeMs =
   return drainCollectorOutbox({
     blobUpload,
     client: inertClient,
-    connectorId: "claude_code",
+    connectorId: "claude-code",
     holderId: "holder-1",
     outbox: h.outbox,
     policy,
@@ -113,6 +113,32 @@ async function readAll(stream: NodeJS.ReadableStream): Promise<Buffer> {
 }
 
 describe("blob_upload drain", () => {
+  it("dead-letters a legacy field path with a pointer diagnostic and retains the bytes", async (t) => {
+    const h = makeHarness();
+    t.after(() => h.outbox.close());
+    const captured = await capture(h, Buffer.from("legacy artifact"));
+    const validRow = h.outbox.get(captured.outboxId);
+    assert.ok(validRow);
+    h.outbox.enqueue({
+      id: "legacy-row",
+      kind: "blob_upload",
+      payload: { ...(validRow.payload as object), jsonPath: "legacy.field" },
+      sourceInstanceId: "src-1",
+    });
+
+    const result = await drain(h, async (args) => {
+      await readAll(args.content);
+      return { sha256: args.sha256, size_bytes: args.sizeBytes };
+    });
+
+    assert.equal(result.sent, 1);
+    assert.equal(result.deadLettered, 1);
+    const legacy = h.outbox.get("legacy-row");
+    assert.equal(legacy?.status, "dead_letter");
+    assert.match(legacy?.last_error ?? "", /RFC 6901 JSON pointer/);
+    assert.ok(h.spool.has(captured.sha256));
+  });
+
   it("uploads the spooled bytes byte-exactly and retains the local copy after acknowledgement", async () => {
     const h = makeHarness();
     const body = randomBytes(256 * 1024);
@@ -265,7 +291,7 @@ describe("blob_upload drain", () => {
     // No `blobUpload`/`spool` wired into the drain at all.
     const result = await drainCollectorOutbox({
       client: inertClient,
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,
@@ -428,7 +454,7 @@ describe("blob spool retention", () => {
     await drainCollectorOutbox({
       blobUpload: () => Promise.reject(new Error("no work expected")),
       client: inertClient,
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,
@@ -517,7 +543,7 @@ describe("terminal reporting while blob uploads are unresolved", () => {
     h.outbox.enqueue({
       id: "checkpoint-after-blob",
       kind: "checkpoint",
-      payload: { connectorId: "claude_code", sourceInstanceId: "src-1", state: { cursor: "after-blob" } },
+      payload: { connectorId: "claude-code", sourceInstanceId: "src-1", state: { cursor: "after-blob" } },
       sourceInstanceId: "src-1",
     });
 
@@ -532,7 +558,7 @@ describe("terminal reporting while blob uploads are unresolved", () => {
           return Promise.resolve({}) as never;
         },
       },
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,

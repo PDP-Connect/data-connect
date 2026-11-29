@@ -603,13 +603,16 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     releaseHostRun: boolean,
     boundRunIds?: ReadonlySet<string>
   ): Promise<void> {
+    let hostRelease: "acknowledged" | "unacknowledged" | undefined;
     if (releaseHostRun) {
       const hostAllocator = browserSurfaceAllocator as
         | (BrowserSurfaceAllocator & { releaseRun?: (runId: string) => Promise<void> })
         | null;
       if (hostAllocator?.releaseRun) {
+        hostRelease = "unacknowledged";
         try {
           await hostAllocator.releaseRun(lease.run_id);
+          hostRelease = "acknowledged";
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           log.warn?.(`[controller] failed to release host browser surface for abandoned run ${lease.run_id}: ${message}`);
@@ -617,7 +620,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
       }
     }
     if (connectorInstanceIdByRunId.has(lease.run_id) || boundRunIds?.has(lease.run_id)) {
-      await emitBrowserSurfaceLeaseEvent(eventType, lease.connector_id, lease.run_id, createTraceContext(), lease);
+      await emitBrowserSurfaceLeaseEvent(
+        eventType,
+        lease.connector_id,
+        lease.run_id,
+        createTraceContext(),
+        lease,
+        hostRelease === undefined ? undefined : { host_release: hostRelease }
+      );
     } else {
       log.warn?.(
         `[controller] skipped ${eventType} for ${lease.run_id}: no persisted connector_instance_id is available`
@@ -697,14 +707,14 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
 
   // ─── Allocator operations ─────────────────────────────────────────────────
 
-  async function stopAllocatorSurfaceAfterProbeFailure(surfaceId: string, probeCode: string): Promise<void> {
+  async function stopFailedAllocatorSurface(surfaceId: string, failure: string): Promise<void> {
     if (!replacementAwareAllocator) {
       return;
     }
     await runBestEffort(
       () => replacementAwareAllocator.stopSurface({ reason: "surface_failed", surfaceId }),
       (message) =>
-        log.warn?.(`[controller] allocator stopSurface(${surfaceId}) after probe ${probeCode} failed: ${message}`)
+        log.warn?.(`[controller] allocator stopSurface(${surfaceId}) after ${failure} failed: ${message}`)
     );
   }
 
@@ -727,7 +737,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopAllocatorSurfaceAfterProbeFailure(surfaceId, probeCode);
+    await stopFailedAllocatorSurface(surfaceId, `probe ${probeCode}`);
   }
 
   async function invalidateIdleSurfaceAfterProbeFailure(surface: BrowserSurface, probeCode: string): Promise<void> {
@@ -740,7 +750,7 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (invalidated.surface) {
       await persistInvalidatedBrowserSurface(invalidated.surface);
     }
-    await stopAllocatorSurfaceAfterProbeFailure(surface.surface_id, probeCode);
+    await stopFailedAllocatorSurface(surface.surface_id, `probe ${probeCode}`);
   }
 
   /**
@@ -1345,6 +1355,15 @@ export function createBrowserSurfaceManager(deps: BrowserSurfaceManagerDeps): Br
     if (readyResult.lease.status === "surface_failed") {
       pendingBrowserSurfaceLaunches.delete(runId);
       const browserSurfaceFailure = describeBrowserSurfaceStartFailure?.({ runId });
+      // The run gives up on this start. Stop the surface by its id, which is
+      // the allocator's key for the start, so a start that completes late does
+      // not keep the connection's browser profile.
+      if (readyResult.lease.surface_id) {
+        await stopFailedAllocatorSurface(
+          readyResult.lease.surface_id,
+          `start ${readyResult.lease.wait_reason ?? "failure"}`
+        );
+      }
       if (browserSurfaceFailure) {
         log.warn?.(
           `[controller] browser surface start failed for ${runId}: ${browserSurfaceFailure.code}: ${browserSurfaceFailure.message}`
