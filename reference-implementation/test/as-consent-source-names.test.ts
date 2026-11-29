@@ -756,7 +756,8 @@ test("final review uses plain check marks and a required associated confirmation
  assert.match(html,/hosted-ui-reviewed-check/);
  assert.doesNotMatch(html,/type="checkbox" checked disabled/);
  assert.match(html,/<input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required/);
- assert.match(html,/class="hosted-ui-client-mark"/);
+ assert.match(html,/class="hosted-ui-client-monogram"[^>]*>CH<\/span>/);
+ assert.doesNotMatch(html,/class="hosted-ui-client-mark"|data:image\/svg/);
  assert.doesNotMatch(html,/App website ·/);
  assert.match(html,/>Not verified<\/p>/);
  assert.match(html,/Spotify · owner@example.com/);
