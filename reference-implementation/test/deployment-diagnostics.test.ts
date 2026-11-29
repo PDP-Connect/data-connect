@@ -1262,3 +1262,35 @@ test("never suggests automatic data deletion (pin for all disk warning variants)
     assert.ok(!w.message.includes("--volumes"), "warning must not recommend deleting Docker volumes");
   }
 });
+
+test("index health names the stuck sources by display name and never by id", () => {
+  const report = buildDeploymentDiagnostics({
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/unknown"],
+      kind: "behind",
+    },
+    indexState: "stale",
+    manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
+  });
+  assert.deepEqual(report.semantic.index.health, { behind_sources: ["A"], cause: null, kind: "behind" });
+});
+
+test("index health carries the cause when the setup is broken, and is absent when not computed", () => {
+  const base = {
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" as const },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexState: "stale" as const,
+    manifests: [],
+  };
+  assert.deepEqual(
+    buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", kind: "broken" } }).semantic.index.health,
+    { behind_sources: [], cause: "profile_mismatch", kind: "broken" }
+  );
+  assert.equal(buildDeploymentDiagnostics(base).semantic.index.health, null);
+});

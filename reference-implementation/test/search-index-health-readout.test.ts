@@ -1,0 +1,113 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The real storage reads behind the owner's search status: a rebuild that
+ * wrote progress a moment ago is catching up, a blocked scope names its
+ * connector, and a stopped rebuild is behind. SQLite and PostgreSQL.
+ */
+
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import test from "node:test";
+
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { computeSearchIndexHealth, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, parkSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const NOW = new Date("2026-11-29T12:00:00.000Z");
+const FIVE_MINUTES_AGO = "2026-11-29T11:55:00.000Z";
+const TWO_HOURS_AGO = "2026-11-29T10:00:00.000Z";
+
+async function assertReadout(
+  writeProgress: (updatedAt: string) => Promise<void>,
+  clearProgress: () => Promise<void>,
+  markAndPark: () => Promise<void>
+): Promise<void> {
+  configureSemanticBackend(makeStubBackend({ dimensions: 64 }));
+  try {
+    const health = () => computeSearchIndexHealth({ now: () => NOW });
+    assert.deepEqual(await health(), { kind: "ok" });
+
+    await writeProgress(FIVE_MINUTES_AGO);
+    assert.deepEqual(await health(), { kind: "catching_up" });
+
+    await writeProgress(TWO_HOURS_AGO);
+    assert.deepEqual(await health(), { connector_ids: [], kind: "behind" });
+
+    await clearProgress();
+    await markAndPark();
+    assert.deepEqual(await health(), { connector_ids: ["slack"], kind: "behind" });
+  } finally {
+    configureSemanticBackend(null);
+  }
+}
+
+test("search index health reads real progress and blocked scopes (SQLite)", async () => {
+  initDb(":memory:");
+  try {
+    await assertReadout(
+      (updatedAt) => {
+        getDb().prepare("DELETE FROM semantic_search_backfill_progress").run();
+        getDb()
+          .prepare(
+            `INSERT INTO semantic_search_backfill_progress
+             (connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+             VALUES ('cin_slack', 'slack', 'messages', 'fp', 'm', 64, 'cosine', ?)`
+          )
+          .run(updatedAt);
+        return Promise.resolve();
+      },
+      () => {
+        getDb().prepare("DELETE FROM semantic_search_backfill_progress").run();
+        return Promise.resolve();
+      },
+      async () => {
+        markSearchIndexDirtySqlite({ connectorId: "slack", connectorInstanceId: "cin_slack", stream: "messages" }, FIVE_MINUTES_AGO);
+        await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_slack", stream: "messages" });
+      }
+    );
+  } finally {
+    closeDb();
+  }
+});
+
+test("search index health reads real progress and blocked scopes (PostgreSQL)", { skip: !TEST_POSTGRES_URL }, async () => {
+  assert.ok(TEST_POSTGRES_URL);
+  const databaseName = `pdpp_test_index_health_${randomBytes(4).toString("hex")}_1`;
+  await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
+    initDb(":memory:");
+    try {
+      await initPostgresStorage({ backend: "postgres", databaseUrl });
+      await assertReadout(
+        async (updatedAt) => {
+          await postgresQuery("DELETE FROM semantic_search_backfill_progress", []);
+          await postgresQuery(
+            `INSERT INTO semantic_search_backfill_progress
+             (connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+             VALUES ('cin_slack', 'slack', 'messages', 'fp', 'm', 64, 'cosine', $1)`,
+            [updatedAt]
+          );
+        },
+        async () => {
+          await postgresQuery("DELETE FROM semantic_search_backfill_progress", []);
+        },
+        async () => {
+          await markSearchIndexDirtyPostgres(
+            { query: (sql, params) => postgresQuery(sql, params) },
+            { connectorId: "slack", connectorInstanceId: "cin_slack", stream: "messages" },
+            FIVE_MINUTES_AGO
+          );
+          await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_slack", stream: "messages" });
+        }
+      );
+    } finally {
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+});

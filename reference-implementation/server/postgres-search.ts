@@ -1405,6 +1405,14 @@ export async function postgresAnySemanticProgressRow() {
   return result.rows[0] || null;
 }
 
+export async function postgresLatestSemanticProgressUpdate(): Promise<string | null> {
+  const result = await postgresQuery<{ updated_at: string | null }>(
+    "SELECT MAX(updated_at) AS updated_at FROM semantic_search_backfill_progress",
+    []
+  );
+  return result.rows[0]?.updated_at ?? null;
+}
+
 export async function postgresListAllSemanticMetaIdentities() {
   const result = await postgresQuery("SELECT model_id, dimensions, distance_metric FROM semantic_search_meta", []);
   return result.rows;

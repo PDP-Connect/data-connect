@@ -12,6 +12,69 @@ export interface PlainCheck {
   action?: string
   href?: string
 }
+/** "Slack", "Slack and Codex", "Slack, Codex and Gmail". */
+function joinNames(names: readonly string[]): string {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+}
+
+function storageCheck(inputs: ServerInputs): PlainCheck {
+  const health = inputs.vectorIndexHealth
+  const noIndexYet =
+    inputs.vectorIndexKind === null && inputs.vectorIndexState === null
+  if (health && !noIndexYet) {
+    switch (health.kind) {
+      case "catching_up":
+        return {
+          name: "Storage",
+          status: "info",
+          sentence: "Search is catching up on new records. Nothing to do.",
+        }
+      case "behind":
+        // Naming the sources is what the owner can act on; a stopped
+        // rebuild is the one cause a restart really fixes.
+        return health.behind_sources.length > 0
+          ? {
+              name: "Storage",
+              status: "warn",
+              sentence: `Search is missing recent records from ${joinNames(health.behind_sources)}.`,
+            }
+          : {
+              name: "Storage",
+              status: "warn",
+              sentence: "Search is missing recent records. A rebuild stopped part way.",
+              action: "Restart DataConnect.",
+            }
+      case "broken":
+        return {
+          name: "Storage",
+          status: "warn",
+          sentence:
+            health.cause === "profile_mismatch"
+              ? "The search index needs attention. It was built with a different search model than the one now in use."
+              : "The search index needs attention. Search may miss recent records.",
+          action: "Restart DataConnect.",
+        }
+      case "ok":
+        break
+    }
+  }
+  return {
+    name: "Storage",
+    status: inputs.vectorIndexState === "stale" && !health ? "warn" : "ok",
+    sentence:
+      inputs.vectorIndexState === "building"
+        ? "The search index is being rebuilt. Search may miss recent records until it finishes."
+        : inputs.vectorIndexState === "stale" && !health
+          ? "The search index needs attention. Search may miss recent records."
+          : noIndexYet
+            ? "Your data is stored. A search index has not been set up yet."
+            : "Your data is stored and indexed.",
+    ...(inputs.vectorIndexState === "stale" && !health
+      ? { action: "Restart DataConnect." }
+      : {}),
+  }
+}
+
 export function plainServerChecks(
   inputs: ServerInputs,
   address: string | null,
@@ -60,22 +123,7 @@ export function plainServerChecks(
         ? { action: desktop ? "Open remote access" : "Change the address where DataConnect is installed.", ...(desktop ? { href: "/settings/remote-access" } : {}) }
         : {}),
     },
-    {
-      name: "Storage",
-      status: inputs.vectorIndexState === "stale" ? "warn" : "ok",
-      sentence:
-        inputs.vectorIndexState === "building"
-          ? "The search index is being rebuilt. Search may miss recent records until it finishes."
-          : inputs.vectorIndexState === "stale"
-            ? "The search index needs attention. Search may miss recent records."
-            : inputs.vectorIndexKind === null &&
-                inputs.vectorIndexState === null
-              ? "Your data is stored. A search index has not been set up yet."
-              : "Your data is stored and indexed.",
-      ...(inputs.vectorIndexState === "stale"
-        ? { action: "Restart DataConnect." }
-        : {}),
-    },
+    storageCheck(inputs),
     {
       name: "Search",
       status: searchStatus,
