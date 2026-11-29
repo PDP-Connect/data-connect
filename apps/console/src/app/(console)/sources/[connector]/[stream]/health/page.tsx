@@ -24,6 +24,7 @@ import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
 } from "../../../connection-route.ts";
+import { optionalServerData, readServerData } from "../../../../lib/server-read.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../lib/relationships.ts";
 
@@ -68,14 +69,15 @@ export default async function StreamHealthPage({
       connection.connector_display_name,
       connection.connector_id
     );
-    const [manifests, streamHealthResult] = await Promise.all([
-      listConnectorManifests(),
+    const [manifestRead, streamHealthResult] = await Promise.all([
+      readServerData(optionalServerData(listConnectorManifests())),
       streamHealth(connectorId, streamName, {
         connectorInstanceId: connectorInstanceIdForConnection(connection),
         sampleSize,
       }),
     ]);
-    connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon ?? null;
+    const manifests = manifestRead.available ? manifestRead.data : null;
+    connectorIcon = manifests ? findManifestForConnectorId(manifests, connectorId)?.icon ?? null : null;
     health = streamHealthResult;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {

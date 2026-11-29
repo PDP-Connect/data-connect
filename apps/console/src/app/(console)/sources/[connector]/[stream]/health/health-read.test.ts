@@ -1,0 +1,51 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { StreamHealth } from "../../../../lib/rs-client.ts";
+Object.assign(globalThis, { React });
+mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+let manifestStatus: number | "unreachable" | null = 404;
+let healthStatus: number | null = null;
+const health: StreamHealth = {
+  connectorId: "archive", streamName: "orders", sampled: 1, sampleLimit: 2000, totalRecords: 1,
+  limited: false, cursorField: null, cursorRange: null, emittedAt: { min: null, max: null },
+  fields: [{ name: "order_total", declared: true, present: true, nullCount: 0, nonNullCount: 1, distinctValues: 1, distinctCapped: false, sampleValue: "12" }],
+  summary: { declared: 1, present: 1, entirelyNull: 0, constValued: 1, declaredButAbsent: 0, undeclaredPresent: 0 },
+};
+const setup = (async () => {
+  const owner = await import("../../../../lib/owner-token.ts");
+  const rs = await import("../../../../lib/rs-client.ts");
+  const route = await import("../../../connection-route.ts");
+  mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, { namedExports: {
+    ...rs,
+    listConnectorManifests: async () => { if (manifestStatus === "unreachable") throw new owner.ReferenceServerUnreachableError("offline", undefined); if (manifestStatus) throw new owner.ResourceServerHttpError("/connectors", manifestStatus, "Unavailable"); return []; },
+    streamHealth: async () => { if (healthStatus) throw new owner.ResourceServerHttpError("/records", healthStatus, "Unavailable"); return health; },
+  } });
+  mock.module(new URL("../../../connection-route.ts", import.meta.url).href, { namedExports: {
+    ...route, resolveConnectionForRecordsRoute: async () => ({ connection_id: "account-2", connector_id: "archive", connector_instance_id: "instance-2", display_name: "Second account" }),
+  } });
+  return import("./page.tsx");
+})();
+test("a missing icon catalog keeps the exact account's successful health report", async () => {
+  const { default: Page } = await setup;
+  for (const status of [404, 410, "unreachable"] as const) {
+    manifestStatus = status;
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+    assert.match(html, /Every checked record has Order total/);
+    assert.match(html, /Second account/);
+    assert.doesNotMatch(html, /What arrived is not available/);
+  }
+});
+test("missing records still show the bounded unavailable health state", async () => {
+  const { default: Page } = await setup;
+  manifestStatus = null;
+  healthStatus = 404;
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+  assert.match(html, /What arrived is not available/);
+});
