@@ -245,8 +245,13 @@ function StreamRow({
         type="checkbox"
       />
       <div className={styles.streamContent}>
-        <label className={styles.kindLabel} htmlFor={tickId}>{stream.label}</label>
-        {stream.sentence.length > 40 ? <details className={styles.description}><summary><span>{plainCopy(stream.sentence)}</span><span>More</span></summary></details> : <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>}
+        <div className={styles.kindSummary}>
+          <label className={styles.kindLabel} htmlFor={tickId}>
+            <span>{stream.label}</span>
+            <span className={styles.kindDescription}>{plainCopy(stream.sentence)}</span>
+          </label>
+          {stream.sentence.length > 40 ? <details className={styles.description}><summary aria-label={`More about ${stream.label}`}>More</summary></details> : null}
+        </div>
         {selected ? (
           <Button tone="link"
             aria-expanded={limiting}

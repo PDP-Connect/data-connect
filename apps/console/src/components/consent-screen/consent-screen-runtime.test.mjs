@@ -484,6 +484,27 @@ function renderModel(consentModel) {
   );
 }
 
+test("a kind's description shares its tick target while More remains a separate control", async () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const source = sample.sources[0];
+  const sentence = "Order numbers, dates, totals and the delivery status for each order.";
+  sample.sources = [{ ...source, streams: [{ ...source.streams[0], selected: false, sentence }] }];
+  const view = renderModel(sample);
+  const description = view.getByText(sentence);
+  const label = description.closest("label");
+  assert.ok(label);
+  const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
+  assert.equal(tick.checked, false);
+  assert.equal(view.queryByRole("button", { name: "Choose fields and dates" }), null);
+  await act(async () => fireEvent.click(description));
+  assert.equal(tick.checked, true);
+  assert.ok(view.getByRole("button", { name: "Choose fields and dates" }));
+  const more = view.getByText("More");
+  assert.equal(more.closest("label"), null);
+  await act(async () => fireEvent.click(more));
+  assert.equal(tick.checked, true);
+});
+
 test("a white-glyph connector mark keeps its declared brand background on the consent screen", async () => {
   const whiteGlyphModel = await buildModelFor({
     ...manifest,

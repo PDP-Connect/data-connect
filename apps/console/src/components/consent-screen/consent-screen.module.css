@@ -275,7 +275,7 @@
   min-height: 2.75rem;
   align-items: flex-start;
   gap: 0.625rem;
-  padding: 0.5rem 0;
+  padding: 0;
 }
 .streamRow > input {
   margin-top: 0.125rem;
@@ -583,13 +583,14 @@
 .streamRow > input { position: absolute; top: 20px; left: 0; }
 .streamContent { width: 100%; }
 .kindLabel { min-height: 44px; display: flex; align-items: center; cursor: pointer; margin-left: -28px; padding-left: 28px; }
-.streamContent > button { align-self: flex-start; justify-content: flex-start; text-align: left; }
+.streamContent > button { display: inline-flex; align-self: flex-start; justify-content: flex-start; align-items: flex-end; padding-block: 0; line-height: var(--leading-second); text-align: left; }
 .description { font-size: 13px; color: var(--muted-foreground); }
-.description summary { display: flex; gap: 8px; align-items: center; cursor: pointer; }
-.description summary > :first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-.description summary > :last-child { flex: 0 0 auto; color: var(--primary); }
-.description[open] summary > :first-child { white-space: normal; }
-.description[open] p { margin-top: 8px; }
+.description summary { display: flex; align-items: flex-end; min-width: var(--scale-44); color: var(--primary); cursor: pointer; }
+.kindSummary { display: flex; align-items: flex-start; gap: var(--gap-inline); }
+.kindSummary .description { align-self: flex-end; }
+.kindSummary .kindLabel { flex: 1; min-width: 0; flex-direction: column; align-items: stretch; gap: var(--scale-3); }
+.kindDescription { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-second); line-height: var(--leading-second); color: var(--muted-foreground); }
+.kindSummary:has(.description[open]) .kindDescription { white-space: normal; }
 .streamRange { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
 .streamRange > span { grid-column: 1 / -1; }
 .streamRange label { display: block; font-size: 14px !important; margin-bottom: 4px; }
@@ -613,6 +614,7 @@
 .page :global(.rr-g-page) { gap: 8px; }
 .page :global(.rr-g-page__body) { margin-top: 0; }
 .sourceRow { padding-block: 4px; }
+.sourceRow[open] { padding-bottom: 0; }
 .fieldList { gap: 0; }
 
 /* Account choices share the mark column's trailing tick column. */
@@ -623,11 +625,10 @@
 .sourceName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
 .sourceCount { margin-top: 3px; }
 .sourceHead::after { margin-top: 9px; }
-.streamList { padding-left: 38px; margin-top: var(--scale-36); }
-.streamRow > input { top: 30px; }
+.streamList { padding-left: 38px; margin-top: var(--gap-form); gap: var(--gap-form); padding-bottom: var(--gap-form); }
+.streamRow > input { top: var(--scale-2); }
 .kindLabel { align-items: flex-end; line-height: 26px; }
-.description summary { align-items: flex-start; line-height: 20px; }
-.description summary > :first-child { flex: 1; }
+.description summary { line-height: var(--leading-second); }
 .fieldPanelLegend { display: flex; align-items: baseline; gap: 8px; }
 .fieldBulkActions { display: inline-flex; margin-left: auto; white-space: nowrap; }
 .streamRange > div > span { display: flex; width: 100%; }
