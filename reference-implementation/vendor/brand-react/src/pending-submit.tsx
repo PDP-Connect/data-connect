@@ -12,6 +12,8 @@ const submitting = new WeakSet<HTMLFormElement>();
 /** Lock on a validated submit, after preserving the browser's submitter payload. */
 export function PendingSubmit({ children, disabled, pendingLabel = "Working…", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { pendingLabel?: string }) {
   const { pending } = useFormStatus();
+  const pendingNow = useRef(pending);
+  pendingNow.current = pending;
   const button = useRef<HTMLButtonElement>(null);
   const [pressed, setPressed] = useState(false);
   const wasPending = useRef(false);
@@ -44,7 +46,7 @@ export function PendingSubmit({ children, disabled, pendingLabel = "Working…",
         return;
       }
       handled.add(event);
-      if (submitting.has(form)) {
+      if (pendingNow.current || submitting.has(form)) {
         event.preventDefault();
         return;
       }

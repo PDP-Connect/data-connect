@@ -25,6 +25,9 @@ test("submit immediately shows pending, preserves its value, blocks a second sub
   assert.equal(sent?.get("intent"),"save");
   assert.equal(button.disabled,true);
   assert.equal(button.textContent,"Working…");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => { form.requestSubmit(); });
+  assert.equal(calls,1);
   await act(async () => release());
   assert.equal(button.disabled,false);
   assert.equal(button.textContent,"Save");
