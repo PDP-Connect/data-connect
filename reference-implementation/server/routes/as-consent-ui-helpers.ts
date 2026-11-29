@@ -2773,11 +2773,11 @@ function renderReviewedSingleConsentHtml(
   const groups = groupedAccountIds.map((accountId, index) => {
     const ids = accountId ? [accountId] : accountIds;
     const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
-    const name = sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids)).replace(/^(.+?) · (.+)$/u, "$1 ($2)");
+    const name = ids.reduce((label, id) => id.length > 20 ? label.replaceAll(id, id.slice(-8)) : label, sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids))).replace(/^(.+?) · (.+)$/u, "$1 ($2)");
     const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
     const display = sourceNames?.[index];
     const showAccountId = accountId !== null || (typeof display === "object" && display !== null && display.showAccountId);
-    return { accountId: showAccountId ? ids[0] : null, evidence, name, streams };
+    return { accountId: showAccountId ? (ids[0] && ids[0].length > 20 ? ids[0].slice(-8) : ids[0]) : null, evidence, name, streams };
   });
   const body = [
     renderConsentIntro(clientDisplay, ui),
