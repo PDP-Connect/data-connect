@@ -125,3 +125,24 @@ test("native validation prevents an invalid form from locking its controls", asy
   assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
  } finally {await act(async()=>root.unmount());dom.window.close()}
 });
+
+test("an action that finishes immediately does not leave the button disabled", async () => {
+ const dom = new JSDOM('<div id="root"></div>', { url:"http://localhost" });
+ Object.assign(globalThis, { React, window:dom.window, document:dom.window.document, FormData:dom.window.FormData, IS_REACT_ACT_ENVIRONMENT:true });
+ const { createRoot } = await import("react-dom/client");
+ const { PendingSubmit } = await import("../../../reference-implementation/vendor/brand-react/src/pending-submit.tsx");
+ const root = createRoot(dom.window.document.querySelector("#root")!);
+ let calls=0;
+ try {
+  await act(async () => root.render(React.createElement("form", {action: () => { calls++; }}, React.createElement(PendingSubmit,{name:"intent",value:"save",type:"submit"},"Save"))));
+  const form=dom.window.document.querySelector("form")!;
+  const button=dom.window.document.querySelector("button")!;
+  const submit=()=>form.dispatchEvent(new dom.window.SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:button}));
+  await act(async()=>{submit();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(calls,1);
+  assert.equal(button.disabled,false);
+  assert.equal(button.textContent,"Save");
+  await act(async()=>{submit();await new Promise(resolve=>setTimeout(resolve,0));});
+  assert.equal(calls,2);
+ } finally {await act(async()=>root.unmount());dom.window.close()}
+});
