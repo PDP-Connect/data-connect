@@ -355,8 +355,7 @@
   border: 1.5px solid var(--foreground);
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
 .pdpp-btn:focus {
   outline: none;
@@ -439,7 +438,7 @@
   background: var(--card);
   border: 1px solid var(--control-border, var(--input));
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-input:focus {
   outline: none;
@@ -507,7 +506,7 @@
   background: var(--card);
   border: 1px solid var(--control-border, var(--input));
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-select__trigger:focus-visible {
   outline: 2px solid var(--ring);
@@ -586,7 +585,7 @@
   cursor: pointer;
   user-select: none;
   outline: none;
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 /* Highlighted (keyboard or pointer hover) */
 .pdpp-select-item[data-highlighted] {
@@ -945,7 +944,7 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-copyid:hover {
@@ -1438,7 +1437,7 @@
 /* biome-ignore lint/style/noDescendingSpecificity: the preceding open-state selector intentionally wins by higher specificity. */
 .rr-sync-row {
   cursor: pointer;
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-sync-row:hover {
@@ -2201,8 +2200,7 @@
   border: 0;
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-views-tab:hover {
@@ -2334,7 +2332,7 @@
   background: var(--input);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-facets__search::placeholder {
   color: var(--muted-foreground);
@@ -2359,7 +2357,7 @@
   color: var(--muted-foreground);
   cursor: pointer;
   list-style: none;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-source-group__summary::-webkit-details-marker {
   display: none;
@@ -2414,7 +2412,7 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-source-group__more:hover {
@@ -2433,7 +2431,7 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-facet:hover {
@@ -2520,7 +2518,7 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-facet-not::before {
   position: absolute;
@@ -2570,8 +2568,7 @@
   border: 1px solid var(--control-border, var(--border-strong));
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-lens:hover {
@@ -2681,8 +2678,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   transition:
-    border-color var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__chip:hover {
@@ -2706,7 +2702,7 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__chip:hover .rr-x-datechip__trigger {
@@ -2787,8 +2783,7 @@
   border: 0;
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__preset:hover {
@@ -2978,8 +2973,7 @@
   border: 1px solid var(--control-border, var(--border-strong));
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-queryinput__chevron:hover {
@@ -3292,8 +3286,7 @@
   background: color-mix(in oklab, var(--primary-tint) 60%, var(--background));
   border-right: 1px solid color-mix(in oklab, var(--primary) 20%, transparent);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
 .rr-x-chip__op[role="button"] {
   cursor: pointer;
@@ -3807,7 +3800,7 @@
   cursor: pointer;
   background: transparent;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-burst__toggle:hover {
@@ -3857,8 +3850,7 @@
      shadow) are paint-only — zero layout shift, no reflow of the feed. The token
      collapses to an instant cut under reduced-motion (base.css zeroes --duration-*). */
   transition:
-    background var(--duration-state) var(--ease-standard),
-    box-shadow var(--duration-state) var(--ease-standard);
+    none;
 }
 /* Reset anchor chrome when .rr-x-row is used on an <a> (mobile push nav). */
 a.rr-x-row {
@@ -4232,8 +4224,6 @@ a.rr-x-row {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard),
     opacity var(--duration-state) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -4362,14 +4352,6 @@ a.rr-x-row {
   }
   to {
     transform: translateX(320%);
-  }
-}
-@keyframes rr-x-row-pending-sweep {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
   }
 }
 
@@ -4654,7 +4636,7 @@ a.rr-x-row {
   background: transparent;
   border: 0;
   border-radius: var(--radius-control);
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-x-zero__action:hover {
@@ -5398,8 +5380,7 @@ a.rr-x-row {
   border: 0;
   border-bottom: 1px solid var(--border);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    box-shadow var(--duration-state) var(--ease-standard);
+    none;
 }
 @media (hover: hover) and (pointer: fine) {
 .rr-s-item:hover {

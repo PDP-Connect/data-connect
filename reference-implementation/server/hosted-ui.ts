@@ -801,7 +801,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
-  transition: background-color var(--duration-small), border-color var(--duration-small);
+  transition: none;
 }
 @media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }

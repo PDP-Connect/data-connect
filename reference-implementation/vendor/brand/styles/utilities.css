@@ -139,8 +139,7 @@
   border-bottom-style: solid;
   border-bottom-width: 1px;
   transition:
-    color 120ms ease,
-    border-color 120ms ease;
+    none;
 
   @media (hover: hover) and (pointer: fine) {
 

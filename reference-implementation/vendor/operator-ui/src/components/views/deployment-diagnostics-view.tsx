@@ -397,7 +397,7 @@ function BackfillProgress({
       ) : (
         <div className="mt-3">
           <div className="h-2 overflow-hidden rounded bg-background/80">
-            <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${percent}%` }} />
+            <div className="h-full bg-amber-500 " style={{ width: `${percent}%` }} />
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
