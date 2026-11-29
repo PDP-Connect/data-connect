@@ -11,6 +11,8 @@ function fakeFrpc() {
   const frpc = new EventEmitter()
   frpc.stdout = new EventEmitter()
   frpc.stderr = new EventEmitter()
+  frpc.kills = 0
+  frpc.kill = () => { frpc.kills++; return true }
   return frpc
 }
 
@@ -62,4 +64,22 @@ test('later frpc output does not change a settled result', async () => {
   frpc.emit('exit', 1, null)
   frpc.stdout.emit('data', Buffer.from('start proxy success\n'))
   assert.equal(await ready, null)
+})
+
+test('a timeout stops frpc so a late proxy cannot serve an unannounced URL', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const frpc = fakeFrpc()
+  const ready = waitForTunnelReady(frpc, URL)
+  t.mock.timers.tick(15000)
+  frpc.stdout.emit('data', Buffer.from('start proxy success\n'))
+  assert.equal(await ready, null)
+  assert.equal(frpc.kills, 1)
+})
+
+test('a proxy that starts in time keeps frpc running', async () => {
+  const frpc = fakeFrpc()
+  const ready = waitForTunnelReady(frpc, URL, { timeoutMs: 1000 })
+  frpc.stdout.emit('data', Buffer.from('start proxy success\n'))
+  assert.equal(await ready, URL)
+  assert.equal(frpc.kills, 0)
 })

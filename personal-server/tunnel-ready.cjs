@@ -11,8 +11,8 @@ const DEFAULT_TIMEOUT_MS = 15000;
  * Wait until frpc reports that its proxy is up.
  *
  * Resolves `publicUrl` when frpc prints "start proxy success". Resolves null
- * when frpc fails to start, exits first, or stays silent for `timeoutMs`.
- * Callers must announce no URL on null.
+ * when frpc fails to start, exits first, or stays silent for `timeoutMs`; on
+ * that timeout it also stops frpc. Callers must announce no URL on null.
  */
 function waitForTunnelReady(frpc, publicUrl, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
@@ -39,7 +39,12 @@ function waitForTunnelReady(frpc, publicUrl, { timeoutMs = DEFAULT_TIMEOUT_MS } 
 
     frpc.on('error', () => settle(null));
     frpc.on('exit', () => settle(null));
-    timer = setTimeout(() => settle(null), timeoutMs);
+    // A proxy that comes up after the deadline would serve a URL nobody announced,
+    // so stop the unproven frpc instead of leaving it running.
+    timer = setTimeout(() => {
+      settle(null);
+      try { frpc.kill(); } catch {}
+    }, timeoutMs);
   });
 }
 
