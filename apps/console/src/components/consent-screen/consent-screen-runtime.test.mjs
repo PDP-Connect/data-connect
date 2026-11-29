@@ -1320,3 +1320,82 @@ test("server approval puts the known account on a separate line", async () => {
   root.innerHTML = renderPendingGrantConsentHtml(pending, "request", null, "csrf", "DataConnect", ui, ["Spotify · person@example.com"]);
   assert.equal(root.querySelector(".hosted-ui-consent-account")?.textContent, "person@example.com");
 });
+
+function fieldSearchModel(selected) {
+  const sample = structuredClone(model);
+  const template = sample.sources[0];
+  sample.sources = Array.from({ length: 9 }, (_, index) => ({
+    ...template,
+    id: `search-account-${index}`,
+    name: `Shop ${index}`,
+    account: `person-${index}`,
+    streams: [{
+      ...template.streams[0],
+      id: `search-account-${index}:purchases`,
+      name: "purchases",
+      label: "Purchases",
+      selected: index === 0 && selected,
+      fieldsTotal: 2,
+      fields: index === 0 ? [
+        { name: "charged_minor_units", label: "Grand total", required: false },
+        { name: "receipt_id", required: false },
+      ] : [{ name: "count", label: "Item count", required: false }],
+    }],
+  }));
+  return sample;
+}
+
+for (const selected of [false, true]) {
+  for (const previouslyOpen of [false, true]) {
+    test(`field-only search reveals its type and field without changing ticks (${selected ? "selected" : "unticked"}, ${previouslyOpen ? "open" : "closed"})`, async () => {
+      const decisions = [];
+      const view = render(createElement(ConsentScreen, {
+        model: fieldSearchModel(selected),
+        acceptAction: async (decision) => { decisions.push(decision); return { ok: false, message: "Try again." }; },
+        rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+      }));
+      const panel = document.getElementById("types-search-account-0");
+      const disclosure = view.container.querySelector('[aria-controls="types-search-account-0"]');
+      if (panel.hidden === previouslyOpen) fireEvent.click(disclosure);
+      if (selected && previouslyOpen) {
+        fireEvent.click(within(panel).getByRole("button", { name: "Limit fields or dates" }));
+        fireEvent.click(within(panel).getByRole("checkbox", { name: "Grand total" }));
+      }
+      const ticks = () => Array.from(view.container.querySelectorAll('input[type="checkbox"]'))
+        .filter(input => input.id || input.getAttribute("aria-label"))
+        .map(input => [input.id || input.getAttribute("aria-label"), input.checked]);
+      const before = ticks();
+      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      fireEvent.change(view.getByRole("searchbox"), { target: { value: "total" } });
+      assert.ok(view.getByText("1 of 9 accounts match"));
+      assert.equal(panel.hidden, false);
+      assert.equal(disclosure.getAttribute("aria-expanded"), "true");
+      assert.ok(within(panel).getByRole("checkbox", { name: "Purchases" }));
+      const field = within(panel).getByRole("checkbox", { name: "Grand total" });
+      assert.equal(field.checked, !(selected && previouslyOpen));
+      assert.equal(within(panel).getByText("Grand total").closest("mark")?.textContent, "Grand total");
+      assert.deepEqual(ticks(), before);
+      if (selected) await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      fireEvent.click(view.getByRole("button", { name: "Clear search" }));
+      assert.equal(panel.hidden, !previouslyOpen);
+      assert.equal(disclosure.getAttribute("aria-expanded"), String(previouslyOpen));
+      assert.equal(within(panel).queryByRole("checkbox", { name: "Grand total" }) !== null, selected && previouslyOpen);
+      assert.deepEqual(ticks(), before);
+      if (selected) {
+        await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+        assert.deepEqual(decisions[1], decisions[0]);
+        assert.deepEqual(decisions[2], decisions[0]);
+      }
+    });
+  }
+}
+
+test("field search uses the shown label and its humanized fallback rather than a raw field key", () => {
+  const view = render(createElement(ConsentScreen, { model: fieldSearchModel(false), acceptAction: async () => ({ ok: true, redirectUrl: "" }), rejectAction: async () => ({ ok: true, redirectUrl: "" }) }));
+  const search = view.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "charged_minor_units" } });
+  assert.ok(view.getByText(/No accounts match/));
+  fireEvent.change(search, { target: { value: "receipt identifier" } });
+  assert.ok(view.getByText("1 of 9 accounts match"));
+  assert.ok(view.getByRole("checkbox", { name: "Receipt Identifier" }));
+});

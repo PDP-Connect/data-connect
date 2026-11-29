@@ -440,5 +440,5 @@ test("field narrowing is folded into the approval artifact digest", () => {
 
 test("source disclosures use a separate button with explicit aria wiring", () => {
   assert.doesNotMatch(CLIENT_SOURCE, /defaultOpen/, "details has no defaultOpen attribute; React warns and forwards it to the DOM");
-  assert.match(CLIENT_SOURCE, /aria-expanded=\{isOpen\} aria-controls=/, "each account exposes its disclosure state and controlled panel");
+  assert.match(CLIENT_SOURCE, /aria-expanded=\{expanded\} aria-controls=/, "each account exposes its disclosure state and controlled panel");
 });

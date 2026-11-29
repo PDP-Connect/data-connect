@@ -145,6 +145,9 @@ function plainCopy(value: string): string {
     .replace(/\b([A-Za-z]+)_([A-Za-z]+)\b/gu, "$1 $2");
 }
 
+function fieldDisplayLabel(field: ConsentStreamModel["fields"][number]): string {
+  return plainCopy(field.label || humanFieldName(field.name));
+}
 
 function dataRangeSummary(stream: ConsentStreamModel, range: { since: string; until: string }): string {
   if (!stream.timePhrase) {
@@ -222,6 +225,7 @@ function StreamRow({
   stream,
   selected,
   selectedFields,
+  searchQuery,
   onToggleField,
   onRemoveLimits,
   onSelectAll,
@@ -236,6 +240,7 @@ function StreamRow({
   onSelectAll: () => void;
   onSelectNone: () => void;
   ranges: Record<string, { since: string; until: string }>;
+  searchQuery: string;
   selected: boolean;
   selectedFields: Record<string, boolean>;
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
@@ -257,6 +262,8 @@ function StreamRow({
   const untilInputId = `consent-${stream.id}-until`;
   const range = ranges[rangeKey] ?? { since: "", until: "" };
   const limits = limitSummary(stream, selectedFields, range);
+  const hasFieldMatch = Boolean(searchQuery) && stream.fields.some(field => fieldDisplayLabel(field).toLowerCase().includes(searchQuery));
+  const showNarrowing = hasFieldMatch || (limiting && (selected || Boolean(limits)));
 
   useLayoutEffect(() => {
     const description = descriptionRef.current;
@@ -317,7 +324,8 @@ function StreamRow({
         {selected || limits ? (
           <div className={styles.limitActions}>
           <Button tone="link"
-            aria-expanded={limiting}
+            aria-expanded={limiting || hasFieldMatch}
+            disabled={hasFieldMatch}
             onClick={() => setLimiting((value) => !value)}
             type="button"
           >
@@ -326,7 +334,7 @@ function StreamRow({
           {limits ? <><span aria-hidden="true">·</span><Button tone="link" onClick={onRemoveLimits}>Remove limits</Button></> : null}
           </div>
         ) : null}
-        {(selected || limits) && limiting && (
+        {showNarrowing && (
           <div className={styles.narrow}>
             <div className={styles.narrowBody}>
               {stream.timePhrase ? (
@@ -387,7 +395,7 @@ function StreamRow({
                           type="checkbox"
                         />
                         <span>
-                          <span className="pdpp-caption"><bdi>{plainCopy(field.label || humanFieldName(field.name))}</bdi></span>
+                          <span className="pdpp-caption"><bdi>{searchQuery && fieldDisplayLabel(field).toLowerCase().includes(searchQuery) ? <mark>{fieldDisplayLabel(field)}</mark> : fieldDisplayLabel(field)}</bdi></span>
                           {field.required && <span className={styles.fieldRequired}>Always included</span>}
                           {field.description && <span className="pdpp-caption"><bdi>{plainCopy(field.description)}</bdi></span>}
                         </span>
@@ -431,6 +439,7 @@ function SourceRow({
   source,
   grouped = false,
   shownAccount,
+  searchQuery,
   selection,
   fieldSelection,
   ranges,
@@ -447,6 +456,7 @@ function SourceRow({
 }: {
   grouped?: boolean;
   shownAccount: string;
+  searchQuery: string;
   active: boolean;
   hidden: boolean;
   onRemoveLimits: (streamId: string) => void;
@@ -473,6 +483,7 @@ function SourceRow({
   // While a search is active, force every visible match open — a collapsed
   // row would hide the very stream text that matched the query.
   const [isOpen, setIsOpen] = useState(initiallyOpen || source.streams.some((s) => s.selected));
+  const expanded = isOpen || Boolean(searchQuery);
 
   return (
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
@@ -510,12 +521,13 @@ function SourceRow({
           </label>
         </span>
         <Button tone="quiet" className={styles.expandButton}
-          aria-label={`${isOpen ? "Hide" : "Show"} types of data for ${shownAccount || source.name}`}
-          aria-expanded={isOpen} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
-          <span aria-hidden="true" className={styles.chevron} data-open={isOpen} />
+          aria-label={`${expanded ? "Hide" : "Show"} types of data for ${shownAccount || source.name}`}
+          disabled={Boolean(searchQuery)}
+          aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
+          <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button>
       </div>
-      <div className={styles.streamList} id={`types-${source.id}`} hidden={!isOpen}>
+      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
         {source.streams.map((stream) => (
           <StreamRow
             key={stream.name}
@@ -525,6 +537,7 @@ function SourceRow({
             onToggle={() => onToggleStream(stream.name)}
             onToggleField={(fieldName, checked) => onToggleField(stream.id, fieldName, checked)}
             ranges={ranges}
+            searchQuery={searchQuery}
             selected={Boolean(selection[source.id]?.[stream.name])}
             selectedFields={fieldSelection[stream.id] ?? {}}
             setRange={setRange}
@@ -642,7 +655,7 @@ export function ConsentScreen({
       return model.sources;
     }
     return model.sources.filter((source) => {
-      const text = [source.name, source.account, ...source.streams.map((s) => `${s.label} ${s.name}`)]
+      const text = [source.name, source.account, ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
         .toLowerCase();
       return text.includes(query);
@@ -992,6 +1005,7 @@ export function ConsentScreen({
                       onToggleSource={(checked) => toggleSource(source.id, checked)}
                       onToggleStream={(streamName) => toggleStream(source.id, streamName)}
                       ranges={ranges}
+                      searchQuery={query}
                       selection={selection}
                       setRange={setRange}
                       source={source}
