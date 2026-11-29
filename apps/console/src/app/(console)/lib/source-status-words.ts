@@ -398,7 +398,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     // Truly unknown: say what is true and what the owner can do. A retry is promised only when a schedule is on.
     const stopped = "The last sync stopped for a reason DataConnect could not name.";
     const retry = isScheduled(source.schedule ?? null) ? " DataConnect will try again at the next check." : "";
-    return { row: 13, words: stopped, tone: "plain", action: retryAfterFailure(source), sentence: { text: `${stopped} Records already copied are kept.${retry}`, slot: null }, problem: true };
+    return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: `${stopped} Records already copied are kept.${retry}`, slot: null }, problem: true };
   }
   if (
     schedulerBackoff?.backoff_applied &&
@@ -428,7 +428,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       : label === "Some records stuck"
         ? "Some records are stuck"
         : `Something stopped ${(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)).replace(BROWSER_SIGN_IN_SUFFIX, "")} from syncing.`;
-    return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base.startsWith("Something stopped") ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base.startsWith("Something stopped") ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
+    return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base.startsWith("Something stopped") ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base.startsWith("Something stopped") ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
   }
   if (resolver === "refresh_due") return refreshRow(source, name, when);
   const didNotCome = didNotComeRow(source, options, name);

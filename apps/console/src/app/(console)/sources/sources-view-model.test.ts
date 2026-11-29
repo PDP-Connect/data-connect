@@ -1968,3 +1968,49 @@ test("duplicate source review is silent when only one account still lacks an own
   ]);
   assert.deepEqual(buildDuplicateSourceReview(views), []);
 });
+
+
+test("failed setup guidance stays bound to its own connection", () => {
+  const rows = toSourcesView([
+    summary({
+      connection_id: "failed",
+      source_visibility: "setup_failed",
+      rendered_verdict: renderedVerdict({ forward_statement: "Finish the work account setup." }),
+    }),
+    summary({ connection_id: "sibling" }),
+  ]);
+  const failed = rows.find((row) => row.connectionId === "failed");
+  const sibling = rows.find((row) => row.connectionId === "sibling");
+  assert.equal(failed?.setupFailedForwardStatement, "Finish the work account setup.");
+  assert.equal(sibling?.setupFailedForwardStatement, null);
+});
+test("non-owner states get no generic sync action in either the row or menu", () => {
+  for (const resolver of ["system_degraded", "blocked_maintainer"] as const) {
+    const row = toSourceInstanceView(
+      summary({
+        owner_state: {
+          resolver,
+          owner_of_state: "system",
+          posture: "observed",
+          evidence_as_of: "2026-11-24T10:00:00Z",
+        },
+        rendered_verdict: renderedVerdict({
+          pill: { label: "Missing data", tone: "amber" },
+          required_actions: [
+            {
+              kind: "code_fix",
+              audience: "maintainer",
+              cta: "Repair the collector",
+              satisfied_when: { kind: "none" },
+              terminal: false,
+              urgency: "now",
+              affects: [],
+            },
+          ],
+        }),
+      }),
+    );
+    assert.notEqual(row.statusWords.action?.kind, "sync_now");
+    assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));
+  }
+});
