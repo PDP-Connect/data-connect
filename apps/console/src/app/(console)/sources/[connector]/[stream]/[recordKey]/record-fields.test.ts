@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordFieldEntries } from "./record-fields.ts";
+import { recordDateText, recordFieldEntries } from "./record-fields.ts";
 test("record fields follow schema order with naming fields first and no empty fields or identifiers", () => {
   assert.deepEqual(recordFieldEntries({ id: "private", blank: "", missing: null, tags: [], title: "Portal", playtime: 0, enabled: false, note: "Two\nlines" }, [{ name: "title", role: "primary-title" }], { note: {}, playtime: {}, title: {}, enabled: {} }), [["title", "Portal"], ["note", "Two\nlines"], ["playtime", 0], ["enabled", false]]);
 });
@@ -20,4 +20,11 @@ test("declared dates and event times use the record's human time, not raw ISO", 
   assert.equal(recordDateText(value, undefined, "event-time", now), "1 hour ago");
   assert.equal(recordDateText(value, {}, undefined, now), null);
   assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now), null);
+});
+
+test("the time already shown in the heading is not repeated among fields", () => {
+  assert.deepEqual(recordFieldEntries({subject: "Hi", sent_at: "2026-11-28T12:00:00Z", received_at: "2026-11-29T12:00:00Z"}, [], undefined, "Hi", "sent_at"), [["received_at", "2026-11-29T12:00:00Z"]]);
+});
+test("date-only schema values use the console date formatter", () => {
+  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
 });
