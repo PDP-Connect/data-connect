@@ -786,7 +786,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
-  transition: background-color 150ms, border-color 150ms;
+  transition: background-color var(--duration-small), border-color var(--duration-small);
 }
 .hosted-ui-button:hover { background: var(--muted); }
 .hosted-ui-button:focus-visible {
@@ -960,7 +960,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-disclosure-chevron {
   display: block;
-  transition: transform 150ms;
+  transition: transform var(--duration-small);
 }
 .hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
   transform: rotate(90deg);

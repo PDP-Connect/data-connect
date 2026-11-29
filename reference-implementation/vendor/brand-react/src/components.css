@@ -3321,7 +3321,7 @@
   display: inline-block;
   font-size: 11px;
   content: "›";
-  transition: transform 0.15s ease;
+  transition: transform var(--duration-small) var(--ease-enter);
 }
 .rr-x-compiled[open] .rr-x-compiled__label::before {
   transform: rotate(90deg);
@@ -4170,7 +4170,7 @@ a.rr-x-row {
 }
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-loadmore__spinner {
-    animation: spin var(--duration-slow) linear infinite;
+    animation: spin var(--duration-slow) var(--ease-spin) infinite;
   }
 }
 

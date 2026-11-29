@@ -71,9 +71,9 @@
     *,
     *::before,
     *::after {
-      animation-duration: 0.001ms !important;
+      animation-duration: var(--duration-small) !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.001ms !important;
+      transition-duration: var(--duration-small) !important;
       scroll-behavior: auto !important;
     }
   }
