@@ -313,7 +313,7 @@ test("the screen takes its initial selection from the server, never defaulting a
 
 test("Allow is disabled until the owner has chosen something", () => {
   assert.match(CLIENT_SOURCE, /const nothingChosen = counts\.selectedStreamCount === 0/);
-  assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen\}/, "Allow must be disabled with an empty selection");
+  assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen \|\| invalidRange \|\| invalidExpiry\}/, "Allow must be disabled with an empty selection");
 });
 
 test("a source with no chosen streams is not submitted as a grant", () => {
@@ -375,7 +375,7 @@ test("the owner's per-stream date range is submitted, not just collected", () =>
 
 test("streams without a declared time field explain the missing date range", () => {
   // Consent brief: use “kinds of records” in place of technical record-group terms.
-  assert.match(CLIENT_SOURCE, /No date range for this kind of record\./);
+  assert.match(CLIENT_SOURCE, /No date range for this type of data\./);
   assert.match(CLIENT_SOURCE, /stream\.timePhrase \?/);
 });
 
@@ -419,7 +419,7 @@ test("the data range is folded into the approval artifact digest", () => {
 
 test("the owner's selected fields are submitted through the declaration-checked narrowing path", () => {
   assert.match(CLIENT_SOURCE, /initialFieldSelection/, "every manifest field starts selected");
-  assert.match(CLIENT_SOURCE, /Each record’s id is always included/, "narrowing keeps the required-id explanation");
+  assert.match(CLIENT_SOURCE, /Always included/, "required fields explain their locked selection");
   assert.match(CLIENT_SOURCE, /streamFields\[stream\.id\]/, "the decision must keep fields keyed by stable stream id");
   assert.match(ACTIONS_SOURCE, /stream_fields: decision\.streamFields/, "the accept request must carry field selections");
   assert.match(
@@ -438,7 +438,7 @@ test("field narrowing is folded into the approval artifact digest", () => {
   assert.match(digestCall, /streamFields|fields/, "the digest must cover selected fields");
 });
 
-test("source disclosures use the native details open state, not an invalid DOM defaultOpen prop", () => {
+test("source disclosures use a separate button with explicit aria wiring", () => {
   assert.doesNotMatch(CLIENT_SOURCE, /defaultOpen/, "details has no defaultOpen attribute; React warns and forwards it to the DOM");
-  assert.match(CLIENT_SOURCE, /onToggle=\{\(event\)/, "the owner must still be able to open and close each source");
+  assert.match(CLIENT_SOURCE, /aria-expanded=\{expanded\} aria-controls=/, "each account exposes its disclosure state and controlled panel");
 });

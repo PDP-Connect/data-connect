@@ -259,5 +259,5 @@ test("the owner never reads protocol vocabulary on the scope controls", async ()
     assert.equal(html.includes(jargon), false, `${jargon} must not reach the owner surface`);
   }
   // The time field is rendered as a verb, per spec-core.md:545.
-  assert.match(html, /created on or after/, "temporal scope reads in the stream's own terms");
+  assert.match(html, /<bdi>created<\/bdi> on or after/, "temporal scope reads in the stream's own terms with bidi isolation");
 });
