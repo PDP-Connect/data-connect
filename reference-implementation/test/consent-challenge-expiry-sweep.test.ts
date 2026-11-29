@@ -20,6 +20,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 
 function challenge(id: string, expiresAt: number): ConsentChallengeRecord {
@@ -82,7 +83,7 @@ test("the maintenance sweep expires abandoned sign-ins, a bounded few at a time 
 
 test(
   "the maintenance sweep expires abandoned sign-ins, a bounded few at a time (PostgreSQL)",
-  { skip: !TEST_POSTGRES_URL },
+  { skip: POSTGRES_SKIP },
   async () => {
     assert.ok(TEST_POSTGRES_URL);
     const databaseName = `pdpp_test_consent_expiry_${randomBytes(4).toString("hex")}_1`;

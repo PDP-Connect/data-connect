@@ -24,6 +24,7 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const REDIRECT = "https://app.acme.example/oauth/callback?code=SECRET-CODE&state=SECRET-STATE";
 
 async function assertQueueSaysWhoIsAsking(): Promise<void> {
@@ -74,7 +75,7 @@ test("approvals list carries who is asking, without redirect path or device code
 
 test(
   "approvals list carries who is asking, without redirect path or device codes (PostgreSQL)",
-  { skip: !TEST_POSTGRES_URL },
+  { skip: POSTGRES_SKIP },
   async () => {
     assert.ok(TEST_POSTGRES_URL);
     const databaseName = `pdpp_test_approval_identity_${randomBytes(4).toString("hex")}_1`;
