@@ -24,7 +24,7 @@ import {
   getPostgresPool,
   initPostgresStorage,
 } from "../server/postgres-storage.ts";
-import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
+import { listDirtySearchIndexScopes, recordSearchIndexDirtyFailure } from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
@@ -46,6 +46,18 @@ const SEEDS: readonly Seed[] = [
 ];
 
 type Row = { attempts: number; instance: string; next: string | null; parked: number | null; revision: number };
+
+/** A failing attempt on a former NULL row is ordinary retry state: first rung of the ladder (5 s), not NULL and not far in the future. */
+async function assertFailureUsesTheLadder(read: () => Promise<Row[]> | Row[]): Promise<void> {
+  const before = Date.now();
+  const key = { connectorInstanceId: "cin_null_far_future", stream: "messages" };
+  assert.equal(await recordSearchIndexDirtyFailure(key, 2, "embedding failed"), true);
+  const row = (await read()).find((candidate) => candidate.instance === key.connectorInstanceId);
+  assert.equal(Number(row?.parked), 0);
+  assert.equal(Number(row?.attempts), 1);
+  const delayMs = Date.parse(String(row?.next)) - before;
+  assert.ok(delayMs >= 4_000 && delayMs <= 7_000, `first failure waits one ladder step (about 5 s), waited ${String(delayMs)} ms`);
+}
 
 function assertReclassified(rows: readonly Row[], eligible: readonly string[]): void {
   const byInstance = new Map(rows.map((row) => [row.instance, row]));
@@ -93,6 +105,7 @@ test("a boot reclassifies NULL-parked search work, keeps real parks, and is idem
 
     initDb(path);
     assert.deepEqual(read(), afterFirstBoot, "a second boot changes nothing");
+    await assertFailureUsesTheLadder(read);
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
@@ -134,6 +147,7 @@ test(
 
           await bootstrapPostgresSchema();
           assert.deepEqual(await read(), afterFirstBoot, "a second boot changes nothing");
+          await assertFailureUsesTheLadder(read);
           await assert.rejects(
             pool.query("UPDATE search_index_dirty SET operator_parked = NULL WHERE connector_instance_id = 'cin_never_failed'"),
             /null value|not-null/i,
