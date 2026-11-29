@@ -24,7 +24,7 @@ import {
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { defaultWindow } from "../../lib/timeline.ts";
-import { Button, buttonVariants } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Input } from "../../ui/input.tsx";
 import { Timestamp } from "../../ui/timestamp.tsx";
 import { EmptyState } from "../empty-state.tsx";

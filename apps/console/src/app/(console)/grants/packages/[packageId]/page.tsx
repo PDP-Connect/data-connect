@@ -15,6 +15,7 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -39,7 +40,7 @@ import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
-import { Button } from "../../../components/button.tsx";
+
 
 export const dynamic = "force-dynamic";
 
@@ -160,7 +161,7 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <details className="mt-5 border-t border-border pt-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground   ">Details</summary>
+        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">
@@ -238,7 +239,7 @@ export default async function GrantPackageDetailPage({
             {cumulative.packages.map((member) => (
               <li key={member.package_id}>
                 <Link
-                  className="block px-3 py-2.5  hover:bg-muted/40"
+                  className="block px-3 py-2.5 hover:bg-muted/40"
                   href={`/grants/packages/${encodeURIComponent(member.package_id)}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -288,9 +289,9 @@ export default async function GrantPackageDetailPage({
                 grants.
               </span>
             </label>
-            <Button tone="danger" type="submit">
+            <PendingButton tone="danger" type="submit" pendingLabel="Working…">
               Revoke package
-            </Button>
+            </PendingButton>
           </form>
         </Section>
       ) : null}
@@ -312,7 +313,7 @@ function ChildRow({
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
-    <Link className="block px-3 py-2.5  hover:bg-muted/40" href={grantHref}>
+    <Link className="block px-3 py-2.5 hover:bg-muted/40" href={grantHref}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <code className="pdpp-caption break-all font-medium font-mono text-foreground">{child.grant_id}</code>
         <div className="flex items-center gap-2">

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -14,7 +15,7 @@ import {
 import type { DatasetSummaryProjectionMetadata, DeploymentDiagnostics } from "../../lib/ref-client.ts";
 import { buildSourceStorageModel, type SourceStorageInput } from "../../lib/source-storage.ts";
 import { buildDatasetSummaryProjectionStatusModel, buildStorageFootprintModel } from "../../lib/storage-footprint.ts";
-import { Button } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Timestamp } from "../../ui/timestamp.tsx";
 import { EmptyState } from "../empty-state.tsx";
 import { Callout, PageHeader, Section } from "../primitives.tsx";
@@ -104,7 +105,7 @@ function DeploymentSectionNav() {
     >
       {SECTION_NAV_ITEMS.map((item) => (
         <Link
-          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground  hover:bg-muted/60 hover:text-foreground"
+          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           href={`#${item.id}`}
           key={item.id}
         >
@@ -397,7 +398,7 @@ function BackfillProgress({
       ) : (
         <div className="mt-3">
           <div className="h-2 overflow-hidden rounded bg-background/80">
-            <div className="h-full bg-amber-500 " style={{ width: `${percent}%` }} />
+            <div className="h-full bg-amber-500" style={{ width: `${percent}%` }} />
           </div>
           <div className="mt-1 flex flex-wrap justify-between gap-x-4 gap-y-1 text-muted-foreground text-xs">
             <span>
@@ -438,7 +439,7 @@ function ParticipationSection({
       ) : (
         <details className="group">
           <summary className="pdpp-caption flex cursor-pointer select-none list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex size-4 items-center justify-center rounded text-xs  group-open:rotate-90">
+            <span className="inline-flex size-4 items-center justify-center rounded text-xs group-open:rotate-90">
               ▶
             </span>
             <span>
@@ -600,9 +601,9 @@ function DatasetSummaryProjectionStatus({
       action={
         rebuildAction ? (
           <form action={rebuildAction}>
-            <Button size="sm" type="submit" variant="outline">
+            <PendingSubmit className={buttonVariants({ size: "sm", variant: "outline" })} pendingLabel="Working…">
               Recompute now
-            </Button>
+            </PendingSubmit>
           </form>
         ) : undefined
       }

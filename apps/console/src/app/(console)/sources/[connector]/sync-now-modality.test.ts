@@ -253,7 +253,7 @@ test("paused schedules keep Resume alone at the top and offer one-off sync below
   assert.match(pausedBranch, REATTACH_SCHEDULE_CONNECTOR_ID_INPUT);
   assert.match(pausedBranch, REATTACH_SCHEDULE_CONNECTION_ID_INPUT);
   // DIRECTION.md §One data source: the server action follows its status-table filled/outlined choice.
-  assert.match(pausedBranch, /<Button[^>]*tone=\{filled \? "filled" : "outlined"\}>\s*\{label \?\? action\.cta\}/);
+  assert.match(pausedBranch, /<PendingButton[^>]*tone=\{filled \? "filled" : "outlined"\}[^>]*>\s*\{label \?\? action\.cta\}/);
   // DIRECTION.md §One data source: the status-table action is the only action at the top of the page.
   assert.doesNotMatch(pausedBranch, /canSync|<SyncNowButton/);
   const sync = src.match(/\{scheduleSyncAvailable \? \(\s*<SyncNowButton([\s\S]*?)\/>\s*\) : null\}/)?.[1];
