@@ -42,7 +42,7 @@ test("client detail map rejects an invalid unselected binding before narrowing",
 		subject_id: "owner-a",
 		grant: {
 			source: { id: "source-a" },
-			streams: [{ instance_ids: ["public-a", "public-b"], name: "items" }],
+			streams: [{ instance_ids: ["cin_a", "cin_b"], name: "items" }],
 		},
 		pdpp_instance_bindings: [
 			{

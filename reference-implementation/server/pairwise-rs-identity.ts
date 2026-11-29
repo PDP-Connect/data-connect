@@ -3,7 +3,6 @@
 
 import {
 	type PairwiseInstanceBinding,
-	resolveInternalInstanceId,
 	type ValidatedPairwiseInstanceBindings,
 	validatePairwiseInstanceBindings,
 } from "./pairwise-identity.ts";
@@ -48,7 +47,11 @@ export interface PairwiseReadMap {
 	readonly stream: string;
 }
 
-/** Validate the complete authenticated client context before resolving a request selector. */
+/**
+ * Validate the complete authenticated client context before resolving a request selector. The grant names the
+ * stored instances it authorizes; `pdpp_instance_bindings` must cover exactly those and is the only source of the
+ * handle an app sees for each.
+ */
 export function pairwiseClientReadMap(
 	token: PairwiseReadToken,
 	sourceId: string,
@@ -85,16 +88,16 @@ export function pairwiseClientReadMap(
 			);
 		}
 		streamNames.add(stream.name);
-		const handles = new Set<string>();
-		for (const handle of stream.instance_ids) {
-			if (!nonEmpty(handle) || handles.has(handle)) {
+		const storedIds = new Set<string>();
+		for (const storedId of stream.instance_ids) {
+			if (!nonEmpty(storedId) || storedIds.has(storedId)) {
 				throw identityError(
 					"grant_invalid",
-					"Authenticated client instance handles are invalid",
+					"Authenticated client grant instances are invalid",
 				);
 			}
-			handles.add(handle);
-			expected.add(JSON.stringify([sourceId, stream.name, handle]));
+			storedIds.add(storedId);
+			expected.add(JSON.stringify([sourceId, stream.name, storedId]));
 		}
 	}
 	const target = grant.streams.find((stream) => stream.name === streamName);
@@ -128,7 +131,7 @@ export function pairwiseClientReadMap(
 					JSON.stringify([
 						binding.source_id,
 						binding.stream,
-						binding.instance_id,
+						binding.rs_instance,
 					]),
 				),
 		)
@@ -141,15 +144,10 @@ export function pairwiseClientReadMap(
 
 	const byHandle = new Map<string, string>();
 	const byInternalId = new Map<string, string>();
-	for (const handle of target.instance_ids) {
-		const internalId = resolveInternalInstanceId(
-			handle as string,
-			bindings,
-			sourceId,
-			streamName,
-		);
-		byHandle.set(handle as string, internalId);
-		byInternalId.set(internalId, handle as string);
+	for (const binding of bindings) {
+		if (binding.stream !== streamName) continue;
+		byHandle.set(binding.instance_id, binding.rs_instance);
+		byInternalId.set(binding.rs_instance, binding.instance_id);
 	}
 	return { bindings, byHandle, byInternalId, sourceId, stream: streamName };
 }

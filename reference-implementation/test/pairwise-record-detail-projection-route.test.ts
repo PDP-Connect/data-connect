@@ -32,8 +32,8 @@ async function invokeDetailRoute(storedRecord: Record<string, unknown>, options:
 	const grant = {
 		source: { id: SOURCE },
 		streams: [
-			{ instance_ids: [PUBLIC_A, PUBLIC_B], name: "parents" },
-			{ instance_ids: [PUBLIC_A, PUBLIC_B], name: "children" },
+			{ instance_ids: [INTERNAL_A, INTERNAL_B], name: "parents" },
+			{ instance_ids: [INTERNAL_A, INTERNAL_B], name: "children" },
 		],
 	};
 	const tokenInfo = {

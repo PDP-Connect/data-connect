@@ -599,6 +599,9 @@ import {
   semanticIndexBackfillForManifest,
   supportsDeviceSemanticAttemptDeadline,
 } from "./search-semantic.ts";
+import { createPairwiseBindingProducer, type PairwiseBindingProducer } from "./pairwise-as-bindings.ts";
+import { initializePairwiseAsContextAfterListen, PairwiseAsIdentityContextSlot } from "./pairwise-as-context.ts";
+import { readPairwiseDeploymentIssuer } from "./pairwise-identity.ts";
 import { requireSourceDeclaration } from "./source-declaration.ts";
 import type { AcceptedSourceDeclarationRevisionStore } from "./source-declaration-trust/revision-store.ts";
 import {
@@ -981,6 +984,7 @@ interface ServerOpts {
   polyfillManifestsDir?: string;
   reconcilePolyfillManifests?: boolean;
   reconcilePolyfillManifestsImpl?: typeof reconcilePolyfillManifests;
+  pairwiseBindingProducer?: PairwiseBindingProducer | null;
   recoveryOnly?: boolean;
   referenceBaseUrl?: string | null;
   referenceMode?: string | null;
@@ -3664,6 +3668,29 @@ async function resolveRegisteredConnectorManifest(connectorId: string) {
   return manifest;
 }
 
+/**
+ * The source an instance's connector declares, the one fact both the AS (binding producer, instance authority)
+ * and the RS (binding ownership check) use. A configured native source declares for its own storage connector;
+ * every other connector declares through its registered manifest.
+ */
+async function declaredSourceForConnector(
+  connectorId: string,
+  nativeManifest: Record<string, unknown> | null | undefined
+): Promise<{ declarationVersion: string; sourceId: string } | null> {
+  const native = nativeManifest as { storage_binding?: { connector_id?: unknown } } | null | undefined;
+  const manifest =
+    native?.storage_binding?.connector_id === connectorId
+      ? nativeManifest
+      : await resolveRegisteredConnectorManifest(connectorId).catch(() => null);
+  const declaration = (manifest?.source_declaration ?? null) as {
+    declaration_version?: unknown;
+    source?: { id?: unknown };
+  } | null;
+  return typeof declaration?.source?.id === "string" && typeof declaration.declaration_version === "string"
+    ? { declarationVersion: declaration.declaration_version, sourceId: declaration.source.id }
+    : null;
+}
+
 // Keyed by the current setup binding kind; each builder returns the durable
 // replacement binding. A new setup-binding kind only needs an entry here.
 const SETUP_BINDING_PROMOTIONS: Record<
@@ -5170,7 +5197,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsIntrospect(app, {
     authenticateCaller: (authorization) =>
       authenticateIntrospectionCaller(authorization, introspectionCallerCredentials),
-    introspect: async (token) => projectSourceIntrospectionWireContext(await introspect(token)),
+    // The spec's carrier for per-app instance handles is this response: the RS enforces only from it.
+    introspect: async (token) => {
+      const info = await introspect(token);
+      return projectSourceIntrospectionWireContext(
+        opts.pairwiseBindingProducer ? await opts.pairwiseBindingProducer.attach(info) : info
+      );
+    },
     pdppError,
     resolveAudience: opts.resolveIntrospectionAudience ?? (() => opts.rsPublicUrl ?? null),
     resolveIssuer: opts.resolveIntrospectionIssuer ?? (() => opts.asIssuer ?? opts.asPublicUrl ?? null),
@@ -7502,17 +7535,9 @@ function buildRsApp(opts: ServerOpts = {}) {
             code: "grant_invalid",
           });
         }
-        let manifest: Awaited<ReturnType<typeof resolveRegisteredConnectorManifest>>;
-        try {
-          manifest = await resolveRegisteredConnectorManifest(instance.connectorId);
-        } catch {
-          throw Object.assign(new Error("Authenticated instance binding source is not registered"), {
-            code: "grant_invalid",
-          });
-        }
-        const declaredSource = (manifest.source_declaration as { source?: { id?: unknown } } | null | undefined)?.source;
-        if (typeof declaredSource?.id !== "string" || declaredSource.id !== binding.source_id) {
-          throw Object.assign(new Error("Authenticated instance binding source does not match its registered source"), {
+        const declared = await declaredSourceForConnector(instance.connectorId, opts.nativeManifest);
+        if (declared?.sourceId !== binding.source_id) {
+          throw Object.assign(new Error("Authenticated instance binding source does not match its declared source"), {
             code: "grant_invalid",
           });
         }
@@ -9004,7 +9029,22 @@ export async function startServer(opts: ServerOpts = {}) {
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
+  const pairwiseIdentity = new PairwiseAsIdentityContextSlot();
+  const pairwiseBindingProducer = createPairwiseBindingProducer({
+    context: pairwiseIdentity,
+    declaredSource: (connectorId) => declaredSourceForConnector(connectorId, nativeConfig?.nativeManifest),
+    getInstance: async (connectorInstanceId) => (await createRequestConnectorInstanceStore().get(connectorInstanceId)) ?? null,
+    listOwnerInstances: async (ownerSubjectId) => await createRequestConnectorInstanceStore().listByOwner(ownerSubjectId),
+    listOwnerSubjects: async () => {
+      const sql = "SELECT DISTINCT owner_subject_id FROM connector_instances";
+      const rows = isPostgresStorageBackend()
+        ? (await postgresQuery<{ owner_subject_id: string }>(sql)).rows
+        : getDb().prepare(sql).all<{ owner_subject_id: string }>();
+      return rows.map((row) => row.owner_subject_id);
+    },
+  });
   const asApp = buildAsApp({
+    pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
     agentConnectTtlMs: opts.agentConnectTtlMs,
@@ -9091,6 +9131,16 @@ export async function startServer(opts: ServerOpts = {}) {
     });
   }
   const asPort = (asServer.address() as import("net").AddressInfo).port;
+  // The pairwise issuer namespaces every per-app handle, so it must not drift between boots. An explicitly
+  // configured issuer wins; an unconfigured deployment (an ephemeral localhost port) keeps the one it first recorded.
+  const pairwiseIssuer =
+    configuredAsIssuer || (await readPairwiseDeploymentIssuer()) || configuredAsPublicUrl || `http://localhost:${asPort}`;
+  await initializePairwiseAsContextAfterListen(
+    pairwiseIdentity,
+    pairwiseIssuer,
+    () => new Promise<void>((resolve) => asServer.close(() => resolve()))
+  );
+  await pairwiseBindingProducer.backfill();
   const bindUrlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
   const selfCallUrlHost = selfCallUrlHostForBindHost(bindHost);
   const asPublicUrl = configuredAsPublicUrl || configuredAsIssuer || `http://localhost:${asPort}`;

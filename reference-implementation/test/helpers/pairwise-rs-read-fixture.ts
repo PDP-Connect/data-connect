@@ -311,17 +311,17 @@ export async function makeFixture(
 		streams: [
 			{
 				fields: ["id", "name", "rank", "connection_id", "connector_instance_id", "object"],
-				instance_ids: [CLIENT_A, CLIENT_B],
+				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "top_artists",
 			},
 			{
 				fields: ["id", "name"],
-				instance_ids: [CLIENT_A, CLIENT_B],
+				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "parents",
 			},
 			{
 				fields: ["id", "name", "parent_id"],
-				instance_ids: [CLIENT_A, CLIENT_B],
+				instance_ids: [INTERNAL_A, INTERNAL_B],
 				name: "children",
 			},
 		],

@@ -164,6 +164,12 @@ export class PairwiseAsIdentityContextSlot
 		this.sectors.set(clientId, sector);
 	}
 
+	/** Register a client the first time one of its tokens is introspected; a no-op afterwards. */
+	async ensureClientSector(clientId: string): Promise<void> {
+		this.requireCurrent();
+		if (!this.sectors.has(clientId)) await this.registerOAuthClient(clientId);
+	}
+
 	private requireCurrent(): PairwiseAsIdentityContext {
 		if (!this.current) {
 			throw new PairwiseIdentityContextError(

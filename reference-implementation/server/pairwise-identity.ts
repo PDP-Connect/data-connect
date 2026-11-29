@@ -6,6 +6,7 @@ import { getDb } from "./db.ts";
 import {
 	isPostgresStorageBackend,
 	type PostgresTransactionClient,
+	postgresQuery,
 	withPostgresTransaction,
 } from "./postgres-storage.ts";
 
@@ -229,6 +230,23 @@ export async function initializePairwiseIdentityRootKey(
 			"INSERT INTO pairwise_identity_root_keys (issuer,key_version,root_key_hex,created_at) VALUES (?,?,?,?)",
 		).run(issuer, ROOT_KEY_VERSION, generated, new Date().toISOString());
 	}).immediate();
+}
+
+/** The issuer this deployment first recorded, or null before the first AS boot. */
+export async function readPairwiseDeploymentIssuer(): Promise<string | null> {
+	if (isPostgresStorageBackend()) {
+		const row = await postgresQuery<{ issuer: string }>(
+			"SELECT issuer FROM pairwise_identity_deployment WHERE singleton_id=1",
+		);
+		return row.rows[0]?.issuer ?? null;
+	}
+	return (
+		getDb()
+			.prepare(
+				"SELECT issuer FROM pairwise_identity_deployment WHERE singleton_id=1",
+			)
+			.get<{ issuer: string }>()?.issuer ?? null
+	);
 }
 
 /** Records completion of the optional legacy-client sector backfill. */

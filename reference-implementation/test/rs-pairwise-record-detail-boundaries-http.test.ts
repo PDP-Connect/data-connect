@@ -224,7 +224,7 @@ test("single-instance client detail allows an omitted instance selector", async 
 		info.authorization_details as Array<Record<string, unknown>>
 	)[0]!;
 	for (const stream of detail.streams as Array<Record<string, unknown>>)
-		stream.instance_ids = [CLIENT_A];
+		stream.instance_ids = [INTERNAL_A];
 	info.pdpp_instance_bindings = tokenBindings(fx, CLIENT_TOKEN).filter(
 		(binding) => binding.instance_id === CLIENT_A,
 	);
