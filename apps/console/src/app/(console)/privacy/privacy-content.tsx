@@ -70,10 +70,14 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
           read those requests, including the records returned.
         </p>
         <p>
-          <Link href="/grants">Manage app access → Apps</Link>
+          <Link className="underline" href="/grants">
+            Manage app access
+          </Link>
         </p>
         <p>
-          <Link href="/settings/remote-access">Remote access settings → Remote access</Link>
+          <Link className="underline" href="/settings/remote-access">
+            Remote access settings
+          </Link>
         </p>
       </section>
       {sections.map((section) => (

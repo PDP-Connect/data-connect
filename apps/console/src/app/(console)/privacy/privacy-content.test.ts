@@ -28,11 +28,8 @@ test("Privacy opens with the approved overview and two closed keyboard disclosur
     assert.equal(detail.open, false);
     assert.equal(detail.firstElementChild?.tagName, "SUMMARY");
   }
-  assert.equal(document.querySelector('a[href="/grants"]')?.textContent, "Manage app access → Apps");
-  assert.equal(
-    document.querySelector('a[href="/settings/remote-access"]')?.textContent,
-    "Remote access settings → Remote access"
-  );
+  assert.equal(document.querySelector('a[href="/grants"]')?.textContent, "Manage app access");
+  assert.equal(document.querySelector('a[href="/settings/remote-access"]')?.textContent, "Remote access settings");
 });
 
 test("Privacy scopes encrypted storage to a confirmed built-in desktop server", () => {
