@@ -42,11 +42,23 @@ test("round 5: current owner action leads history; recovered failures stay ordin
   assert.equal((recovered.match(/data-row="sync"/g) ?? []).length, 3)
 })
 
-test("finished history sentences start with a capital and times use the shared client formatter", () => {
+test("finished history sentences start with a capital", () => {
   const history = syncDayPractice("three", 0);
   if (history.mode !== "syncs") throw Error("mode");
   const row = {...history.data[0]!, outcome:"finished" as const, records:5};
   const html = renderToStaticMarkup(React.createElement(HistoryRuns, {rows:[row],sources:historyPracticeSources(),offset:0}));
   assert.match(html, /Copied 5 records/);
-  assert.match(html, /<time[^>]*dateTime=/i);
+});
+
+for (const [at, offset, expectedDay, expectedClock] of [
+  ["2026-11-29T00:30:00Z", -480, "2026-11-28", "16:30"],
+  ["2026-11-01T09:30:00Z", -420, "2026-11-01", "02:30"],
+  ["2026-11-01T09:30:00Z", -480, "2026-11-01", "01:30"],
+] as const) test(`history clock and destination share offset ${offset} at ${at}`, () => {
+  const history = syncDayPractice("three", 0);
+  if (history.mode !== "syncs") throw Error("mode");
+  const row = {...history.data[0]!, id:null, at, outcome:"finished" as const};
+  const html = renderToStaticMarkup(React.createElement(HistoryRuns, {rows:[row], sources:historyPracticeSources(), offset}));
+  assert.ok(html.includes(expectedClock), html);
+  assert.ok(html.includes(`day=${expectedDay}`), html);
 });
