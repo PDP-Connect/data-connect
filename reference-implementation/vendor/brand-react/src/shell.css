@@ -154,14 +154,14 @@ html:has(.rr-app) {
   border: 0;
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard),
-    box-shadow var(--duration-state) var(--ease-standard);
+    none;
 }
 /* Hover and selection use the shared quiet neutral fill. */
+@media (hover: hover) and (pointer: fine) {
 .rr-nav-item:hover {
   color: var(--foreground);
   background: var(--muted);
+}
 }
 /* Active state stays clear through the neutral fill and stronger text weight. */
 .rr-nav-item.is-active {
@@ -171,8 +171,10 @@ html:has(.rr-app) {
   box-shadow: none;
 }
 /* Keep the selected item fill steady on hover. */
+@media (hover: hover) and (pointer: fine) {
 .rr-nav-item.is-active:hover {
   background: var(--muted);
+}
 }
 .rr-nav-item__icon {
   color: var(--muted-foreground);
@@ -219,10 +221,12 @@ html:has(.rr-app) {
   border: 1px solid var(--control-border, var(--border));
   border-radius: var(--radius-control);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-search-button:hover {
   color: var(--foreground);
   background: var(--muted);
   border-color: var(--foreground);
+}
 }
 
 /* ─── Main column ─────────────────────────────────────────────────── */
@@ -281,14 +285,14 @@ html:has(.rr-app) {
   border: 1px solid var(--control-border, var(--input));
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-chrome-btn:hover {
   color: var(--foreground);
   background: var(--muted);
   border-color: var(--border-strong);
+}
 }
 .rr-kbd {
   padding: 1px 4px;
@@ -333,7 +337,7 @@ html:has(.rr-app) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdpp-dialog-backdrop.rr-drawer-overlay {
-    animation: rr-fade-in var(--duration-fast) ease both;
+    animation: none;
   }
 }
 /* The portaled dialog needs a more specific selector to own the drawer geometry. */
@@ -370,7 +374,7 @@ html:has(.rr-app) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .pdpp-dialog.rr-drawer {
-    animation: rr-drawer-in var(--duration-base) ease both;
+    animation: none;
   }
 }
 .rr-drawer__nav {
@@ -396,25 +400,6 @@ html:has(.rr-app) {
 }
 .pdpp-dialog.rr-drawer .rr-side__foot {
   margin-top: auto;
-}
-
-@keyframes rr-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes rr-drawer-in {
-  from {
-    transform: translateX(-14px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
 }
 
 /* ─── Phone grammar (≤860px) — rack folds into the drawer ─────────── */
@@ -490,16 +475,10 @@ html:has(.rr-app) {
   overflow: hidden;
 }
 .rr-drag-panel.rr-drag-settling {
-  transition: transform 200ms ease-out;
+  transition: transform var(--duration-small) var(--ease-enter);
 }
 .rr-drag-backdrop.rr-drag-settling {
-  transition: opacity 200ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rr-drag-panel.rr-drag-settling,
-  .rr-drag-backdrop.rr-drag-settling {
-    transition: none;
-  }
+  transition: opacity var(--duration-small) var(--ease-enter);
 }
 
 .rr-drag-committed .rr-drawer,

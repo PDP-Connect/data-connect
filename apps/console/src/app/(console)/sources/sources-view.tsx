@@ -3,6 +3,7 @@
 
 "use client";
 
+import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
@@ -258,7 +259,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
     return (
       <form action={resumeAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
+        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
     );
   }
@@ -267,7 +268,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
       <form action={resumeScheduleAction} className="rr-s-row__action-form">
         <input name="connector_id" type="hidden" value={instance.connectorId} />
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
+        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
     );
   }
@@ -275,7 +276,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
     return (
       <form action={resumeSetupAction} className="rr-s-row__action-form">
         <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <Button disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"}>{action.label}</Button>
+        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
       </form>
     );
   }
@@ -368,7 +369,7 @@ function RevokeCeremony({ action, connectionId, onCancel }: { action: FormAction
       <label><input checked={confirmed} name="confirm_revoke" onChange={(event) => setConfirmed(event.currentTarget.checked)} type="checkbox" value="yes" /> Stop future collection for this data source; keep its records.</label>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Keep</Button>
-        <Button disabled={!confirmed} type="submit" tone="danger">Confirm revoke</Button>
+        <PendingButton disabled={!confirmed} type="submit" tone="danger" pendingLabel="Removing…">Confirm revoke</PendingButton>
       </div>
     </form>
   );
@@ -395,7 +396,7 @@ function ReactivateCeremony({
       <p>Reactivate resumes collection for this data source. Your {records} preserved; nothing is erased. Collection resumes on the next scheduled sync.{signInNote}</p>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
-        <Button type="submit">Reactivate</Button>
+        <PendingButton type="submit" pendingLabel="Working…">Reactivate</PendingButton>
       </div>
     </form>
   );

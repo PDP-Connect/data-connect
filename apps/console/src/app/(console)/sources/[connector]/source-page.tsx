@@ -1,9 +1,10 @@
+import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { buttonClass } from "../../components/button.tsx";
 import { sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
@@ -1301,7 +1302,7 @@ function ConnectorPrimaryHeaderAction({
     return <Link className={buttonClass({ tone: statusAction.filled ? "filled" : "outlined" })} href={credentialUpdateHref}>{statusAction.label}</Link>;
   }
   if (statusAction?.kind === "continue_setup") {
-    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><Button type="submit" tone={statusAction.filled ? "filled" : "outlined"}>{statusAction.label}</Button></form>;
+    return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><PendingButton type="submit" tone={statusAction.filled ? "filled" : "outlined"} pendingLabel="Working…">{statusAction.label}</PendingButton></form>;
   }
   if (statusAction?.kind === "install") {
     return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
@@ -1337,7 +1338,7 @@ function ConnectorPrimaryHeaderAction({
 }
 
 function ResumeConnectionButton({ connectionId, filled, label }: { connectionId: string | null; filled: boolean; label: string }) {
-  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><Button type="submit" tone={filled ? "filled" : "outlined"}>{label}</Button></form>;
+  return <form action={resumeConnectionAction}><input name="connection_id" type="hidden" value={connectionId ?? ""} /><PendingButton type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">{label}</PendingButton></form>;
 }
 
 function reauthActionPresentation({
@@ -1516,9 +1517,9 @@ function RenderedVerdictHeaderAction({
       <form action={resumeConnectorScheduleAction}>
         <input name="connector_id" type="hidden" value={connectorId} />
         {connectionId ? <input name="connection_id" type="hidden" value={connectionId} /> : null}
-        <Button data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"}>
+        <PendingButton data-testid="detail-action-reattach-schedule" type="submit" tone={filled ? "filled" : "outlined"} pendingLabel="Working…">
           {label ?? action.cta}
-        </Button>
+        </PendingButton>
       </form>
     );
   }

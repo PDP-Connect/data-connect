@@ -46,6 +46,13 @@ const React = await import("react");
 globalThis.React = React;
 const { act, createElement } = React;
 const { render, fireEvent, within, cleanup } = await import("@testing-library/react");
+const { computeAccessibleName, computeAccessibleDescription } = await import("dom-accessibility-api");
+const resizers = new Map();
+globalThis.ResizeObserver = class {
+  constructor(callback) { this.callback = callback; }
+  observe(target) { this.target = target; resizers.set(target, this.callback); }
+  disconnect() { resizers.delete(this.target); }
+};
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
 const { buildHostedMcpConsentChallengeModel } = await import(
@@ -264,7 +271,7 @@ test("load-error state offers a retry and plain next step", () => {
 
 test("normal state renders Spotify's declared record label and description", async () => {
   const { view } = await journey();
-  assert.ok(view.getByRole("checkbox", { name: /^Share\ Your\ playlists\ from\ Spotify,/ }));
+  assert.ok(view.getByRole("checkbox", { name: "Your playlists" }));
   const playlists = manifest.streams.find((stream) => stream.name === "playlists");
   assert.ok(view.getByText(playlists.display.detail));
   // Consent brief: show the selected record count before the two decisions.
@@ -304,7 +311,7 @@ test("field titles label controls without exposing raw names", async () => {
     fireEvent(source.closest("details"), new dom.window.Event("toggle"));
   });
   const stream = titledModel.sources[0].streams[0];
-  const panel = view.getByRole("checkbox", { name: new RegExp(`^Share ${stream.label} from Spotify,`) }).parentElement;
+  const panel = view.getByRole("checkbox", { name: stream.label }).parentElement;
   await act(async () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Choose fields and dates" }));
   });
@@ -335,7 +342,7 @@ async function journey() {
     fireEvent(sourceDetails, new dom.window.Event("toggle"));
   });
   const saved = model.sources[0].streams.find((stream) => stream.name === "saved_tracks");
-  const panel = view.getByRole("checkbox", { name: new RegExp(`^Share ${saved.label} from Spotify,`) }).parentElement;
+  const panel = view.getByRole("checkbox", { name: saved.label }).parentElement;
   await act(async () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Choose fields and dates" }));
   });
@@ -407,7 +414,7 @@ test("cleared dates and dates on deselected streams are omitted", async () => {
   assert.deepEqual((await submit()).streamRanges, {});
   fireEvent.change(within(panel).getByLabelText("added until"), { target: { value: "2026-03-31" } });
   const saved = model.sources[0].streams.find((stream) => stream.name === "saved_tracks");
-  fireEvent.click(view.getByRole("checkbox", { name: new RegExp(`^Share ${saved.label} from Spotify,`) }));
+  fireEvent.click(view.getByRole("checkbox", { name: saved.label }));
   assert.deepEqual((await submit()).streamRanges, {});
 });
 
@@ -475,15 +482,211 @@ function buildModelFor(connectorManifest) {
   );
 }
 
-function renderModel(consentModel) {
+function renderModel(consentModel, options) {
   return render(
     createElement(ConsentScreen, {
       model: consentModel,
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
-    })
+    }), options
   );
 }
+
+async function sizeKindDescription(description, available, natural) {
+  const group = description.closest("label").parentElement;
+  Object.defineProperty(group, "clientWidth", { configurable: true, value: available });
+  Object.defineProperty(description, "scrollWidth", { configurable: true, value: natural });
+  await act(async () => resizers.get(group)?.([]));
+}
+
+async function kindAccessibilityFixture() {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const sentence = "Order numbers, dates, totals and the delivery status for each order.";
+  const stream = { ...sample.sources[0].streams[0], selected: false, sentence };
+  sample.sources = [{ ...sample.sources[0], streams: [stream] }];
+  const view = renderModel(sample, { wrapper: ({ children }) => createElement("form", null, children) });
+  const description = view.getByText(sentence);
+  const label = description.closest("label");
+  const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
+  await act(async () => {
+    const details = tick.closest("details");
+    details.open = true;
+    fireEvent(details, new dom.window.Event("toggle"));
+  });
+  return { view, stream, sentence, description, tick };
+}
+
+test("a kind checkbox names only its label and describes the full clamped sentence", async () => {
+  const { stream, sentence, description, tick } = await kindAccessibilityFixture();
+  await sizeKindDescription(description, 100, 500);
+  assert.equal(computeAccessibleName(tick), stream.label);
+  assert.equal(computeAccessibleDescription(tick), sentence);
+  assert.equal(description.textContent, sentence);
+});
+
+test("two accounts with the same kind keep unique accessibility targets within each row", async () => {
+  const { hostedMcpSourceKey } = await import("../../../../../reference-implementation/server/hosted-mcp-selection.ts");
+  const sample = await buildHostedMcpConsentChallengeModel("challenge", "owner", {
+    canonicalConnectorKey: () => "spotify",
+    encodeHostedMcpSelection: ({ connectionId }) => connectionId,
+    encodeHostedMcpStreamSelection: ({ connectionId, streamName }) => `${connectionId}:${streamName}`,
+    getConnectorManifest: async () => manifest,
+    hostedMcpSourceKey,
+    isInternalConnectorId: () => false,
+    listActiveBindingsForGrant: async () => ["alice", "bob"].map(connectorInstanceId => ({ connectorInstanceId })),
+    listRegisteredConnectorIds: async () => [manifest.connector_id],
+    listStreamsWithRecords: async () => [],
+    projectBindingForWire: binding => ({ display_name: binding.connectorInstanceId, connection_id: binding.connectorInstanceId }),
+  }, {}, null);
+  sample.sources = sample.sources.map(source => ({ ...source, streams: source.streams.slice(0, 1) }));
+  assert.equal(sample.sources.length, 2);
+  assert.equal(sample.sources[0].streams[0].name, sample.sources[1].streams[0].name);
+  const view = renderModel(sample);
+  const ticks = [...view.container.querySelectorAll('input[type="checkbox"][aria-labelledby]')];
+  assert.equal(ticks.length, 2);
+  for (const tick of ticks) {
+    const row = tick.parentElement;
+    const description = row.querySelector('[id$="-description"]');
+    await sizeKindDescription(description, 100, 500);
+    assert.equal(computeAccessibleName(tick), sample.sources[0].streams[0].label);
+    assert.equal(computeAccessibleDescription(tick), description.textContent);
+    assert.equal(document.getElementById(tick.getAttribute("aria-describedby")), description);
+    assert.ok(row.contains(document.getElementById(tick.getAttribute("aria-labelledby"))));
+    assert.equal(row.querySelector('button[aria-controls]').getAttribute("aria-controls"), description.id);
+  }
+  const elementsWithIds = [...document.querySelectorAll("[id]")];
+  for (const element of view.container.querySelectorAll("[aria-labelledby], [aria-describedby], [aria-controls]")) {
+    for (const attribute of ["aria-labelledby", "aria-describedby", "aria-controls"]) {
+      for (const id of (element.getAttribute(attribute) ?? "").split(/\s+/).filter(Boolean)) {
+        assert.equal(elementsWithIds.filter(target => target.id === id).length, 1, `${attribute} resolves uniquely: ${id}`);
+      }
+    }
+  }
+});
+
+test("More is a keyboard button that expands only its sentence without selecting or submitting", async () => {
+  const { view, sentence, description, tick } = await kindAccessibilityFixture();
+  await sizeKindDescription(description, 100, 500);
+  const more = view.getByRole("button", { name: "More" });
+  assert.equal(more.type, "button");
+  assert.equal(more.getAttribute("aria-expanded"), "false");
+  assert.equal(more.getAttribute("aria-controls"), description.id);
+  assert.equal(more.closest("label"), null);
+  const form = more.closest("form");
+  const before = [...new dom.window.FormData(form)];
+  let submits = 0;
+  form.addEventListener("submit", event => { event.preventDefault(); submits++; });
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup({ document: dom.window.document });
+  more.focus();
+  await act(async () => user.keyboard("{Enter}"));
+  const less = view.getByRole("button", { name: "Less" });
+  assert.equal(less.getAttribute("aria-expanded"), "true");
+  assert.equal(computeAccessibleDescription(tick), sentence);
+  assert.equal(tick.checked, false);
+  await act(async () => user.keyboard(" "));
+  assert.equal(view.getByRole("button", { name: "More" }).getAttribute("aria-expanded"), "false");
+  assert.equal(tick.checked, false);
+  assert.equal(submits, 0);
+  assert.deepEqual([...new dom.window.FormData(form)], before);
+});
+
+test("a sentence that fits has no More button, including after its row grows", async () => {
+  const { view, description } = await kindAccessibilityFixture();
+  await sizeKindDescription(description, 500, 100);
+  assert.equal(view.queryByRole("button", { name: "More" }), null);
+  await sizeKindDescription(description, 100, 500);
+  assert.ok(view.getByRole("button", { name: "More" }));
+  await sizeKindDescription(description, 600, 500);
+  assert.equal(view.queryByRole("button", { name: "More" }), null);
+});
+
+test("Less returns focus to the tick when an expanded sentence fits after resizing", async () => {
+  const { view, description, tick } = await kindAccessibilityFixture();
+  await sizeKindDescription(description, 100, 500);
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup({ document: dom.window.document });
+  view.getByRole("button", { name: "More" }).focus();
+  await act(async () => user.keyboard("{Enter}"));
+  await sizeKindDescription(description, 600, 500);
+  const less = view.getByRole("button", { name: "Less" });
+  assert.equal(document.activeElement, less);
+  let submits = 0;
+  less.closest("form").addEventListener("submit", event => { event.preventDefault(); submits++; });
+  await act(async () => user.keyboard("{Enter}"));
+  assert.equal(view.queryByRole("button", { name: "More" }), null);
+  assert.equal(view.queryByRole("button", { name: "Less" }), null);
+  assert.equal(document.activeElement === tick, true);
+  assert.equal(tick.checked, false);
+  assert.equal(submits, 0);
+});
+
+test("font loading remeasures collapsed overflow while expanded and removes its listener on unmount", async () => {
+  const fonts = new dom.window.EventTarget();
+  fonts.ready = Promise.resolve(fonts);
+  const previous = Object.getOwnPropertyDescriptor(document, "fonts");
+  let listeners = 0;
+  const add = fonts.addEventListener.bind(fonts);
+  const remove = fonts.removeEventListener.bind(fonts);
+  fonts.addEventListener = (...args) => { if (args[0] === "loadingdone") listeners++; add(...args); };
+  fonts.removeEventListener = (...args) => { if (args[0] === "loadingdone") listeners--; remove(...args); };
+  Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+  try {
+    const { view, description, tick } = await kindAccessibilityFixture();
+    await sizeKindDescription(description, 100, 500);
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "More" })));
+    const group = description.closest("label").parentElement;
+    // A wrapping sentence reports its box width, while nowrap exposes its natural width.
+    let collapsedMeasurements = 0;
+    Object.defineProperty(description, "scrollWidth", { configurable: true, get: () => {
+      if (!description.hasAttribute("data-expanded")) collapsedMeasurements++;
+      return description.style.whiteSpace === "nowrap" ? 500 : group.clientWidth;
+    } });
+    await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Less" })));
+    assert.ok(view.getByRole("button", { name: "More" }));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "More" })));
+    const less = view.getByRole("button", { name: "Less" });
+    less.focus();
+    Object.defineProperty(group, "clientWidth", { configurable: true, value: 600 });
+    await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
+    assert.equal(document.activeElement, less);
+    assert.equal(description.style.whiteSpace, "");
+    assert.equal(tick.checked, false);
+    const beforeCollapse = collapsedMeasurements;
+    await act(async () => fireEvent.click(less));
+    assert.ok(collapsedMeasurements > beforeCollapse, "Collapsing remeasures with the current expanded state");
+    assert.equal(document.activeElement, tick, "Collapsing the fitting description returns focus to its tick");
+    assert.equal(view.queryByRole("button", { name: "More" }), null);
+    view.unmount();
+    assert.equal(listeners, 0);
+  } finally {
+    if (previous) Object.defineProperty(document, "fonts", previous);
+    else delete document.fonts;
+  }
+});
+
+test("a kind's description shares its tick target while More remains a separate control", async () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const source = sample.sources[0];
+  const sentence = "Order numbers, dates, totals and the delivery status for each order.";
+  sample.sources = [{ ...source, streams: [{ ...source.streams[0], selected: false, sentence }] }];
+  const view = renderModel(sample);
+  const description = view.getByText(sentence);
+  const label = description.closest("label");
+  assert.ok(label);
+  const tick = view.container.querySelector(`[id="${label.htmlFor}"]`);
+  assert.equal(tick.checked, false);
+  assert.equal(view.queryByRole("button", { name: "Choose fields and dates" }), null);
+  await act(async () => fireEvent.click(description));
+  assert.equal(tick.checked, true);
+  assert.ok(view.getByRole("button", { name: "Choose fields and dates" }));
+  await sizeKindDescription(description, 100, 500);
+  const more = view.getByText("More");
+  assert.equal(more.closest("label"), null);
+  await act(async () => fireEvent.click(more));
+  assert.equal(tick.checked, true);
+});
 
 test("a white-glyph connector mark keeps its declared brand background on the consent screen", async () => {
   const whiteGlyphModel = await buildModelFor({

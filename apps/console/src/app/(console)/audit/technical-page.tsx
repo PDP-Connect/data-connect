@@ -21,6 +21,7 @@
  * ref-client. All filter params and cursor pagination are preserved verbatim.
  */
 
+import { PendingButton } from "../components/pending-button.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
 import { Body, Caption, Endorse, IcInput, IcSelect, Sheet, SheetBody, SheetHead, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, TypedSm } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
@@ -39,7 +40,7 @@ import {
 import { traceEndorseStatus } from "./trace-endorse-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "./trace-entry-title.ts";
 import { traceKindLabel } from "./trace-kind-label.ts";
-import { Button, buttonClass } from "../components/button.tsx";
+import { buttonClass } from "../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -210,9 +211,9 @@ function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: b
       <FilterPopover label={params.provider_id ? "Data source set" : "Data source"}>
         <IcInput aria-label="Filter by data source" defaultValue={params.provider_id ?? ""} name="provider_id" placeholder="Data source" />
       </FilterPopover>
-      <Button tone="outlined" type="submit">
+      <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
         Apply
-      </Button>
+      </PendingButton>
       {hasFilters ? (
         <a className={buttonClass({ tone: "outlined" })} href="/audit/technical">
           Reset
@@ -225,7 +226,7 @@ function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: b
 function FilterPopover({ children, label }: { children: ReactNode; label: string }) {
   return (
     <details className="relative">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm focus-visible:outline-2 focus-visible:outline-primary">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm">
         {label}
       </summary>
       <div className="absolute left-0 z-20 mt-1 min-w-48 rounded-md border border-border bg-background p-3 shadow-md">

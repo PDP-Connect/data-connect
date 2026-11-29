@@ -355,23 +355,21 @@
   border: 1.5px solid var(--foreground);
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
 .pdpp-btn:focus {
-  outline: none;
 }
 .pdpp-btn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .pdpp-btn:disabled {
   pointer-events: none;
   cursor: default;
   opacity: 0.45;
 }
+@media (hover: hover) and (pointer: fine) {
 .pdpp-btn:hover:not(:disabled) {
   background: color-mix(in oklab, var(--foreground) 86%, var(--background));
+}
 }
 /* The owner's act — the one warm element on a protocol surface. */
 .pdpp-btn--human {
@@ -379,9 +377,11 @@
   background: var(--human);
   border-color: var(--human);
 }
+@media (hover: hover) and (pointer: fine) {
 .pdpp-btn--human:hover:not(:disabled) {
   background: color-mix(in oklab, var(--human) 88%, var(--background));
   border-color: color-mix(in oklab, var(--human) 88%, var(--background));
+}
 }
 .pdpp-btn--ghost {
   font-weight: 600;
@@ -389,17 +389,21 @@
   background: transparent;
   border-color: var(--control-border, var(--input));
 }
+@media (hover: hover) and (pointer: fine) {
 .pdpp-btn--ghost:hover:not(:disabled) {
   background: var(--muted);
   border-color: var(--foreground);
+}
 }
 .pdpp-btn--destructive {
   color: var(--destructive);
   background: transparent;
   border-color: var(--destructive);
 }
+@media (hover: hover) and (pointer: fine) {
 .pdpp-btn--destructive:hover:not(:disabled) {
   background: var(--destructive-tint);
+}
 }
 .pdpp-btn--sm {
   /* Deliberately opts out of the default size's 44px touch-target floor —
@@ -431,15 +435,12 @@
   background: var(--card);
   border: 1px solid var(--control-border, var(--input));
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-input:focus {
-  outline: none;
   border-color: var(--ring);
 }
 .pdpp-input:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 .pdpp-input::placeholder {
   color: var(--muted-foreground);
@@ -499,11 +500,9 @@
   background: var(--card);
   border: 1px solid var(--control-border, var(--input));
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-select__trigger:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
   border-color: var(--ring);
 }
 .pdpp-select__trigger[data-disabled],
@@ -550,7 +549,7 @@
   /* Same elevation exception as IcDialog: a floating surface earns one shadow. */
   box-shadow: var(--shadow-floating);
   /* Fade on open/close (base-ui data attrs). */
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-select-popup[data-starting-style],
 .pdpp-select-popup[data-ending-style] {
@@ -578,7 +577,7 @@
   cursor: pointer;
   user-select: none;
   outline: none;
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 /* Highlighted (keyboard or pointer hover) */
 .pdpp-select-item[data-highlighted] {
@@ -630,12 +629,9 @@
   inset: 0;
   z-index: 50;
   background: color-mix(in oklab, var(--foreground) 32%, transparent);
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.pdpp-dialog-backdrop[data-starting-style],
-.pdpp-dialog-backdrop[data-ending-style] {
-  opacity: 0;
-}
+
 .pdpp-dialog {
   position: fixed;
   top: 50%;
@@ -655,14 +651,9 @@
   /* The one shadow exception: a floating modal earns soft elevation. */
   box-shadow: var(--shadow-floating);
   transform: translate(-50%, -50%);
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    transform var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.pdpp-dialog[data-starting-style],
-.pdpp-dialog[data-ending-style] {
-  opacity: 0;
-}
+
 /* Plain sans title for the modal heading. */
 .pdpp-dialog__title {
   margin: 0;
@@ -769,11 +760,8 @@
 .pdpp-sheet button:focus,
 .pdpp-table button:focus,
 .pdpp-btn:focus {
-  outline: none;
 }
 :is(button, a, input, [tabindex]):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -945,10 +933,12 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-copyid:hover {
   color: var(--primary);
+}
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -1051,12 +1041,12 @@
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-recent-row:hover {
   background: var(--muted);
 }
+}
 .rr-recent-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .rr-recent-row__name {
   display: flex;
@@ -1412,8 +1402,10 @@
   white-space: nowrap;
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-sync-group__run-link:hover {
   text-decoration: underline;
+}
 }
 
 /* Sync row — composed over the kit Table (pdpp-table__row). */
@@ -1432,10 +1424,12 @@
 /* biome-ignore lint/style/noDescendingSpecificity: the preceding open-state selector intentionally wins by higher specificity. */
 .rr-sync-row {
   cursor: pointer;
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-sync-row:hover {
   background: var(--muted);
+}
 }
 .rr-sync-row__stream {
   overflow: hidden;
@@ -1646,9 +1640,11 @@
   background: none;
   border: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
 }
 
 /* ─── What can act as you — the bearer tier, weightier on purpose ─── */
@@ -1832,15 +1828,21 @@
   background: none;
   border: 0;
   opacity: 0;
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.rr-rel:hover .rr-rel__revoke,
+@media (hover: hover) and (pointer: fine) {
+.rr-rel:hover .rr-rel__revoke {
+  opacity: 1;
+}
+}
 .rr-rel:focus-within .rr-rel__revoke {
   opacity: 1;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-rel__revoke:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
 }
 
 /* What's been read */
@@ -2185,12 +2187,13 @@
   border: 0;
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-views-tab:hover {
   color: var(--foreground);
   background: var(--muted);
+}
 }
 .rr-x-views-tab.is-active {
   font-weight: 500;
@@ -2222,16 +2225,20 @@
   background: transparent;
   border: 0;
   opacity: 0;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.rr-x-views-tab-wrap:hover .rr-x-views-tab__del,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-views-tab-wrap:hover .rr-x-views-tab__del {
+  opacity: 1;
+}
+}
 .rr-x-views-tab__del:focus-visible {
   opacity: 1;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-views-tab__del:hover {
   color: var(--foreground);
+}
 }
 /* "+ Save view" reads as a quiet action, distinct from a real view tab. */
 .rr-x-views-tab--save {
@@ -2312,13 +2319,12 @@
   background: var(--input);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  transition: border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-facets__search::placeholder {
   color: var(--muted-foreground);
 }
 .rr-x-facets__search:focus-visible {
-  outline: none;
   border-color: var(--ring);
 }
 /* W4: source-grouped stream facets — a collapsible <details> per source (parent
@@ -2337,13 +2343,15 @@
   color: var(--muted-foreground);
   cursor: pointer;
   list-style: none;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-source-group__summary::-webkit-details-marker {
   display: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-source-group__summary:hover {
   color: var(--foreground);
+}
 }
 /* A quiet disclosure caret (▸ collapsed / ▾ open) so the parent reads as a group
    the owner can fold, without a heavy icon. */
@@ -2351,7 +2359,7 @@
   font-size: 9px;
   color: var(--muted-foreground);
   content: "▸";
-  transition: transform var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-source-group[open] > .rr-x-source-group__summary::before {
   transform: rotate(90deg);
@@ -2390,10 +2398,12 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-source-group__more:hover {
   color: var(--foreground);
+}
 }
 .rr-x-facet {
   display: grid;
@@ -2407,10 +2417,12 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-facet:hover {
   color: var(--foreground);
+}
 }
 .rr-x-facet.is-on {
   font-weight: 600;
@@ -2492,14 +2504,18 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-facet-not::before {
   position: absolute;
   inset: -12px;
   content: "";
 }
-.rr-x-facet-not:hover,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-facet-not:hover {
+  color: var(--foreground);
+}
+}
 .rr-x-facet-not:focus-visible {
   color: var(--foreground);
 }
@@ -2538,11 +2554,12 @@
   border: 1px solid var(--control-border, var(--border-strong));
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-lens:hover {
   color: var(--foreground);
+}
 }
 .rr-lens.is-on {
   color: var(--primary);
@@ -2559,8 +2576,10 @@
   background: none;
   border: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-link:hover {
   text-decoration: underline;
+}
 }
 
 /* ─── Controls ─── */
@@ -2645,11 +2664,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   transition:
-    border-color var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__chip:hover {
   border-color: var(--border-strong);
+}
 }
 /* Active window: the chip reads as a live filter (primary tint), like a chip. */
 .rr-x-datechip__chip.is-active {
@@ -2668,9 +2688,13 @@
   cursor: pointer;
   background: none;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.rr-x-datechip__chip:hover .rr-x-datechip__trigger,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-datechip__chip:hover .rr-x-datechip__trigger {
+  color: var(--foreground);
+}
+}
 .rr-x-datechip__chip.is-active .rr-x-datechip__trigger {
   color: var(--foreground);
 }
@@ -2678,8 +2702,6 @@
   color: var(--primary);
 }
 .rr-x-datechip__trigger:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 .rr-x-datechip__phrase {
   font-family: var(--font-sans);
@@ -2698,9 +2720,14 @@
   border-radius: 2px;
   opacity: 0.7;
 }
-.rr-x-datechip__x:hover,
-.rr-x-datechip__x:focus-visible {
+@media (hover: hover) and (pointer: fine) {
+.rr-x-datechip__x:hover {
   outline: none;
+  background: color-mix(in oklab, var(--primary) 15%, var(--background));
+  opacity: 1;
+}
+}
+.rr-x-datechip__x:focus-visible {
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
   opacity: 1;
 }
@@ -2739,15 +2766,14 @@
   border: 0;
   border-radius: var(--radius-control);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__preset:hover {
   background: color-mix(in oklab, var(--foreground) 5%, transparent);
 }
+}
 .rr-x-datechip__preset:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: -2px;
 }
 /* The active preset reads as selected (the radio's current value). */
 .rr-x-datechip__preset.is-on {
@@ -2799,8 +2825,6 @@
   border-radius: var(--radius-control);
 }
 .rr-x-datechip__date:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 1px;
   border-color: var(--primary);
 }
 .rr-x-datechip__apply {
@@ -2813,18 +2837,18 @@
   background: var(--primary);
   border: 1px solid var(--primary);
   border-radius: var(--radius-control);
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-datechip__apply:hover:not(:disabled) {
   opacity: 0.9;
+}
 }
 .rr-x-datechip__apply:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
 .rr-x-datechip__apply:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 /* Search-mode header: the descriptor-claim title + its escape ramp / sort toggle.
    Without an explicit layout the title span and the escape link ran together
@@ -2848,8 +2872,10 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-browse-all-escape:hover {
   color: var(--primary);
+}
 }
 .rr-x-search-sort {
   display: flex;
@@ -2924,11 +2950,12 @@
   border: 1px solid var(--control-border, var(--border-strong));
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-queryinput__chevron:hover {
   color: var(--foreground);
+}
 }
 /* Inline "↵ Jump to record <id>" — command-palette style, NOT a second box. */
 .rr-x-queryinput__jump {
@@ -2984,8 +3011,12 @@
 .rr-x-typeahead__item {
   display: block;
 }
-.rr-x-typeahead__btn.is-active,
+@media (hover: hover) and (pointer: fine) {
 .rr-x-typeahead__btn:hover {
+  background: var(--muted);
+}
+}
+.rr-x-typeahead__btn.is-active {
   background: var(--muted);
 }
 .rr-x-typeahead__btn {
@@ -3056,9 +3087,12 @@
   border-radius: var(--radius-control);
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rr-x-see-all:hover {
   color: var(--foreground);
   background: var(--muted);
+}
 }
 
 .rr-x-help {
@@ -3074,8 +3108,6 @@
   list-style: none;
 }
 .rr-x-help > summary:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
   border-radius: 2px;
 }
 .rr-x-help > summary::-webkit-details-marker {
@@ -3143,12 +3175,12 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-options__summary:hover {
   color: var(--foreground);
 }
+}
 .rr-x-options__summary:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 .rr-x-options__summary::-webkit-details-marker {
   display: none;
@@ -3227,16 +3259,20 @@
   background: color-mix(in oklab, var(--primary-tint) 60%, var(--background));
   border-right: 1px solid color-mix(in oklab, var(--primary) 20%, transparent);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+    none;
 }
 .rr-x-chip__op[role="button"] {
   cursor: pointer;
 }
-.rr-x-chip__op[role="button"]:hover,
-.rr-x-chip__op[role="button"]:focus-visible {
+@media (hover: hover) and (pointer: fine) {
+.rr-x-chip__op[role="button"]:hover {
   color: var(--foreground);
   outline: none;
+  background: color-mix(in oklab, var(--primary) 15%, var(--background));
+}
+}
+.rr-x-chip__op[role="button"]:focus-visible {
+  color: var(--foreground);
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
 }
 /* Negated operator gets a stronger tint so "is not" reads as distinct */
@@ -3270,13 +3306,13 @@
   background: var(--primary-tint);
   border: none;
   opacity: 0.7;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-chip__x:hover {
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
   opacity: 1;
+}
 }
 .rr-x-clearall {
   padding: 4px;
@@ -3287,8 +3323,10 @@
   background: none;
   border: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-clearall:hover {
   color: var(--foreground);
+}
 }
 
 /* ─── Compiled-call line — quiet disclosure, engineers one step away ─── */
@@ -3321,14 +3359,12 @@
   display: inline-block;
   font-size: 11px;
   content: "›";
-  transition: transform 0.15s ease;
+  transition: none;
 }
 .rr-x-compiled[open] .rr-x-compiled__label::before {
   transform: rotate(90deg);
 }
 .rr-x-compiled__label:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
-  outline-offset: 2px;
   border-radius: 2px;
   opacity: 1;
 }
@@ -3388,8 +3424,6 @@
   color: var(--muted-foreground);
 }
 .rr-x-raw > summary:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .rr-x-raw > pre {
   padding: 10px;
@@ -3410,12 +3444,15 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-stream-all:hover {
   color: var(--primary);
+}
 }
 
 /* ─── Count + lens-description line ─── */
 .rr-x-pulse__note {
+  min-height: 1lh;
   font-family: var(--font-sans);
   font-size: 12px;
   color: var(--muted-foreground);
@@ -3510,9 +3547,7 @@
   width: 100%;
   background: var(--foreground);
   opacity: 0.82;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-chart__bar.is-empty .rr-x-chart__bar-fill {
   /* An empty bucket is an explicit faint baseline tick — present, never a gap. */
@@ -3649,8 +3684,10 @@
   border: 0;
   border-bottom: 1px dashed var(--border-strong);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-upcoming__toggle:hover {
   color: var(--foreground);
+}
 }
 .rr-x-upcoming__chevron {
   color: var(--muted-foreground);
@@ -3732,10 +3769,12 @@
   cursor: pointer;
   background: transparent;
   border: 0;
-  transition: color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-burst__toggle:hover {
   color: var(--foreground);
+}
 }
 /* Burst count qualifier: the count is the records LOADED for this (connection,
    stream) within the day, not a claimed complete day-total — so it reads "N in
@@ -3780,15 +3819,16 @@
      shadow) are paint-only — zero layout shift, no reflow of the feed. The token
      collapses to an instant cut under reduced-motion (base.css zeroes --duration-*). */
   transition:
-    background var(--duration-state) var(--ease-standard),
-    box-shadow var(--duration-state) var(--ease-standard);
+    none;
 }
 /* Reset anchor chrome when .rr-x-row is used on an <a> (mobile push nav). */
 a.rr-x-row {
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-row:hover {
   background: var(--muted);
+}
 }
 .rr-x-row.is-selected {
   background: var(--primary-tint);
@@ -3869,7 +3909,12 @@ a.rr-x-row {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
 }
-.rr-x-row:hover .rr-x-row__action,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-row:hover .rr-x-row__action {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+}
 .rr-x-row:focus-visible .rr-x-row__action {
   color: var(--primary);
   border-color: var(--primary);
@@ -4112,7 +4157,7 @@ a.rr-x-row {
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-progress {
     /* Token-based one-shot fade-in; only when motion is allowed. */
-    animation: fade-in var(--duration-enter) var(--ease-enter) both;
+    animation: none;
   }
   .rr-x-progress__bar {
     animation: rr-x-progress-slide calc(var(--duration-slow) * 3)
@@ -4148,13 +4193,13 @@ a.rr-x-row {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   transition:
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard),
     opacity var(--duration-state) var(--ease-standard);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-loadmore:hover:not(:disabled) {
   color: var(--primary);
   border-color: var(--primary);
+}
 }
 .rr-x-loadmore:disabled {
   cursor: progress;
@@ -4170,7 +4215,7 @@ a.rr-x-row {
 }
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-loadmore__spinner {
-    animation: spin var(--duration-slow) linear infinite;
+    animation: spin var(--duration-spinner) var(--ease-spin) infinite;
   }
 }
 
@@ -4200,9 +4245,7 @@ a.rr-x-row {
     );
     background-size: 200% 100%;
     animation:
-      fade-in var(--duration-enter) var(--ease-enter) both,
-      rr-x-row-pending-sweep calc(var(--duration-slow) * 3) var(--ease-standard)
-      infinite;
+      none;
   }
 }
 
@@ -4252,7 +4295,7 @@ a.rr-x-row {
 @media (prefers-reduced-motion: no-preference) {
   .rr-x-loadmore-skeleton {
     /* One-shot token fade-in on appear (matches rr-x-progress / rr-x-row__pending). */
-    animation: fade-in var(--duration-enter) var(--ease-enter) both;
+    animation: none;
   }
   .rr-x-skel-bar {
     /* Reuse the existing brand shimmer sweep keyframe + cadence (the documented
@@ -4265,8 +4308,7 @@ a.rr-x-row {
       var(--muted) 100%
     );
     background-size: 200% 100%;
-    animation: rr-x-row-pending-sweep calc(var(--duration-slow) * 3)
-      var(--ease-standard) infinite;
+    animation: none;
   }
 }
 
@@ -4276,14 +4318,6 @@ a.rr-x-row {
   }
   to {
     transform: translateX(320%);
-  }
-}
-@keyframes rr-x-row-pending-sweep {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
   }
 }
 
@@ -4367,17 +4401,7 @@ a.rr-x-row {
   .rr-x-upcoming__body,
   .rr-x-burst__rows,
   .rr-x-day {
-    animation: rr-x-reveal var(--duration-enter) var(--ease-enter) both;
-  }
-}
-@keyframes rr-x-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    animation: none;
   }
 }
 
@@ -4417,25 +4441,30 @@ a.rr-x-row {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   opacity: 0;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.rr-x-row-wrap--desktop:hover .rr-x-row-open,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-row-wrap--desktop:hover .rr-x-row-open {
+  opacity: 1;
+}
+}
 .rr-x-row-wrap--desktop:focus-within .rr-x-row-open,
 .rr-x-row-wrap--desktop:has(.rr-x-row.is-selected) .rr-x-row-open {
   opacity: 1;
 }
-.rr-x-row-open:hover,
+@media (hover: hover) and (pointer: fine) {
+.rr-x-row-open:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  opacity: 1;
+}
+}
 .rr-x-row-open:focus-visible {
   color: var(--primary);
   border-color: var(--primary);
   opacity: 1;
 }
 .rr-x-row-open:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .rr-x-role {
   flex-shrink: 0;
@@ -4561,14 +4590,18 @@ a.rr-x-row {
   background: transparent;
   border: 0;
   border-radius: var(--radius-control);
-  transition: background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-zero__action:hover {
   background: color-mix(in oklab, var(--primary) 6%, transparent);
 }
+}
+@media (hover: hover) and (pointer: fine) {
 .rr-x-zero__action:hover {
   background: color-mix(in oklab, var(--muted) 30%, var(--background));
   border-color: var(--border-strong);
+}
 }
 .rr-x-zero__action-text {
   display: flex;
@@ -4690,8 +4723,10 @@ a.rr-x-row {
   background: none;
   border: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-rel__row:hover .rr-x-rel__v {
   color: var(--primary);
+}
 }
 .rr-x-rel__k {
   font-family: var(--font-sans);
@@ -4711,10 +4746,12 @@ a.rr-x-row {
 .rr-x-rel__row--link {
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-rel__row--link:hover .rr-x-rel__v {
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
 }
 .rr-x-rel__row--inert {
   cursor: default;
@@ -4732,6 +4769,7 @@ a.rr-x-row {
   margin-top: 10px;
 }
 .rr-x-blob__img {
+  height: 220px;
   display: block;
   width: 100%;
   max-height: 220px;
@@ -4747,8 +4785,10 @@ a.rr-x-row {
   text-decoration: none;
   text-underline-offset: 2px;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-x-blob__open:hover {
   text-decoration: underline;
+}
 }
 .rr-x-blob--off {
   align-self: flex-start;
@@ -4877,12 +4917,12 @@ a.rr-x-row {
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
   }
+  @media (hover: hover) and (pointer: fine) {
   .rr-x-rail__toggle:hover {
     color: var(--foreground);
   }
+  }
   .rr-x-rail__toggle:focus-visible {
-    outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-    outline-offset: 2px;
   }
   .rr-x-rail__toggle::-webkit-details-marker {
     display: none;
@@ -5245,7 +5285,6 @@ a.rr-x-row {
 .rr-link:focus,
 .rr-s-item:focus,
 .rr-x-row:focus {
-  outline: none;
 }
 
 /* B-1 — keyboard-visible focus rings on interactive chrome */
@@ -5260,8 +5299,6 @@ a.rr-x-row {
 .rr-link:focus-visible,
 .rr-s-item:focus-visible,
 .rr-x-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
   border-radius: var(--radius-control);
 }
 
@@ -5293,19 +5330,22 @@ a.rr-x-row {
   border: 0;
   border-bottom: 1px solid var(--border);
   transition:
-    background var(--duration-state) var(--ease-standard),
-    box-shadow var(--duration-state) var(--ease-standard);
+    none;
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-s-item:hover {
   background: var(--muted);
+}
 }
 /* is-on = selected source: inset accent + tint fill, matching nav/feed selection */
 .rr-s-item.is-on {
   background: var(--primary-tint);
   box-shadow: inset 2px 0 0 var(--primary);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-s-item.is-on:hover {
   background: color-mix(in oklab, var(--primary-tint) 70%, var(--muted));
+}
 }
 /* is-revoked: muted appearance to signal inactive state */
 .rr-s-item.is-revoked {

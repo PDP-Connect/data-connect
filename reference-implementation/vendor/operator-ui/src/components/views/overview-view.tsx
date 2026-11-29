@@ -149,7 +149,7 @@ function FailedOverviewLists({
             {failedTraces.map((t) => (
               <li key={t.trace_id}>
                 <Link
-                  className="block px-3 py-2.5 transition-colors hover:bg-muted/40"
+                  className="block px-3 py-2.5 hover:bg-muted/40"
                   href={routes.peek(routes.section.traces, t.trace_id)}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -228,7 +228,7 @@ export function RecentActivityOverview({ data, routes }: { data: RecentActivityO
             {data.recentDecisions.map((g) => (
               <li key={g.grant_id}>
                 <Link
-                  className="block px-3 py-2.5 transition-colors hover:bg-muted/40"
+                  className="block px-3 py-2.5 hover:bg-muted/40"
                   href={routes.peek(routes.section.grants, g.grant_id)}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

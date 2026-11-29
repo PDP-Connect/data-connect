@@ -2,7 +2,7 @@
   "name": "@pdpp/brand-react",
   "version": "0.1.0",
   "private": true,
-  "description": "Ink Carbon React component library — the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
+  "description": "Ink Carbon React component library \u2014 the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -12,7 +12,8 @@
     "./hex-color": "./src/hex-color.ts",
     "./product-identity": "./src/product-identity.ts",
     "./sanitize-svg": "./src/sanitize-svg.ts",
-    "./shell.css": "./src/shell.css"
+    "./shell.css": "./src/shell.css",
+    "./pending-submit": "./src/pending-submit.tsx"
   },
   "scripts": {
     "check": "ultracite check",

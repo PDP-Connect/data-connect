@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { buttonClass } from "../../../components/button.tsx";
+import { PendingButton } from "../../../components/pending-button.tsx";
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import { ConnectTask, ExistingAccountsNote, type ExistingAccount, NewServiceNote, StartFailed } from "../../../sources/add/connect-parts.tsx";
 
@@ -12,7 +12,7 @@ export function ProviderAuthBody({ connectorId, displayName, connectorIcon, erro
       <NewServiceNote name={displayName} tier={tier} />
       {error ? <StartFailed message={error} sentence={`${displayName} couldn't be reached. Try again.`} /> : null}
       <form action={`/connect/provider-auth/${encodeURIComponent(connectorId)}/start`} method="post">
-        <button className={buttonClass({ tone: "filled" })} type="submit">Continue to {displayName}</button>
+        <PendingButton tone="filled" pendingLabel="Working…">Continue to {displayName}</PendingButton>
       </form>
     </section>
   </ConnectTask>;

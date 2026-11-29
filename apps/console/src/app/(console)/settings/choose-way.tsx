@@ -27,7 +27,7 @@ function MissingStep({ row }: { row: WayRow }) {
 function WayChoice({ row, checked, onPick, disabled = false }: { row: WayRow; checked: boolean; disabled?: boolean; onPick: (providerId: string) => void }) {
   return (
     <label
-      className={`grid cursor-pointer gap-1 border-b border-border/70 py-3 transition-colors has-[input:focus-visible]:bg-muted ${checked ? "text-foreground" : "text-muted-foreground"} ${row.usable ? "" : "opacity-60"}`}
+      className={`grid cursor-pointer gap-1 border-b border-border/70 py-3  has-[input:focus-visible]:bg-muted ${checked ? "text-foreground" : "text-muted-foreground"} ${row.usable ? "" : "opacity-60"}`}
     >
       <span className="flex items-start gap-3">
         <input

@@ -88,9 +88,11 @@
   color: inherit;
   text-underline-offset: var(--underline-offset-tight);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-g-page__trail a:hover {
   color: var(--foreground);
   text-decoration: underline;
+}
 }
 .rr-g-page__title-row {
   display: flex;
@@ -405,14 +407,14 @@
 .rr-g-row[data-mark] {
   grid-template-columns: var(--row-mark) minmax(0, 1fr) auto;
 }
+@media (hover: hover) and (pointer: fine) {
 a.rr-g-row:hover,
 button.rr-g-row:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
 }
+}
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--focus-width);
 }
 button.rr-g-row {
   width: 100%;
@@ -495,8 +497,10 @@ button.rr-g-row {
   border: 0;
   text-underline-offset: var(--underline-offset-tight);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-g-inline:hover {
   text-decoration: underline;
+}
 }
 
 /* The add row of an empty or open list: "+ Create a token". */
@@ -546,8 +550,6 @@ button.rr-g-row {
   border-radius: var(--radius-control);
 }
 .rr-g-field :is(input, select, textarea):focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--hairline);
 }
 .rr-g-field :is(input, textarea)::placeholder {
   color: var(--foreground-faint);
@@ -621,8 +623,6 @@ button.rr-g-row {
   min-width: 0;
 }
 .rr-g-copy:focus-within {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--hairline);
 }
 .rr-g-copy {
   display: flex;
@@ -668,8 +668,10 @@ code.rr-g-copy__value {
   border: var(--hairline) solid var(--border-strong);
   border-radius: var(--radius-control);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-g-copy__button:hover {
   background: var(--muted);
+}
 }
 .rr-g-copy__status {
   font-size: var(--text-second);
@@ -737,9 +739,11 @@ code.rr-g-copy__value {
   background: transparent;
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
 .pdpp-btn.rr-g-btn--quiet:hover:not(:disabled) {
   color: var(--foreground);
   background: var(--muted);
+}
 }
 /* Filter chips: one height. A chip that opens a filter is a button. */
 button.rr-g-chip {
@@ -751,12 +755,12 @@ button.rr-g-chip {
   cursor: pointer;
   background: var(--background);
 }
+@media (hover: hover) and (pointer: fine) {
 button.rr-g-chip:hover {
   background: var(--muted);
 }
+}
 button.rr-g-chip:focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--focus-width);
 }
 .rr-g-chip {
   display: inline-flex;

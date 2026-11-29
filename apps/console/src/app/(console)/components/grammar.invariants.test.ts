@@ -101,8 +101,8 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/[runId]/technical/page.tsx": [116, 59, 2, 1, 3],
   "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 2],
   "(console)/syncs/page.tsx": [2, 1, 0, 0, 1],
-  // Approval design explicitly adds a native More disclosure for long kind descriptions.
-  "consent/page.tsx": [2, 15, 0, 3, 2],
+  // Long kind descriptions expand with a button, leaving only the existing native disclosures.
+  "consent/page.tsx": [2, 14, 0, 2, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 

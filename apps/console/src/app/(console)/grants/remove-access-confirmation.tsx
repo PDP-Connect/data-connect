@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../components/pending-button.tsx";
 import { useState } from "react";
 import { Button } from "../components/button.tsx";
 
@@ -39,9 +40,9 @@ export function RemoveAccessConfirmation({
             <input key={`${name}:${value}`} name={name} type="hidden" value={value} />
           ))}
           <input name="confirm_revoke" type="hidden" value="yes" />
-          <Button tone="danger" type="submit">
+          <PendingButton tone="danger" type="submit" pendingLabel="Working…">
             {submitLabel}
-          </Button>
+          </PendingButton>
         </form>
         <Button tone="outlined" onClick={onCancel} type="button">
           Cancel

@@ -2,6 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -67,9 +68,9 @@ export function PendingApprovalRow({
                 <input name="kind" type="hidden" value={approval.kind} />
                 <input name="approval_id" type="hidden" value={approval.approval_id} />
                 <input name="deny_confirmation" type="hidden" value="yes" />
-                <Button tone="danger" type="submit">
+                <PendingButton tone="danger" type="submit" pendingLabel="Working…">
                   Don't allow
-                </Button>
+                </PendingButton>
                 <Button tone="outlined" onClick={() => setConfirming(false)} type="button">
                   Cancel
                 </Button>

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
@@ -21,7 +22,7 @@ import {
   saveGrantRequestDraftAction,
   stageGrantRequestAction,
 } from "./actions.ts";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { buttonClass } from "../../components/button.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -70,7 +71,7 @@ function WorkspaceError({ message }: { message: string }) {
     <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
       <p className="font-medium text-destructive">The request could not be completed.</p>
       <details className="mt-2">
-        <summary className="min-h-11 cursor-pointer text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
+        <summary className="min-h-11 cursor-pointer text-muted-foreground">Details</summary>
         <p className="break-words text-muted-foreground">{message}</p>
       </details>
     </div>
@@ -203,15 +204,15 @@ function DraftFormActions() {
   return (
     /* P1: mobile — wrap actions, left-align on narrow screens */
     <div className="flex flex-wrap items-center gap-2 border-border/70 border-t pt-3 sm:justify-end">
-      <Button tone="outlined" formAction={saveGrantRequestDraftAction} type="submit">
+      <PendingButton tone="outlined" formAction={saveGrantRequestDraftAction} type="submit" pendingLabel="Working…">
         Save draft
-      </Button>
-      <Button tone="outlined" formAction={registerGrantRequestClientAction} type="submit">
+      </PendingButton>
+      <PendingButton tone="outlined" formAction={registerGrantRequestClientAction} type="submit" pendingLabel="Working…">
         <span>Register app</span><span className="ml-2 text-[11px] text-muted-foreground">POST /oauth/register</span>
-      </Button>
-      <Button tone="filled" formAction={stageGrantRequestAction} type="submit">
+      </PendingButton>
+      <PendingButton tone="filled" formAction={stageGrantRequestAction} type="submit" pendingLabel="Working…">
         <span>Ask for access</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /oauth/par</span>
-      </Button>
+      </PendingButton>
     </div>
   );
 }
@@ -307,9 +308,9 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
-            <Button tone="filled" formAction={approveGrantRequestAction} type="submit">
+            <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Allow</span><span className="ml-2 text-[11px] text-primary-foreground/70">POST /consent/approve</span>
-            </Button>
+            </PendingButton>
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
@@ -318,9 +319,9 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
-            <Button tone="outlined" formAction={denyGrantRequestAction} type="submit">
+            <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Don't allow</span><span className="ml-2 text-[11px] text-muted-foreground">POST /consent/deny</span>
-            </Button>
+            </PendingButton>
           </form>
         </details>
         <Link

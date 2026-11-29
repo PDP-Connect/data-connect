@@ -35,7 +35,7 @@ import { IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -230,24 +230,75 @@ function StreamRow({
   stream: ConsentStreamModel;
 }) {
   const [limiting, setLimiting] = useState(false);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [descriptionClamped, setDescriptionClamped] = useState(false);
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const kindSummaryRef = useRef<HTMLDivElement>(null);
+  const tickRef = useRef<HTMLInputElement>(null);
+  const descriptionButtonRef = useRef<HTMLButtonElement>(null);
   const rangeKey = stream.id;
   const tickId = `consent-${stream.id}-tick`;
+  const labelId = `consent-${stream.id}-label`;
+  const descriptionId = `consent-${stream.id}-description`;
   const sinceInputId = `consent-${stream.id}-since`;
   const untilInputId = `consent-${stream.id}-until`;
   const range = ranges[rangeKey] ?? { since: "", until: "" };
+
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    const summary = kindSummaryRef.current;
+    if (!description || !summary) return;
+    let active = true;
+    const measure = () => {
+      if (active && summary.clientWidth > 0) {
+        // Use the full row so the More button cannot create its own overflow.
+        const previousWhiteSpace = description.style.whiteSpace;
+        description.style.whiteSpace = "nowrap";
+        const clamped = description.scrollWidth > summary.clientWidth;
+        description.style.whiteSpace = previousWhiteSpace;
+        if (!descriptionExpanded && !clamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+        setDescriptionClamped(clamped);
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(summary);
+    const fonts = document.fonts;
+    fonts?.ready.then(measure);
+    fonts?.addEventListener("loadingdone", measure);
+    return () => { active = false; observer.disconnect(); fonts?.removeEventListener("loadingdone", measure); };
+  }, [descriptionExpanded, stream.sentence]);
 
   return (
     <div className={styles.streamRow}>
       <input
         id={tickId}
-        aria-label={`Share ${stream.label} from ${source.name}, ${sourceAccountLabel(source.name, source.account) || source.connectionId || source.id}`}
+        aria-labelledby={labelId}
+        aria-describedby={descriptionId}
         checked={selected}
         onChange={onToggle}
+        ref={tickRef}
         type="checkbox"
       />
       <div className={styles.streamContent}>
-        <label className={styles.kindLabel} htmlFor={tickId}>{stream.label}</label>
-        {stream.sentence.length > 40 ? <details className={styles.description}><summary><span>{plainCopy(stream.sentence)}</span><span>More</span></summary></details> : <span className="pdpp-caption">{plainCopy(stream.sentence)}</span>}
+        <div className={styles.kindSummary} ref={kindSummaryRef}>
+          <label className={styles.kindLabel} htmlFor={tickId}>
+            <span id={labelId}>{stream.label}</span>
+            <span className={styles.kindDescription} data-expanded={descriptionExpanded || undefined} id={descriptionId} ref={descriptionRef}>{plainCopy(stream.sentence)}</span>
+          </label>
+          {descriptionClamped || descriptionExpanded ? <button
+            aria-controls={descriptionId}
+            aria-expanded={descriptionExpanded}
+            className={styles.description}
+            onClick={() => {
+              // Closing a fitting description removes this button before layout effects run.
+              if (descriptionExpanded && !descriptionClamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+              setDescriptionExpanded(expanded => !expanded);
+            }}
+            ref={descriptionButtonRef}
+            type="button"
+          >{descriptionExpanded ? "Less" : "More"}</button> : null}
+        </div>
         {selected ? (
           <Button tone="link"
             aria-expanded={limiting}
@@ -449,6 +500,7 @@ function SourceRow({
             />
             <span className={`pdpp-body ${styles.sourceName}`}>{grouped ? shownAccount || "Account" : source.name}</span>
             {!grouped && shownAccount ? <span className={`pdpp-caption ${styles.sourceAccount}`}>{shownAccount}</span> : null}
+            <span className={styles.accountId} hidden={!searching && !isOpen}>Account id {source.connectionId || source.id}</span>
           </label>
         </span>
         <span className={styles.sourceCount}>
@@ -456,7 +508,6 @@ function SourceRow({
         </span>
       </summary>
       <div className={styles.streamList}>
-        <p className={styles.accountId}>Account id {source.connectionId || source.id}</p>
         {source.streams.filter(stream=>isOwnerRecordKind(stream.name,source.connectorId??"")).map((stream) => (
           <StreamRow
             key={stream.name}

@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
-import { buttonClass } from "../components/button.tsx";
+
 import { ListPage } from "../components/page-kinds.tsx"
 import Link from "next/link"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"
@@ -111,9 +112,9 @@ export default async function WebhooksPage({
             <option value="disabled">Stopped</option>
             <option value="disabled_failure">The last message did not arrive</option>
           </select>
-          <button type="submit" className={buttonClass()}>
+          <PendingButton tone="outlined" pendingLabel="Working…">
             Apply
-          </button>
+          </PendingButton>
         </form> : null}
         {failed ? (
           <div>
