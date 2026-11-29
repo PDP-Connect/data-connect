@@ -961,7 +961,6 @@ function ConnectorPageView({
             <ConnectionDangerZone
               section="manage"
               connectorNotInstalled={connectorNotInstalled}
-              hasRecords={recordTotal.count !== 0}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
               connectionId={connectorInstanceId ?? connectionId}
               displayName={displayName}
@@ -978,7 +977,6 @@ function ConnectorPageView({
           {<ConnectionDangerZone
             section="remove"
             connectorNotInstalled={connectorNotInstalled}
-            hasRecords={recordTotal.count !== 0}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
             connectionId={connectorInstanceId ?? connectionId}
             displayName={displayName}

@@ -36,8 +36,6 @@ interface Props {
   neverConnected?: boolean;
   /** The connector is not installed: nothing that has to run it can start. */
   connectorNotInstalled?: boolean;
-  /** False when nothing has been copied: copying everything again would change nothing. */
-  hasRecords?: boolean;
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
@@ -63,7 +61,6 @@ export function ConnectionDangerZone({
   inactive = false,
   neverConnected = false,
   connectorNotInstalled = false,
-  hasRecords = true,
 	initialDialog,
 }: Props) {
 	if (connectionId === null) {
@@ -76,7 +73,7 @@ export function ConnectionDangerZone({
 	}
 	// GRAMMAR.md 4: "Copy everything again" is a row in Manage; Remove is its own group, last, its
 	// rows in the danger colour where they erase something, each with its consequence as the second line.
-	const reset = setupFailed || inactive || !hasRecords ? null : connectorNotInstalled ? (
+	const reset = setupFailed || inactive ? null : connectorNotInstalled ? (
 		<p className="rr-g-second">Copying everything again needs {serviceName} to be installed again first.</p>
 	) : (
 		<ResetSourceForm
