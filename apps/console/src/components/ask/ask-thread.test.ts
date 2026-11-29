@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { JSDOM } from "jsdom";
+import type { FakeToolResult } from "../../lib/ask/harness/testing/fake-mcp.ts";
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>', {
 	pretendToBeVisual: true,
@@ -200,15 +201,12 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	assert.ok(step, "tool step shown");
 	assert.match(step.textContent ?? "", /search/);
 	assert.match(step.textContent ?? "", /"q":"filters"/);
-	const links = [...ui.container.querySelectorAll("a")];
-	assert.equal(links.length, 2);
-	assert.match(links[0]?.textContent ?? "", /Melitta filters/);
-	const peek = new URL(
-		links[0]?.getAttribute("href") ?? "",
-		"http://x.test",
-	).searchParams.get("peek");
-	assert.equal(peek, "amazon::cin_a::orders::o1");
-	assert.equal(links[0]?.getAttribute("target"), "_blank");
+	const rows = [
+		...ui.container.querySelectorAll<HTMLElement>("button[aria-haspopup]"),
+	];
+	assert.equal(rows.length, 2);
+	assert.match(rows[0]?.textContent ?? "", /Melitta filters/);
+	assert.equal(ui.container.querySelectorAll("a").length, 0);
 	const details =
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
 	assert.match(
@@ -256,12 +254,7 @@ test("record text is shown as text, never as markup or links", async () => {
 	await ui.settle(150);
 	assert.equal(ui.container.querySelector("img"), null);
 	assert.equal(ui.container.querySelector("b"), null);
-	assert.deepEqual(
-		[...ui.container.querySelectorAll("a")].map((a) =>
-			a.getAttribute("href")?.startsWith("/explore?peek="),
-		),
-		[true],
-	);
+	assert.equal(ui.container.querySelectorAll("a").length, 0);
 	assert.match(ui.text(), /<b>bold<\/b>/);
 	await ui.unmount();
 });
@@ -357,5 +350,232 @@ test("an ended session says so in the thread", async () => {
 	await ui.click("Send");
 	await ui.settle(100);
 	assert.match(ui.text(), /Ask's access ended/);
+	await ui.unmount();
+});
+
+// --- the record sheet -------------------------------------------------------
+
+const fetchTool = {
+	annotations: { readOnlyHint: true },
+	description: "Fetch one record",
+	inputSchema: {
+		additionalProperties: false,
+		properties: { id: { minLength: 1, type: "string" } },
+		required: ["id"],
+		type: "object",
+	},
+	name: "fetch",
+};
+
+const orderDocument = {
+	content: [{ text: "document", type: "text" as const }],
+	structuredContent: {
+		id: "orders:o1",
+		metadata: { connection_id: "cin_a", currency: "USD" },
+		text: JSON.stringify({
+			item: "Melitta No. 4 100-pack",
+			order_date: "Nov 12, 2026",
+			price: "$8.49",
+			quantity: 1,
+		}),
+		title: "Melitta filters",
+		url: "pdpp://record/x",
+	},
+};
+
+type FetchReply = (
+	args: Record<string, unknown>,
+	signal: AbortSignal,
+) => FakeToolResult | Promise<FakeToolResult>;
+
+async function mountRecords(fetchReply: FetchReply) {
+	let fake!: ReturnType<Awaited<ReturnType<typeof load>>["createFakeMcp"]>;
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel([
+			{ calls: [{ arguments: { q: "filters" }, name: "search" }] },
+			{ text: ["Two orders match."] },
+		]);
+		fake = m.createFakeMcp({
+			call: (name, args, signal) =>
+				name === "fetch" ? fetchReply(args, signal) : found,
+			tools: [lookup, fetchTool],
+		});
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	await ui.type("filters");
+	await ui.click("Send");
+	await ui.settle(150);
+	const row = () =>
+		ui.container.querySelector<HTMLElement>("button[aria-haspopup]");
+	const fetchCalls = () =>
+		fake.requests.filter(
+			(r) =>
+				r.body.method === "tools/call" &&
+				(r.body.params as { name?: string })?.name === "fetch",
+		);
+	return {
+		...ui,
+		dialog: () => ui.container.querySelector('[role="dialog"]'),
+		fetchCalls,
+		row,
+	};
+}
+
+test("tapping a row fetches that record once and shows its fields in a sheet", async () => {
+	const ui = await mountRecords(() => orderDocument);
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	assert.equal(ui.fetchCalls().length, 1);
+	assert.deepEqual(
+		(ui.fetchCalls()[0]?.body.params as { arguments: unknown }).arguments,
+		{ id: "cin_a/orders:o1" },
+	);
+	const dialog = ui.dialog();
+	assert.ok(dialog);
+	assert.match(dialog.textContent ?? "", /Melitta filters/);
+	assert.match(dialog.textContent ?? "", /Item/);
+	assert.match(dialog.textContent ?? "", /Melitta No\. 4 100-pack/);
+	assert.match(dialog.textContent ?? "", /Order date/);
+	assert.match(dialog.textContent ?? "", /\$8\.49/);
+	assert.match(dialog.textContent ?? "", /Currency/);
+	assert.doesNotMatch(dialog.textContent ?? "", /cin_a/, "handles are not listed");
+	// The thread is still there underneath.
+	assert.match(ui.text(), /Two orders match\./);
+	// Exactly one link in the whole view: Open in Explore.
+	const links = [...ui.container.querySelectorAll("a")];
+	assert.equal(links.length, 1);
+	assert.equal(links[0]?.textContent, "Open in Explore");
+	assert.equal(
+		new URL(links[0]?.getAttribute("href") ?? "", "http://x.test").searchParams.get("peek"),
+		"amazon::cin_a::orders::o1",
+	);
+	assert.equal(links[0]?.getAttribute("target"), "_blank");
+	assert.equal(links[0]?.getAttribute("rel"), "noopener noreferrer");
+	// Close control is first in focus; 44px targets are set by class.
+	const close = dialog.querySelector<HTMLElement>('button[aria-label="Close"]');
+	assert.equal(document.activeElement, close);
+	assert.match(close?.className ?? "", /size-11/);
+	assert.match(links[0]?.className ?? "", /min-h-11/);
+	await ui.unmount();
+});
+
+test("Escape closes the sheet and focus goes back to the row", async () => {
+	const ui = await mountRecords(() => orderDocument);
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	assert.ok(ui.dialog());
+	await ui.act(async () => {
+		document.activeElement?.dispatchEvent(
+			new win.KeyboardEvent("keydown", { bubbles: true, key: "Escape" }),
+		);
+	});
+	assert.equal(ui.dialog(), null);
+	assert.equal(document.activeElement, row);
+	await ui.unmount();
+});
+
+test("the close control closes the sheet and leaves the thread alone", async () => {
+	const ui = await mountRecords(() => orderDocument);
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	await ui.act(async () =>
+		ui.dialog()?.querySelector<HTMLElement>('button[aria-label="Close"]')?.click(),
+	);
+	assert.equal(ui.dialog(), null);
+	assert.match(ui.text(), /Two orders match\./);
+	assert.equal(ui.harness.exchanges.length, 1);
+	await ui.unmount();
+});
+
+test("a long value is shortened and the sheet says so", async () => {
+	const ui = await mountRecords(() => ({
+		content: [{ text: "document", type: "text" as const }],
+		structuredContent: {
+			id: "orders:o1",
+			metadata: {},
+			text: "w".repeat(20_000),
+			title: "Melitta filters",
+			url: "u",
+		},
+	}));
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	const text = ui.dialog()?.textContent ?? "";
+	assert.match(text, /Shortened: 6000 of 20000 characters shown\./);
+	assert.ok(text.length < 6500, `sheet text is ${text.length} characters`);
+	await ui.unmount();
+});
+
+test("record text in the sheet is plain text, not markup", async () => {
+	const ui = await mountRecords(() => ({
+		content: [{ text: "d", type: "text" as const }],
+		structuredContent: {
+			id: "x",
+			metadata: {},
+			text: JSON.stringify({ note: '<img src=x onerror=alert(1)> <a href="https://evil.test">go</a>' }),
+			title: "t",
+			url: "u",
+		},
+	}));
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	assert.equal(ui.container.querySelector("img"), null);
+	assert.match(ui.dialog()?.textContent ?? "", /<img src=x onerror=alert\(1\)>/);
+	assert.equal(ui.container.querySelectorAll("a").length, 1);
+	await ui.unmount();
+});
+
+test("a failed fetch shows a plain error and leaves the thread intact", async () => {
+	const ui = await mountRecords(() => ({
+		content: [{ text: "Error: record_not_found at /v1/streams/orders", type: "text" as const }],
+		isError: true,
+	}));
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(80);
+	const dialog = ui.dialog();
+	assert.match(dialog?.textContent ?? "", /This record could not be opened\./);
+	assert.doesNotMatch(dialog?.textContent ?? "", /record_not_found|\/v1/);
+	assert.match(ui.text(), /Two orders match\./);
+	assert.equal(ui.fetchCalls().length, 1);
+	// The link still works so the person can try there.
+	assert.equal(ui.container.querySelectorAll("a").length, 1);
+	await ui.unmount();
+});
+
+test("reset() while the sheet is open closes it, even with the read still in flight", async () => {
+	let release: (() => void) | undefined;
+	const ui = await mountRecords(
+		() =>
+			new Promise((resolve) => {
+				release = () => resolve(orderDocument);
+			}),
+	);
+	const row = ui.row();
+	assert.ok(row);
+	await ui.act(async () => row.click());
+	await ui.settle(50);
+	assert.match(ui.dialog()?.textContent ?? "", /Opening…/);
+	await ui.act(async () => ui.harness.reset());
+	assert.equal(ui.dialog(), null);
+	release?.();
+	await ui.settle(50);
+	assert.equal(ui.dialog(), null);
+	assert.doesNotMatch(ui.text(), /Melitta No\. 4/);
 	await ui.unmount();
 });
