@@ -2,6 +2,7 @@ import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
@@ -187,6 +188,7 @@ function manualUploadHrefForConnection(
 export interface ConnectorPageModel {
   newestRecords?: ExplorerFeedEntry[];
   newestRecordsFailed?: boolean;
+  configurationUnavailable?: boolean;
   activeRunId: string | null;
   initialDialog?: "reset" | "disconnect" | "delete";
   otherAccounts?: { connectionId: string; displayName: string }[];
@@ -570,21 +572,25 @@ export async function loadConnectorPageModel(
   // `connectorInstanceIdForConnection` already falls back to `connection_id`,
   // so this is the concrete instance selector the config routes resolve.
   const configConnectionId = connectorInstanceId;
-  const [diagnostics, providerOrigin, configuration, configRevisions] = await Promise.all([
+  const [diagnostics, originRead, configRead, revisionsRead] = await Promise.all([
     loadConnectorDiagnostics(connectorId, connectorInstanceId),
     // Resolve the public origin to late-bind `<provider-url>` in remediation
     // command templates. Failure → null → the command fails closed (no broken
     // copy-paste command), never throws and breaks the page.
-    getReferencePublicOrigin(),
+    readServerData(getReferencePublicOrigin()),
     // Configuration reads join this existing phase rather than adding a serial
     // await — `page-performance.test.ts` pins that shape. Both degrade to null
     // on failure: a connector whose manifest declares a malformed
     // `options_schema` answers 400, and that must cost the owner the
     // configuration panel only, never the health and streams they opened this
     // page for.
-    getConnectionConfig(configConnectionId),
-    listConnectionConfigRevisions(configConnectionId),
+    readServerData(getConnectionConfig(configConnectionId)),
+    readServerData(listConnectionConfigRevisions(configConnectionId)),
   ]);
+  const providerOrigin = originRead.available ? originRead.data : null;
+  const configurationUnavailable = !configRead.available || !revisionsRead.available;
+  const configuration = configRead.available && revisionsRead.available ? configRead.data : null;
+  const configRevisions = revisionsRead.available ? revisionsRead.data : [];
   const { schedule } = diagnostics;
   const overview = toConnectorOverview(summary, streams);
   const recentRuns = connectionRecentRuns(summary);
@@ -643,6 +649,7 @@ export async function loadConnectorPageModel(
   return {
     activeRunId: schedule?.active_run_id ?? null,
     configRevisions,
+    configurationUnavailable,
     configuration,
     collectionFactsByStream,
     collectionOwnerActionByStream,
@@ -931,6 +938,7 @@ export function ConnectorPageView({
       {!neverConnected ? apps : null}
 
       {!archived && !neverConnected ? <RecentRunsSection recentRuns={recentRuns.filter(isRunningSync)} /> : null}
+          {model.configurationUnavailable && !neverConnected ? <p role="alert"><StateMark tone="attention">Could not load source settings. Reload this page to try again.</StateMark></p> : null}
           {configuration && !neverConnected ? (
             <ConnectionConfiguration
               config={configuration}
