@@ -1366,10 +1366,9 @@
 		"RS GET /v1/owner/credential/reveal": {
 			"class": "person",
 			"evidence": "read",
-			"note": "Returns the one owner password the process was started with ({data:{password}}, owner-credential-reveal.ts:111 and index.ts:7050). It reads no person, so with several people it would show everyone the same password; S1 should return the caller's own sign-in credential. Reaching it needs the desktop reveal proof header (index.ts:8154). Decision: remove it on installs with several people and keep today's behaviour on a one-person install with an environment password, behind the desktop reveal proof; the S1 slice owns that change.",
-			"question": "person (own sign-in); best guess: refused. 404 for B; not read to the end.",
-			"result": "known_red",
-			"slice": "S1"
+			"reason": "Once a second person exists the route answers 404 to everyone, the admin included (isEligibleForReveal in index.ts counts people). On a one-person install with an environment password it keeps today's behaviour behind the desktop reveal proof. Pinned by owner-credential-reveal-server.test.ts: one person gets the password, two people both get 404 with no password in the body.",
+			"result": "refused",
+			"status": 404
 		},
 		"RS GET /v1/owner/live/revisions": {
 			"class": "admin",

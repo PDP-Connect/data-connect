@@ -98,13 +98,13 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 257, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 256, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
-const SETTLED_BUDGET = { green_guard: 43, not_applicable: 121, refused: 93 };
+const SETTLED_BUDGET = { green_guard: 43, not_applicable: 121, refused: 94 };
 
 let world: PeopleWorld;
 let inventory: string[];
