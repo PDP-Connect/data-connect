@@ -1,21 +1,34 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
 import type { ToolStep } from "../../lib/ask/harness/exchange.ts";
-import { extractRecordRefs } from "../../lib/ask/records/record-refs.ts";
-import { AskRecordRow } from "./ask-record-row.tsx";
 
-const ROWS_SHOWN = 3;
+/** An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s". Tap to see each step. */
+export function StepsView({
+	running,
+	steps,
+}: {
+	running: boolean;
+	steps: readonly ToolStep[];
+}) {
+	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
+	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+	return (
+		<details className="my-2" data-ask-steps="">
+			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground text-sm">
+				{running
+					? `Looking in your records · ${count}`
+					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
+			</summary>
+			{steps.map((step) => (
+				<ToolStepView key={step.id} step={step} />
+			))}
+		</details>
+	);
+}
 
-/** One tool call: what was called, what came back, how long it took. Collapsed by default. */
-export function ToolStepView({ step }: { step: ToolStep }) {
-	const [showAll, setShowAll] = useState(false);
-	const records =
-		step.status === "done" && !step.isError
-			? extractRecordRefs(step.structured)
-			: [];
-	const shown = showAll ? records : records.slice(0, ROWS_SHOWN);
+/** One tool call: what was called, what came back, how long it took. */
+function ToolStepView({ step }: { step: ToolStep }) {
 	const seconds =
 		step.durationMs === undefined
 			? null
@@ -60,24 +73,7 @@ export function ToolStepView({ step }: { step: ToolStep }) {
 						</div>
 					)}
 				</div>
-			</details>
-			{shown.length > 0 ? (
-				<div className="mt-1">
-					{shown.map((record) => (
-						<AskRecordRow key={record.href} record={record} />
-					))}
-					{records.length > ROWS_SHOWN && !showAll ? (
-						<button
-							className="min-h-11 px-1 text-primary text-xs"
-							onClick={() => setShowAll(true)}
-							type="button"
-						>
-							Show all {records.length}
-						</button>
-					) : null}
-				</div>
-			) : null}
-		</div>
+			</details>		</div>
 	);
 }
 

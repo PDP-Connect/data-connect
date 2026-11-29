@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatRecordFieldValue } from "@pdpp/display";
 import type { AskHarness } from "../harness/harness.ts";
 import type { RecordRef } from "./record-refs.ts";
 
@@ -9,13 +10,9 @@ import type { RecordRef } from "./record-refs.ts";
  * path with the server's `fetch` tool. Like record-refs, this is DataConnect-
  * aware code kept out of the harness.
  */
-export interface RecordField {
-	label: string;
-	value: string;
-}
-
 export interface RecordView {
-	fields: RecordField[];
+	/** The readable fields by name, for Explore's record body to label and lay out. */
+	data: Record<string, string>;
 	/** Set when a value was cut to fit the cap, saying how much is shown. */
 	note: string | null;
 }
@@ -55,54 +52,66 @@ export async function readRecord(
 	}
 }
 
-/** Handles the sheet already shows or links with; listing them again is noise. */
-const HANDLE_KEYS = new Set([
+/** Handles and bookkeeping the sheet already shows or has no use for; listing them again is noise. */
+const HIDDEN_KEYS = new Set([
 	"connection_id",
 	"connector_id",
 	"connector_key",
+	"emitted_at",
 	"id",
+	"object",
 	"record_id",
 	"record_key",
 	"stream",
 	"title",
 	"url",
 ]);
+const IDENTIFIER_FIELD = /(?:^|[_\s-])id$|Id$/;
 
 /**
  * `fetch` returns a document: `text` (the record's text, or its fields as JSON)
  * and `metadata`. Shows the text's fields when it is a JSON object, otherwise
- * the text as one field, then the metadata's plain values. Everything is data,
- * shown as plain text, and the whole is held to `limit` characters.
+ * the text as one field, then the metadata's plain values. Values read as
+ * Explore reads them (lists joined, numbers grouped), everything is data shown
+ * as plain text, and the whole is held to `limit` characters.
  */
 export function buildRecordView(structured: unknown, limit: number): RecordView {
 	const document = asObject(structured) ?? {};
-	const fields: RecordField[] = [];
+	const data: Record<string, string> = {};
 	const text = typeof document.text === "string" ? document.text : "";
 	const parsed = parseObject(text);
 	if (parsed) {
-		addFields(fields, parsed, false);
+		addFields(data, parsed);
 	} else if (text.length > 0) {
-		fields.push({ label: "Text", value: text });
+		data.text = text;
 	}
 	const metadata = asObject(document.metadata);
 	if (metadata) {
-		addFields(fields, metadata, true);
+		addFields(data, metadata);
 	}
-	return capFields(fields, limit);
+	return capFields(data, limit);
 }
 
-function addFields(
-	into: RecordField[],
-	source: Record<string, unknown>,
-	skipHandles: boolean,
-) {
+function addFields(into: Record<string, string>, source: Record<string, unknown>) {
 	for (const [key, raw] of Object.entries(source)) {
-		if (raw === null || raw === undefined || (skipHandles && HANDLE_KEYS.has(key))) {
+		if (
+			raw === null ||
+			raw === undefined ||
+			HIDDEN_KEYS.has(key) ||
+			IDENTIFIER_FIELD.test(key) ||
+			key in into
+		) {
 			continue;
 		}
-		const value = typeof raw === "string" ? raw : plain(raw);
-		if (value.length > 0 && !into.some((f) => f.label === label(key))) {
-			into.push({ label: label(key), value });
+		const formatted = formatRecordFieldValue(raw, key, undefined);
+		const value =
+			formatted?.kind === "plain"
+				? formatted.text
+				: typeof raw === "string"
+					? raw
+					: plain(raw);
+		if (value.length > 0) {
+			into[key] = value;
 		}
 	}
 }
@@ -112,11 +121,6 @@ function plain(value: unknown): string {
 		return JSON.stringify(value) ?? "";
 	}
 	return String(value);
-}
-
-function label(key: string): string {
-	const spaced = key.replace(/[_-]+/g, " ").trim();
-	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -136,32 +140,32 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-function capFields(fields: RecordField[], limit: number): RecordView {
-	const total = fields.reduce((sum, f) => sum + f.value.length, 0);
+function capFields(data: Record<string, string>, limit: number): RecordView {
+	const total = Object.values(data).reduce((sum, v) => sum + v.length, 0);
 	if (total <= limit) {
-		return { fields, note: null };
+		return { data, note: null };
 	}
-	const kept: RecordField[] = [];
+	const kept: Record<string, string> = {};
 	let remaining = limit;
-	for (const field of fields) {
+	for (const [key, value] of Object.entries(data)) {
 		if (remaining <= 0) {
 			break;
 		}
-		if (field.value.length <= remaining) {
-			kept.push(field);
-			remaining -= field.value.length;
+		if (value.length <= remaining) {
+			kept[key] = value;
+			remaining -= value.length;
 			continue;
 		}
 		let end = remaining;
-		const last = field.value.charCodeAt(end - 1);
+		const last = value.charCodeAt(end - 1);
 		if (last >= 0xd8_00 && last <= 0xdb_ff) {
 			end -= 1;
 		}
-		kept.push({ label: field.label, value: `${field.value.slice(0, end)}…` });
+		kept[key] = `${value.slice(0, end)}…`;
 		remaining = 0;
 	}
 	return {
-		fields: kept,
+		data: kept,
 		note: `Shortened: ${limit} of ${total} characters shown. Open in Explore to see all of it.`,
 	};
 }

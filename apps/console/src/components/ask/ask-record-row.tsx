@@ -1,7 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
+import { useState } from "react";
+import type { ToolStep } from "../../lib/ask/harness/exchange.ts";
+import {
+	extractRecordRefs,
+	type RecordRef,
+} from "../../lib/ask/records/record-refs.ts";
+import { recordRowText } from "./record-row-text.ts";
 import { useOpenRecord } from "./record-sheet.tsx";
 
 /**
@@ -12,7 +18,7 @@ import { useOpenRecord } from "./record-sheet.tsx";
  */
 export function AskRecordRow({ record }: { record: RecordRef }) {
 	const open = useOpenRecord();
-	const line = [record.source, record.date].filter(Boolean).join(" · ");
+	const { line, title } = recordRowText(record);
 	return (
 		<button
 			aria-haspopup="dialog"
@@ -28,7 +34,7 @@ export function AskRecordRow({ record }: { record: RecordRef }) {
 			</span>
 			<span className="flex min-w-0 flex-col">
 				<strong className="truncate font-medium text-sm leading-[21px]">
-					{record.title}
+					{title}
 				</strong>
 				{line ? (
 					<small className="truncate text-muted-foreground text-xs leading-[19px]">
@@ -37,5 +43,45 @@ export function AskRecordRow({ record }: { record: RecordRef }) {
 				) : null}
 			</span>
 		</button>
+	);
+}
+
+const ROWS_SHOWN = 3;
+
+/** The records an answer's steps opened, once each, as rows under the answer. */
+export function recordsFromSteps(steps: readonly ToolStep[]): RecordRef[] {
+	const found = new Map<string, RecordRef>();
+	for (const step of steps) {
+		if (step.status !== "done" || step.isError) {
+			continue;
+		}
+		for (const record of extractRecordRefs(step.structured)) {
+			found.set(record.href, record);
+		}
+	}
+	return [...found.values()];
+}
+
+export function AnswerRecords({ records }: { records: readonly RecordRef[] }) {
+	const [showAll, setShowAll] = useState(false);
+	if (records.length === 0) {
+		return null;
+	}
+	const shown = showAll ? records : records.slice(0, ROWS_SHOWN);
+	return (
+		<div className="mt-1" data-ask-records="">
+			{shown.map((record) => (
+				<AskRecordRow key={record.href} record={record} />
+			))}
+			{records.length > ROWS_SHOWN && !showAll ? (
+				<button
+					className="min-h-11 px-1 text-primary text-xs"
+					onClick={() => setShowAll(true)}
+					type="button"
+				>
+					Show all {records.length}
+				</button>
+			) : null}
+		</div>
 	);
 }

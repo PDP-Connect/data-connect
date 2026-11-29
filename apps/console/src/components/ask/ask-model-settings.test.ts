@@ -87,7 +87,7 @@ test("the tool modes show their token counts when given, and not otherwise", () 
 	assert.doesNotMatch(render(provider({ kind: "absent" })), /\d tokens\)/);
 });
 
-test("the device line gives the verdict, the reason and the backend", () => {
+test("the device line gives the verdict and the reason, once", () => {
 	const html = render(
 		provider(
 			{ kind: "absent" },
@@ -96,7 +96,6 @@ test("the device line gives the verdict, the reason and the backend", () => {
 					facts: {} as never,
 					report: {
 						backend: "cpu",
-						backendLabel: "Runs on: CPU",
 						reason: "No graphics chip is available to the browser.",
 						verdict: "will-not-run",
 					},
@@ -105,7 +104,7 @@ test("the device line gives the verdict, the reason and the backend", () => {
 		),
 	);
 	assert.match(html, /Will not run here\.<\/span> No graphics chip/);
-	assert.match(html, /Runs on: CPU/);
+	assert.doesNotMatch(html, /Runs on: CPU/);
 });
 
 test("a model without a checksum is labelled unverified; every control is at least 44px tall", () => {

@@ -367,7 +367,7 @@ export function RecordroomShell({ children, extraNavItems, onJump, build }: Reco
       </div>
       {onJump ? <JumpButton onClose={closeDrawer} onJump={onJump} /> : null}
       <div className="rr-drawer__nav">
-        <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} onNavigate={closeDrawer} pathname={pathname} />
+        <NavList onNavigate={closeDrawer} {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
       </div>
       <FootBlock version={resolvedVersion} />
     </nav>

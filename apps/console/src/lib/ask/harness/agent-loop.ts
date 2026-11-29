@@ -158,7 +158,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				}
 			}
 		}
-		yield finish("step-cap", STEP_CAP_MESSAGE(limits.maxSteps));
+		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {
 			return;

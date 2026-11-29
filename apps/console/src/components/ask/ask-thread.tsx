@@ -14,13 +14,16 @@ import {
 	useLocalRuntime,
 } from "@assistant-ui/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Exchange } from "../../lib/ask/harness/exchange.ts";
+import type { Exchange, ToolStep } from "../../lib/ask/harness/exchange.ts";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
+import { DOWNLOAD_DECLINED_MESSAGE } from "../../lib/ask/engine/model-gate.ts";
 import { AnswerFooter } from "./answer-footer.tsx";
+import { AnswerMarkdown } from "./answer-markdown.tsx";
+import { AnswerRecords, recordsFromSteps } from "./ask-record-row.tsx";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
-import { ToolStepView } from "./tool-step.tsx";
+import { StepsView } from "./tool-step.tsx";
 import { useKeyboardInset } from "./use-keyboard-inset.ts";
 
 /**
@@ -34,6 +37,7 @@ export function AskThread({
 	blocked,
 	harness,
 	headerAction,
+	onDownload,
 	panel,
 }: {
 	/** Shown directly above the composer: the model download prompt and its progress. */
@@ -43,6 +47,8 @@ export function AskThread({
 	harness: AskHarness;
 	/** A control beside "New chat". */
 	headerAction?: ReactNode;
+	/** Starts the model download from a question that ended for lack of it; resolves true once the model is on the device. */
+	onDownload?: () => Promise<boolean>;
 	/** Replaces the thread while it is set; the conversation underneath is kept. */
 	panel?: ReactNode;
 }) {
@@ -61,6 +67,7 @@ export function AskThread({
 					blocked={blocked}
 					harness={harness}
 					headerAction={headerAction}
+					onDownload={onDownload}
 					panel={panel}
 				/>
 			</div>
@@ -73,12 +80,14 @@ function ThreadBody({
 	blocked,
 	harness,
 	headerAction,
+	onDownload,
 	panel,
 }: {
 	aboveComposer: ReactNode;
 	blocked: ReactNode;
 	harness: AskHarness;
 	headerAction: ReactNode;
+	onDownload: (() => Promise<boolean>) | undefined;
 	panel: ReactNode;
 }) {
 	const aui = useAui();
@@ -125,17 +134,18 @@ function ThreadBody({
 	// One stable component type: a new one per render would remount every message, and the row that opened the sheet with it.
 	const messageComponents = useMemo(
 		() => ({
-			AssistantMessage: () => <AssistantMessage harness={harness} />,
+			AssistantMessage: () => (
+				<AssistantMessage harness={harness} onDownload={onDownload} />
+			),
 			UserMessage,
 		}),
-		[harness],
+		[harness, onDownload],
 	);
 
 	return (
 		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
-					<h1 className="font-semibold text-2xl">Chat</h1>
 					<span className="rounded-sm bg-secondary px-1.5 py-0.5 text-[11px]">
 						Experimental
 					</span>
@@ -150,9 +160,6 @@ function ThreadBody({
 						New chat
 					</button>
 				</div>
-				<p className="basis-full pb-2 text-muted-foreground text-sm">
-					Chat is new and can be wrong. Check the records under each answer.
-				</p>
 			</header>
 			{panel ? (
 				<div className="min-h-0 flex-1 overflow-y-auto pb-4">{panel}</div>
@@ -205,7 +212,14 @@ function UserMessage() {
 	);
 }
 
-function AssistantMessage({ harness }: { harness: AskHarness }) {
+function AssistantMessage({
+	harness,
+	onDownload,
+}: {
+	harness: AskHarness;
+	onDownload: (() => Promise<boolean>) | undefined;
+}) {
+	const aui = useAui();
 	const exchangeId = useAuiState(
 		(s) =>
 			(s.message.metadata?.custom as { exchangeId?: string } | undefined)
@@ -216,12 +230,33 @@ function AssistantMessage({ harness }: { harness: AskHarness }) {
 		() => harness.exchanges.find((e) => e.id === exchangeId),
 		() => undefined,
 	);
+	const first = exchange !== undefined && harness.exchanges[0]?.id === exchange.id;
+	const resend = (question: string) =>
+		aui.thread().append({
+			content: [{ text: question, type: "text" }],
+			role: "user",
+		});
 	return (
 		<MessagePrimitive.Root className="mb-6" data-ask-answer="">
+			{first ? (
+				<p className="mb-3 text-muted-foreground text-sm" data-ask-caution="">
+					Chat is new and can be wrong. Check the records under each answer.
+				</p>
+			) : null}
 			{exchange ? (
 				<ExchangeView
 					exchange={exchange}
+					onDownload={
+						onDownload
+							? async () => {
+									if (await onDownload()) {
+										resend(exchange.question);
+									}
+								}
+							: undefined
+					}
 					onMark={(marked) => harness.mark(exchange.id, marked)}
+					onRetry={() => resend(exchange.question)}
 				/>
 			) : null}
 		</MessagePrimitive.Root>
@@ -230,51 +265,83 @@ function AssistantMessage({ harness }: { harness: AskHarness }) {
 
 function ExchangeView({
 	exchange,
+	onDownload,
 	onMark,
+	onRetry,
 }: {
 	exchange: Exchange;
+	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
+	onRetry: () => void;
 }) {
+	const steps = exchange.parts.filter(
+		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
+	);
+	const records = recordsFromSteps(steps);
+	const running = exchange.status === "running";
+	const words = notice(exchange, records.length > 0);
 	return (
 		<>
+			{steps.length > 0 ? <StepsView running={running} steps={steps} /> : null}
 			{exchange.parts.map((part, index) =>
 				part.type === "text" ? (
-					<p
-						className="mb-3 whitespace-pre-wrap break-words text-base leading-[25px]"
+					<AnswerMarkdown
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
 						key={`t${index}`}
-					>
-						{part.text}
-					</p>
-				) : (
-					<ToolStepView key={part.id} step={part} />
-				),
+						text={part.text}
+					/>
+				) : null,
 			)}
-			{exchange.status === "running" && exchange.parts.length === 0 ? (
+			{running && exchange.parts.length === 0 ? (
 				<p className="text-muted-foreground text-sm">Working…</p>
 			) : null}
-			{notice(exchange) ? (
-				<p
-					className="mb-3 rounded-md bg-secondary px-3 py-2 text-sm"
-					role="status"
-				>
-					{notice(exchange)}
+			{words ? (
+				<p className="mb-3 text-sm" role="status">
+					{words}
 				</p>
 			) : null}
-			{exchange.status === "running" ? null : (
-				<AnswerFooter exchange={exchange} onMark={onMark} />
+			{exchange.status === "step-cap" ? (
+				<>
+					<AnswerRecords records={records} />
+					<button
+						className="min-h-11 text-primary text-sm"
+						onClick={onRetry}
+						type="button"
+					>
+						Try again
+					</button>
+				</>
+			) : (
+				<AnswerRecords records={records} />
 			)}
+			{exchange.status === "error" &&
+			exchange.message === DOWNLOAD_DECLINED_MESSAGE &&
+			onDownload ? (
+				<button
+					className="min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground text-sm"
+					onClick={onDownload}
+					type="button"
+				>
+					Download
+				</button>
+			) : null}
+			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} />}
 		</>
 	);
 }
 
-function notice(exchange: Exchange): string | null {
+function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	switch (exchange.status) {
 		case "access-ended":
 			return "Chat's access ended. Sign in again to keep going.";
 		case "step-cap":
+			return foundRecords
+				? `${exchange.message} Here's what I found:`
+				: (exchange.message ?? null);
 		case "error":
 			return exchange.message ?? null;
+		case "stopped":
+			return "Stopped.";
 		default:
 			return null;
 	}

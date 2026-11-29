@@ -36,7 +36,7 @@ export interface ModelEntry {
 export const MODELS: readonly ModelEntry[] = [
 	{
 		description:
-			"Liquid LFM3 1.7B, quantization-aware 4-bit build. Best first-call reliability measured so far.",
+			"Liquid's small model for this kind of work. It picked the right tool on the first call more often than the others we tried.",
 		engineModel: "LiquidAI/LFM3-1.7B-GGUF",
 		id: "liquid-lfm3-1.7b-qad-q4_0",
 		label: "Liquid LFM3 1.7B (QAD Q4_0)",
@@ -46,19 +46,6 @@ export const MODELS: readonly ModelEntry[] = [
 		sizeBytes: 1_049_615_680,
 		thinking: { default: true, switchable: true },
 		weightsFile: "LFM3-1.7B-QAD-Q4_0.gguf",
-	},
-	{
-		description:
-			"LiraNuna's tool-calling refinement of LFM3 1.7B, 4-bit K-quant. Its published score is with thinking off; with thinking on it wandered in 2 of 3 trial runs.",
-		engineModel: "LiraNuna/LFM3-1.7B-GGUF",
-		id: "liranuna-lfm3-1.7b-q4_k_m",
-		label: "LiraNuna LFM3 1.7B (Q4_K_M)",
-		maxTokens: 2048,
-		sampling: { repeatPenalty: 1.1, temperature: 0.1, topK: 50 },
-		sha256: "22ad792396e9579d84b65637cee58543c182548373a626c7f2d9c734c02a89d3",
-		sizeBytes: 1_099_627_072,
-		thinking: { default: false, switchable: true },
-		weightsFile: "LFM3-1.7B-Q4_K_M.gguf",
 	},
 ];
 

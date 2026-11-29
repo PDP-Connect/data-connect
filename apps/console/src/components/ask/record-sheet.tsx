@@ -3,6 +3,7 @@
 
 "use client";
 
+import { RecordBody } from "@pdpp/brand-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { OpenExternalLink } from "../../app/(console)/components/open-external-link.tsx";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
@@ -12,6 +13,7 @@ import {
 	type RecordView,
 	readRecord,
 } from "../../lib/ask/records/read-record.ts";
+import { recordRowText } from "./record-row-text.ts";
 
 /** Lets a record row in the thread ask the page to open it, remembering which element to hand focus back to. */
 export const OpenRecordContext = createContext<
@@ -43,6 +45,7 @@ export function RecordSheet({
 	onClose: () => void;
 	record: RecordRef;
 }) {
+	const { line, title } = recordRowText(record);
 	const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
 	const panel = useRef<HTMLElement>(null);
 	const closeButton = useRef<HTMLButtonElement>(null);
@@ -109,7 +112,7 @@ export function RecordSheet({
 						className="min-w-0 break-words font-semibold text-xl leading-7"
 						id="ask-record-title"
 					>
-						{record.title}
+						{title}
 					</h2>
 					<button
 						aria-label="Close"
@@ -134,12 +137,10 @@ export function RecordSheet({
 					</button>
 				</div>
 				<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-					{record.source ? (
-						<p className="mb-3 text-muted-foreground text-sm">
-							{record.source}
-						</p>
+					{line ? (
+						<p className="mb-3 text-muted-foreground text-sm">{line}</p>
 					) : null}
-					<RecordBody loaded={loaded} />
+					<SheetBody loaded={loaded} stream={record.stream} />
 				</div>
 				<div className="flex shrink-0 justify-end border-border border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
 					<OpenExternalLink
@@ -156,7 +157,7 @@ export function RecordSheet({
 	);
 }
 
-function RecordBody({ loaded }: { loaded: Loaded }) {
+function SheetBody({ loaded, stream }: { loaded: Loaded; stream: string }) {
 	switch (loaded.status) {
 		case "loading":
 			return (
@@ -179,21 +180,13 @@ function RecordBody({ loaded }: { loaded: Loaded }) {
 		default:
 			return (
 				<>
-					<dl className="grid grid-cols-[minmax(0,120px)_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-						{loaded.view.fields.map((field) => (
-							<div className="contents" key={field.label}>
-								<dt className="text-muted-foreground">{field.label}</dt>
-								<dd className="whitespace-pre-wrap break-words">
-									{field.value}
-								</dd>
-							</div>
-						))}
-					</dl>
-					{loaded.view.fields.length === 0 ? (
+					{Object.keys(loaded.view.data).length === 0 ? (
 						<p className="text-muted-foreground text-sm">
 							This record has nothing to show here.
 						</p>
-					) : null}
+					) : (
+						<RecordBody data={loaded.view.data} stream={stream} />
+					)}
 					{loaded.view.note ? (
 						<p className="mt-3 text-muted-foreground text-xs" role="note">
 							{loaded.view.note}

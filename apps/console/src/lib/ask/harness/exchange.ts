@@ -57,5 +57,5 @@ export interface Exchange {
 	status: ExchangeStatus;
 }
 
-export const STEP_CAP_MESSAGE = (maxSteps: number) =>
-	`Stopped after ${maxSteps} steps without an answer. Send it again, or ask for something narrower.`;
+/** What the thread says when the steps run out; the page adds the records found so far after it. */
+export const STEP_CAP_MESSAGE = "I ran out of steps before I could answer.";

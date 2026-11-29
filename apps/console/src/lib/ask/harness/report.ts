@@ -33,7 +33,7 @@ export function buildReport(exchange: Exchange): string {
 	}
 	lines.push(
 		"",
-		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${details.promptTokens} prompt tokens, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}`,
+		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${details.promptTokens} prompt tokens over all steps, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}`,
 		`Limits: ${details.limits.maxSteps} steps, ${details.limits.maxResultChars} characters per result, ${details.limits.requestTimeoutMs / 1000} s per request`,
 	);
 	return lines.join("\n");

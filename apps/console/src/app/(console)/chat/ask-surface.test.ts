@@ -415,7 +415,7 @@ test("Not now ends the waiting question with nothing downloaded", async () => {
 	});
 	await ui.ask("Which coffee filters did I buy?", /Not now/);
 	await click(ui, "Not now");
-	assert.match(ui.text(), /Chat needs to download its model to answer/);
+	assert.match(ui.text(), /Chat needs the download to answer\./);
 	assert.equal(ui.container.querySelector("[data-ask-model-prompt]"), null);
 	assert.deepEqual(rig?.calls, []);
 	await ui.unmount();

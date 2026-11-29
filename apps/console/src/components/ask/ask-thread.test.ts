@@ -46,6 +46,8 @@ Object.assign(globalThis, {
 // Loaded after the fake browser exists: react-dom and assistant-ui look at `window` when they load.
 async function load() {
 	const React = await import("react");
+	// The vendored brand-react components rely on the automatic JSX runtime, which tsx applies only to .tsx entry files.
+	(globalThis as { React?: unknown }).React = React;
 	const { createRoot } = await import("react-dom/client");
 	const { AskThread } = await import("./ask-thread.tsx");
 	const { createAskHarness } = await import("../../lib/ask/harness/harness.ts");
@@ -112,6 +114,7 @@ async function mountWith(
 	build: (
 		m: Awaited<ReturnType<typeof load>>,
 	) => ReturnType<Awaited<ReturnType<typeof load>>["createAskHarness"]>,
+	extraProps: { onDownload?: () => Promise<boolean> } = {},
 ) {
 	const m = await load();
 	const harness = build(m);
@@ -120,7 +123,7 @@ async function mountWith(
 	document.body.append(container);
 	const root = m.createRoot(container);
 	await act(async () => {
-		root.render(m.createElement(m.AskThread, { harness }));
+		root.render(m.createElement(m.AskThread, { harness, ...extraProps }));
 	});
 	return {
 		container,
@@ -174,15 +177,31 @@ test("an empty thread says chats are not saved; sending removes it", async () =>
 	const ui = await mount([{ text: ["Hello."] }]);
 	assert.match(ui.text(), /Chats aren't saved\./);
 	assert.match(ui.text(), /Experimental/);
-	assert.match(
-		ui.text(),
-		/Chat is new and can be wrong\. Check the records under each answer\./,
-	);
+	assert.doesNotMatch(ui.text(), /Chat is new and can be wrong/);
 	await ui.type("hi");
 	await ui.click("Send");
 	await ui.settle();
 	assert.doesNotMatch(ui.text(), /Chats aren't saved\./);
 	assert.match(ui.text(), /Hello\./);
+	await ui.unmount();
+});
+
+test("the caution sits above the first answer only, once", async () => {
+	const ui = await mount([{ text: ["One."] }, { text: ["Two."] }]);
+	await ui.type("a");
+	await ui.click("Send");
+	await ui.settle();
+	await ui.type("b");
+	await ui.click("Send");
+	await ui.settle();
+	assert.match(ui.text(), /One\./);
+	assert.match(ui.text(), /Two\./);
+	assert.equal(ui.container.querySelectorAll("[data-ask-caution]").length, 1);
+	const text = ui.text();
+	assert.ok(
+		text.indexOf("Chat is new and can be wrong. Check the records under each answer.") <
+			text.indexOf("One."),
+	);
 	await ui.unmount();
 });
 
@@ -197,8 +216,16 @@ test("a question shows the steps, the records, the answer and the details", asyn
 
 	assert.match(ui.text(), /Which coffee filters did I buy\?/);
 	assert.match(ui.text(), /You bought two things\./);
+	const steps = ui.container.querySelector<HTMLDetailsElement>("[data-ask-steps]");
+	assert.ok(steps, "one steps line");
+	assert.equal(steps.open, false, "collapsed by default");
+	assert.match(
+		steps.querySelector("summary")?.textContent ?? "",
+		/^Looked in your records · 1 step · \d\.\d s$/,
+	);
+	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	const step = ui.container.querySelector('[data-ask-step="search"]');
-	assert.ok(step, "tool step shown");
+	assert.ok(step, "tool step is inside, shown when opened");
 	assert.match(step.textContent ?? "", /search/);
 	assert.match(step.textContent ?? "", /"q":"filters"/);
 	const rows = [
@@ -211,7 +238,7 @@ test("a question shows the steps, the records, the answer and the details", asyn
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
 	assert.match(
 		details,
-		/2 steps · 1 tool calls · 40 prompt tokens · 10 completion tokens/,
+		/2 steps · 1 tool calls · 40 prompt tokens over all steps · 10 completion tokens/,
 	);
 	assert.match(details, /AI: test-engine/);
 	assert.match(details, /12 steps per question, 6000 characters per result/);
@@ -219,11 +246,42 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	await ui.unmount();
 });
 
-test("record text is shown as text, never as markup or links", async () => {
+test("an answer's markdown is formatted, and its HTML and unsafe links are not", async () => {
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel([
+			{
+				text: [
+					"You bought **two** things:\n\n- Filters\n- Beans\n\n<img src=x onerror=alert(1)> [shop](https://shop.test/a) [bad](javascript:alert(1))",
+				],
+			},
+		]);
+		const fake = m.createFakeMcp({ call: () => found, tools: [lookup] });
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	await ui.type("go");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.match(ui.container.querySelector("strong")?.textContent ?? "", /two/);
+	assert.equal(ui.container.querySelectorAll("li").length, 2);
+	assert.equal(ui.container.querySelector("img"), null);
+	const links = [...ui.container.querySelectorAll("a")];
+	assert.equal(links.length, 1);
+	assert.equal(links[0]?.getAttribute("href"), "https://shop.test/a");
+	assert.equal(links[0]?.getAttribute("rel"), "noopener noreferrer");
+	assert.equal(links[0]?.getAttribute("target"), "_blank");
+	assert.doesNotMatch(ui.text(), /\*\*two\*\*/);
+	await ui.unmount();
+});
+
+test("a record's own text is shown as text, never as markup or links", async () => {
 	const ui = await mountWith((m) => {
 		const scripted = m.createScriptedModel([
 			{ calls: [{ arguments: { q: "x" }, name: "search" }] },
-			{ text: ["<img src=x onerror=alert(1)> https://evil.test"] },
+			{ text: ["Done."] },
 		]);
 		const fake = m.createFakeMcp({
 			call: () => ({
@@ -259,6 +317,112 @@ test("record text is shown as text, never as markup or links", async () => {
 	await ui.unmount();
 });
 
+test("steps that run out show one line, the records found, and Try again sends the question again", async () => {
+	const plan = Array.from({ length: 12 }, () => ({
+		calls: [{ arguments: { q: "filters" }, name: "search" }],
+	}));
+	const ui = await mount([...plan, { text: ["Second time: two orders."] }]);
+	await ui.type("Which filters?");
+	await ui.click("Send");
+	await ui.settle(400);
+	assert.equal(ui.harness.exchanges[0]?.status, "step-cap");
+	assert.match(
+		ui.text(),
+		/I ran out of steps before I could answer\. Here's what I found:/,
+	);
+	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
+	assert.match(
+		ui.container.querySelector("[data-ask-steps] summary")?.textContent ?? "",
+		/Looked in your records · 12 steps/,
+	);
+	assert.equal(
+		ui.container.querySelectorAll("button[aria-haspopup]").length,
+		2,
+		"each record once, not once per step",
+	);
+	await ui.click("Try again");
+	await ui.settle(150);
+	assert.equal(ui.harness.exchanges.length, 2);
+	assert.equal(ui.harness.exchanges[1]?.question, "Which filters?");
+	assert.match(ui.text(), /Second time: two orders\./);
+	await ui.unmount();
+});
+
+test("a step cap with nothing found says so without 'Here's what I found'", async () => {
+	const plan = Array.from({ length: 12 }, () => ({
+		calls: [{ arguments: { q: "none" }, name: "search" }],
+	}));
+	const ui = await mountWith((m) => {
+		const scripted = m.createScriptedModel(plan);
+		const fake = m.createFakeMcp({
+			call: () => ({ content: [{ text: "0 hits", type: "text" as const }] }),
+			tools: [lookup],
+		});
+		return m.createAskHarness({
+			model: scripted.model,
+			settings: () => ({ thinking: false }),
+			transport: { fetch: fake.fetch, url: "/mcp" },
+		});
+	});
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(400);
+	assert.match(ui.text(), /I ran out of steps before I could answer\./);
+	assert.doesNotMatch(ui.text(), /Here's what I found/);
+	assert.ok(
+		[...ui.container.querySelectorAll("button")].some(
+			(b) => b.textContent === "Try again",
+		),
+	);
+	await ui.unmount();
+});
+
+test("a question that ended for lack of the download says so and offers Download, which asks again once it is on the device", async () => {
+	let downloads = 0;
+	let replies = 0;
+	const ui = await mountWith(
+		(m) => {
+			const model = {
+				generate: async function* generate() {
+					replies += 1;
+					if (replies === 1) {
+						yield {
+							message: "Chat needs the download to answer.",
+							type: "error" as const,
+						};
+						return;
+					}
+					yield { delta: "Here you go.", type: "text" as const };
+					yield { type: "done" as const, usage: {} };
+				},
+				name: "gate",
+			};
+			const fake = m.createFakeMcp({ call: () => found, tools: [lookup] });
+			return m.createAskHarness({
+				model,
+				settings: () => ({ thinking: false }),
+				transport: { fetch: fake.fetch, url: "/mcp" },
+			});
+		},
+		{
+			onDownload: async () => {
+				downloads += 1;
+				return true;
+			},
+		},
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(100);
+	assert.match(ui.text(), /Chat needs the download to answer\./);
+	assert.doesNotMatch(ui.text(), /Working/);
+	await ui.click("Download");
+	await ui.settle(150);
+	assert.equal(downloads, 1);
+	assert.match(ui.text(), /Here you go\./);
+	await ui.unmount();
+});
+
 test("Stop replaces Send while answering and keeps what was shown", async () => {
 	const ui = await mount([{ hang: true, text: ["Looking at "] }]);
 	await ui.type("q");
@@ -277,6 +441,7 @@ test("Stop replaces Send while answering and keeps what was shown", async () => 
 	await ui.click("Stop");
 	await ui.settle();
 	assert.match(ui.text(), /Looking at/);
+	assert.match(ui.text(), /Looking at\s*Stopped\./);
 	assert.ok(
 		[...ui.container.querySelectorAll("button")].some(
 			(b) => b.textContent === "Send",
@@ -440,6 +605,7 @@ test("tapping a row fetches that record once and shows its fields in a sheet", a
 	assert.ok(dialog);
 	assert.match(dialog.textContent ?? "", /Melitta filters/);
 	assert.match(dialog.textContent ?? "", /Item/);
+	assert.doesNotMatch(dialog.textContent ?? "", /Emitted at|Object|Z\b/);
 	assert.match(dialog.textContent ?? "", /Melitta No\. 4 100-pack/);
 	assert.match(dialog.textContent ?? "", /Order date/);
 	assert.match(dialog.textContent ?? "", /\$8\.49/);

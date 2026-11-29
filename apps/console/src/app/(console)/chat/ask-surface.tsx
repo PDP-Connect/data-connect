@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+	useCallback,
 	useEffect,
 	useMemo,
 	useState,
@@ -76,6 +77,11 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		gate.getWaiting,
 		() => false,
 	);
+	const downloadForQuestion = useCallback(async () => {
+		await provider.download(provider.getSnapshot().selectedId);
+		const kind = provider.getSnapshot().statuses[provider.getSnapshot().selectedId]?.kind;
+		return kind === "on-device" || kind === "ready";
+	}, [provider]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const toolTokenCounts = useToolTokenCounts(settingsOpen);
 
@@ -100,6 +106,7 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 					{settingsOpen ? "Back to Chat" : "Model settings"}
 				</button>
 			}
+			onDownload={downloadForQuestion}
 			panel={
 				settingsOpen ? (
 					<AskModelSettings

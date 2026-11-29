@@ -67,6 +67,7 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/audit/[traceId]": "apps",
   "/audit/day": "apps",
   "/audit/technical": "apps",
+  "/chat": null,
   "/connect": "apps",
   "/connect/technical": "apps",
   "/connect/browser-session/[connectorId]": "data-sources",

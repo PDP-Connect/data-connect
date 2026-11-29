@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MODELS } from "./models.ts";
+import { customModelEntry, MODELS } from "./models.ts";
 import {
 	createSettingsStore,
 	defaultSettings,
@@ -19,10 +19,9 @@ const fakeStorage = (initial?: string) => {
 		setItem: (k: string, v: string) => void map.set(k, v),
 	};
 };
-const [stock, lira] = MODELS as [
-	(typeof MODELS)[number],
-	(typeof MODELS)[number],
-];
+const [stock] = MODELS as [(typeof MODELS)[number]];
+/** A second model, with thinking off by default, standing in for a model another build may list. */
+const other = customModelEntry("https://models.test/o/m/resolve/main/Other-Q4.gguf", undefined);
 
 test("settings start at the model's own defaults and full tool descriptions", () => {
 	const s = createSettingsStore(fakeStorage()).get(stock);
@@ -35,10 +34,10 @@ test("settings start at the model's own defaults and full tool descriptions", ()
 
 test("a change is kept per model and survives a reload", () => {
 	const storage = fakeStorage();
-	createSettingsStore(storage).set(lira, { thinking: true, temperature: 0.7 });
+	createSettingsStore(storage).set(other, { thinking: true, temperature: 0.7 });
 	const again = createSettingsStore(storage);
-	assert.equal(again.get(lira).thinking, true);
-	assert.equal(again.get(lira).temperature, 0.7);
+	assert.equal(again.get(other).thinking, true);
+	assert.equal(again.get(other).temperature, 0.7);
 	assert.equal(again.get(stock).temperature, 0.1);
 });
 
@@ -99,11 +98,11 @@ test("the chosen model, custom models and verified hashes are remembered", () =>
 	const storage = fakeStorage();
 	const store = createSettingsStore(storage);
 	assert.equal(store.selected(), stock.id);
-	store.select(lira.id);
+	store.select(other.id);
 	store.rememberCustom({ sizeBytes: 5, url: "https://h/a.gguf" });
 	store.markVerified(stock.id, { bytes: 1, sha256: "x" });
 	const again = createSettingsStore(storage);
-	assert.equal(again.selected(), lira.id);
+	assert.equal(again.selected(), other.id);
 	assert.deepEqual(again.customModels(), [
 		{ sizeBytes: 5, url: "https://h/a.gguf" },
 	]);

@@ -7,6 +7,15 @@ import type { EngineModelProvider } from "../../lib/ask/engine/index.ts";
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
+/** Where the weights come from, in words: a Hugging Face repository, or the host of a custom address. */
+function downloadHost(engineModel: string): string {
+	try {
+		return new URL(engineModel).host;
+	} catch {
+		return "Hugging Face";
+	}
+}
+
 const button = "min-h-11 min-w-11 rounded-md border border-border px-4 text-sm";
 const primary = `${button} bg-primary font-medium text-primary-foreground`;
 
@@ -78,7 +87,8 @@ export function AskModelPrompt({
 					DataConnect.
 				</p>
 				<p className="font-medium">
-					Download for answers on this device · {gb(entry.sizeBytes)}
+					Download for answers on this device · {gb(entry.sizeBytes)} · from{" "}
+					{downloadHost(entry.engineModel)} · one time
 				</p>
 				{status.kind === "error" ? <p role="alert">{status.message}</p> : null}
 				<div className="flex gap-2">

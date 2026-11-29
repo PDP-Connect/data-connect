@@ -14,18 +14,11 @@ import {
 } from "./models.ts";
 import { defaultSettings } from "./settings.ts";
 
-test("the default is Liquid's quantization-aware build with thinking on", () => {
+test("the default is Liquid's default build with thinking on", () => {
 	const entry = modelById(DEFAULT_MODEL_ID);
 	assert.equal(entry?.engineModel, "LiquidAI/LFM3-1.7B-GGUF");
 	assert.equal(entry?.weightsFile, "LFM3-1.7B-QAD-Q4_0.gguf");
 	assert.equal(defaultSettings(entry as never).thinking, true);
-});
-
-test("LiraNuna starts with thinking off", () => {
-	const entry = MODELS.find((m) => m.engineModel === "LiraNuna/LFM3-1.7B-GGUF");
-	assert.ok(entry);
-	assert.equal(defaultSettings(entry).thinking, false);
-	assert.equal(entry.thinking.switchable, true);
 });
 
 test("every listed model has a unique id, a size, and a full checksum", () => {

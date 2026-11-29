@@ -13,12 +13,12 @@ import type { RecordRef } from "./record-refs.ts";
 const ref: RecordRef = {
 	connectionId: "cin_a",
 	connectorId: "amazon",
-	date: null,
+	displayAt: null,
 	href: "/explore?peek=x",
+	preview: { kind: "generic", title: "Melitta filters" },
 	recordId: "o1",
 	source: "Amazon",
 	stream: "orders",
-	title: "Melitta filters",
 };
 
 test("the handle is the self-contained form fetch takes", () => {
@@ -26,42 +26,52 @@ test("the handle is the self-contained form fetch takes", () => {
 	assert.equal(fetchHandle({ ...ref, connectionId: null }), "orders:o1");
 });
 
-test("fields come from the document's JSON text, then its plain metadata, without handles", () => {
+test("fields come from the document's JSON text, then its plain metadata, without handles, ids or bookkeeping", () => {
 	const view = buildRecordView(
 		{
-			metadata: { connection_id: "cin_a", currency: "USD", nested: { a: 1 } },
+			metadata: {
+				connection_id: "cin_a",
+				currency: "USD",
+				emitted_at: "2026-11-29T21:31:28.455Z",
+				nested: { a: 1 },
+				object: "record",
+			},
 			text: JSON.stringify({
 				item: "Filters",
 				order_date: "Nov 12",
+				order_id: "o-1",
 				qty: 2,
+				tags: ["a", "b"],
 				gone: null,
 			}),
 		},
 		6000,
 	);
 	assert.deepEqual(view, {
-		fields: [
-			{ label: "Item", value: "Filters" },
-			{ label: "Order date", value: "Nov 12" },
-			{ label: "Qty", value: "2" },
-			{ label: "Currency", value: "USD" },
-			{ label: "Nested", value: '{"a":1}' },
-		],
+		data: {
+			currency: "USD",
+			item: "Filters",
+			nested: '{"a":1}',
+			order_date: "Nov 12",
+			qty: "2",
+			tags: "a, b",
+		},
 		note: null,
 	});
 });
 
-test("plain document text is one Text field; a long one is cut with the note", () => {
-	assert.deepEqual(buildRecordView({ text: "Hello there" }, 100).fields, [
-		{ label: "Text", value: "Hello there" },
-	]);
+test("plain document text is one text field; a long one is cut with the note", () => {
+	assert.deepEqual(buildRecordView({ text: "Hello there" }, 100).data, {
+		text: "Hello there",
+	});
 	const view = buildRecordView(
 		{ text: JSON.stringify({ a: "x".repeat(50), b: "y".repeat(50) }) },
 		60,
 	);
-	assert.equal(view.fields.length, 2);
-	assert.equal(view.fields[0]?.value, "x".repeat(50));
-	assert.equal(view.fields[1]?.value, `${"y".repeat(10)}…`);
+	assert.deepEqual(view.data, {
+		a: "x".repeat(50),
+		b: `${"y".repeat(10)}…`,
+	});
 	assert.match(view.note ?? "", /^Shortened: 60 of 100 characters shown\./);
 });
 
@@ -96,10 +106,10 @@ test("against the real server: one fetch with the handle returns the record's fi
 		1,
 	);
 	if (read.status === "ok") {
-		assert.ok(read.view.fields.length > 0);
+		assert.ok(Object.keys(read.view.data).length > 0);
 		assert.ok(
-			read.view.fields.some((f) => /Filters, 100 count/.test(f.value)),
-			JSON.stringify(read.view.fields),
+			Object.values(read.view.data).some((v) => /Filters, 100 count/.test(v)),
+			JSON.stringify(read.view.data),
 		);
 	}
 });

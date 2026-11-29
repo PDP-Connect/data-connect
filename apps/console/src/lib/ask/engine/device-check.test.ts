@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { assessDevice, chooseBackend } from "./device-check.ts";
-import { MODELS } from "./models.ts";
+import { customModelEntry, MODELS } from "./models.ts";
 import { escapeName, weightsDiskNames } from "./storage-names.ts";
 
 const GB = 1e9;
@@ -43,10 +43,7 @@ test("no adapter and WebGL 2 on a graphics card is the WebGL backend", () => {
 	const facts = { webgl2: true, webgpuAdapter: null, webglRenderer: rtx };
 	const report = assessDevice(facts, 1 * GB);
 	assert.equal(report.backend, "webgl2-gpu");
-	assert.match(
-		report.backendLabel,
-		/^WebGL 2 on the graphics card \(NVIDIA, Vulkan 1\.4/,
-	);
+	assert.match(report.reason, /graphics card \(WebGL 2, no WebGPU\)/);
 	assert.equal(report.verdict, "should-run");
 });
 
@@ -84,14 +81,12 @@ test("too little storage stops the offer; low memory or a phone says may be slow
 });
 
 test("weights file names follow the engine's two naming schemes", () => {
-	const [stock, lira] = MODELS as [
-		(typeof MODELS)[number],
-		(typeof MODELS)[number],
-	];
+	const [stock] = MODELS as [(typeof MODELS)[number]];
+	const other = customModelEntry("https://models.test/o/m/resolve/main/Other-Q4.gguf", undefined);
 	assert.deepEqual(weightsDiskNames(stock), [
 		"LiquidAI_LFM3-1.7B-GGUF@main_LFM3-1.7B-QAD-Q4_0.gguf",
 		`${escapeName("LiquidAI/LFM3-1.7B-GGUF")}@main~${escapeName("LFM3-1.7B-QAD-Q4_0.gguf")}`,
 	]);
-	assert.notDeepEqual(weightsDiskNames(stock), weightsDiskNames(lira));
+	assert.notDeepEqual(weightsDiskNames(stock), weightsDiskNames(other));
 	assert.equal(escapeName("a/b.c"), "a_2fb_2ec");
 });

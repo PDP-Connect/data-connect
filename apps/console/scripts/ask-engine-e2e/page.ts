@@ -107,7 +107,7 @@ export interface RunReport {
 		const device = provider.getSnapshot().device;
 		await provider.release();
 		return {
-			backend: device?.report.backendLabel,
+			backend: device?.report.backend,
 			device,
 			downloadSamples,
 			exchanges,

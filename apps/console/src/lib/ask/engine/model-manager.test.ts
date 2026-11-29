@@ -7,10 +7,13 @@ import { test } from "node:test";
 import type { DeviceProbe } from "./device-client.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { createModelManager, type ManagerDeps } from "./model-manager.ts";
-import { MODELS } from "./models.ts";
+import { customModelEntry, MODELS } from "./models.ts";
 import { createSettingsStore } from "./settings.ts";
 
 const [stock] = MODELS as [(typeof MODELS)[number]];
+const OTHER_URL = "https://models.test/o/m/resolve/main/Other-Q4.gguf";
+/** A second model in the list, remembered the way a person's own address is. */
+const other = customModelEntry(OTHER_URL, undefined);
 
 function fakeStorage() {
 	const map = new Map<string, string>();
@@ -31,7 +34,7 @@ interface Rig {
 	storageFree: number | undefined;
 }
 
-function rig(): Rig {
+function rig(withOther = false): Rig {
 	const r = {
 		calls: [] as string[],
 		present: new Set<string>(),
@@ -85,12 +88,14 @@ function rig(): Rig {
 			webgpuAdapter: null,
 		}),
 	};
+	const settings = createSettingsStore(fakeStorage());
+	if (withOther) settings.rememberCustom({ sizeBytes: 0, url: OTHER_URL });
 	r.deps = {
 		device,
 		fetchSize: async () => 777,
 		freeStorageBytes: async () => r.storageFree,
 		host,
-		settings: createSettingsStore(fakeStorage()),
+		settings,
 	};
 	return r;
 }
@@ -98,14 +103,14 @@ function rig(): Rig {
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("refresh reports the device and which models are already on it", async () => {
-	const r = rig();
+	const r = rig(true);
 	r.present.add(stock.engineModel);
 	const m = createModelManager(r.deps);
 	await m.refresh();
 	const s = m.getSnapshot();
 	assert.equal(s.device?.report.backend, "webgl2-gpu");
 	assert.equal(s.statuses[stock.id]?.kind, "on-device");
-	assert.equal(s.statuses[MODELS[1]?.id ?? ""]?.kind, "absent");
+	assert.equal(s.statuses[other.id]?.kind, "absent");
 });
 
 test("a download shows progress, is hash-checked, and ends on the device and verified", async () => {
@@ -186,11 +191,11 @@ test("cancel pauses; downloading again continues with the same call", async () =
 });
 
 test("only one download runs at a time", async () => {
-	const r = rig();
+	const r = rig(true);
 	const m = createModelManager(r.deps);
 	const first = m.download(stock.id);
 	await tick();
-	await m.download(MODELS[1]?.id ?? "");
+	await m.download(other.id);
 	assert.equal(r.calls.filter((c) => c.startsWith("download")).length, 1);
 	m.cancel();
 	await first;
@@ -273,13 +278,13 @@ test("remove deletes the files and the model reads as absent", async () => {
 });
 
 test("subscribers hear every change and the snapshot is stable until one", async () => {
-	const r = rig();
+	const r = rig(true);
 	const m = createModelManager(r.deps);
 	let heard = 0;
 	const off = m.subscribe(() => heard++);
 	const a = m.getSnapshot();
 	assert.equal(m.getSnapshot(), a);
-	m.select(MODELS[1]?.id ?? "");
+	m.select(other.id);
 	assert.equal(heard, 1);
 	assert.notEqual(m.getSnapshot(), a);
 	off();

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { buildRecordPreview, type RecordPreview } from "@pdpp/display";
 import { explorerPeekParam } from "@pdpp/operator-ui/components/views/explorer-utils";
 
 /**
@@ -13,14 +14,19 @@ import { explorerPeekParam } from "@pdpp/operator-ui/components/views/explorer-u
 export interface RecordRef {
 	connectionId: string | null;
 	connectorId: string;
-	/** Short date text, when the result carries one. */
-	date: string | null;
+	/** The record's own time as the server wrote it (ISO), when the result carries one. */
+	displayAt: string | null;
 	href: string;
+	/**
+	 * What Explore's row reads its title from: the result's own title, else the
+	 * readable fields of the record. Null when the result has neither, and the
+	 * row then names the kind of record (as Explore does).
+	 */
+	preview: RecordPreview | null;
 	recordId: string;
 	/** The source's display name, when the result carries one. */
 	source: string | null;
 	stream: string;
-	title: string;
 }
 
 const MAX_DEPTH = 4;
@@ -81,42 +87,51 @@ function toRef(object: Record<string, unknown>): RecordRef | null {
 	const params = new URLSearchParams({
 		peek: explorerPeekParam({ connectionId, connectorId, recordId, stream }),
 	});
+	const source = text(object.display_name);
+	const ownTitle = [text(object.title), text(data.title), text(data.name)].find(
+		(title) =>
+			title !== null &&
+			!isIdentityTitle(title, stream, [
+				source,
+				connectorId,
+				connectionId,
+			]),
+	);
+	const snippet = text(object.snippet)
+		?.replace(/<\/?mark>/g, "")
+		.replace(/\s+/g, " ")
+		.trim();
 	return {
 		connectionId,
 		connectorId,
-		date: shortDate(
+		displayAt:
 			DATE_FIELDS.map((field) => text(object[field]) ?? text(data[field])).find(
 				Boolean,
 			) ?? null,
-		),
 		href: `/explore?${params.toString()}`,
+		preview:
+			ownTitle || snippet
+				? { kind: "generic", title: ownTitle ?? (snippet as string) }
+				: buildRecordPreview("generic", object.data ? data : null),
 		recordId,
-		source: text(object.display_name),
+		source,
 		stream,
-		title:
-			text(object.title) ??
-			text(data.title) ??
-			text(data.name) ??
-			`${stream} ${recordId}`,
 	};
+}
+
+/**
+ * The server names a result "<source> / <stream> / <time>" when the record has
+ * no title of its own. That is a handle, not a title, so it is not shown as one.
+ */
+function isIdentityTitle(
+	title: string,
+	stream: string,
+	sources: readonly (string | null)[],
+): boolean {
+	const [first, second] = title.split(" / ");
+	return second === stream && sources.includes(first ?? null);
 }
 
 function text(value: unknown): string | null {
 	return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function shortDate(raw: string | null): string | null {
-	if (!raw) {
-		return null;
-	}
-	const time = Date.parse(raw);
-	if (Number.isNaN(time)) {
-		return null;
-	}
-	return new Date(time).toLocaleDateString("en-US", {
-		day: "numeric",
-		month: "short",
-		timeZone: "UTC",
-		year: "numeric",
-	});
 }

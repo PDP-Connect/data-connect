@@ -18,12 +18,11 @@ import type {
 	ChatRequest,
 	TurnStats,
 } from "./engine-types.ts";
-import { MODELS } from "./models.ts";
+import { customModelEntry, MODELS } from "./models.ts";
 
-const [stock, lira] = MODELS as [
-	(typeof MODELS)[number],
-	(typeof MODELS)[number],
-];
+const [stock] = MODELS as [(typeof MODELS)[number]];
+/** A second model, with thinking off by default, standing in for a model another build may list. */
+const other = customModelEntry("https://models.test/o/m/resolve/main/Other-Q4.gguf", undefined);
 
 /** Raw chunk streams the engine produced in Chrome for the fixture question; see recorded/README.md. */
 const recorded = (name: string): ChatChunk[] =>
@@ -121,7 +120,7 @@ test("a recorded answer turn streams text and reports the cached prompt", async 
 });
 
 test("a recorded turn from the other model (thinking off) maps the same way", async () => {
-	const events = await run(replay(recorded("lira-call")), { entry: lira });
+	const events = await run(replay(recorded("lira-call")), { entry: other });
 	const call = events.find((e) => e.type === "tool_call");
 	assert.ok(call?.type === "tool_call");
 	assert.equal(call.name, "search");
@@ -301,7 +300,7 @@ test("the request carries the model, sampling, tools and the thinking switch", (
 		},
 		type: "function",
 	});
-	const off = buildRequest(lira, {
+	const off = buildRequest(other, {
 		...input,
 		settings: { maxTokens: 256, temperature: 0.5, thinking: false, topP: 0.9 },
 	});

@@ -40,7 +40,7 @@ test("a search result becomes openable rows that keep connector, connection, str
 	}
 	const [ref] = extractRecordRefs(step?.structured);
 	assert.ok(ref);
-	assert.equal(ref.title, "Melitta filters");
+	assert.equal(ref.preview?.title, "Melitta filters");
 	assert.equal(ref.source, "Amazon");
 	const peek = new URL(ref.href, "https://x.test").searchParams.get("peek");
 	assert.deepEqual(parseExplorerPeekParam(peek), {
@@ -68,6 +68,42 @@ test("rows carry the date when the record has one and skip things that are not r
 		results: [{ id: "bare", title: "no connector or stream" }],
 	});
 	assert.equal(refs.length, 1);
-	assert.equal(refs[0]?.date, "Nov 12, 2026");
-	assert.equal(refs[0]?.title, "T");
+	assert.equal(refs[0]?.displayAt, "2026-11-12T10:00:00Z");
+	assert.equal(refs[0]?.preview?.title, "T");
+});
+
+test("the server's own '<source> / <stream> / <time>' name is not taken for a title", () => {
+	const [ref] = extractRecordRefs({
+		results: [
+			{
+				connection_id: "c",
+				connector_key: "hearth",
+				data: { item: "Coffee filters" },
+				display_name: "Hearth",
+				record_key: "o1",
+				stream: "orders",
+				title: "Hearth / orders / 2026-11-29T21:31:28.455Z",
+			},
+		],
+	});
+	assert.ok(ref);
+	assert.equal(ref.preview?.title, undefined);
+	assert.equal(ref.preview?.fields?.[0]?.value, "Coffee filters");
+});
+
+test("a hit with no title of its own shows its snippet, without the search highlight, as the title", () => {
+	const [ref] = extractRecordRefs({
+		structuredContent: {
+			results: [
+				{
+					connector_key: "reddit",
+					record_key: "p1",
+					snippet: "I built a <mark>protocol</mark>\n in 30 days",
+					stream: "posts",
+					title: "reddit / posts / 2026-11-15T23:02:18.061Z",
+				},
+			],
+		},
+	});
+	assert.equal(ref?.preview?.title, "I built a protocol in 30 days");
 });

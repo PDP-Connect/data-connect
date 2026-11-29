@@ -17,7 +17,6 @@ export type Verdict = "should-run" | "may-be-slow" | "will-not-run";
 export interface DeviceReport {
 	backend: Backend;
 	/** One plain line for the settings: what the model will run on. */
-	backendLabel: string;
 	reason: string;
 	verdict: Verdict;
 }
@@ -35,24 +34,6 @@ export function chooseBackend(facts: DeviceFacts): Backend {
 	return SOFTWARE.test(facts.webglRenderer ?? "") ? "cpu" : "webgl2-gpu";
 }
 
-function labelFor(backend: Backend, facts: DeviceFacts): string {
-	switch (backend) {
-		case "cpu":
-			return "CPU (software rendering, no graphics card in use)";
-		case "none":
-			return "none (this browser has no WebGL 2)";
-		case "webgpu": {
-			const a = facts.webgpuAdapter;
-			const name = [a?.vendor, a?.architecture].filter(Boolean).join(" ");
-			return `WebGPU on the graphics card${name ? ` (${name})` : ""}`;
-		}
-		case "webgl2-gpu": {
-			const name = facts.webglRenderer?.replace(/^ANGLE \((.*)\)$/, "$1");
-			return `WebGL 2 on the graphics card${name ? ` (${name})` : ""}`;
-		}
-	}
-}
-
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 export function assessDevice(
@@ -60,10 +41,8 @@ export function assessDevice(
 	modelBytes: number,
 ): DeviceReport {
 	const backend = chooseBackend(facts);
-	const backendLabel = labelFor(backend, facts);
 	const report = (verdict: Verdict, reason: string): DeviceReport => ({
 		backend,
-		backendLabel,
 		reason,
 		verdict,
 	});
@@ -104,8 +83,8 @@ export function assessDevice(
 	if (backend === "webgl2-gpu") {
 		return report(
 			"should-run",
-			"Runs on the graphics card through WebGL 2, without WebGPU.",
+			"Runs on this device's graphics card (WebGL 2, no WebGPU).",
 		);
 	}
-	return report("should-run", "Runs on the graphics card through WebGPU.");
+	return report("should-run", "Runs on this device's graphics card (WebGPU).");
 }

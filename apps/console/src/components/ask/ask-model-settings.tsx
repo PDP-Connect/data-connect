@@ -16,6 +16,11 @@ const VERDICT_WORDS = {
 
 const gb = (bytes: number) =>
 	bytes > 0 ? `${(bytes / 1e9).toFixed(2)} GB` : "size unknown";
+/** Where a model comes from: "From LiquidAI on Hugging Face"; a custom address shows its host. */
+const source = (engineModel: string) =>
+	engineModel.startsWith("https://")
+		? `From ${new URL(engineModel).host}`
+		: `From ${engineModel.split("/")[0]} on Hugging Face`;
 const percent = (loaded: number, total: number) =>
 	total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
 
@@ -83,6 +88,9 @@ export function AskModelSettings({
 							<span className="block text-muted-foreground text-xs">
 								{e.description}
 							</span>
+							<span className="block text-muted-foreground text-xs">
+								{source(e.engineModel)} · {e.weightsFile}
+							</span>
 						</span>
 					</label>
 				))}
@@ -100,10 +108,7 @@ export function AskModelSettings({
 					<span className="font-medium">
 						{VERDICT_WORDS[snap.device.report.verdict]}.
 					</span>{" "}
-					{snap.device.report.reason}{" "}
-					<span className="text-muted-foreground">
-						{snap.device.report.backendLabel}
-					</span>
+					{snap.device.report.reason}
 				</p>
 			) : (
 				<button
@@ -154,7 +159,7 @@ export function AskModelSettings({
 								{toolTokenCounts ? (
 									<span className="text-muted-foreground">
 										{" "}
-										({toolTokenCounts[mode].toLocaleString()} tokens)
+										(about {toolTokenCounts[mode].toLocaleString()} tokens)
 									</span>
 								) : null}
 								<span className="block text-muted-foreground text-xs">
@@ -306,10 +311,9 @@ function StatusBlock({
 			return (
 				<div className="flex flex-wrap items-center gap-2">
 					<span>
-						{status.kind === "ready" ? "Ready." : "On this device."}{" "}
 						{status.verified
-							? "Checksum matched."
-							: "Not checked against a published checksum."}
+							? "Downloaded and checked."
+							: "On this device. Not checked against a published checksum."}
 					</span>
 					{status.kind === "on-device" ? (
 						<button

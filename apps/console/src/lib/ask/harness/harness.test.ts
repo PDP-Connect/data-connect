@@ -262,7 +262,7 @@ test("a model that keeps calling tools stops at 12 steps with a clear message", 
 	assert.equal(received.length, 12);
 	assert.match(
 		exchange.message ?? "",
-		/Stopped after 12 steps without an answer/,
+		/I ran out of steps before I could answer/,
 	);
 	assert.equal(exchange.details.limits.maxSteps, 12);
 });

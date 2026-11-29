@@ -12,6 +12,9 @@ import type { EngineModelProvider } from "./model-manager.ts";
  * by itself) and is answered when the model is ready. Because the object never
  * changes, choosing, downloading or loading a model does not start a new chat.
  */
+/** What a question ends with when the person chose "Not now" to the download. The thread offers a Download button under it. */
+export const DOWNLOAD_DECLINED_MESSAGE = "Chat needs the download to answer.";
+
 export interface ModelGate {
 	/** Not now: the waiting question ends without an answer. */
 	decline(): void;
@@ -57,10 +60,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 			};
 			const off = provider.subscribe(check);
 			signal.addEventListener("abort", onAbort, { once: true });
-			decline = () =>
-				finish(
-					"Chat needs to download its model to answer. Send your question again when you are ready.",
-				);
+			decline = () => finish(DOWNLOAD_DECLINED_MESSAGE);
 			check();
 		});
 	}
