@@ -87,6 +87,8 @@ export default defineConfig(({ mode }) => ({
       "scripts/ensure-console-stack.test.js",
       "scripts/launcher-parent-death.test.js",
       "scripts/launcher-lifeline.test.js",
+      "scripts/parent-lifeline.test.mjs",
+      "scripts/check-polyfill-connector-type-shims.test.ts",
       "scripts/stage-generations.test.js",
       "scripts/resolve-connectors.test.mjs",
       "scripts/verify-release-ref.test.mjs",

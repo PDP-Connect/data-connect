@@ -79,8 +79,82 @@ import {
 } from "../../operations/rs-streams-list/index.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
+import {
+  clientFilterBinding,
+  compileClientRequestFilters,
+  type FilterField,
+  parseClientFilterParameters,
+} from "../client-request-filters.ts";
+import { issueRsCursor, resolveRsCursor } from "../rs-opaque-cursors.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
+
+/** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
+function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | undefined) {
+  if (tokenInfo.pdpp_token_kind !== "client") {
+    return undefined;
+  }
+  const stream = tokenInfo.grant?.streams?.find((entry) => entry.name === streamName);
+  return stream?.filter_fields ? stream : undefined;
+}
+
+/**
+ * Validate a client list or aggregate read in Core's error order. A grant
+ * without frozen filter capability keeps the 0.1.0 behavior: every filter is
+ * rejected. A 0.2.0 grant checks fields, then filters, against the grant alone.
+ */
+function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, params: Record<string, unknown>): void {
+  const stream = frozenFilterStream(tokenInfo, streamName);
+  rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, params, stream);
+  if (!stream) {
+    return;
+  }
+  parseClientFilterParameters(params.filter);
+  if (params.view && params.fields) {
+    throw Object.assign(new Error("view and fields are mutually exclusive"), { code: "invalid_request" });
+  }
+  if (params.view) {
+    throw Object.assign(
+      new Error("Client record reads must use explicit fields; views are resolved when the grant is issued"),
+      { code: "invalid_request" }
+    );
+  }
+  if (params.fields !== undefined) {
+    const rawFields = Array.isArray(params.fields) ? params.fields : [params.fields];
+    if (!rawFields.every((field) => typeof field === "string")) {
+      throw Object.assign(new Error("Invalid fields syntax"), { code: "invalid_request", param: "fields" });
+    }
+    const fields = rawFields
+      .flatMap((item) => String(item).split(","))
+      .map((field) => field.trim())
+      .filter(Boolean);
+    if (!fields.length) {
+      throw Object.assign(new Error("Invalid fields syntax"), { code: "invalid_request", param: "fields" });
+    }
+    const denied = fields.filter((field) => !stream.fields?.includes(field));
+    if (denied.length) {
+      throw Object.assign(new Error(`Fields not in grant: ${[...new Set(denied)].join(", ")}`), {
+        code: "field_not_granted",
+        param: "fields",
+      });
+    }
+    params.fields = fields;
+  }
+  for (const param of ["field", "group_by", "group_by_time"]) {
+    if (typeof params[param] === "string" && !stream.fields?.includes(params[param] as string)) {
+      throw Object.assign(new Error(`Fields not in grant: ${params[param]}`), { code: "field_not_granted", param });
+    }
+  }
+  compileClientRequestFilters(params.filter, stream);
+}
+
+function clientCursorContext(tokenInfo: TokenInfo, stream: string, params: Record<string, unknown>) {
+  const { cursor: _cursor, changes_since: _changes, limit: _limit, filter, ...query } = params;
+  // Introspection derives this member from bearer expiry, which can vary
+  // between tokens for the same immutable grant.
+  const { expires_at: _bearerExpiry, ...grant } = tokenInfo.grant ?? {};
+  return { filters: clientFilterBinding(filter), grant, query, stream };
+}
 
 // Express-shaped surface, structurally typed to avoid pulling in the
 // transport's `.js` ambient types. Matches the pattern established in
@@ -122,6 +196,8 @@ interface TokenInfo {
 }
 
 interface GrantStreamLike {
+  readonly filter_fields?: Record<string, FilterField>;
+  readonly fields?: string[];
   readonly instance_ids?: string[] | null;
   readonly name?: string | null;
   readonly [key: string]: unknown;
@@ -1659,7 +1735,8 @@ function buildStreamAggregateDeps(
     validateRequest: (params: Record<string, unknown>) => {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const mStream = manifest?.streams?.find((stream) => stream.name === streamName);
-      ctx.validateRequestedQueryFieldParams(params, mStream);
+      // A frozen grant is checked against itself, never the current declaration.
+      ctx.validateRequestedQueryFieldParams(params, frozenFilterStream(tokenInfo, streamName) ? undefined : mStream);
     },
   };
 }
@@ -1704,7 +1781,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
 
         validateReadQueryKeys("aggregate", req.query);
 
-        rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, requestParams);
+        validateClientListFilters(tokenInfo, req.params.stream as string, requestParams);
 
         const scope = await resolveReadScope(ctx, req, tokenInfo, queryContext);
         const { storageBinding, manifest } = scope;
@@ -1818,7 +1895,10 @@ function buildRecordsListDeps(
       });
     },
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) =>
-      ctx.validateRequestedQueryFieldParams(params, manifestStream),
+      ctx.validateRequestedQueryFieldParams(
+        params,
+        frozenFilterStream(tokenInfo, manifestStream?.name) ? undefined : manifestStream
+      ),
   };
 }
 
@@ -1861,7 +1941,29 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
 
         validateReadQueryKeys("records", req.query);
 
-        rejectUnsupportedClientQuery(tokenInfo.pdpp_token_kind, requestParams);
+        validateClientListFilters(tokenInfo, req.params.stream as string, requestParams);
+
+        // A 0.2.0 grant binds its cursors to the filters that produced them.
+        const bindCursors = Boolean(frozenFilterStream(tokenInfo, req.params.stream as string));
+        const cursorContext = bindCursors
+          ? clientCursorContext(tokenInfo, req.params.stream as string, requestParams)
+          : null;
+        const pageCursorContext = { context: cursorContext, changes_since: requestParams.changes_since ?? null };
+        if (bindCursors) {
+          for (const param of ["cursor", "changes_since"] as const) {
+            const token = requestParams[param];
+            if (typeof token === "string" && token !== "beginning") {
+              // biome-ignore lint/performance/noAwaitInLoops: Preserve cursor-before-checkpoint error precedence.
+              const resolved = await resolveRsCursor({
+                token,
+                param,
+                context: param === "cursor" ? pageCursorContext : cursorContext,
+                accept: param === "cursor" ? ["page", "changes_page"] : ["changes_since"],
+              });
+              requestParams[param] = resolved.internalCursor;
+            }
+          }
+        }
 
         // Self-export: owner can query without a client grant. `resolveReadScope`
         // sets `queryContext.sourceDescriptor` and returns the resolved trio.
@@ -1921,6 +2023,22 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           tokenInfo,
           traceId,
         });
+
+        if (bindCursors) {
+          const pageKind = requestParams.changes_since ? "changes_page" : "page";
+          for (const key of ["next_cursor", "next_changes_since"] as const) {
+            const internalCursor = result.result[key];
+            if (typeof internalCursor === "string") {
+              // biome-ignore lint/performance/noAwaitInLoops: Registry writes share per-grant quota accounting.
+              result.result[key] = await issueRsCursor({
+                internalCursor,
+                context: key === "next_cursor" ? pageCursorContext : cursorContext,
+                scope: tokenInfo.grant_id,
+                kind: key === "next_changes_since" ? "changes_since" : pageKind,
+              });
+            }
+          }
+        }
 
         return res.json(
           ctx.finalizeCanonicalEnvelope(

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { setImmediate as yieldImmediate } from "node:timers/promises";
+import { type FilterField, parseFilterRecordJson } from "./client-request-filters.ts";
 /**
  * PDPP Resource Server — record storage and grant-enforced query
  */
@@ -318,6 +319,7 @@ interface ManifestStream {
 }
 type RequestParams = Record<string, unknown>;
 interface StreamGrant {
+  filter_fields?: Record<string, FilterField>;
   connection_id?: string;
   fields?: string[] | null;
   instance_ids?: string[];
@@ -771,7 +773,7 @@ function requireStreamList(value: unknown): StreamListEntry[] {
 }
 
 function parseStoredRecordData(recordJson: string): RecordData {
-  const parsed: unknown = JSON.parse(recordJson);
+  const parsed: unknown = parseFilterRecordJson(recordJson);
   if (!isRecordData(parsed)) {
     throw new Error("[records] stored record_json must contain an object");
   }
@@ -1732,7 +1734,8 @@ export async function ingestRecord(
       }
       return ingestRecordWithinCoordinator(storageTarget, record, { ...options, coordinatorOwnership });
     },
-    options.coordinatorOwnership
+    options.coordinatorOwnership,
+    { phase: "ingest-record" }
   );
 }
 
@@ -4080,7 +4083,7 @@ function fetchVisibleRecordRowsInMemory({
   cursorPosition,
   limit,
   order,
-}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number; underread: false } {
+}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   // Access-control pushdown: keep the same WHERE shape the SQL path uses, just
   // without ORDER BY / LIMIT / cursor-seek.
   const whereParts = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
@@ -4123,7 +4126,7 @@ function fetchVisibleRecordRowsInMemory({
 
   const hasMore = afterCursor.length > limit;
   const rows = hasMore ? afterCursor.slice(0, limit) : afterCursor;
-  return { hasMore, rows, scanned: visible.length, underread: false };
+  return { hasMore, rows, scanned: visible.length };
 }
 
 interface PaginatedSqlParts {
@@ -4176,13 +4179,7 @@ function fetchVisibleRecordRowsPaginated({
   cursorPosition,
   limit,
   order,
-}: FetchVisibleRecordsArgs): {
-  frontier?: LogicalPosition;
-  hasMore: boolean;
-  rows: VisibleRecordRow[];
-  scanned: number;
-  underread: boolean;
-} {
+}: FetchVisibleRecordsArgs): { hasMore: boolean; rows: VisibleRecordRow[]; scanned: number } {
   // Graceful per-stream fallback for manifests whose cursor_field is not
   // compatible with the SQL sort path. Registration-time validation catches
   // this for freshly-registered connectors (see auth.js), but stale DB rows
@@ -4217,16 +4214,12 @@ function fetchVisibleRecordRowsPaginated({
   const orderBySql = `ORDER BY ${orderByParts.join(", ")}`;
 
   // --- SQL LIMIT strategy ---
-  // Post-SQL we run request-side filters in JS. When request-filters reject
-  // rows, we need to keep reading from the driver until we've collected
-  // `limit + 1` post-filter rows. Use iterate() with a generous batch bound —
-  // if the driver's LIMIT cuts us off before filling the page, we return
-  // an incomplete prefix and its examined frontier for continuation. Without
-  // request filters one batch of `limit + 1` is enough.
+  // Request filters run in JS after SQL, so a fixed SQL window could end
+  // before the page fills and report has_more=false while matches remain.
+  // With request filters, read without a limit: iterate() streams rows and
+  // the loop stops after `limit + 1` matches. SQLite treats LIMIT -1 as none.
   const hasRequestFilters = compiledFilters && compiledFilters.length > 0;
-  const sqlLimit = hasRequestFilters
-    ? Math.max(limit * 4, 100) // headroom for rejections
-    : limit + 1;
+  const sqlLimit = hasRequestFilters ? -1 : limit + 1;
 
   const sql = `
     SELECT ${selectParts.join(", ")}
@@ -4240,12 +4233,10 @@ function fetchVisibleRecordRowsPaginated({
   // / cursor seek; SQL composed in JS as today; LIMIT N+1 included.
   const collected: VisibleRecordRow[] = [];
   let scanned = 0;
-  let frontier: LogicalPosition | undefined;
 
   for (const row of iterateDynamicSqlAcknowledged<StoredRecordRow>(sql, [...whereBinds, ...seekBinds, sqlLimit])) {
     scanned += 1;
     const rawData = parseStoredRecordData(row.record_json);
-    frontier = buildRecordSortPosition(rawData, row.record_key, manifestStream);
     if (compiledFilters.length && !passesRequestFilters(rawData, compiledFilters)) {
       continue;
     }
@@ -4263,10 +4254,7 @@ function fetchVisibleRecordRowsPaginated({
   const hasMore = collected.length > limit;
   const rows = hasMore ? collected.slice(0, limit) : collected;
 
-  // A full raw batch without visible lookahead proves only an incomplete
-  // prefix. Resume after the examined frontier, including rejected rows.
-  const underread = hasRequestFilters && !hasMore && scanned >= sqlLimit;
-  return { ...(underread && frontier ? { frontier } : {}), hasMore, rows, scanned, underread };
+  return { hasMore, rows, scanned };
 }
 
 function buildResponseRecord(
@@ -5014,11 +5002,31 @@ function resolveChangeGroupRecord(
   }
 
   if (!(currentVisible && current?.data && passesRequestFilters(current.data, compiledFilters))) {
+    if (
+      compiledFilters.some((filter) => filter.kind === "client") &&
+      previousVisible &&
+      previous?.data &&
+      passesRequestFilters(previous.data, compiledFilters) &&
+      current
+    ) {
+      const tombstone: ResponseRecord = {
+        object: "record",
+        stream,
+        id: group.record_key,
+        deleted: true,
+        deleted_at: current.emitted_at,
+        emitted_at: current.emitted_at,
+      };
+      decorateRecordWithConnectionIdentity(tombstone, recordIdentity);
+      return tombstone;
+    }
     return null;
   }
 
   const previousProjection =
-    previousVisible && previous?.data ? projectFields(previous.data, effective.fields ?? undefined) : null;
+    previousVisible && previous?.data && passesRequestFilters(previous.data, compiledFilters)
+      ? projectFields(previous.data, effective.fields ?? undefined)
+      : null;
   const currentProjection = projectFields(current.data, effective.fields ?? undefined);
 
   if (previousProjection && JSON.stringify(previousProjection) === JSON.stringify(currentProjection)) {
@@ -5148,18 +5156,11 @@ async function buildPagedRecordsPage({
   requestWarnings,
   stream,
 }: PagedRecordsArgs): Promise<{
-  frontier?: LogicalPosition;
-  underread: boolean;
   positions: LogicalPosition[];
   response: ListResponse;
 }> {
   const cursorPosition = normalizePaginationCursor(paginationCursor, order);
-  const {
-    rows: pagedRows,
-    hasMore,
-    underread,
-    frontier,
-  } = fetchVisibleRecordRowsPaginated({
+  const { rows: pagedRows, hasMore } = fetchVisibleRecordRowsPaginated({
     compiledFilters,
     connectorId,
     connectorInstanceId,
@@ -5190,13 +5191,11 @@ async function buildPagedRecordsPage({
 
   const response: ListResponse = {
     data,
-    has_more: hasMore || underread,
+    has_more: hasMore,
     object: "list",
   };
 
-  if (underread && frontier) {
-    response.next_cursor = encodeRecordsPageCursor(frontier, order);
-  } else if (hasMore && data.length) {
+  if (hasMore && data.length) {
     const lastRow = effectivePageRows.at(-1);
     if (!lastRow) {
       throw new Error("[records] non-empty record page has no terminal row");
@@ -5229,8 +5228,6 @@ async function buildPagedRecordsPage({
 
   attachRequestWarningsToResponse(response, requestWarnings);
   return {
-    ...(frontier ? { frontier } : {}),
-    underread,
     positions: effectivePageRows.map((row) => row.sortPosition),
     response,
   };
@@ -7611,7 +7608,7 @@ async function readSqliteFanInRecordsPage(
     read.manifest
   );
   const position = after as LogicalPosition | null;
-  const { frontier, positions, response, underread } = await buildPagedRecordsPage({
+  const { positions, response } = await buildPagedRecordsPage({
     compiledFilters: ctx.compiledFilters,
     connectorId: ctx.connectorId,
     connectorInstanceId: ctx.connectorInstanceId,
@@ -7631,7 +7628,6 @@ async function readSqliteFanInRecordsPage(
     stream: read.stream,
   });
   return {
-    ...(underread && frontier ? { frontier } : {}),
     hasMore: response.has_more,
     ...(response.meta ? { meta: response.meta } : {}),
     rows: response.data.map((record, index) => ({ key: positions[index] ?? null, record })),

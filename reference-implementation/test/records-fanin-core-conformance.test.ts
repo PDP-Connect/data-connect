@@ -168,7 +168,10 @@ let caseCounter = 0;
 interface Fixture {
   bindings: Binding[];
   connectorId: string;
-  grant: (stream: string, opts?: { fields?: string[]; instances?: string[] }) => Json;
+  grant: (
+    stream: string,
+    opts?: { fields?: string[]; filterFields?: Record<string, unknown>; instances?: string[] }
+  ) => Json;
   ingest: (instanceId: string, stream: string, data: Json, opts?: { emittedAt?: string; op?: string }) => Promise<void>;
   instance: (label: string) => string;
   manifest: ReturnType<typeof manifestFor>;
@@ -194,6 +197,7 @@ async function fixture(backend: Backend, labels: string[]): Promise<Fixture> {
       streams: [
         {
           fields: opts.fields ?? STREAM_FIELDS[stream],
+          ...(opts.filterFields ? { filter_fields: opts.filterFields } : {}),
           instance_ids: opts.instances ?? bindings.map((b) => b.connectorInstanceId),
           name: stream,
         },
@@ -910,7 +914,7 @@ fanInCase("F1 ordinary missing bucket visits null and empty values exactly once"
   }
 });
 
-fanInCase("F2 sparse request filters resume beyond the raw scan budget", async (backend) => {
+fanInCase("F2 sparse request filters scan to the match without a raw scan budget", async (backend) => {
   for (const order of ["asc", "desc"] as const) {
     const f = await fixture(backend, ["a", "b"]);
     const minute = (n: number) => (order === "asc" ? n : 400 - n);
@@ -926,15 +930,14 @@ fanInCase("F2 sparse request filters resume beyond the raw scan budget", async (
     const params = { filter: { title: "match" }, limit: 1, order };
     const emptyPrefixes = await traverse(read, params);
     assert.deepEqual(ids(emptyPrefixes), ["a200", "b"], "an incomplete local prefix must hold back the later binding");
-    if (backend.name === "sqlite") {
-      // PostgreSQL applies the request filter in SQL without a scan budget.
-      assert.ok(
-        emptyPrefixes.some((page) => page.data.length === 0 && page.has_more),
-        "empty bounded scans remain resumable"
-      );
-    }
+    // A filtered read has no scan budget on either backend, so a page never
+    // comes back empty while claiming more.
+    assert.ok(
+      emptyPrefixes.every((page) => !(page.data.length === 0 && page.has_more)),
+      "a filtered page is never an empty resumable prefix"
+    );
     const local = await traverse((p) => single(f, f.instance("a"), EVENTS, p), params);
-    assert.deepEqual(ids(local), ["a200"], "single-binding reads share the resumable scan contract");
+    assert.deepEqual(ids(local), ["a200"], "single-binding reads share the unbudgeted filtered scan contract");
     await f.ingest(f.instance("a"), EVENTS, { id: "a0", occurred_at: iso(minute(0)), title: "match" });
     for (const limit of [1, 2]) {
       const partialPrefixes = await traverse(read, { ...params, limit });
@@ -1596,6 +1599,155 @@ async function upsertInstance(
     updatedAt: now,
   } as never);
 }
+
+// ─── Client filters (grant 0.2.0 frozen filter_fields) across connections ───
+
+const TITLE_FILTER = { title: { range: [], type: "string" } } as const;
+const filtered = (f: Fixture) => f.grant(EVENTS, { filterFields: TITLE_FILTER });
+
+// The same rows under a third connection, read through the single-binding
+// path with the same frozen filter: the backend's own filtered order.
+async function filteredOracle(
+  backend: Backend,
+  f: Fixture,
+  rows: Json[],
+  params: Json
+): Promise<string[]> {
+  const oracleInstance = f.instance(`filtered_oracle_${String(params.order)}`);
+  await backend.seedInstance(f.connectorId, oracleInstance, "Oracle");
+  for (const row of rows) {
+    await f.ingest(oracleInstance, EVENTS, row);
+  }
+  const grant = f.grant(EVENTS, { filterFields: TITLE_FILTER, instances: [oracleInstance] });
+  const pages = await traverse(
+    (p) =>
+      queryRecords(
+        { connector_id: f.connectorId, connector_instance_id: oracleInstance },
+        EVENTS,
+        grant as never,
+        p as never,
+        f.manifest as never
+      ) as unknown as Promise<ListPage>,
+    params
+  );
+  return ids(pages);
+}
+
+fanInCase("G1 a client filter pages across connections without loss or duplicates and binds the token", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = f.bindings.map((x) => x.connectorInstanceId) as [string, string];
+  const rows: Array<[string, Json]> = [];
+  for (let i = 1; i <= 12; i += 1) {
+    rows.push([i % 2 ? a : b, { id: `r${String(i).padStart(2, "0")}`, occurred_at: iso(i), title: i % 3 ? "keep" : "drop" }]);
+  }
+  for (const [instanceId, data] of rows) {
+    await f.ingest(instanceId, EVENTS, data);
+  }
+  const grant = filtered(f);
+  for (const order of ["asc", "desc"] as const) {
+    const params = { filter: { title: "keep" }, limit: 3, order };
+    const pages = await traverse((p) => fanIn(f, f.bindings, EVENTS, grant, p), params);
+    const expected = await filteredOracle(
+      backend,
+      f,
+      rows.map(([, data]) => data),
+      { ...params, limit: 100 }
+    );
+    assert.deepEqual(ids(pages), expected, `${order}: filtered fan-in equals the single-binding filtered order`);
+    assert.equal(expected.length, 8);
+    assertNoDuplicates(identities(pages), `${order} filtered fan-in`);
+    for (const page of pages) {
+      assert.ok(page.data.every((r) => (r.data as Json).title === "keep"));
+    }
+    const first = await fanIn(f, f.bindings, EVENTS, grant, params);
+    assert.equal(first.has_more, true);
+    await expectCode(
+      fanIn(f, f.bindings, EVENTS, grant, { ...params, cursor: first.next_cursor, filter: { title: "drop" } }),
+      "invalid_cursor",
+      "a continuation token cannot move to another filter"
+    );
+    await expectCode(
+      fanIn(f, f.bindings, EVENTS, grant, { cursor: first.next_cursor, limit: 3, order }),
+      "invalid_cursor",
+      "a continuation token cannot drop the filter"
+    );
+  }
+});
+
+fanInCase("G2 a record that leaves a client filter is the single-connection tombstone in a fan-in session", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const oracleInstance = f.instance("tomb_oracle");
+  await backend.seedInstance(f.connectorId, oracleInstance, "Oracle");
+  const holders = [f.instance("a"), f.instance("b"), oracleInstance];
+  const params = { filter: { title: "x" }, limit: 10 };
+  const grant = filtered(f);
+  const oracleGrant = f.grant(EVENTS, { filterFields: TITLE_FILTER, instances: [oracleInstance] });
+  const oneFeed = (p: Json) =>
+    queryRecords(
+      { connector_id: f.connectorId, connector_instance_id: oracleInstance },
+      EVENTS,
+      oracleGrant as never,
+      p as never,
+      f.manifest as never
+    ) as unknown as Promise<ListPage>;
+  for (const holder of holders) {
+    await f.ingest(holder, EVENTS, { id: "leaves", occurred_at: iso(1), title: "x" });
+    await f.ingest(holder, EVENTS, { id: "stays", occurred_at: iso(2), title: "x" });
+  }
+  const fanStart = await traverse((p) => fanIn(f, f.bindings, EVENTS, grant, p), { ...params, changes_since: "beginning" });
+  const oneStart = await traverse(oneFeed, { ...params, changes_since: "beginning" });
+  for (const holder of holders) {
+    await f.ingest(holder, EVENTS, { id: "leaves", occurred_at: iso(1), title: "y" }, { emittedAt: "2026-10-02T00:00:00.000Z" });
+  }
+  const fanNext = await traverse((p) => fanIn(f, f.bindings, EVENTS, grant, p), {
+    ...params,
+    changes_since: String(fanStart.at(-1)?.next_changes_since),
+  });
+  const oneNext = await traverse(oneFeed, { ...params, changes_since: String(oneStart.at(-1)?.next_changes_since) });
+  const strip = (record: Json): Json => {
+    const { connection_id: _c, connector_instance_id: _i, instance_id: _n, display_name: _d, ...rest } = record;
+    return rest;
+  };
+  const single = oneNext.flatMap((page) => page.data).map(strip);
+  assert.equal(single.length, 1);
+  assert.equal(single[0]?.deleted, true);
+  const fan = fanNext.flatMap((page) => page.data);
+  assert.equal(fan.length, 2, "one tombstone per connection that held the record");
+  for (const record of fan) {
+    assert.deepEqual(strip(record), single[0], "the same tombstone a single-connection feed gives");
+  }
+  assert.deepEqual(
+    fan.map((r) => String(r.connection_id)).toSorted(),
+    [f.instance("a"), f.instance("b")].toSorted()
+  );
+});
+
+fanInCase("G3 a client-filtered scan longer than one batch keeps the fan-in order", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  const [a, b] = f.bindings.map((x) => x.connectorInstanceId) as [string, string];
+  const rows: Json[] = [];
+  // 1,300 rejected rows ahead of the matches exceed PostgreSQL's 500-row
+  // filter batch more than twice; matches are spread across both connections.
+  for (let i = 0; i < 1300; i += 1) {
+    rows.push({ id: `s${String(i).padStart(4, "0")}`, occurred_at: iso(i % 600), title: "skip" });
+  }
+  const matchAt = [10, 700, 1250, 1299];
+  for (const i of matchAt) {
+    rows[i] = { id: `m${String(i).padStart(4, "0")}`, occurred_at: iso(i % 600), title: "match" };
+  }
+  for (const [index, data] of rows.entries()) {
+    await f.ingest(index % 2 ? a : b, EVENTS, data);
+  }
+  const grant = filtered(f);
+  for (const order of ["asc", "desc"] as const) {
+    const params = { filter: { title: "match" }, limit: 2, order };
+    const pages = await traverse((p) => fanIn(f, f.bindings, EVENTS, grant, p), params);
+    assertNoDuplicates(identities(pages), `${order} batched filtered fan-in`);
+    assert.equal(ids(pages).length, matchAt.length);
+    const expected = await filteredOracle(backend, f, rows, { ...params, limit: 100 });
+    assert.deepEqual(ids(pages), expected, `${order}: batched filtered fan-in equals the single-binding order`);
+  }
+});
 
 // One parent per backend runs every case; the property trials make it long.
 const PARENT_TIMEOUT_MS = 600_000;
