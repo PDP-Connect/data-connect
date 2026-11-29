@@ -34,6 +34,7 @@ test("hosted fonts serve only content-addressed brand files", async () => {
         const response = await fetch(base + url);
         assert.equal(response.status, 200);
         assert.equal(response.headers.get("content-type"), "font/ttf");
+        assert.equal(response.headers.get("x-content-type-options"), "nosniff");
         assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable");
         assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
       })
@@ -45,6 +46,11 @@ test("hosted fonts serve only content-addressed brand files", async () => {
         }
       )
     );
+    const stylesheet = await fetch(`${base}/__pdpp/hosted-ui.css`);
+    assert.equal(stylesheet.status, 200);
+    assert.equal(stylesheet.headers.get("content-type"), "text/css; charset=utf-8");
+    assert.equal(stylesheet.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(stylesheet.headers.get("cache-control"), "public, max-age=300");
     assert.match(HOSTED_UI_CSS, SWAP_FONT);
     assert.match(HOSTED_UI_CSS, ITALIC_FONT);
     assert.match(HOSTED_UI_CSS, TOKEN_FONT_FAMILY);

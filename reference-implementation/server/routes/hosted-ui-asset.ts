@@ -44,6 +44,7 @@ interface AppLike {
 export function mountHostedUiCss(app: AppLike): void {
   const handler: RouteHandler = (_req, res) => {
     res.setHeader("Content-Type", "text/css; charset=utf-8");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "public, max-age=300");
     res.send(HOSTED_UI_CSS);
   };
@@ -51,6 +52,7 @@ export function mountHostedUiCss(app: AppLike): void {
   for (const { url, bytes } of HOSTED_UI_FONTS) {
     app.get(url, (_req: unknown, res: RouteResponse) => {
       res.setHeader("Content-Type", "font/ttf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.send(bytes);
     });
