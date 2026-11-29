@@ -468,7 +468,8 @@ test("the tool list comes from the server on every question and follows changes"
 	]);
 	await ask(harness, "second");
 	assert.deepEqual(received[0]?.toolNames, ["one"]);
-	assert.deepEqual(received[1]?.toolNames, ["two", "three"]);
+	// The model is always given tools sorted by name, whatever order the server listed them in.
+	assert.deepEqual(received[1]?.toolNames, ["three", "two"]);
 });
 
 test("another MCP server works with the same harness, unchanged", async () => {

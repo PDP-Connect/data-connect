@@ -49,6 +49,8 @@ export interface AskHarness {
 	mark(exchangeId: string, marked: boolean): void;
 	/** Stop and discard everything: generation, requests, thread, cached results. For sign-out, a different person, removal of Ask, expiry. */
 	reset(): void;
+	/** Identifies the system prompt + tool list that start every model turn; "" before the first question. Same value, same bytes, same cache. */
+	prefixKey(): string;
 	/** Aborts the current question and keeps what was shown. */
 	stop(): void;
 	subscribe(listener: () => void): () => void;
@@ -80,6 +82,7 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 	let epoch = 0;
 	let current: AbortController | null = null;
 	let counter = 0;
+	let prefix = "";
 
 	const notify = () => {
 		for (const listener of [...listeners]) {
@@ -120,6 +123,11 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 					mcp,
 					model: options.model,
 					now,
+					onPrefix: (key) => {
+						if (isCurrent()) {
+							prefix = key;
+						}
+					},
 					question,
 					settings: options.settings(),
 					signal: controller.signal,
@@ -156,8 +164,13 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 			notify();
 		},
 
+		prefixKey() {
+			return prefix;
+		},
+
 		reset() {
 			epoch += 1;
+			prefix = "";
 			current?.abort(new DOMException("Reset", "AbortError"));
 			current = null;
 			exchanges = [];

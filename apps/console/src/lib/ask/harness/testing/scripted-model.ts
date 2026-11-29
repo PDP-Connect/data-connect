@@ -6,6 +6,7 @@ import type {
 	Model,
 	ModelEvent,
 	ModelMessage,
+	ToolSpec,
 	Usage,
 } from "../types.ts";
 
@@ -28,7 +29,11 @@ export type ScriptedPlan =
 
 /** A deterministic stand-in for a real model, for tests. Remembers every request it received. */
 export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
-	const received: { messages: ModelMessage[]; toolNames: string[] }[] = [];
+	const received: {
+		messages: ModelMessage[];
+		toolNames: string[];
+		tools: ToolSpec[];
+	}[] = [];
 	const model: Model = {
 		name,
 		async *generate(input) {
@@ -36,6 +41,7 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 			received.push({
 				messages: structuredClone(input.messages) as ModelMessage[],
 				toolNames: input.tools.map((tool) => tool.name),
+				tools: structuredClone(input.tools) as ToolSpec[],
 			});
 			const turn =
 				typeof plan === "function"
