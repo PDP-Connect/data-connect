@@ -27,7 +27,6 @@ import {
   resolveClientTrust,
 } from "../client-trust-registry.ts";
 import { type FetchClientLogoOptions, fetchAndCacheClientLogo } from "../client-logo-cache.ts";
-import consentMarkCorpus from "../../../apps/console/src/app/(console)/lib/connector-icons/sanitized-assets.json" with { type: "json" };
 import { hexColorOrNull } from "../../vendor/brand-react/src/hex-color.ts";
 import {
   type StreamScopeCapability,
@@ -1476,10 +1475,7 @@ ${rows}
 }
 
 function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
-  const knownMark = consentMarkCorpus.entries.find(entry => entry.connector_key === client.displayName.trim().toLowerCase());
-  const mark = knownMark && /^#[0-9a-f]{6}$/iu.test(knownMark.background_color)
-    ? `<img class="hosted-ui-client-mark" alt="" width="40" height="40" style="background-color:${knownMark.background_color}" src="${ui.escapeHtml(`data:image/svg+xml,${encodeURIComponent(knownMark.svg)}`)}" />`
-    : `<span class="hosted-ui-client-monogram" aria-hidden="true">${ui.escapeHtml(client.monogram)}</span>`;
+  const mark = `<span class="hosted-ui-client-monogram" aria-hidden="true">${ui.escapeHtml(client.monogram)}</span>`;
   return `<div class="hosted-ui-consent-head">${mark}${ui.renderPageIntro({ title: `${client.displayName} wants to read your data` })}</div>`;
 }
 

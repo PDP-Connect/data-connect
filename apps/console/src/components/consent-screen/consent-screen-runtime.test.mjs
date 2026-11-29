@@ -905,3 +905,32 @@ test("colliding account labels stay attached through filtering, reordering and s
   assert.deepEqual(sample.sources.map(source => source.id), Array.from({ length: 9 }, (_, index) => `account-${index}`));
   assert.deepEqual(reversed.sources.map(source => source.id), [...sample.sources].reverse().map(source => source.id));
 });
+
+
+test("an unverified requesting app cannot borrow a brand mark by naming itself ChatGPT", () => {
+  const sample = structuredClone(model);
+  sample.client = { ...sample.client, name: "ChatGPT", trust: "unverified", logo: null };
+  const view = render(createElement(ConsentScreen, {
+    model: sample,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const mark = view.container.querySelector(".rr-g-page__mark");
+  assert.ok(mark, "the requesting app has an identity mark");
+  assert.ok(mark.querySelector(".pdpp-monogram"), "the app gets a monogram");
+  assert.equal(mark.querySelector("svg, img"), null, "the app gets no brand asset");
+});
+
+
+test("the requesting app keeps the logo already approved by the server trust path", () => {
+  const sample = structuredClone(model);
+  sample.client = { ...sample.client, trust: "domain", logo: "/oauth/consent-client-logos/approved" };
+  const view = render(createElement(ConsentScreen, {
+    model: sample,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const mark = view.container.querySelector(".rr-g-page__mark");
+  assert.equal(mark.querySelector("img")?.getAttribute("src"), sample.client.logo);
+  assert.equal(mark.querySelector(".pdpp-monogram"), null);
+});
