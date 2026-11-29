@@ -8373,3 +8373,52 @@ test("drainCollectorOutbox waits for checkpoint blocked by delayed predecessor",
 
   outbox.close();
 });
+
+test("cancelling a run force-stops a connector that ignores SIGTERM", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        process.on("SIGTERM", () => {});
+        await new Promise((resolve) => {
+          let input = "";
+          process.stdin.on("data", (chunk) => { input += chunk; if (input.includes("\\n")) resolve(); });
+        });
+        setInterval(() => {}, 1000);
+      `,
+    });
+    const controller = new AbortController();
+    const run = runCollectorConnector({
+      abortSignal: controller.signal,
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-ignores-sigterm",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-ignores-sigterm",
+    });
+    setTimeout(() => controller.abort(), 500).unref();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      run.then(
+        () => "settled",
+        () => "settled"
+      ),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve("still running"), 6000);
+      }),
+    ]);
+    clearTimeout(timer);
+    assert.equal(outcome, "settled", "the run must end after the SIGKILL escalation");
+  } finally {
+    await harness.close();
+  }
+});

@@ -1746,7 +1746,8 @@ async function streamConnectorIntoOutbox(
         }
         setTimeout(() => {
           try {
-            if (!child.killed) {
+            // child.killed only says a signal was sent; escalate until the child has exited.
+            if (child.exitCode === null && child.signalCode === null) {
               child.kill("SIGKILL");
             }
           } catch {
