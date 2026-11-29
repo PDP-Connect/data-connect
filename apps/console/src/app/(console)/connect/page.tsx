@@ -4,10 +4,19 @@ import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-
 import { RemoteAccessSetting } from "../settings/remote-access-setting.tsx";
 import { loadConnect } from "./load-connect.ts";
 import { RefreshConnect } from "./refresh-connect.tsx";
-import { ConnectView } from "./connect-page.tsx";
 export const dynamic = "force-dynamic";
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<{ demo?: string; app?: string }> }) {
   const { demo, app } = await searchParams;
   const model = await loadConnect(demo, app);
-  return <RecordroomShellWithPalette><RefreshConnect /><ConnectView {...model} appId={app} remoteAccess={<RemoteAccessSetting />} /></RecordroomShellWithPalette>;
+  return (
+    <RecordroomShellWithPalette>
+      <RefreshConnect
+        appId={app}
+        initial={model}
+        key={app || "chooser"}
+        practice={process.env.NODE_ENV !== "production" && Boolean(demo)}
+        remoteAccess={<RemoteAccessSetting />}
+      />
+    </RecordroomShellWithPalette>
+  );
 }

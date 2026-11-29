@@ -45,6 +45,8 @@ const NOT_YET_MOVED = new Set<string>([
  * The ratchet: a count may go down, never up. A page missing here has a budget of zero for all five.
  */
 const BUDGET: Record<string, readonly [number, number, number, number, number]> = {
+  // Accepted Privacy proposal: storage and network details are one step away in native disclosures.
+  "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   "(console)/connect/page.tsx": [115, 81, 0, 0, 24],
   "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],

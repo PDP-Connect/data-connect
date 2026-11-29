@@ -8,7 +8,7 @@ import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
 export default function DeploymentLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Server" }]} framed label="server status" shape="rows" title="Server" />
+      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Server checks" }]} framed label="server status" shape="rows" title="Server checks" />
     </RecordroomShellWithPalette>
   );
 }

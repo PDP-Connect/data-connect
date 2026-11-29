@@ -35,6 +35,7 @@ export type RowProps = Trailing & {
    * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
    */
   href?: string | undefined;
+  prefetch?: boolean;
   /** A separate row menu already supplies the navigation affordance. */
   showChevron?: boolean;
   /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
@@ -101,7 +102,7 @@ export function Row(props: RowProps) {
     );
   } else if (href) {
     row = (
-      <Link {...common} href={href} id={id}>
+      <Link {...common} href={href} id={id} prefetch={props.prefetch}>
         {inner}
       </Link>
     );
