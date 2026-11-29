@@ -21,7 +21,7 @@ test("Monogram renders decorative initials without polluting accessible labels",
   assert.doesNotMatch(html, CLAUDE_INITIALS_TEXT);
 });
 
-for (const [name, initials] of [["(Work) Gmail", "WG"], ["@tim", "TI"], ["  ", "?"], ["éa", "ÉA"], ["123 Main", "1M"], ["!!!", "?"], ["𐐨x", "𐐀X"]] as const) {
+for (const [name, initials] of [["(Work) Gmail", "WG"], ["@tim", "TI"], ["  ", "?"], ["éa", "ÉA"], ["123 Main", "1M"], ["e\u0301a", "ÉA"], ["ßx", "ßX"], ["ﬃx", "ﬃX"], ["!!!", "?"], ["𐐨x", "𐐀X"]] as const) {
   test(`Monogram uses letters or digits from ${JSON.stringify(name)}`, () => {
     const html = renderToStaticMarkup(createElement(Monogram, { name }));
     assert.ok(html.includes(`data-initials="${initials}"`), html);
