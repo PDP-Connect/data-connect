@@ -1,7 +1,16 @@
 @media (prefers-reduced-motion: no-preference) {
-  :is(button, [role="button"], input[type="submit"], input[type="button"], summary, .pdpp-btn, .rr-g-inline, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
-    transform: scale(0.97);
-    transition: transform var(--duration-press) var(--ease-enter);
+  @media (hover: hover) and (pointer: fine) {
+    :is(button, [role="button"], input[type="submit"], input[type="button"], summary, .pdpp-btn, .rr-g-inline, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:hover {
+      transform: scale(0.97);
+      transition: transform var(--duration-press) var(--ease-enter);
+    }
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    :is(button, [role="button"], input[type="submit"], input[type="button"], summary, .pdpp-btn, .rr-g-inline, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
+      transform: scale(0.97);
+      transition: transform var(--duration-press) var(--ease-enter);
+    }
   }
 }
 

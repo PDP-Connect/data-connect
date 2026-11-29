@@ -40,6 +40,24 @@ test("console and hosted pages share reduced-motion policy", () => {
  assert.match(readFileSync(resolve(root,"reference-implementation/vendor/brand/styles/index.css"),"utf8"), /interaction.css/);
  assert.match(readFileSync(resolve(root,"reference-implementation/server/hosted-ui.ts"),"utf8"), /interaction.css/);
 });
+test("pointer presses remain visible after keyboard focus, while touch excludes keyboard activation", () => {
+ const ast = postcss.parse(readFileSync(resolve(root,"reference-implementation/vendor/brand/styles/interaction.css"),"utf8"));
+ const presses: { selector: string; media: string[] }[] = [];
+ ast.walkRules(rule => {
+  if (!rule.nodes.some(node => node.type === "decl" && node.prop === "transform" && node.value === "scale(0.97)")) return;
+  const media: string[] = [];
+  for (let parent = rule.parent; parent; parent = parent.parent) if (parent.type === "atrule" && parent.name === "media") media.push(parent.params);
+  presses.push({ selector: rule.selector, media });
+ });
+ const mouse = presses.find(rule => rule.media.some(media => media.includes("hover: hover") && media.includes("pointer: fine")));
+ assert.ok(mouse);
+ assert.match(mouse.selector, /:active:hover/);
+ assert.doesNotMatch(mouse.selector, /:not\(:focus-visible\)/);
+ const touch = presses.find(rule => rule.media.some(media => media.includes("hover: none")));
+ assert.ok(touch);
+ assert.match(touch.selector, /:active:not\(:focus-visible\)/);
+ assert.ok(presses.every(rule => rule.media.includes("(prefers-reduced-motion: no-preference)")));
+});
 test("authored motion animates compositor properties only", () => {
  for (const [file, css] of cssSources()) {
   const ast = postcss.parse(css);
