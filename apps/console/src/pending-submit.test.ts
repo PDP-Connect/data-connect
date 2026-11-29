@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
@@ -79,10 +82,13 @@ test("a cancelled React submit releases both controls and permits another attemp
    React.createElement(PendingSubmit,{name:"intent",value:"other"},"Other"))));
   const form=dom.window.document.querySelector("form")!;
   const buttons=[...form.querySelectorAll("button")];
-  await act(async()=>{buttons[0].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  const [firstButton, secondButton] = buttons;
+  assert.ok(firstButton);
+  assert.ok(secondButton);
+  await act(async()=>{firstButton.click();await new Promise(resolve=>setTimeout(resolve,0));});
   assert.equal(calls,1);
   assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
-  await act(async()=>{buttons[1].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  await act(async()=>{secondButton.click();await new Promise(resolve=>setTimeout(resolve,0));});
   assert.equal(calls,2);
   assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
  } finally {await act(async()=>root.unmount());dom.window.close()}
@@ -120,7 +126,9 @@ test("native validation prevents an invalid form from locking its controls", asy
  try {
   await act(async()=>root.render(React.createElement("form",{onSubmit(event: React.FormEvent){calls++;event.preventDefault();}},React.createElement("input",{required:true,name:"name"}),React.createElement(PendingSubmit,null,"Save"),React.createElement(PendingSubmit,null,"Other"))));
   const buttons=[...dom.window.document.querySelectorAll("button")];
-  await act(async()=>{buttons[1].click();await new Promise(resolve=>setTimeout(resolve,0));});
+  const secondButton = buttons[1];
+  assert.ok(secondButton);
+  await act(async()=>{secondButton.click();await new Promise(resolve=>setTimeout(resolve,0));});
   assert.equal(calls,0);
   assert.deepEqual(buttons.map(button=>button.disabled),[false,false]);
  } finally {await act(async()=>root.unmount());dom.window.close()}

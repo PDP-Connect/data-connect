@@ -72,6 +72,7 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
       "@pdpp/operator-ui/components/command-palette"
     );
     const router = {
+      bfcacheId: "test",
       push() {},
       replace() {},
       refresh() {},
@@ -89,7 +90,10 @@ test("arrow navigation and Tab focus keep the last palette row in the scrolling 
             CommandPaletteProvider,
             null,
             createElement(CommandPaletteTrigger),
-            createElement(CommandPalette, { basePath: "", mode: "live" }),
+            createElement<NonNullable<React.ComponentProps<typeof CommandPalette>>>(CommandPalette, {
+              basePath: "",
+              mode: "live",
+            }),
           ),
         ),
       ),

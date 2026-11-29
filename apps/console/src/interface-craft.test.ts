@@ -1,3 +1,6 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
@@ -46,7 +49,7 @@ test("pointer presses remain visible after keyboard focus, while touch excludes 
  ast.walkRules(rule => {
   if (!rule.nodes.some(node => node.type === "decl" && node.prop === "transform" && node.value === "scale(0.97)")) return;
   const media: string[] = [];
-  for (let parent = rule.parent; parent; parent = parent.parent) if (parent.type === "atrule" && parent.name === "media") media.push(parent.params);
+  for (let parent: postcss.AtRule | postcss.Rule | postcss.Root | postcss.Document | undefined = rule.parent; parent; parent = parent.parent) if (parent.type === "atrule" && parent.name === "media") media.push(parent.params);
   presses.push({ selector: rule.selector, media });
  });
  const mouse = presses.find(rule => rule.media.some(media => media.includes("hover: hover") && media.includes("pointer: fine")));
