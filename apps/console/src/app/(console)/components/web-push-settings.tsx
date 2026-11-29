@@ -6,29 +6,38 @@
 import { buttonClass } from "./button.tsx";
 import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import type { WebPushConfig, WebPushSubscriptionSummary } from "../lib/ref-client.ts";
+import {
+  type DeviceCapabilities,
+  describeWebPushUnavailable,
+  isServerCause,
+  type WebPushUnavailableCause,
+  webPushUnavailableCause,
+} from "../lib/web-push-availability.ts";
 import { Button } from "./button.tsx";
 
 type SwState = "registered" | "absent" | "unknown" | "unsupported";
 
-// The runtime state for *this* browser/device: whether Web Push is usable, the
+// The runtime state for *this* browser/device: what the browser supports, the
 // notification permission, the service-worker registration, and the active push
 // endpoint, plus the human-readable status line. These all change together as
 // the async inspection settles and as the owner enables/disables this device,
 // so they live in one reducer (atomic transitions, no cascading re-renders).
+// Whether notifications can work here is not stored: it is derived from this
+// state and the server config by webPushUnavailableCause on every render.
 interface DeviceState {
+  capabilities: DeviceCapabilities | null;
   endpoint: string | null;
   permission: NotificationPermission | "unknown";
   status: string;
   swState: SwState;
-  unavailable: string | null;
 }
 
 type DeviceAction =
   | {
       type: "supportDetected";
+      capabilities: DeviceCapabilities;
       permission: NotificationPermission | "unknown";
       status: string;
-      unavailable: string | null;
     }
   | { type: "swState"; swState: SwState; status?: string }
   | { type: "subscribed"; endpoint: string; status: string }
@@ -40,7 +49,7 @@ type DeviceAction =
 function deviceReducer(state: DeviceState, action: DeviceAction): DeviceState {
   switch (action.type) {
     case "supportDetected":
-      return { ...state, permission: action.permission, status: action.status, unavailable: action.unavailable };
+      return { ...state, capabilities: action.capabilities, permission: action.permission, status: action.status };
     case "swState":
       return action.status === undefined
         ? { ...state, swState: action.swState }
@@ -61,11 +70,11 @@ function deviceReducer(state: DeviceState, action: DeviceAction): DeviceState {
 }
 
 const INITIAL_DEVICE_STATE: DeviceState = {
+  capabilities: null,
   endpoint: null,
   permission: "unknown",
   status: "Checking this browser…",
   swState: "unknown",
-  unavailable: null,
 };
 
 function urlBase64ToUint8Array(base64String: string) {
@@ -95,26 +104,20 @@ interface SetupStep {
   state: DiagnosticState;
 }
 
-function detectSupport(config: WebPushConfig) {
-  if (!window.isSecureContext) {
-    return "Web Push needs HTTPS or localhost.";
-  }
-  if (!("serviceWorker" in navigator)) {
-    return "This browser does not support service workers.";
-  }
-  if (!("PushManager" in window)) {
-    return "This browser does not support the Push API.";
-  }
-  if (!("Notification" in window)) {
-    return "This browser does not support browser notifications.";
-  }
-  if (!(config.enabled && config.public_key)) {
-    return config.unavailable_reason || "Server VAPID keys are not configured.";
-  }
-  if (Notification.permission === "denied") {
-    return "Notifications are denied. Change browser or OS notification settings to opt in.";
-  }
-  return null;
+// Practice pages show a cause without a real browser behind them.
+const PRACTICE_CAUSES: Readonly<Record<string, WebPushUnavailableCause>> = {
+  blocked: "permission_denied",
+  insecure: "insecure_context",
+  unsupported: "no_push_api",
+};
+
+function readDeviceCapabilities(): DeviceCapabilities {
+  return {
+    hasNotificationApi: "Notification" in window,
+    hasPushManager: "PushManager" in window,
+    hasServiceWorker: "serviceWorker" in navigator,
+    isSecureContext: window.isSecureContext,
+  };
 }
 
 /**
@@ -229,8 +232,8 @@ function featureRow(label: string, present: boolean, presentDetail: string, miss
   return present ? { detail: presentDetail, label, state: "ok" } : { detail: missingDetail, label, state: "fail" };
 }
 
-function vapidRow(config: WebPushConfig): DiagnosticRow {
-  if (config.enabled && config.public_key) {
+function vapidRow(cause: WebPushUnavailableCause | null): DiagnosticRow {
+  if (!isServerCause(cause)) {
     return {
       detail: "/_ref/web-push/config reports enabled",
       label: "Server VAPID keys configured",
@@ -238,7 +241,7 @@ function vapidRow(config: WebPushConfig): DiagnosticRow {
     };
   }
   return {
-    detail: config.unavailable_reason || "Server VAPID keys are not configured.",
+    detail: describeWebPushUnavailable(cause).sentence,
     label: "Server VAPID keys configured",
     state: "fail",
   };
@@ -323,17 +326,15 @@ function deviceStatus({
   matchesThisBrowser,
   swState,
 }: {
-  unavailable: string | null;
+  unavailable: WebPushUnavailableCause | null;
   permission: NotificationPermission | "unknown";
   endpoint: string | null;
   matchesThisBrowser: boolean;
   swState: "registered" | "absent" | "unknown" | "unsupported";
 }): DeviceStatus {
   if (unavailable) {
-    return {
-      detail: unavailable,
-      title: "This browser cannot receive DataConnect notifications.",
-    };
+    const copy = describeWebPushUnavailable(unavailable);
+    return { detail: copy.action, title: copy.sentence };
   }
   if (permission === "unknown" && swState === "unknown") {
     return {
@@ -371,19 +372,16 @@ function deviceStatus({
   };
 }
 
-export function unavailableSentence(reason: string, serverNotReady = false): string {
-  if (serverNotReady) {
-    return "This server needs its notification keys set in its environment.";
-  }
-  const normalized = reason.toLowerCase();
-  if (normalized.includes("https") || normalized.includes("localhost")) return "Notifications need a secure address. Turn on remote access in Settings to get one.";
-  if (normalized.includes("denied")) {
-    return "Notifications are blocked in your browser or device settings; allow them there, then return here.";
-  }
-  if (normalized.includes("vapid") || normalized.includes("key") || normalized.includes("server")) {
-    return "This server needs its notification keys set in its environment.";
-  }
-  return "This browser can’t receive notifications. Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.";
+// One sentence for the cause and one for what the owner can do, with a link
+// when the fix is a page in this app.
+function UnavailableNotice({ cause }: { cause: WebPushUnavailableCause }) {
+  const copy = describeWebPushUnavailable(cause);
+  return (
+    <p className="text-[15px] text-muted-foreground">
+      {copy.sentence}{" "}
+      {copy.href ? <a className="underline" href={copy.href}>{copy.action}</a> : copy.action}
+    </p>
+  );
 }
 
 export function receivingDeviceLabel(subscription: WebPushSubscriptionSummary, currentEndpoint: string | null): string {
@@ -405,7 +403,7 @@ function buildSetupSteps({
   matchesThisBrowser,
   testStatus,
 }: {
-  unavailable: string | null;
+  unavailable: WebPushUnavailableCause | null;
   permission: NotificationPermission | "unknown";
   endpoint: string | null;
   matchesThisBrowser: boolean;
@@ -441,7 +439,7 @@ function buildSetupSteps({
 
 function setupPermissionState(
   permission: NotificationPermission | "unknown",
-  unavailable: string | null
+  unavailable: WebPushUnavailableCause | null
 ): DiagnosticState {
   if (permission === "granted") {
     return "ok";
@@ -467,7 +465,7 @@ function setupSubscriptionState({
   unavailable,
 }: {
   matchesThisBrowser: boolean;
-  unavailable: string | null;
+  unavailable: WebPushUnavailableCause | null;
 }): DiagnosticState {
   if (matchesThisBrowser) {
     return "ok";
@@ -515,7 +513,7 @@ function isTestNotificationAccepted(testStatus: string | null): boolean {
 }
 
 function buildDiagnostics({
-  config,
+  unavailable,
   swState,
   permission,
   endpoint,
@@ -523,7 +521,7 @@ function buildDiagnostics({
   subscriptions,
   lastSubscription,
 }: {
-  config: WebPushConfig;
+  unavailable: WebPushUnavailableCause | null;
   swState: "registered" | "absent" | "unknown" | "unsupported";
   permission: NotificationPermission | "unknown";
   endpoint: string | null;
@@ -551,7 +549,7 @@ function buildDiagnostics({
       "window.Notification present",
       "Browser does not expose Notification."
     ),
-    vapidRow(config),
+    vapidRow(unavailable),
     swRow(swState),
     permissionRow(permission),
     browserSubscriptionRow(endpoint, matchesThisBrowser),
@@ -627,7 +625,10 @@ export function WebPushSettings({
   const browserAgent = useSyncExternalStore(subscribeBrowser, () => navigator.userAgent, () => "");
   const [currentSubscriptions, setCurrentSubscriptions] = useState(subscriptions);
   const [device, dispatch] = useReducer(deviceReducer, INITIAL_DEVICE_STATE);
-  const { status, endpoint, unavailable, permission, swState } = device;
+  const { capabilities, status, endpoint, permission, swState } = device;
+  const unavailable = practice
+    ? (PRACTICE_CAUSES[practice] ?? null)
+    : webPushUnavailableCause({ config, device: capabilities, permission });
   const [busy, setBusy] = useState(false);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
@@ -673,14 +674,16 @@ export function WebPushSettings({
 
   useEffect(() => {
     if (practice) return;
-    const reason = detectSupport(config);
+    const detected = readDeviceCapabilities();
+    const detectedPermission = detected.hasNotificationApi ? Notification.permission : "unknown";
+    const cause = webPushUnavailableCause({ config, device: detected, permission: detectedPermission });
     dispatch({
-      permission: "Notification" in window ? Notification.permission : "unknown",
-      status: reason ? "Unavailable in this browser" : `Permission: ${Notification.permission}`,
+      capabilities: detected,
+      permission: detectedPermission,
+      status: cause ? "Unavailable" : `Permission: ${detectedPermission}`,
       type: "supportDetected",
-      unavailable: reason,
     });
-    if (reason) {
+    if (cause) {
       return;
     }
     let cancelled = false;
@@ -826,13 +829,13 @@ export function WebPushSettings({
   const setupSteps = buildSetupSteps({ endpoint, matchesThisBrowser, permission, testStatus, unavailable });
 
   const diagnostics = buildDiagnostics({
-    config,
     endpoint,
     lastSubscription,
     matchesThisBrowser,
     permission,
     subscriptions: currentSubscriptions,
     swState,
+    unavailable,
   });
 
   const enabled = matchesThisBrowser && !unavailable;
@@ -844,20 +847,14 @@ export function WebPushSettings({
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
   if (plain || practice) {
-    const insecure = practice ? practice === "insecure" : unavailable === "Web Push needs HTTPS or localhost.";
-    const blocked = !insecure && (practice ? practice === "blocked" : permission === "denied");
-    const unsupported = practice ? ["unsupported", "insecure"].includes(practice) : Boolean(unavailable) && !blocked;
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
     const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone" }, { endpoint: "practice-tablet", device_label: "Tablet" }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
     return <section aria-label="Notification settings" className="grid gap-4">
-      {!config.enabled ? <p>Notifications are not available on this install yet.</p> : blocked ? <>
-        <p>This browser is blocking notifications from DataConnect.</p>
+      {unavailable === "permission_denied" ? <>
+        <p>{describeWebPushUnavailable(unavailable).sentence}</p>
         <p className="text-sm text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
-      </> : unsupported ? <>
-        <p>This browser can’t receive notifications.</p>
-        {insecure ? <p>Notifications need a secure address. <a className="underline" href="/settings/remote-access">Turn on remote access</a> to get one.</p> : <p>Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.</p>}
-      </> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
+      </> : unavailable ? <UnavailableNotice cause={unavailable} /> : !practice && checking ? <p role="status">Checking this device…</p> : on ? <>
         <p>On for this browser.</p>
         <div className="flex gap-2"><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
@@ -868,7 +865,7 @@ export function WebPushSettings({
       {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
-      {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
+      {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
   }
 
@@ -876,9 +873,7 @@ export function WebPushSettings({
     <section aria-label="Notification settings" className="grid gap-4">
       {cleanupNotice}
       {unavailable ? (
-        <p className="text-[15px] text-muted-foreground">
-          {unavailableSentence(unavailable, !(config.enabled && config.public_key))}
-        </p>
+        <UnavailableNotice cause={unavailable} />
       ) : checking ? (
         <p aria-live="polite" className="text-[15px] text-muted-foreground" role="status">Checking this device…</p>
       ) : null}
@@ -946,7 +941,7 @@ export function WebPushSettings({
           }}
           setupSteps={setupSteps}
           showDetails={showDetails}
-          serverNotReady={!(config.enabled && config.public_key)}
+          serverSetting={isServerCause(unavailable) ? describeWebPushUnavailable(unavailable).setting : undefined}
           status={status}
           subscriptionsCount={currentSubscriptions.length}
           testStatus={testStatus}
@@ -980,14 +975,14 @@ function WebPushSetupDetails({
   subscriptionsCount,
   lastSubscription,
   diagnostics,
-  serverNotReady,
+  serverSetting,
   showDetails,
   onToggleDetails,
 }: {
   detail: string;
   caveat: string;
   busy: boolean;
-  unavailable: string | null;
+  unavailable: WebPushUnavailableCause | null;
   endpoint: string | null;
   matchesThisBrowser: boolean;
   confirmingEndpoint: string | null;
@@ -1001,7 +996,7 @@ function WebPushSetupDetails({
   subscriptionsCount: number;
   lastSubscription: WebPushSubscriptionSummary | undefined;
   diagnostics: DiagnosticRow[];
-  serverNotReady: boolean;
+  serverSetting: string | undefined;
   showDetails: boolean;
   onToggleDetails: () => void;
 }) {
@@ -1009,9 +1004,9 @@ function WebPushSetupDetails({
     <div className="mt-4 border-border/60 border-t pt-4" id="web-push-setup">
       <p className="pdpp-caption max-w-3xl text-muted-foreground">{detail}</p>
       <p className="pdpp-caption mt-1 max-w-3xl text-muted-foreground">{caveat}</p>
-      {serverNotReady ? (
+      {serverSetting ? (
         <p className="pdpp-caption mt-1 max-w-3xl text-muted-foreground">
-          Server environment: <code>PDPP_WEB_PUSH_VAPID_PUBLIC_KEY</code> and <code>PDPP_WEB_PUSH_VAPID_PRIVATE_KEY</code>.
+          Server setting: <code>{serverSetting}</code>.
         </p>
       ) : null}
       <div className="mt-4 grid gap-3 text-[13px] text-muted-foreground md:grid-cols-3">

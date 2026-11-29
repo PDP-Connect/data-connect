@@ -8,7 +8,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import test from "node:test";
-import { isCurrentBrowserSubscriptionRegistered, unavailableSentence, WebPushSettings } from "./web-push-settings.tsx";
+import { isCurrentBrowserSubscriptionRegistered, WebPushSettings } from "./web-push-settings.tsx";
+import { describeWebPushUnavailable } from "../lib/web-push-availability.ts";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
 const HERE = new URL(".", import.meta.url).pathname;
@@ -113,7 +114,6 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
     "PushManager",
     "Notification",
     'Notification.permission === "denied"',
-    "Server VAPID keys are not configured",
     "Mobile browsers may require opening the installed DataConnect app before notifications can arrive",
     "Installing the PWA only adds the app icon",
   ]) {
@@ -121,24 +121,25 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
   }
 });
 
-test("server-not-ready wording tells the owner what is missing and where to set it", async () => {
-  const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
+test("a server without an encryption key says so, names the fix, and shows the setting only under Details", () => {
   const config = {
     enabled: false,
     object: "web_push_config" as const,
     public_key: null,
-    unavailable_reason: "VAPID public/private keys are not configured",
+    unavailable_cause: "no_encryption_key" as const,
+    unavailable_reason: "No credential encryption key is set, so the server cannot store its web push keys",
   };
   const markup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions: [] }));
   const detailsStart = markup.indexOf("<details");
+  const copy = describeWebPushUnavailable("no_encryption_key");
 
-  // DIRECTION.md, “Few words”: a state is one plain sentence; round 4 item 6 names the server environment as its fix.
-  assert.equal(unavailableSentence(config.unavailable_reason, true), "This server needs its notification keys set in its environment.");
   assert.ok(detailsStart >= 0);
-  assert.doesNotMatch(src, /ask its administrator to set them up/);
-  assert.match(markup.slice(detailsStart), /PDPP_WEB_PUSH_VAPID_PUBLIC_KEY/);
-  assert.match(markup.slice(detailsStart), /PDPP_WEB_PUSH_VAPID_PRIVATE_KEY/);
-  assert.match(src, /unavailableSentence\(unavailable, !\(config\.enabled && config\.public_key\)\)/);
+  const summary = markup.slice(0, detailsStart);
+  assert.ok(summary.includes(copy.sentence));
+  assert.ok(summary.includes(copy.action));
+  assert.doesNotMatch(summary, /Turn on notifications|Checking this device|set in its environment/);
+  assert.match(markup.slice(detailsStart), /Server setting: <code>PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+  assert.doesNotMatch(markup, /PDPP_WEB_PUSH_VAPID/);
 });
 
 test("notification server environment is hidden when the server is ready", () => {
@@ -146,7 +147,7 @@ test("notification server environment is hidden when the server is ready", () =>
     config: { enabled: true, object: "web_push_config", public_key: "public-key", unavailable_reason: null },
     subscriptions: [],
   }));
-  assert.doesNotMatch(markup, /Server environment:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY/);
+  assert.doesNotMatch(markup, /Server setting:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY|PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });
 
 test("dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
@@ -233,13 +234,8 @@ test("dashboard Web Push status changes are announced as live status regions", a
   assert.match(src, WEB_PUSH_DETAIL_LIVE_REGION_PATTERN);
 });
 
-test("notification availability uses plain words and explains the next step", async () => {
+test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
-  assert.match(src, /export function unavailableSentence/);
-  assert.match(src, /This browser can’t receive notifications\. Use Chrome, Edge or Firefox/);
-  assert.match(src, /notifications are blocked in your browser or device settings; allow them there, then return here/i);
-  // Round 4 item 6: the server provides its keys through environment settings.
-  assert.match(src, /This server needs its notification keys set in its environment\./);
   // DIRECTION.md, Notifications: browser support details are folded under Details.
   assert.match(src, /<summary className="min-h-11 cursor-pointer py-3 text-\[13px\] text-muted-foreground">Details<\/summary>/);
 });
@@ -276,9 +272,8 @@ test("notification list states keep visible words plain and show only receiving 
   assert.doesNotMatch(rowsText, BANNED_VISIBLE_WORDS);
 
   // DIRECTION.md, Notifications: unavailable browsers get one plain explanation with a next step.
-  const failedText = unavailableSentence("This browser does not support service workers.");
-  assert.match(failedText, /This browser can’t receive notifications/);
-  assert.doesNotMatch(failedText, BANNED_VISIBLE_WORDS);
+  const failed = describeWebPushUnavailable("no_service_worker");
+  assert.doesNotMatch(`${failed.sentence} ${failed.action}`, BANNED_VISIBLE_WORDS);
 });
 
 test("the server list controls notification state and local cleanup stays in Details", async () => {
@@ -293,7 +288,7 @@ test("the server list controls notification state and local cleanup stays in Det
   assert.equal(isCurrentBrowserSubscriptionRegistered(endpoint, [listed]), true);
   assert.match(src, SERVER_LIST_GATES_ENABLE_PATTERN);
   assert.doesNotMatch(src, OLD_SUBSCRIPTION_CONFLICT_COPY_PATTERN);
-  const deviceStatus = src.slice(src.indexOf("function deviceStatus"), src.indexOf("export function unavailableSentence"));
+  const deviceStatus = src.slice(src.indexOf("function deviceStatus"), src.indexOf("function UnavailableNotice"));
   assert.doesNotMatch(deviceStatus, OUTSIDE_DETAILS_TITLE_SUBSCRIPTION_PATTERN);
   assert.ok(src.indexOf("Remove this browser&apos;s old subscription") > src.indexOf("<details"));
   assert.match(src, OLD_SUBSCRIPTION_REMOVE_ACTION_PATTERN);
