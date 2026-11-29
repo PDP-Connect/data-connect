@@ -346,7 +346,11 @@ function sourceShownAccount(source: ConsentSourceModel, sources: readonly Consen
   );
   if (peers.length < 2) return accountLabel;
   const suffix = (source.connectionId || source.id).slice(-8);
-  const collisions = peers.filter(item => (item.connectionId || item.id).slice(-8) === suffix);
+  const collisions = peers.filter(item => (item.connectionId || item.id).slice(-8) === suffix).sort((a, b) => {
+    const aId = a.connectionId || a.id;
+    const bId = b.connectionId || b.id;
+    return aId < bId ? -1 : aId > bId ? 1 : 0;
+  });
   const ordinal = collisions.length > 1 ? ` · ${collisions.indexOf(source) + 1}` : "";
   return `${accountLabel || "Account"} · ${suffix}${ordinal}`;
 }

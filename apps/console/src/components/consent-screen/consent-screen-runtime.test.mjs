@@ -862,3 +862,46 @@ test("search distinguishes accounts with the same label in its live message", ()
     assert.ok(view.getByRole("status").textContent.includes(`Spotify, ${label}.`));
   }
 });
+
+
+test("colliding account labels stay attached through filtering, reordering and selection", () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  const first = sample.sources[0];
+  sample.sources = Array.from({ length: 9 }, (_, index) => ({
+    ...first,
+    id: `account-${index}`,
+    connectionId: index < 2 ? `connection-${index === 0 ? "A" : "B"}-abcd1234` : `connection-${index}`,
+    account: index < 2 ? "Personal" : `Person ${index}`,
+    streams: first.streams.map(stream => ({ ...stream, id: `account-${index}:${stream.name}`, label: `Searchable ${index === 0 ? "Alpha" : index === 1 ? "Bravo" : index}` })),
+  }));
+  const props = {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  };
+  const view = render(createElement(ConsentScreen, { ...props, model: sample }));
+  const search = view.getByRole("searchbox");
+  search.focus();
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  const label = "Personal · abcd1234 · 2";
+  const status = view.getByRole("status").textContent;
+  assert.ok(status.includes(`Spotify, ${label}.`));
+  assert.ok(view.getByText(label));
+  fireEvent.change(search, { target: { value: "Bravo" } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  assert.ok(view.getByText(label));
+  assert.equal(view.getByRole("status").textContent, status);
+  const reversed = { ...sample, sources: [...sample.sources].reverse() };
+  view.rerender(createElement(ConsentScreen, { ...props, model: reversed }));
+  fireEvent.change(search, { target: { value: "Bravo " } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  assert.ok(view.getByText(label));
+  assert.equal(view.getByRole("status").textContent, status);
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.change(search, { target: { value: "Alpha" } });
+  fireEvent.click(view.getByRole("button", { name: "Show all" }));
+  assert.ok(view.getByRole("checkbox", { name: `Share data from Spotify, ${label}` }).checked);
+  assert.ok(view.getByText(label));
+  assert.deepEqual(sample.sources.map(source => source.id), Array.from({ length: 9 }, (_, index) => `account-${index}`));
+  assert.deepEqual(reversed.sources.map(source => source.id), [...sample.sources].reverse().map(source => source.id));
+});
