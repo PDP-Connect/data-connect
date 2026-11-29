@@ -174,3 +174,43 @@ test("a captured drag ignores extra fingers and can reverse an in-flight settle"
     assert.equal(panel.style.transform, "translateX(-300px)");
   } finally { f.cleanup(); }
 });
+
+test("lost pointer capture cancels the drag and allows the next touch", () => {
+  const f = fixture();
+  try {
+    f.pointer("pointerdown", 100, 100, 0);
+    f.pointer("pointermove", 180, 100, 200);
+    f.pointer("lostpointercapture", 180, 100, 205, "touch", 2);
+    assert.equal(f.touchMove(), true, "another pointer cannot cancel the captured drag");
+    f.pointer("lostpointercapture", 180, 100, 210);
+    assert.equal(f.open(), false);
+    assert.equal(f.touchMove(), false);
+    assert.equal(f.document.querySelector(".rr-drag-panel"), null);
+    f.pointer("pointerdown", 100, 100, 300);
+    f.pointer("pointermove", 280, 100, 700);
+    f.pointer("pointerup", 280, 100, 900);
+    assert.equal(f.open(), true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("lost capture restores the visible open drawer without activating its underlying action", () => {
+  const f = fixture(true);
+  const actual = f.document.createElement("div");
+  actual.className = "rr-drawer";
+  actual.setAttribute("role", "dialog");
+  f.document.body.append(actual);
+  try {
+    f.pointer("pointerdown", 250, 100, 0);
+    f.pointer("pointermove", 100, 100, 200);
+    assert.equal(actual.style.visibility, "hidden");
+    f.pointer("lostpointercapture", 100, 100, 210);
+    assert.equal(actual.style.visibility, "");
+    assert.equal(f.open(), true);
+    assert.equal(f.document.querySelector(".rr-drag-panel"), null);
+    assert.equal(f.click(), true);
+  } finally {
+    f.cleanup();
+  }
+});

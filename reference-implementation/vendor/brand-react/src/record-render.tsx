@@ -47,7 +47,8 @@ const WEB_LINK_RE = /^https?:\/\//i;
 function recordValueText(value: unknown, declaredType: string | undefined): string {
   if (typeof value === "string" && (DATE_ONLY_RE.test(value) || ISO_DATETIME_RE.test(value))) {
     const date = new Date(value);
-    if (!Number.isNaN(date.getTime())) {
+    const calendarDate = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isNaN(date.getTime()) && !Number.isNaN(calendarDate.getTime()) && calendarDate.toISOString().slice(0, 10) === value.slice(0, 10)) {
       const options: Intl.DateTimeFormatOptions = DATE_ONLY_RE.test(value)
         ? { dateStyle: "medium", timeZone: "UTC" }
         : { dateStyle: "medium", timeStyle: "short" };

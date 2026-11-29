@@ -135,6 +135,12 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     }
   }
 
+  function lostCapture(event: PointerEvent) {
+    if (!captureTarget || !drag || drag.id !== event.pointerId) return;
+    captureTarget = null;
+    cancel(event);
+  }
+
   function down(event: PointerEvent) {
     if (!event.isPrimary || drag) return;
     suppressClick = false;
@@ -246,6 +252,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
   window.addEventListener("pointermove", move, true);
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", cancel, true);
+  window.addEventListener("lostpointercapture", lostCapture, true);
   window.addEventListener("touchmove", touchMove, {
     passive: false,
     capture: true,
@@ -262,6 +269,7 @@ export function bindDrawerDrag(template: HTMLElement, isOpen: () => boolean, com
     window.removeEventListener("pointermove", move, true);
     window.removeEventListener("pointerup", up, true);
     window.removeEventListener("pointercancel", cancel, true);
+    window.removeEventListener("lostpointercapture", lostCapture, true);
     window.removeEventListener("touchmove", touchMove, true);
     window.removeEventListener("click", click, true);
     window.removeEventListener("selectstart", selection, true);
