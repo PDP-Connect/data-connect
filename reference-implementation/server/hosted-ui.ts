@@ -803,10 +803,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 @media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }
 }
-.hosted-ui-button:focus-visible {
-
-
-}
 .hosted-ui-button[data-variant="primary"] {
   background: var(--human);
   color: var(--human-foreground);
@@ -975,10 +971,6 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 @media (hover: hover) and (pointer: fine) {
 .hosted-ui-disclosure:hover { color: var(--foreground); }
-}
-.hosted-ui-disclosure:focus-visible {
-
-
 }
 .hosted-ui-disclosure-chevron {
   display: block;
@@ -1194,11 +1186,6 @@ html[data-theme="dark"][data-console-style="true"] {
   background: var(--foreground);
   color: var(--background);
   border-color: var(--foreground);
-}
-.hosted-ui-console-page .hosted-ui-button:focus-visible,
-.hosted-ui-console-page .hosted-ui-field input:focus-visible {
-
-
 }
 .hosted-ui-console-page .hosted-ui-actions {
   margin-top: 1.25rem;

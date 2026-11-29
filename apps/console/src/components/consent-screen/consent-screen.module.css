@@ -89,9 +89,6 @@
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
-.trustHintTrigger:focus-visible,
-.trustHintDismiss:focus-visible {
-}
 .trustHintDismiss {
   margin-top: 0.5rem;
   font-size: 0.75rem;
