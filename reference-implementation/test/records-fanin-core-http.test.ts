@@ -27,18 +27,12 @@ import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: HTTP response bodies are asserted field by field.
 type Json = Record<string, any>;
 type BackendName = "postgres" | "sqlite";
-
-interface TestServer {
-  asPort: number;
-  asServer: import("node:http").Server;
-  rsPort: number;
-  rsServer: import("node:http").Server;
-}
 
 interface Ctx {
   asUrl: string;
@@ -599,12 +593,7 @@ async function withServer(backend: BackendName, databaseUrl: string | null, run:
     });
   } finally {
     if (server) {
-      server.asServer.closeAllConnections();
-      server.rsServer.closeAllConnections();
-      await Promise.allSettled([
-        new Promise<void>((resolve) => server?.asServer.close(() => resolve())),
-        new Promise<void>((resolve) => server?.rsServer.close(() => resolve())),
-      ]);
+      await closeTestServer(server);
     }
     configureNativeManifest(null);
     await closePostgresStorage();
