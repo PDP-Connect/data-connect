@@ -177,6 +177,23 @@ export function consoleKeys(): { routes: string[]; actions: string[] } {
 }
 
 /**
+ * Console route keys whose handler forwards the request to a server listener
+ * (it calls `proxyReferenceRequest` or `proxyReferenceCatchAll`).
+ */
+export function consoleProxyKeys(): string[] {
+	const keys: string[] = [];
+	walk(CONSOLE_APP, (file) => {
+		if (!/\/route\.(tsx|ts|jsx|js|mjs)$/.test(file.split(sep).join("/")))
+			return;
+		const source = readFileSync(file, "utf8");
+		if (!/proxyReference(Request|CatchAll)\(/.test(stripComments(source))) return;
+		for (const method of consoleRouteMethods(source))
+			keys.push(`console route ${method} ${urlPathOf(file)}`);
+	});
+	return keys.sort();
+}
+
+/**
  * One name per `setInterval(` call: the variable it is assigned to, else the
  * function it sits in, else its position. Two calls never share a key.
  */
