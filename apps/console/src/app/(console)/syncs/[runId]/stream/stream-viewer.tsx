@@ -4730,8 +4730,8 @@ function NekoSurface({
             data-pdpp-stream-ui
           >
             <div className="max-w-sm">
-              <p className="font-medium text-foreground">{COULDNT_REACH_BROWSER}</p>
-              <p className="mt-2">{LOST_BROWSER_MEANS}</p>
+              <p className="font-medium text-foreground">{errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}</p>
+              <p className="mt-2">{errorKind === "viewport" ? "Try again to fit the view." : LOST_BROWSER_MEANS}</p>
               <p className="sr-only">{plainBrowserTrouble(error)}</p>
               <button
                 className="mt-4 rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
