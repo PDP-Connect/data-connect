@@ -10357,7 +10357,7 @@ function createReferenceSchedulerManager({
         try {
           const summary = await getConnectorSummaryForRoute(routeId, controller);
           if (summary) {
-            connectorDisplayName = formatConnectionDisplayName(summary.display_name, summary.connector_display_name, connectorId);
+            connectorDisplayName = summary.connector_display_name?.trim() || connectorId;
             connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
             renderedVerdict = summary.rendered_verdict;
           }
@@ -10391,7 +10391,7 @@ function createReferenceSchedulerManager({
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onInteraction: async (...args: unknown[]) => {
         const interaction = args[0] as Record<string, unknown>;
-        let connectorDisplayName =
+        const connectorDisplayName =
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           typeof interaction?.connector_display_name === "string" &&
           (interaction.connector_display_name as string).trim()
@@ -10405,9 +10405,6 @@ function createReferenceSchedulerManager({
         const runId = typeof interaction?.run_id === "string" ? (interaction.run_id as string) : null;
         if (runId) {
           try {
-            const routeId = typeof interaction.connector_instance_id === "string" ? interaction.connector_instance_id : typeof interaction.connector_id === "string" ? interaction.connector_id : null;
-            const source = routeId ? await getConnectorSummaryForRoute(routeId, controller).catch(() => null) : null;
-            connectorDisplayName = formatConnectionDisplayName(source?.display_name, source?.connector_display_name || connectorDisplayName, typeof interaction.connector_id === "string" ? interaction.connector_id : null);
             await fanoutPendingInteractionWebPush({
               config: webPushConfig,
               connectorDisplayName,

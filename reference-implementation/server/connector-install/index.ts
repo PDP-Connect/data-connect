@@ -1094,12 +1094,12 @@ export function createConnectorInstallService(options: {
             options.catalogLoader
               ? options.catalogLoader({ bounded })
               : loadCatalogFromPinnedCore(rollbackFloor, bounded),
-          kept ? fallbackWaitMs : null
+          kept && !requireFresh ? fallbackWaitMs : null
         );
       } catch (error) {
         // Only "could not reach the registry" falls back. A verification
         // failure (signature, rollback, shape) must still fail.
-        if (kept && isRegistryUnreachable(error)) {
+        if (!requireFresh && kept && isRegistryUnreachable(error)) {
           registryReachFailure = error;
           quietUntil = Date.now() + retryQuietMs;
           console.error(
@@ -1185,7 +1185,8 @@ export function createConnectorInstallService(options: {
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
   const freshCatalog = async (): Promise<readonly ConnectorCatalogEntry[]> => {
-    const view = await refreshCatalog(true);
+    let view = await refreshCatalog(true);
+    if (!view.fresh) view = await refreshCatalog(true);
     if (!view.fresh) throw registryReachFailure;
     return view.entries;
   };

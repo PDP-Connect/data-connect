@@ -1433,7 +1433,7 @@ function renderConsentTrustLine(clientDisplay: ConsentClientDisplay | null, ui: 
     return `<p class="hosted-ui-client-trust" data-trust="unverified">${ui.escapeHtml(trustLabel)}</p>`;
   }
   const trust = clientDisplay.verifiedDomain ? "domain-verified" : "registered";
-  return `<p class="hosted-ui-client-trust" data-trust="${trust}"><span class="hosted-ui-trust-verified">Verified</span></p>`;
+  return `<p class="hosted-ui-client-trust" data-trust="${trust}"><span class="hosted-ui-trust-verified">${clientDisplay.verifiedDomain ? "Verified domain" : "Verified by this server"}</span></p>`;
 }
 
 function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui: ConsentUiRenderer): string {
@@ -1481,7 +1481,7 @@ function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer)
 
 function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
   const host = client.domainLabel;
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${host ? `${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}` : "Not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(client.domainLabel || "the app")} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${host ? `${ui.escapeHtml(host)} · ${client.isUnverified ? "not verified" : client.verifiedDomain ? "Verified domain" : "Verified by this server"}` : client.isUnverified ? "Not verified" : "Verified by this server"}</p>${client.isUnverified ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(client.domainLabel || "the app")} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
@@ -3150,10 +3150,10 @@ function renderHostedMcpClientIdentityBlock(
         unverifiedDomain === "Website" ? "Website not verified" : `${unverifiedDomain} (not verified)`
       )}</p>`
     : clientDisplay.verifiedDomain
-      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified</span> · ${ui.escapeHtml(
+      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified domain</span> · ${ui.escapeHtml(
           clientDisplay.verifiedDomain
         )}</p>`
-      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">Verified</span></p>`;
+      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">Verified by this server</span></p>`;
   const domainLine = clientDisplay.domainLabel
     ? `<span class="hosted-ui-client-identity-domain">${ui.escapeHtml(clientDisplay.domainLabel)}</span>`
     : "";

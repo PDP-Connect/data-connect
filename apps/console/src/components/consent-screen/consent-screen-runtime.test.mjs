@@ -120,6 +120,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   );
   assert.ok(view.getByRole("heading", { name: `${verifiedModel.client.name} wants to read your data` }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
+  assert.ok(view.getByText(/· Verified domain$/));
   assert.equal(view.queryByText("Verified"), null);
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
@@ -888,7 +889,7 @@ test("Everything below posts the same decision as ticking each data source", asy
   assert.deepEqual(await decide(true), await decide(false));
 });
 
-test("operator registration alone cannot borrow the domain-control mark", () => {
+test("operator registration names the server as the verifier", () => {
   const registered = buildConsentDemoModel("normal");
   registered.client.trust = "verified";
   registered.client.domain = "app.example";
@@ -900,7 +901,8 @@ test("operator registration alone cannot borrow the domain-control mark", () => 
     })
   );
   assert.equal(view.queryByText("Verified"), null);
-  assert.ok(view.getByText(/· not verified$/));
+  assert.ok(view.getByText(/· Verified by this server$/));
+  assert.doesNotMatch(view.container.textContent ?? "", /could not confirm/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
   const missing = buildConsentDemoModel("normal");
@@ -1136,4 +1138,18 @@ test("the requesting app keeps the logo already approved by the server trust pat
   const mark = view.container.querySelector(".rr-g-page__mark");
   assert.equal(mark.querySelector("img")?.getAttribute("src"), sample.client.logo);
   assert.equal(mark.querySelector(".pdpp-monogram"), null);
+});
+
+
+test("an unknown client trust value stays unverified", () => {
+  const unknown = buildConsentDemoModel("normal");
+  unknown.client.trust = "unexpected-trust";
+  const view = render(createElement(ConsentScreen, {
+    model: unknown,
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  assert.ok(view.getByText(/· not verified$/));
+  assert.match(view.container.textContent ?? "", /could not confirm/);
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);
 });

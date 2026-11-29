@@ -803,6 +803,18 @@ export interface PendingInteractionInput {
 
 export type PushRouteTo = "interaction" | "run";
 
+/** Lock-screen text uses the service identity, never the owner's connection label. */
+export function buildSchedulerPushText(
+  source: { connector_display_name?: unknown; connector_id?: unknown; display_name?: unknown },
+  interaction?: PendingInteractionInput | null
+) {
+  const connectorDisplayName = nonEmptyString(source.connector_display_name) || nonEmptyString(source.connector_id) || "Connector";
+  const body = interaction
+    ? interactionPushBody(typeof interaction.kind === "string" ? interaction.kind : "interaction")
+    : "Open DataConnect to continue this sync.";
+  return { connectorDisplayName, title: `${connectorDisplayName} needs you`, body };
+}
+
 export interface BuildPendingInteractionPushPayloadArgs {
   connectorDisplayName: string;
   interaction: PendingInteractionInput | null | undefined;
@@ -825,18 +837,19 @@ export function buildPendingInteractionPushPayload({
       ? `/syncs/${encodedRunId}/stream?interaction_id=${encodedInteractionId}`
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
+  const text = buildSchedulerPushText({ connector_display_name: connectorDisplayName }, interaction ?? {});
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
   // `.data`) by spreading the interaction object in.
   return Object.freeze({
-    body: interactionPushBody(kind),
+    body: text.body,
     connector_display_name: connectorDisplayName,
     interaction_id: interactionId,
     interaction_kind: kind,
     interaction_sensitivity: sensitivity,
     run_id: runId,
     timestamp: nowIso(),
-    title: `${connectorDisplayName} needs you`,
+    title: text.title,
     type: "pdpp.pending_interaction",
     url,
   });
@@ -1375,8 +1388,7 @@ export function buildEscalationPushPayload({
   // dead-but-429ing provider), the only actionable message is "check the
   // dashboard". Connector-specific copy must NOT appear in the body because
   // push bodies are visible on lock screens before the owner authenticates.
-  const body = "Open DataConnect to continue this sync.";
-  const title = `${connectorDisplayName} needs you`;
+  const { body, title } = buildSchedulerPushText({ connector_display_name: connectorDisplayName });
   return Object.freeze({
     body,
     connector_display_name: connectorDisplayName,
