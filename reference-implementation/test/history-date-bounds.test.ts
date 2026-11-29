@@ -34,6 +34,7 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
   const formats=[backend==="sqlite"?"2026-11-28 22:00:00":"2026-11-28 14:00:00","2026-11-28T22:00:00.000Z","2026-11-29T12:00:00+14:00","2026-11-28T10:00:00-12:00",
     backend==="sqlite"?"2026-11-29 22:00:00":"2026-11-29 14:00:00","2026-11-29T22:00:00.000Z","2026-11-30T12:00:00+14:00","2026-11-29T10:00:00-12:00",backend==="sqlite"?"2440587.5":"epoch"];
   try {
+    if(client) await client.query("SET TIME ZONE 'America/Los_Angeles'");
     for(const [index,occurredAt] of formats.entries()) {
       const connection=`format-${index}`;
       const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:connection,data:{},eventType:"run.started",occurredAt,runId:connection,status:"started"};
