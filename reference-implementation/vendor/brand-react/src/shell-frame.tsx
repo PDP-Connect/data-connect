@@ -220,9 +220,22 @@ function BrandMark() {
   );
 }
 
+function withAfterExplore(items: NavItem[], extra: NavItem[]): NavItem[] {
+  const at = items.findIndex((item) => item.href === "/explore");
+  return at === -1 ? [...items, ...extra] : [...items.slice(0, at + 1), ...extra, ...items.slice(at + 1)];
+}
+
 // ─── Nav list (shared by sidebar + drawer) ────────────────────────
 
-function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: string }) {
+function NavList({
+  extraItems = [],
+  pathname,
+  onNavigate,
+}: {
+  extraItems?: NavItem[];
+  onNavigate?: () => void;
+  pathname: string;
+}) {
   const section = navSectionForPathname(pathname);
   const renderItem = (item: NavItem, nested = false, previousSibling?: NavItem) => {
     const active = isNavItemActive(item.href, pathname);
@@ -254,7 +267,8 @@ function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: 
       {NAV_GROUPS.map((group) => (
         <div className="rr-nav-group" key={group.heading ?? "_top"}>
           {group.heading && <div className="rr-side__group">{group.heading}</div>}
-          {group.items.map((item) => renderItem(item))}
+          {/* A deployment's optional items sit with the orientation items, right after Explore. */}
+          {(group.heading === null ? withAfterExplore(group.items, extraItems) : group.items).map((item) => renderItem(item))}
         </div>
       ))}
     </>
@@ -315,11 +329,13 @@ interface RecordroomShellProps {
   /** Optional build override for development or a downstream distribution. */
   build?: string;
   children: ReactNode;
+  /** Items a deployment turns on (for example Chat), shown right after Explore. */
+  extraNavItems?: NavItem[];
   /** Called when the search or jump affordance is activated (open the command palette). */
   onJump?: () => void;
 }
 
-export function RecordroomShell({ children, onJump, build }: RecordroomShellProps) {
+export function RecordroomShell({ children, extraNavItems, onJump, build }: RecordroomShellProps) {
   const identity = DATACONNECT_PRODUCT_IDENTITY;
   const resolvedVersion = build ?? `${identity.name} ${identity.version}`;
   const pathname = usePathname() ?? "";
@@ -351,7 +367,7 @@ export function RecordroomShell({ children, onJump, build }: RecordroomShellProp
       </div>
       {onJump ? <JumpButton onClose={closeDrawer} onJump={onJump} /> : null}
       <div className="rr-drawer__nav">
-        <NavList onNavigate={closeDrawer} pathname={pathname} />
+        <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} onNavigate={closeDrawer} pathname={pathname} />
       </div>
       <FootBlock version={resolvedVersion} />
     </nav>
@@ -370,7 +386,7 @@ export function RecordroomShell({ children, onJump, build }: RecordroomShellProp
           </div>
           {onJump ? <JumpButton onJump={onJump} /> : null}
           <nav aria-label="Primary" className="rr-side__nav">
-            <NavList pathname={pathname} />
+            <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
           </nav>
           <div className="rr-side__spacer" />
           <FootBlock version={resolvedVersion} />

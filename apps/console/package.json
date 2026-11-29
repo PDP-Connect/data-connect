@@ -17,6 +17,7 @@
     "verify": "pnpm types:check && pnpm test && pnpm check && pnpm build"
   },
   "dependencies": {
+    "@assistant-ui/react": "^0.15.38",
     "@base-ui/react": "^1.9.0",
     "@demodesk/neko": "1.6.32",
     "@opendatalabs/remote-surface": "^1.6.0",
@@ -24,6 +25,7 @@
     "@pdpp/brand-react": "*",
     "@pdpp/display": "*",
     "@pdpp/list-envelope": "*",
+    "@pdpp/mcp-server": "*",
     "@pdpp/operator-ui": "*",
     "@tailwindcss/postcss": "^4.3.3",
     "@tanstack/react-query": "^5.104.5",
@@ -46,6 +48,7 @@
     "simple-icons": "^16.35.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3",
+    "webgllm": "0.3.13",
     "zod": "^4.6.7"
   },
   "devDependencies": {

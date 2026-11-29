@@ -1,0 +1,61 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { HarnessLimits } from "./types.ts";
+
+/** One tool call in the thread, with what came back. */
+export interface ToolStep {
+	arguments: unknown;
+	argumentsText: string;
+	durationMs?: number;
+	id: string;
+	isError: boolean;
+	name: string;
+	/** Characters of the result the model was given (before the shortening note). */
+	shownChars?: number;
+	status: "done" | "running";
+	/** Display-only payload from the server. Never sent to the model or copied into reports. */
+	structured?: unknown;
+	/** What the model read, including any shortening note. */
+	text?: string;
+	totalChars?: number;
+}
+
+export type ExchangePart =
+	| { text: string; type: "text" }
+	| ({ type: "tool" } & ToolStep);
+
+export type ExchangeStatus =
+	| "access-ended"
+	| "answered"
+	| "error"
+	| "running"
+	| "step-cap"
+	| "stopped";
+
+/** Numbers under each answer, for the person judging it. */
+export interface RunDetails {
+	completionTokens: number;
+	limits: HarnessLimits;
+	modelName: string;
+	promptTokens: number;
+	steps: number;
+	timeToFirstTokenMs: number | null;
+	toolCalls: number;
+	totalMs: number | null;
+}
+
+export interface Exchange {
+	details: RunDetails;
+	id: string;
+	/** Set when the run ended without an answer: what the person should read. */
+	message?: string;
+	question: string;
+	parts: ExchangePart[];
+	/** "Not right" was pressed. */
+	marked: boolean;
+	status: ExchangeStatus;
+}
+
+export const STEP_CAP_MESSAGE = (maxSteps: number) =>
+	`Stopped after ${maxSteps} steps without an answer. Send it again, or ask for something narrower.`;
