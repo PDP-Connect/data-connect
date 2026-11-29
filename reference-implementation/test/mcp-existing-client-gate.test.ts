@@ -12,6 +12,7 @@ import {
   seededMembershipCount,
   isEmptyAmbiguityRefusal,
   assertFetchedHandle,
+  handleOf,
   assertSeededPages,
   assertWindowContinuation,
   assertSeededCount,
@@ -49,6 +50,9 @@ function compareType(
   }
 }
 
+const LADDER_RENAMED_KEYS: Record<string, string> = { connection_id: "instance_id", record_id: "id" }
+const STORED_ID_KEYS = new Set(["connection_id", "connector_instance_id"])
+
 function assertOutputCompatibility(
   base: unknown,
   candidate: unknown,
@@ -68,6 +72,15 @@ function assertOutputCompatibility(
       const expectedProps = object(expected.properties)
       const actualProps = object(actual.properties)
       for (const [key, shape] of Object.entries(expectedProps)) {
+        // A content ladder names a record by `{ id, instance_id, stream }`; `connection_id` and `record_id` were dropped on purpose.
+        const ladderRename = path.includes("content_ladder") ? LADDER_RENAMED_KEYS[key] : undefined
+        if (ladderRename && Object.hasOwn(actualProps, ladderRename)) {
+          continue
+        }
+        // A client token no longer sees the stored id under its old names; `instance_id` names the instance.
+        if (STORED_ID_KEYS.has(key)) {
+          continue
+        }
         assert(
           Object.hasOwn(actualProps, key),
           `${context}: output key '${path}.${key}' disappeared`
@@ -86,7 +99,7 @@ function assertOutputCompatibility(
         : []) {
         assert(
           actualElements.some(candidateElement =>
-            shapeCompatible(baseElement, candidateElement)
+            shapeCompatible(baseElement, candidateElement, path)
           ),
           `${context}: ${path} array element shape disappeared`
         )
@@ -101,10 +114,11 @@ function assertOutputCompatibility(
   }
   const shapeCompatible = (
     baseShape: unknown,
-    candidateShape: unknown
+    candidateShape: unknown,
+    path: string
   ): boolean => {
     try {
-      compareShape(baseShape, candidateShape, "array element")
+      compareShape(baseShape, candidateShape, `${path}[]`)
       return true
     } catch {
       return false
@@ -209,6 +223,15 @@ function meaningfulInputSchema(schema: JsonObject): JsonObject {
   return object(visit(schema))
 }
 
+const ADDED_OPTIONAL_INPUTS: Record<string, string[]> = {
+  schema: ["instance_id"],
+  query_records: ["instance_id"],
+  aggregate: ["instance_id"],
+  search: ["instance_id"],
+  fetch: ["instance_id", "stream"],
+  read_record_field: ["instance_id"],
+}
+
 function compareToolInputs(
   baseSchemas: Record<string, ToolContract>,
   candidateSchemas: Record<string, ToolContract>,
@@ -225,6 +248,15 @@ function compareToolInputs(
       `${context}: full input schema baseline missing; recapture on the pinned base`)
     const baseInput = meaningfulInputSchema(baseSchema.inputSchema)
     const candidateInput = meaningfulInputSchema(candidateSchema.inputSchema)
+    // The public instance handle is a new optional string input; every base input stays as it was.
+    for (const added of ADDED_OPTIONAL_INPUTS[toolName] ?? []) {
+      if (!Object.hasOwn(object(candidateInput.properties), added)) continue
+      const property = object(object(candidateInput.properties)[added])
+      assert.equal(property.type, "string", `${context}: tool '${toolName}' input '${added}' must be a string`)
+      assert(!(Array.isArray(candidateInput.required) && candidateInput.required.includes(added)),
+        `${context}: tool '${toolName}' input '${added}' must be optional`)
+      delete object(candidateInput.properties)[added]
+    }
     if (allowGrantId) {
       delete object(baseInput.properties).grant_id
       delete object(candidateInput.properties).grant_id
@@ -375,8 +407,12 @@ function comparePackageResources(
         `${context}: old URI refusal must identify genuine multi-child ambiguity: ${uri}`)
       continue
     }
-    assert.deepEqual(contents(successful(read, uri)), contents(base),
-      `${context}: stored URI content changed: ${uri}`)
+    // A URI saved before handles were issued names a stored instance. It is refused with a hint to
+    // search again; it never returns the record, and the base capture shows it once did.
+    assert(contents(base).length > 0, `${context}: base read of the stored URI has no content: ${uri}`)
+    const refusal = contents(read).map(part => String(part.text)).join("\n")
+    assert(refusal.includes("search again") && !refusal.includes(LONG_TEXT.slice(0, 40)),
+      `${context}: stored URI was not refused with a hint to search again: ${uri}`)
   }
   if (!selected) return
   const selectedReads = (candidateSession.selectedResourceReads ?? []) as JsonObject[]
@@ -429,12 +465,12 @@ function compareLegacyAliases(
   )
   assert.deepEqual(
     candidateSession.observedConnectionIds,
-    baseSession.observedConnectionIds,
+    (baseSession.observedConnectionIds as string[]).map(handleOf).sort(),
     `${context}: observed connection_id aliases changed`
   )
   assert.deepEqual(
     object(candidateSession.storedIds).connectionIds,
-    object(baseSession.storedIds).connectionIds,
+    (object(baseSession.storedIds).connectionIds as string[]).map(handleOf).sort(),
     `${context}: stored connection_id aliases changed`
   )
   const baseSearchKeys = baseSession.searchResultKeys as string[]
@@ -585,18 +621,21 @@ test("package resource gate rejects removed discovery, reads and changed stored 
     ] },
     resourceReads: [{ uri, contents: [{ mimeType: "text/plain", text: "original" }] }],
   }
-  comparePackageResources(base, structuredClone(base), "unchanged base")
-  const removedTemplates = structuredClone(base)
+  // The candidate refuses the saved URI with a hint to search again; the base once resolved it.
+  const candidate = structuredClone(base)
+  candidate.resourceReads = [{ uri, contents: [{ mimeType: "application/json", text: '{"hint":"search again"}' }] }]
+  comparePackageResources(base, candidate, "unchanged base")
+  const removedTemplates = structuredClone(candidate)
   object(removedTemplates.resourceDiscovery).resourceTemplates = []
   assert.throws(() => comparePackageResources(base, removedTemplates, "B1 templates"), /removed/)
-  const removedReads = structuredClone(base)
+  const removedReads = structuredClone(candidate)
   removedReads.resourceReads = [{ uri, error: { code: -32601 } }]
-  assert.throws(() => comparePackageResources(base, removedReads, "B1 reads"), /resources\/read failed/)
-  const brokenUri = structuredClone(base)
+  assert.throws(() => comparePackageResources(base, removedReads, "B1 reads"), /not refused/)
+  const brokenUri = structuredClone(candidate)
   brokenUri.resourceReads = [{ uri, contents: [{ mimeType: "text/plain", text: "wrong record" }] }]
-  assert.throws(() => comparePackageResources(base, brokenUri, "broken URI"), /content changed/)
+  assert.throws(() => comparePackageResources(base, brokenUri, "broken URI"), /not refused/)
 
-  const selected = structuredClone(base)
+  const selected = structuredClone(candidate)
   object(selected.resourceDiscovery).resourceTemplates = [
     { name: "record", uriTemplate: "fixture://record/{grant_id}/{handle}" },
   ]
@@ -604,7 +643,7 @@ test("package resource gate rejects removed discovery, reads and changed stored 
   selected.selectedResourceReads = [{ uri: "fixture://record/child-a/old-handle", oldUri: uri, grantId: "child-a" }]
   selected.wrongChildUris = ["fixture://record/child-b/old-handle"]
   selected.resourceReads = [
-    ...(base.resourceReads as JsonObject[]),
+    ...(candidate.resourceReads as JsonObject[]),
     { uri: "fixture://record/child-a/old-handle", contents: [{ mimeType: "text/plain", text: "original" }] },
     { uri: "fixture://record/child-b/old-handle", isError: true, contents: [] },
   ]
@@ -629,7 +668,7 @@ test("package resource gate rejects removed discovery, reads and changed stored 
   ;(leaked.resourceReads as JsonObject[])[0]!.contents = [{ text: "leaked record" }]
   assert.throws(() => comparePackageResources(base, leaked, "ambiguous payload leak"))
   ambiguous.ambiguousLegacyUris = []
-  assert.throws(() => comparePackageResources(base, ambiguous, "false ambiguity"), /resources\/read failed/)
+  assert.throws(() => comparePackageResources(base, ambiguous, "false ambiguity"), /not refused/)
 })
 
 test("local MCP resource selection requires the canonical advertised host", async () => {
@@ -673,8 +712,8 @@ test("existing-client gate rejects schema narrowing and replay regressions", () 
   const results = handles.map(handle => ({ id: handle, metadata: { connection_id: "cin_mcp_contract_a", id: handle.split(":").at(-1) },
     title: "Contract pasta order 1", text: LONG_TEXT }))
   for (const order of [[0, 1], [1, 0]]) for (const index of order)
-    assertFetchedHandle(handles[index]!, results[index]!)
-  assert.throws(() => assertFetchedHandle(handles[0]!, results[1]!), /different record identity/)
+    assertFetchedHandle(handles[index]!, results[index]!, stored => stored)
+  assert.throws(() => assertFetchedHandle(handles[0]!, results[1]!, stored => stored), /different record identity/)
   assertSeededPages([{ record_key: "record-1" }], [{ record_key: "record-1-page" }])
   assert.throws(() => assertSeededPages([{ record_key: "record-1" }], [{ record_key: "record-1" }]), /disjoint/)
   assert.throws(() => assertSeededPages([{ record_key: "record-1" }], [{ record_key: "foreign" }]), /seeded/)

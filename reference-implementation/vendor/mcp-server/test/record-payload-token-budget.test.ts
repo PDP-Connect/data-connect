@@ -38,7 +38,7 @@ import { createPdppMcpServer } from "../src/server.ts";
 // 1792 chars + a small footer; 1800 is the same ceiling 7.4/7.5 assert.
 const SUBJECT_C_NOISY = /Subject 0|C-noisy|1710000000/;
 const ID_CONN_MAIL_M = /id=conn_1\/mail:m0/;
-const CONNECTION_ID = /connection_id=/;
+const CONNECTION_ID = /instance_id=/;
 const SUBJECT = /Subject 0/;
 const MAIL_MAIL = /Mail \/ mail/;
 const PDPP_RECORD = /pdpp:\/\/record\//;
@@ -84,7 +84,7 @@ const OPERATIONAL_RECORD_KEYS = new Set([
   "stream",
   "stream_name",
   "streamName",
-  "connection_id",
+  "instance_id",
   "connector_key",
   "connector_id",
   "display_name",
@@ -145,7 +145,7 @@ function makeFatFetch() {
               id: `m${i}`,
               subject: `Subject ${i}`,
               text: big(1500),
-              connection_id: "conn_1",
+              instance_id: "conn_1",
               channel_id: "C-noisy",
               ts: `1710000000.${String(i).padStart(6, "0")}`,
               metadata: { replicated: big(200) },
@@ -165,7 +165,7 @@ function makeFatFetch() {
           stream: "mail",
           title: `Subject ${i}`,
           snippet: { text: big(500) },
-          connection_id: "conn_1",
+          instance_id: "conn_1",
           score: 0.9,
         })),
         has_more: true,
@@ -181,7 +181,7 @@ function makeFatFetch() {
             title: "A real message",
             text: big(50_000),
             url: "https://mail.test/withtext",
-            connection_id: "conn_1",
+            instance_id: "conn_1",
           },
           url
         )
@@ -197,7 +197,7 @@ function makeFatFetch() {
           name: big(100),
           qty: i,
         })),
-        connection_id: "conn_1",
+        instance_id: "conn_1",
       });
     }
     return new Response(JSON.stringify({ error: { type: "not_found", code: "not_found" } }), {
@@ -250,7 +250,7 @@ test("query_records(fields) returns a strict projected envelope with only operat
   assert.deepEqual(firstRecord, {
     object: "record",
     id: "m0",
-    connection_id: "conn_1",
+    instance_id: "conn_1",
   });
   assert.doesNotMatch(firstText(result), SUBJECT_C_NOISY);
 
@@ -309,7 +309,7 @@ test("search hit title does not fall back to the snippet", async () => {
             id: "m1",
             stream: "mail",
             record_key: "m1",
-            connection_id: "conn_1",
+            instance_id: "conn_1",
             display_name: "Mail",
             snippet: { text: "<mark>budget</mark> status update" },
           },
@@ -348,7 +348,7 @@ test("fetch returns a declared text field verbatim (no truncation of real docume
   // verbatim and unbounded. This is the contract; do not truncate it.
   const structuredContent = result.structuredContent as {
     [key: string]: unknown;
-    content_ladder?: { id?: string; record_uri?: unknown };
+    content_ladder?: { id?: string; instance_id?: string; record_uri?: unknown };
     data?: unknown;
     id?: string;
     text: string;
@@ -363,7 +363,8 @@ test("fetch returns a declared text field verbatim (no truncation of real docume
   assert.deepEqual(mirrored, structuredDocument);
   assert.ok(contentLadder, "fetch must expose a content ladder");
   assert.equal(contentLadder.record_uri, undefined);
-  assert.equal(contentLadder.id, "conn_1/mail:withtext");
+  assert.equal(contentLadder.id, "withtext");
+  assert.equal(contentLadder.instance_id, "conn_1");
   assert.doesNotMatch(JSON.stringify(contentLadder), PDPP_RECORD);
   assert.equal(mirrored.text.length, 50_000);
   assert.equal(mirrored.id, "mail:withtext");
@@ -383,12 +384,12 @@ test("fetch(fields) projects before rendering the document and preserves source 
 
   const structuredContent = result.structuredContent as {
     data?: unknown;
-    metadata?: { connection_id?: string; stream?: string };
+    metadata?: { instance_id?: string; stream?: string };
     text: string;
   };
   assert.equal(structuredContent.data, undefined);
   assert.equal(structuredContent.metadata?.stream, "mail");
-  assert.equal(structuredContent.metadata?.connection_id, "conn_1");
+  assert.equal(structuredContent.metadata?.instance_id, "conn_1");
   assert.equal(structuredContent.text.includes('"id": "withtext"'), true);
   assert.equal(structuredContent.text.includes('"text"'), false);
   assert.match(structuredContent.text, ID_WITHTEXT);
@@ -444,7 +445,7 @@ test("the no-text record JSON-stringify is far larger than the fallback budget (
     id: "notext",
     stream: "orders",
     line_items: Array.from({ length: 200 }, (_, i) => ({ sku: `sku-${i}`, name: "x".repeat(100), qty: i })),
-    connection_id: "conn_1",
+    instance_id: "conn_1",
   };
   const verbatim = byteLength(JSON.stringify(record, null, 2));
   assert.ok(

@@ -9,10 +9,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { createPdppMcpServer } from "../src/server.ts";
 
-const ID_IS_EXCLUSIVE_WITH_EXPLICIT = /`id` is exclusive with explicit `connection_id`, `stream`, and `record_id`/;
-const MUST_INCLUDE_CONNECTION_ID = /must include connection_id/;
+const ID_IS_EXCLUSIVE_WITH_EXPLICIT = /`id` is exclusive with explicit `instance_id`, `stream`, and `record_id`/;
+const MUST_INCLUDE_CONNECTION_ID = /must include instance_id/;
 const REQUIRES_EITHER_ID_FIELD_PATH =
-  /requires either `id` \+ `field_path` or `connection_id` \+ `stream` \+ `record_id`/;
+  /requires either `id` \+ `field_path` or `instance_id` \+ `stream` \+ `record_id`/;
 const CURSOR_IS_EXCLUSIVE_WITH_OFFSET = /`cursor` is exclusive with `offset_chars`/;
 const Q_IS_EXCLUSIVE_WITH_CURSOR = /`q` is exclusive with `cursor` and `offset_chars`/;
 const BEFORE_CHARS_AND_AFTER_CHARS = /`before_chars` and `after_chars` require `q`/;
@@ -35,7 +35,7 @@ function makeFieldWindowFetch() {
         object: "field_window",
         stream: "orders",
         record_id: "o1",
-        connection_id: url.searchParams.get("connection_id"),
+        instance_id: url.searchParams.get("instance_id"),
         field: { path: url.searchParams.get("field"), type: "string" },
         window: {
           text: "window text",
@@ -100,7 +100,7 @@ test("read_record_field rejects invalid MCP-layer selectors before calling RS", 
       name: "id plus explicit triple",
       arguments: {
         id: "conn_orders/orders:o1",
-        connection_id: "conn_orders",
+        instance_id: "conn_orders",
         stream: "orders",
         record_id: "o1",
         field_path: "text",
@@ -108,13 +108,13 @@ test("read_record_field rejects invalid MCP-layer selectors before calling RS", 
       message: ID_IS_EXCLUSIVE_WITH_EXPLICIT,
     },
     {
-      name: "legacy id without connection_id",
+      name: "legacy id without instance_id",
       arguments: { id: "orders:o1", field_path: "text" },
       message: MUST_INCLUDE_CONNECTION_ID,
     },
     {
       name: "neither id nor full triple",
-      arguments: { connection_id: "conn_orders", stream: "orders", field_path: "text" },
+      arguments: { instance_id: "conn_orders", stream: "orders", field_path: "text" },
       message: REQUIRES_EITHER_ID_FIELD_PATH,
     },
     {
@@ -169,11 +169,50 @@ test("read_record_field accepts a valid self-contained id selector and forwards 
     assert.ok(call, "field-window fetch must be recorded");
     const routeUrl = new URL(call.url);
     assert.equal(routeUrl.pathname, "/v1/streams/orders/records/o1/field-window");
-    assert.equal(routeUrl.searchParams.get("connection_id"), "conn_orders");
+    assert.equal(routeUrl.searchParams.get("instance_id"), "conn_orders");
     assert.equal(routeUrl.searchParams.get("field"), "text");
     assert.equal(routeUrl.searchParams.get("offset_chars"), "4");
   } finally {
     await client.close();
     await server.close();
   }
+});
+
+test("a saved connection_id naming the same handle is accepted; a different one is refused before any RS call", async () => {
+  const { fetch, calls } = makeFieldWindowFetch();
+  const { client } = await connectClient(fetch);
+  const base = { stream: "orders", record_id: "o1", field_path: "text" };
+
+  const aliased = (await client.callTool({
+    name: "read_record_field",
+    arguments: { ...base, connection_id: "conn_orders" },
+  })) as SelectorErrorResult;
+  assert.notEqual(aliased.isError, true);
+  assert.equal(new URL(calls[0]?.url ?? "").searchParams.get("instance_id"), "conn_orders");
+
+  const before = calls.length;
+  const conflicting = (await client.callTool({
+    name: "read_record_field",
+    arguments: { ...base, instance_id: "conn_orders", connection_id: "conn_other" },
+  })) as SelectorErrorResult;
+  assertSelectorError(conflicting, /differ; send instance_id alone/);
+  assert.equal(calls.length, before, "a conflicting selector never reaches the RS");
+});
+
+test("a refused instance_id tells the assistant to search again", async () => {
+  // biome-ignore lint/suspicious/useAwait: async required to satisfy the Promise<Response>-returning fetch contract this fixture implements.
+  const fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: { code: "invalid_request", message: "The record detail request is invalid", param: "instance_id" },
+      }),
+      { status: 400, headers: { "content-type": "application/json" } }
+    );
+  const { client } = await connectClient(fetch as typeof globalThis.fetch);
+  const result = (await client.callTool({
+    name: "read_record_field",
+    arguments: { instance_id: "cin_saved_before_the_change", stream: "orders", record_id: "o1", field_path: "text" },
+  })) as SelectorErrorResult;
+  assert.equal(result.isError, true);
+  assert.match(JSON.stringify(result.content), /search again/i);
 });

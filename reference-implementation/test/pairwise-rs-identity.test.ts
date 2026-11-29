@@ -8,6 +8,7 @@ import {
 	pairwiseOwnerReadMap,
 	parsePairwiseReadSelector,
 	safePairwiseDetailError,
+	withPublicInstanceHandles,
 } from "../server/pairwise-rs-identity.ts";
 
 const ownerBindings = [
@@ -80,4 +81,40 @@ test("record detail errors keep two fixed, caller-actionable messages and hide e
 	const other = safePairwiseDetailError({ code: "connector_invalid", message: "Instance cin_other is broken" });
 	assert.equal(other.message, "Record detail request failed");
 	assert.equal(other.code, "api_error");
+});
+
+test("search hits name the caller's handle: a client loses the stored id, an owner keeps it beside the handle", () => {
+	const handles = new Map([
+		["cin_a", "public-a"],
+		["cin_b", "public-b"],
+	]);
+	const body = {
+		data: [
+			{ id: "r1", connection_id: "cin_a", connector_instance_id: "cin_a", stream: "docs" },
+			{ id: "r2", connection_id: "cin_unbound", stream: "docs" },
+		],
+		meta: { warnings: [{ detail: { connection_id: "cin_b" }, message: "Connection 'cin_b' was skipped." }] },
+	};
+	assert.deepEqual(withPublicInstanceHandles(body, handles, { keepStoredId: false }), {
+		data: [
+			{ id: "r1", instance_id: "public-a", stream: "docs" },
+			{ id: "r2", stream: "docs" },
+		],
+		meta: { warnings: [{ detail: { instance_id: "public-b" }, message: "Connection 'public-b' was skipped." }] },
+	});
+	assert.deepEqual(withPublicInstanceHandles(body.data[0], handles, { keepStoredId: true }), {
+		id: "r1",
+		connection_id: "cin_a",
+		connector_instance_id: "cin_a",
+		instance_id: "public-a",
+		stream: "docs",
+	});
+});
+
+test("a client's granted instance list is published as handles, dropping instances it has no handle for", () => {
+	const handles = new Map([["cin_a", "public-a"]]);
+	assert.deepEqual(
+		withPublicInstanceHandles({ instance_ids: ["cin_a", "cin_x"] }, handles, { keepStoredId: false }),
+		{ instance_ids: ["public-a"] },
+	);
 });

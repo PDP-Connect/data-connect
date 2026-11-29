@@ -111,11 +111,11 @@ test("assertExpandCapabilities: passes silently when stream is unknown in schema
   await assertExpandCapabilities(rs, "unknown_stream", ["rel"], undefined);
 });
 
-test("assertExpandCapabilities: forwards connection_id to schema request", async () => {
-  const seen: Array<{ path: string; query: { connection_id?: string } | undefined }> = [];
+test("assertExpandCapabilities: forwards instance_id to schema request", async () => {
+  const seen: Array<{ path: string; query: { instance_id?: string } | undefined }> = [];
   const rs = {
     // biome-ignore lint/suspicious/useAwait: async required to satisfy the Promise<Response>-returning fetch/getJson contract this fixture implements; a synchronous return type is not assignable to the caller's injected dependency.
-    getJson: async (path: string, opts: { query?: { connection_id?: string } } = {}) => {
+    getJson: async (path: string, opts: { query?: { instance_id?: string } } = {}) => {
       seen.push({ path, query: opts.query });
       return {
         ok: true,
@@ -130,7 +130,7 @@ test("assertExpandCapabilities: forwards connection_id to schema request", async
   } as unknown as RsClient;
   await assertExpandCapabilities(rs, "transactions", ["account"], "conn_chase");
   assert.equal(seen.length, 1);
-  assert.equal(seen[0]?.query?.connection_id, "conn_chase", "connection_id must be forwarded to schema call");
+  assert.equal(seen[0]?.query?.instance_id, "conn_chase", "instance_id must be forwarded to schema call");
 });
 
 // ── Integration tests via MCP client ─────────────────────────────────────────

@@ -12,6 +12,33 @@ import { runSearchIndexDirtyReconcileRound } from "../../server/search-index-rec
 import { createSqliteConnectorInstanceStore } from "../../server/stores/connector-instance-store.ts"
 
 const CONNECTIONS = ["cin_mcp_contract_a", "cin_mcp_contract_b"]
+
+// A client names a seeded instance by the public handle its token was issued, never by the stored id.
+export function storedOf(handle: string): string {
+  const row = getDb()
+    .prepare("SELECT DISTINCT internal_id FROM pairwise_identity_handles WHERE kind = 'instance' AND handle = ?")
+    .get(handle) as { internal_id: string } | undefined
+  assert(row, `no stored instance for handle ${handle}`)
+  return row.internal_id
+}
+
+// Package children are discovered by stored id; a read names its instance by handle.
+function grantKey(id: string): string {
+  return CONNECTIONS.includes(id) ? id : storedOf(id)
+}
+
+// Saved sessions carry live handles; the seeded stored ids stand for their handles.
+export function asHandle(id: string): string {
+  return CONNECTIONS.includes(id) ? handleOf(id) : id
+}
+
+export function handleOf(storedId: string): string {
+  const rows = getDb()
+    .prepare("SELECT DISTINCT handle FROM pairwise_identity_handles WHERE kind = 'instance' AND internal_id = ?")
+    .all(storedId) as Array<{ handle: string }>
+  assert(rows.length === 1 && rows[0], `expected one public handle for ${storedId}, got ${rows.length}`)
+  return rows[0].handle
+}
 export const LONG_TEXT = `Contract pasta order 1 and Contract pasta order 2. Café 🍝 data must survive hosted MCP fetch and bounded field reads. A hosted MCP connector must preserve the full record text across search, fetch, and bounded field reads. ${"Compatibility fixture. ".repeat(90)}`
 
 type JsonObject = Record<string, unknown>
@@ -689,7 +716,11 @@ function contentTextMode(result: JsonObject): string {
   return "non-empty-model-visible-text"
 }
 
-export function assertFetchedHandle(handle: string, data: JsonObject): void {
+export function assertFetchedHandle(
+  handle: string,
+  data: JsonObject,
+  handleForStored: (storedId: string) => string = handleOf
+): void {
   let connectionId = connectionIdForRecordHandle(handle)
   let recordId = handle.split(":").at(-1)
   if (handle.startsWith("pdpp://record/")) {
@@ -707,7 +738,7 @@ export function assertFetchedHandle(handle: string, data: JsonObject): void {
     data.id === (handle.startsWith("pdpp://record/") ? handle : `${connectionId}/documents:${recordId}`),
     "saved handle resolved to a different record identity")
   const match = recordId?.match(/^record-(\d+)(-page)?$/)
-  assert(match && connectionId === CONNECTIONS[Number(match[1]) - 1],
+  assert(match && connectionId === handleForStored(CONNECTIONS[Number(match[1]) - 1]!),
     "saved handle does not identify a seeded record")
   assert(data.title === `Contract pasta order ${match[1]}` &&
     typeof data.text === "string" && data.text.includes(LONG_TEXT),
@@ -744,10 +775,14 @@ export function assertWindowContinuation(first: JsonObject, next: JsonObject): v
 
 function assertFieldRead(args: JsonObject, result: JsonObject): JsonObject {
   const handle = String(args.id)
-  const connectionId = connectionIdForRecordHandle(handle)
-  const recordId = handle.startsWith("pdpp://record/")
-    ? object(JSON.parse(Buffer.from(decodeURIComponent(handle.slice("pdpp://record/".length)), "base64url").toString("utf8"))).record_id
-    : handle.split(":").at(-1)
+  // A content ladder names the record by `{ id: key, instance_id, stream }`; saved sessions use one `id` handle.
+  const tuple = typeof args.instance_id === "string"
+  const connectionId = tuple ? String(args.instance_id) : connectionIdForRecordHandle(handle)
+  const recordId = tuple
+    ? handle
+    : handle.startsWith("pdpp://record/")
+      ? object(JSON.parse(Buffer.from(decodeURIComponent(handle.slice("pdpp://record/".length)), "base64url").toString("utf8"))).record_id
+      : handle.split(":").at(-1)
   const data = object(result.structuredContent)
   const record = object(data.record)
   assert(record.connection_id === connectionId && record.record_id === recordId && record.stream === "documents",
@@ -799,7 +834,7 @@ export function isEmptyAmbiguityRefusal(read: JsonObject): boolean {
 
 export function seededMembershipCount(uri: string): number {
   const connectionId = connectionIdForResourceUri(uri)
-  return connectionId && CONNECTIONS.includes(connectionId) ? 1 : 0
+  return connectionId && CONNECTIONS.some(stored => handleOf(stored) === connectionId) ? 1 : 0
 }
 
 function connectionIdForResourceUri(uri: string): string | undefined {
@@ -956,6 +991,35 @@ export async function replay(
     return result
   }
 
+  // Ids saved before handles were issued name a stored instance. They are refused with a hint to
+  // search again, never resolved; the rest of the session then runs on live handles.
+  const staleIds = storedIds && JSON.stringify(storedIds).includes("cin_mcp_contract_") ? storedIds : undefined
+  let staleRefusals: JsonObject[] | null = null
+  if (staleIds) {
+    storedIds = undefined
+    staleRefusals = []
+    const refusedText = (value: unknown): boolean => {
+      const text = JSON.stringify(value)
+      return text.includes("search again") && !text.includes(LONG_TEXT.slice(0, 40))
+    }
+    for (const id of (staleIds.fetchIds ?? []) as string[]) {
+      const result = await call("fetch", { id }, true)
+      assert(result.isError === true && refusedText(result), `stored id was not refused with a hint: ${id}`)
+      staleRefusals.push({ tool: "fetch", id })
+    }
+    for (const id of (staleIds.readIds ?? []) as string[]) {
+      const result = await call("read_record_field", { id, field_path: "text", limit_chars: 40 }, true)
+      assert(result.isError === true && refusedText(result), `stored id was not refused with a hint: ${id}`)
+      staleRefusals.push({ tool: "read_record_field", id })
+    }
+    for (const uri of [...((staleIds.recordUris ?? []) as string[]), ...((staleIds.fieldWindowUris ?? []) as string[])]) {
+      const read = resultOf((await rpc(baseUrl, token, { id: 9, jsonrpc: "2.0", method: "resources/read", params: { uri } }, sessionId)).body)
+      assert(refusedText(read), `stored resource URI was not refused with a hint: ${uri}`)
+      staleRefusals.push({ tool: "resources/read", uri })
+    }
+    assert(staleRefusals.length > 0, "base captured no stored ids to refuse")
+  }
+
   let discoveryGrantIds: string[] = []
   let grantIdByConnection = new Map<string, string>()
   let grantIdsByConnection = new Map<string, string[]>()
@@ -1048,12 +1112,12 @@ export async function replay(
   const capturedConnectionIds = Array.isArray(storedIds?.connectionIds)
     ? (storedIds.connectionIds as string[])
     : []
-  const scopedConnection = capturedConnectionIds[0] ?? CONNECTIONS[0]
+  const scopedConnection = asHandle((capturedConnectionIds[0] ?? CONNECTIONS[0])!)
   assert(scopedConnection, "fixture session requires a scoped connection")
   const firstGrantId = discoveryGrantIds[0]
   const packageArgs = (connectionId = scopedConnection): JsonObject =>
     tokenKind === "package" && discoveryGrantIds.length
-      ? { grant_id: grantIdByConnection.get(connectionId) ?? firstGrantId }
+      ? { grant_id: grantIdByConnection.get(grantKey(connectionId)) ?? firstGrantId }
       : {}
   const searchArgs = object(storedIds?.searchArgs)
   const search = await call("search", {
@@ -1139,7 +1203,7 @@ export async function replay(
     const connectionId = connectionIdForResourceUri(uri)
     return tokenKind === "package" && isEmptyAmbiguityRefusal(read) &&
       seededMembershipCount(uri) > 1 &&
-      !!connectionId && (grantIdsByConnection.get(connectionId)?.length ?? 0) > 1
+      !!connectionId && (grantIdsByConnection.get(grantKey(connectionId))?.length ?? 0) > 1
   }
   const resourceContents = resourceRead.contents as JsonObject[]
   assert(
@@ -1482,8 +1546,10 @@ export async function replay(
   assert(fetchIds.length > 0, "base capture produced zero fetch ids")
   const windowRequests = windowArgs.map(args => {
     const id = typeof args.id === "string" ? args.id : scopedConnection
+    // A ladder's args name the record by key and the instance beside it; a saved id carries both in one string.
+    const instance = typeof args.instance_id === "string" ? args.instance_id : connectionIdForRecordHandle(id)
     return {
-      ...packageArgs(connectionIdForRecordHandle(id) ?? scopedConnection),
+      ...packageArgs(instance ?? scopedConnection),
       ...args,
     }
   })
@@ -1501,7 +1567,10 @@ export async function replay(
     }
     if (!value || typeof value !== "object") return
     for (const [key, child] of Object.entries(value as JsonObject)) {
-      if (key === "connection_id" && typeof child === "string")
+      if (
+        (key === "connection_id" || key === "instance_id") &&
+        typeof child === "string"
+      )
         connectionIds.add(child)
       if (typeof child === "string" && child.startsWith("pdpp://record/"))
         recordUris.add(child)
@@ -1622,10 +1691,10 @@ export async function replay(
     for (const oldUri of resourceUris) {
       const connectionId = connectionIdForResourceUri(oldUri)
       const grantId = connectionId
-        ? grantIdByConnection.get(connectionId)
+        ? grantIdByConnection.get(grantKey(connectionId))
         : null
       const grantIds = connectionId
-        ? (grantIdsByConnection.get(connectionId) ?? [])
+        ? (grantIdsByConnection.get(grantKey(connectionId)) ?? [])
         : []
       const template = oldUri.startsWith("pdpp://field-window/")
         ? fieldWindowTemplate
@@ -1674,7 +1743,7 @@ export async function replay(
       const errorCode = object(error).code
       const connectionId = connectionIdForResourceUri(uri)
       const matchingGrantIds = connectionId
-        ? (grantIdsByConnection.get(connectionId) ?? [])
+        ? (grantIdsByConnection.get(grantKey(connectionId)) ?? [])
         : []
       assert(
         typeof errorCode === "string" &&
@@ -1737,12 +1806,13 @@ export async function replay(
         ((fetched.structuredContent as JsonObject).metadata ?? {}) as JsonObject
       ).connection_id,
       queryRecordConnectionId:
-        records[0]?.connection_id ??
-        (records[0]?.source as JsonObject | undefined)?.connection_id ??
+        records[0]?.instance_id ??
+        (records[0]?.source as JsonObject | undefined)?.instance_id ??
         null,
       schemaKeys: Object.keys(schemaData).sort(),
       searchResultKeys: Object.keys(hit).sort(),
       searchedFetchId: hit.id,
+      ...(staleRefusals ? { staleRefusals } : {}),
       storedIds: storedIds ?? {
         connectionIds: [
           ...new Set([...capturedConnectionIds, ...connectionIds]),

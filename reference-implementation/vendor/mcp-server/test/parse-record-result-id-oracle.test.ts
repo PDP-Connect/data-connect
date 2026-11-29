@@ -10,7 +10,7 @@ const { parseRecordResultId } = __internal;
 
 test("parseRecordResultId parses self-contained result ids", () => {
   assert.deepEqual(parseRecordResultId("conn_a/orders:o1"), {
-    connectionId: "conn_a",
+    instanceId: "conn_a",
     stream: "orders",
     recordId: "o1",
   });
@@ -18,7 +18,7 @@ test("parseRecordResultId parses self-contained result ids", () => {
 
 test("parseRecordResultId parses legacy stream record ids", () => {
   assert.deepEqual(parseRecordResultId("orders:o1"), {
-    connectionId: null,
+    instanceId: null,
     stream: "orders",
     recordId: "o1",
   });
@@ -31,14 +31,14 @@ test("parseRecordResultId parses canonical record resource uris", () => {
       JSON.stringify({
         v: 1,
         kind: "record",
-        connection_id: "conn_a",
+        instance_id: "conn_a",
         stream: "orders",
         record_id: "o1",
       })
     ).toString("base64url");
 
   assert.deepEqual(parseRecordResultId(id), {
-    connectionId: "conn_a",
+    instanceId: "conn_a",
     stream: "orders",
     recordId: "o1",
   });
@@ -48,7 +48,7 @@ test("parseRecordResultId falls back to embedded result grammar in record uris",
   const id = `pdpp://record/${encodeURIComponent("conn_a/orders:o1")}`;
 
   assert.deepEqual(parseRecordResultId(id), {
-    connectionId: "conn_a",
+    instanceId: "conn_a",
     stream: "orders",
     recordId: "o1",
   });

@@ -15,8 +15,8 @@ const PDPP_SCHEMA_CONNECTORS_STREAMS = /PDPP schema: connectors=1 streams=1/;
 const STREAM_NAME_CONVERSATIONS = /stream name="conversations"/;
 const CONNECTOR_KEY_CLAUDE_CODE = /connector_key="claude-code"/;
 const DISPLAY_NAME_CLAUDE_CODE = /display_name="Claude Code"/;
-const CONNECTIONS_CONNECTION_ID_CONN_WORK = /connections=\{connection_id:conn_work,display_name:Work_Claude\}/;
-const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema\(stream, connection_id\?\) for per-field capability flags/;
+const CONNECTIONS_CONNECTION_ID_CONN_WORK = /connections=\{instance_id:conn_work,display_name:Work_Claude\}/;
+const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema\(stream, instance_id\?\) for per-field capability flags/;
 const ID_T_STRING_EQ = /id\[t=string,eq\]/;
 const T_STRING = /t=string/;
 const EQ = /(^|,)eq(,|$)/;
@@ -44,7 +44,7 @@ const PASTA_ORDER = /Pasta order /;
 const SEARCH_HIT = /search: 1 hit/i;
 const NEXT_CURSOR_SEARCH_CURSOR_PAGE = /next_cursor="search_cursor_page_2"/;
 const ID_CONN_ORDERS_ORDERS_O = /id=conn_orders\/orders:o2/;
-const CONNECTION_ID = /connection_id=/;
+const CONNECTION_ID = /instance_id=/;
 const PASTA_ORDER_2 = /Pasta order/;
 const STRUCTUREDCONTENT = /structuredContent/;
 const EVIDENCE_EXCERPTS = /Evidence excerpts:/;
@@ -106,6 +106,7 @@ interface LadderRecord {
   binary_fields?: LadderField[];
   field_windows?: LadderField[];
   id?: string;
+  instance_id?: string;
   json_fields?: LadderField[];
   record_uri?: unknown;
 }
@@ -160,7 +161,7 @@ function makeFakeRs() {
         id: "o2",
         title: "Order o2",
         url: "https://merchant.test/o2",
-        connection_id: "conn_orders",
+        instance_id: "conn_orders",
         display_name: "Merchant orders",
         snippet: { field: "text", text: "Pasta order for $99." },
         evidence_excerpts: [
@@ -182,7 +183,7 @@ function makeFakeRs() {
     title: "Order o2",
     text: "Pasta order for $99.",
     url: "https://merchant.test/o2",
-    connection_id: "conn_orders",
+    instance_id: "conn_orders",
     display_name: "Merchant orders",
     metadata: { amount: 99 },
   };
@@ -195,12 +196,12 @@ function makeFakeRs() {
       title: "Redactable developer ODCs",
       content: "Jeremy and I had a call with Redactable yesterday and I was so unimpressed.",
       url: "https://chatgpt.test/c/c1",
-      connection_id: "conn_chatgpt",
+      instance_id: "conn_chatgpt",
       connector_key: "chatgpt",
       display_name: "ChatGPT - user@example.com",
     },
     emitted_at: "2026-04-19T07:16:43.755Z",
-    connection_id: "conn_chatgpt",
+    instance_id: "conn_chatgpt",
     connector_instance_id: "conn_chatgpt",
     display_name: "ChatGPT - user@example.com",
   };
@@ -210,7 +211,7 @@ function makeFakeRs() {
     text: "A Slack message without an explicit title.",
     sent_at: "2026-04-20T14:23:13.467Z",
     emitted_at: "2026-06-09T00:00:00.000Z",
-    connection_id: "conn_slack",
+    instance_id: "conn_slack",
     connector_key: "slack",
     display_name: "Acme Slack",
   };
@@ -354,7 +355,7 @@ function makeFakeRs() {
               id: "m1",
               sent_at: "2026-04-20T14:23:13.467Z",
               emitted_at: "2026-06-09T00:00:00.000Z",
-              connection_id: "conn_slack",
+              instance_id: "conn_slack",
               connector_key: "slack",
               display_name: "Acme Slack",
               snippet: { text: "A Slack message without an explicit title." },
@@ -370,7 +371,7 @@ function makeFakeRs() {
               id: "m2",
               data: { sent_at: "2026-04-08T16:57:06.018Z" },
               emitted_at: "2026-04-20T14:23:13.467Z",
-              connection_id: "conn_slack",
+              instance_id: "conn_slack",
               connector_key: "slack",
               display_name: "Acme Slack",
               snippet: { text: "A nested Slack message without an explicit title." },
@@ -448,7 +449,7 @@ function makeDiscoveryFakeRs() {
             {
               object: "stream_metadata",
               name: "conversations",
-              granted_connections: [{ connection_id: "conn_work", display_name: "Work Claude" }],
+              granted_connections: [{ instance_id: "conn_work", display_name: "Work Claude" }],
               field_capabilities: {
                 id: fieldCapability({ type: "string", exact: true }),
                 created_at: fieldCapability({
@@ -473,12 +474,12 @@ function makeDiscoveryFakeRs() {
         object: "stream",
         name: "conversations",
         record_count: 12,
-        connection_id: "conn_work",
+        instance_id: "conn_work",
         display_name: "Work Claude",
         source: {
           grant_id: "grant_pkg_1",
           connector_key: "claude-code",
-          connection_id: "conn_work",
+          instance_id: "conn_work",
           display_name: "Work Claude",
         },
       },
@@ -486,12 +487,12 @@ function makeDiscoveryFakeRs() {
         object: "stream",
         name: "messages",
         record_count: 5,
-        connection_id: "conn_personal",
+        instance_id: "conn_personal",
         display_name: "Personal Claude",
         source: {
           grant_id: "grant_pkg_2",
           connector_key: "claude-code",
-          connection_id: "conn_personal",
+          instance_id: "conn_personal",
           display_name: "Personal Claude",
         },
       },
@@ -647,7 +648,7 @@ test("discovery tools include parseable stream and schema facts in text content"
   assert.equal(compactStream.field_capabilities, undefined, "global schema is an index, not field detail");
   assert.deepEqual(
     compactConnector.granted_connections,
-    [{ connection_id: "conn_work", display_name: "Work Claude" }],
+    [{ instance_id: "conn_work", display_name: "Work Claude" }],
     "compact schema must preserve shared connection identity at connector level"
   );
   assert.equal(
@@ -721,13 +722,15 @@ test("query_records forwards supported query params", async () => {
   assert.match(text, RECORD_ID_O_AMOUNT_2);
   const scoped = await client.callTool({
     name: "query_records",
-    arguments: { stream: "orders", connection_id: "conn_orders", limit: 2 },
+    arguments: { stream: "orders", instance_id: "conn_orders", limit: 2 },
   });
   const scopedLadder = contentLadder(scoped);
   assert.equal(scopedLadder.kind, "record_set");
   const scopedLadderRecord = scopedLadder.records?.[0];
   assert.ok(scopedLadderRecord, "content ladder must include at least one record");
-  assert.equal(scopedLadderRecord.id, "conn_orders/orders:o1");
+  // The ladder names the record by its key plus the caller's instance handle and stream.
+  assert.equal(scopedLadderRecord.id, "o1");
+  assert.equal(scopedLadderRecord.instance_id, "conn_orders");
   assert.equal(scopedLadderRecord.record_uri, undefined);
   assert.doesNotMatch(JSON.stringify(scopedLadder), PDPP_RECORD);
 
@@ -747,7 +750,7 @@ test("query_records keeps binary fields metadata-only in text previews and conte
   const { client, server } = await connectClient(fetch);
   const result = await client.callTool({
     name: "query_records",
-    arguments: { stream: "media", connection_id: "conn_media", limit: 1 },
+    arguments: { stream: "media", instance_id: "conn_media", limit: 1 },
   });
 
   assert.equal(result.isError, undefined);
@@ -757,7 +760,8 @@ test("query_records keeps binary fields metadata-only in text previews and conte
   assert.doesNotMatch(text, QUJDQUJDQUJDQUJD);
   const ladderRecord = contentLadder(result).records?.[0];
   assert.ok(ladderRecord, "content ladder must include at least one record");
-  assert.equal(ladderRecord.id, "conn_media/media:img1");
+  assert.equal(ladderRecord.id, "img1");
+  assert.equal(ladderRecord.instance_id, "conn_media");
   assert.equal(ladderRecord.binary_fields?.length, 2);
   assert.equal(ladderRecord.binary_fields?.[0]?.field_path, "image_blob");
   assert.equal(ladderRecord.binary_fields?.[0]?.mime_type, "image/png");
@@ -892,6 +896,7 @@ test("search tool forwards q and returns hits", async () => {
       url: "https://merchant.test/o2",
       stream: "orders",
       record_key: "o2",
+      instance_id: "conn_orders",
       connection_id: "conn_orders",
       display_name: "Merchant orders",
       snippet: "Pasta order for $99.",
@@ -934,7 +939,8 @@ test("search tool forwards q and returns hits", async () => {
   assert.equal(ladder.kind, "search_results");
   const ladderRecord = ladder.records?.[0] as (LadderRecord & { evidence_excerpts?: SearchHitEvidence[] }) | undefined;
   assert.ok(ladderRecord, "content ladder must include at least one record");
-  assert.equal(ladderRecord.id, "conn_orders/orders:o2");
+  assert.equal(ladderRecord.id, "o2");
+  assert.equal(ladderRecord.instance_id, "conn_orders");
   assert.equal(ladderRecord.record_uri, undefined);
   assert.equal(
     ladderRecord.field_windows?.some((field) => field.resource_uri),
@@ -1019,7 +1025,7 @@ test("fetch tool returns ChatGPT-compatible document shape", async () => {
     content_ladder?: LadderRecord;
     data?: unknown;
     id?: string;
-    metadata?: { amount?: number; connection_id?: string; display_name?: string };
+    metadata?: { amount?: number; instance_id?: string; display_name?: string };
     text?: string;
     title?: string;
     url?: string;
@@ -1040,10 +1046,11 @@ test("fetch tool returns ChatGPT-compatible document shape", async () => {
   );
   assert.ok(ladder, "fetch must expose a content ladder");
   assert.equal(ladder.record_uri, undefined);
-  assert.equal(ladder.id, "conn_orders/orders:o2");
+  assert.equal(ladder.id, "o2");
+  assert.equal(ladder.instance_id, "conn_orders");
   assert.doesNotMatch(JSON.stringify(ladder), PDPP_RECORD);
-  const mirroredMetadata = mirrored.metadata as { connection_id?: string; display_name?: string } | undefined;
-  assert.equal(mirroredMetadata?.connection_id, "conn_orders");
+  const mirroredMetadata = mirrored.metadata as { instance_id?: string; display_name?: string } | undefined;
+  assert.equal(mirroredMetadata?.instance_id, "conn_orders");
   assert.equal(mirroredMetadata?.display_name, "Merchant orders");
   assert.ok(calls.some((entry) => entry.url.endsWith("/v1/streams/orders/records/o2")));
 
@@ -1057,7 +1064,7 @@ test("fetch content text mirrors document JSON for hosts that hide structured ou
 
   const result = await client.callTool({
     name: "fetch",
-    arguments: { id: "conversations:c1", connection_id: "conn_chatgpt" },
+    arguments: { id: "conversations:c1", instance_id: "conn_chatgpt" },
   });
 
   assert.equal(result.isError, undefined);
@@ -1080,12 +1087,13 @@ test("fetch content text mirrors document JSON for hosts that hide structured ou
   assert.deepEqual(text, structuredDocument);
   assert.ok(ladder, "fetch must expose a content ladder");
   assert.equal(ladder.record_uri, undefined);
-  assert.equal(ladder.id, "conn_chatgpt/conversations:c1");
+  assert.equal(ladder.id, "c1");
+  assert.equal(ladder.instance_id, "conn_chatgpt");
   assert.doesNotMatch(JSON.stringify(ladder), PDPP_RECORD);
   const textMetadata = text.metadata as
-    | { connection_id?: string; connector_key?: string; display_name?: string }
+    | { instance_id?: string; connector_key?: string; display_name?: string }
     | undefined;
-  assert.equal(textMetadata?.connection_id, "conn_chatgpt");
+  assert.equal(textMetadata?.instance_id, "conn_chatgpt");
   assert.equal(textMetadata?.connector_key, "chatgpt");
   assert.equal(textMetadata?.display_name, "ChatGPT - user@example.com");
   assert.match(text.text as string, JEREMY_AND_I_HAD_A);
@@ -1100,7 +1108,7 @@ test("fetch fallback title uses source identity and authored timestamp", async (
 
   const result = await client.callTool({
     name: "fetch",
-    arguments: { id: "messages:m1", connection_id: "conn_slack" },
+    arguments: { id: "messages:m1", instance_id: "conn_slack" },
   });
 
   assert.equal(result.isError, undefined);
@@ -1126,7 +1134,7 @@ test("search to fetch journey is executable from model-visible text alone", asyn
   assert.equal(id, "conn_orders/orders:o2");
 
   // The id is the ONLY handle the model carries between tools — no separate
-  // connection_id argument (the live ChatGPT failure mode this guards).
+  // instance_id argument (the live ChatGPT failure mode this guards).
   const fetchResult = await client.callTool({
     name: "fetch",
     arguments: { id },
@@ -1135,13 +1143,13 @@ test("search to fetch journey is executable from model-visible text alone", asyn
 
   assert.equal(fetchText.id, "conn_orders/orders:o2");
   assert.equal(fetchText.title, "Order o2");
-  assert.equal(fetchText.metadata.connection_id, "conn_orders");
+  assert.equal(fetchText.metadata.instance_id, "conn_orders");
   assert.equal(fetchText.text, "Pasta order for $99.");
 
   // The embedded connection scope reaches the RS as the canonical query param.
   const recordCall = calls.find((entry) => entry.url.includes("/v1/streams/orders/records/o2"));
   assert.ok(recordCall, "record fetch must be recorded");
-  assert.equal(new URL(recordCall.url).searchParams.get("connection_id"), "conn_orders");
+  assert.equal(new URL(recordCall.url).searchParams.get("instance_id"), "conn_orders");
 
   await client.close();
   await server.close();
@@ -1188,7 +1196,7 @@ test("read_record_field reads bounded windows and advertises adjacent cursors", 
   const routeCall = calls.find((call) => call.url.includes("/v1/streams/orders/records/o2/field-window"));
   assert.ok(routeCall, "read_record_field must call the RS field-window route");
   const routeUrl = new URL(routeCall.url);
-  assert.equal(routeUrl.searchParams.get("connection_id"), "conn_orders");
+  assert.equal(routeUrl.searchParams.get("instance_id"), "conn_orders");
   assert.equal(routeUrl.searchParams.get("field"), "text");
   assert.equal(routeUrl.searchParams.get("limit_chars"), "12");
 
@@ -1242,7 +1250,7 @@ test("read_record_field rejects mixed identity before calling RS", async () => {
   const before = calls.length;
   const result = await client.callTool({
     name: "read_record_field",
-    arguments: { id: "conn_orders/orders:o2", connection_id: "conn_orders", field_path: "text" },
+    arguments: { id: "conn_orders/orders:o2", instance_id: "conn_orders", field_path: "text" },
   });
 
   assert.equal(result.isError, true);
@@ -1310,7 +1318,7 @@ test("record resource uri is readable through resources/read for capable clients
   const resourceCall = calls.slice(before).find((call) => call.url.includes("/v1/streams/orders/records/o2"));
   assert.ok(resourceCall, "record resource read must call record detail route");
   const resourceUrl = new URL(resourceCall.url);
-  assert.equal(resourceUrl.searchParams.get("connection_id"), "conn_orders");
+  assert.equal(resourceUrl.searchParams.get("instance_id"), "conn_orders");
 
   await server.close();
 });
@@ -1322,7 +1330,7 @@ test("canonical base64url pdpp://record URI is accepted by read_record_field, fe
   // out of search results, so all three model-callable continuations must take
   // it directly. (Live blocker B2.)
   const recordUri = __internal.encodeResourceUri("record", {
-    connection_id: "conn_orders",
+    instance_id: "conn_orders",
     stream: "orders",
     record_id: "o2",
   });
@@ -1342,7 +1350,7 @@ test("canonical base64url pdpp://record URI is accepted by read_record_field, fe
   assert.match(firstText(fieldResult), PASTA_ORDER_2);
   const fieldCall = calls.find((call) => call.url.includes("/v1/streams/orders/records/o2/field-window"));
   assert.ok(fieldCall, "read_record_field must resolve the base64url URI to the field-window route");
-  assert.equal(new URL(fieldCall.url).searchParams.get("connection_id"), "conn_orders");
+  assert.equal(new URL(fieldCall.url).searchParams.get("instance_id"), "conn_orders");
 
   // fetch takes the canonical URI as `id`.
   const fetchResult = await client.callTool({
@@ -1362,11 +1370,11 @@ test("canonical base64url pdpp://record URI is accepted by read_record_field, fe
 
 test("parseRecordResultId accepts canonical base64url, plain self-contained URI, and bare id", () => {
   const canonical = __internal.encodeResourceUri("record", {
-    connection_id: "conn_orders",
+    instance_id: "conn_orders",
     stream: "orders",
     record_id: "o2",
   });
-  const expected = { connectionId: "conn_orders", stream: "orders", recordId: "o2" };
+  const expected = { instanceId: "conn_orders", stream: "orders", recordId: "o2" };
   assert.deepEqual(__internal.parseRecordResultId(canonical), expected);
   assert.deepEqual(__internal.parseRecordResultId("pdpp://record/conn_orders%2Forders%3Ao2"), expected);
   assert.deepEqual(__internal.parseRecordResultId("conn_orders/orders:o2"), expected);

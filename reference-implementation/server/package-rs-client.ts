@@ -101,7 +101,6 @@ interface TypedErrorOptions {
   unavailableChildren?: Array<{ child: PackageChild; error: { code?: string; message?: string; status?: number } }>;
 }
 interface SourceTag {
-  connection_id: string | null;
   connector_id: string | null;
   connector_key: string | null;
   display_name?: string;
@@ -306,9 +305,53 @@ class PackageRsClient {
     return url.toString();
   }
 
+  /**
+   * A public `instance_id` handle is meaningful only to the child grant that issued it, and the
+   * package holds the stored ids, not the handles. Ask each child that could hold the instance in
+   * turn; a child that does not know the handle answers not_found and the next one is tried.
+   */
+  async firstChildHoldingInstance(
+    query: QueryParams,
+    streamNames: string[],
+    call: (child: PackageChild) => Promise<PackageRsResponse>
+  ): Promise<PackageRsResponse> {
+    const sourceId = sourceIdFromQuery(query);
+    let notFound: PackageRsResponse | null = null;
+    for (const child of this.children) {
+      if (sourceId && child.member.source?.id !== sourceId) {
+        continue;
+      }
+      if (streamNames.length > 0 && grantedInstanceIds(child.member, streamNames).size === 0) {
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: children are asked one at a time so a handle is only sent on after the previous child refused it.
+      const result = await call(child);
+      if (result.ok || result.error.code !== "not_found") {
+        return result;
+      }
+      notFound ??= result;
+    }
+    return (
+      notFound ??
+      typedError(
+        "not_found",
+        `instance_id "${String(query.instance_id)}" is not part of the selected package source and stream`,
+        this.children
+      )
+    );
+  }
+
   // -------- fanout strategies --------
 
   async fanoutSchema({ query, headers }: RequestOptions): Promise<PackageRsResponse> {
+    if (query?.instance_id) {
+      return this.firstChildHoldingInstance(query, queryStringValues(query.stream), async (child) =>
+        mergeSchemaEnvelopes(
+          [child],
+          [await child.client.getJson("/v1/schema", rsRequestOptions({ headers, query: stripPackageSelectors(query) }))]
+        )
+      );
+    }
     if (query?.connection_id) {
       const selected = this.selectChildOrError(query.connection_id, {
         sourceId: sourceIdFromQuery(query),
@@ -389,6 +432,11 @@ class PackageRsClient {
   }
 
   async fanoutStreams({ query, headers }: RequestOptions): Promise<PackageRsResponse> {
+    if (query?.instance_id) {
+      return this.firstChildHoldingInstance(query, [], (child) =>
+        child.client.getJson("/v1/streams", rsRequestOptions({ headers, query: stripPackageSelectors(query) }))
+      );
+    }
     // If caller scoped to one connection_id, route to that child only.
     if (query?.connection_id) {
       const selected = this.selectChildOrError(query.connection_id, {
@@ -410,6 +458,11 @@ class PackageRsClient {
   }
 
   async fanoutSearch(path: string, { query, headers }: RequestOptions): Promise<PackageRsResponse> {
+    if (query?.instance_id) {
+      return this.firstChildHoldingInstance(query, requestedStreamsFromQuery(query), (child) =>
+        child.client.getJson(path, rsRequestOptions({ headers, query: stripPackageSelectors(query) }))
+      );
+    }
     if (query?.connection_id) {
       const selected = this.selectChildOrError(query.connection_id, {
         sourceId: sourceIdFromQuery(query),
@@ -438,6 +491,11 @@ class PackageRsClient {
     path: string,
     opts: RequestOptions
   ): Promise<PackageRsResponse> {
+    if (method === "GET" && opts.query?.instance_id) {
+      return this.firstChildHoldingInstance(opts.query, queryStringValues(streamNameFromPath(path)), (holder) =>
+        holder.client.getJson(path, rsRequestOptions({ ...opts, query: stripPackageSelectors(opts.query) }))
+      );
+    }
     const child = await this.resolveChildOrError(path, opts);
     if ("error" in child) {
       return child.error;
@@ -459,6 +517,11 @@ class PackageRsClient {
   }
 
   async sourceRequiredRaw(_method: "GET", path: string, opts: RequestOptions): Promise<PackageRsResponse> {
+    if (opts.query?.instance_id) {
+      return this.firstChildHoldingInstance(opts.query, queryStringValues(streamNameFromPath(path)), (holder) =>
+        holder.client.getRaw(path, rsRequestOptions({ ...opts, query: stripPackageSelectors(opts.query) }))
+      );
+    }
     const child = await this.resolveChildOrError(path, opts);
     if ("error" in child) {
       return child.error;
@@ -479,7 +542,7 @@ class PackageRsClient {
     }
     return {
       error: await this.ambiguousConnectionError(
-        "This hosted MCP package contains multiple sources. Pass `connection_id` to select one. Use `schema` to discover available connections."
+        "This hosted MCP package contains multiple sources. Pass `instance_id` to select one. Use `schema` to discover available connections."
       ),
     };
   }
@@ -808,7 +871,6 @@ function emptySearchResponse(): PackageRsResponse {
 function memberSourceTag(member: PackageRsMember): SourceTag {
   const connectorKey = member.source?.id ?? null;
   return {
-    connection_id: member.connection_id ?? null,
     connector_id: connectorKey,
     connector_key: connectorKey,
     grant_id: member.grant_id,
@@ -821,7 +883,6 @@ function availableConnectionsList(
   { limit = Number.POSITIVE_INFINITY }: { limit?: number } = {}
 ): JsonRow[] {
   return children.slice(0, limit).map(({ member }) => ({
-    connection_id: member.connection_id ?? null,
     connector_key: member.source?.id ?? null,
     grant_id: member.grant_id,
     ...(member.source?.display_name ? { display_name: member.source.display_name } : {}),
@@ -963,7 +1024,7 @@ function aggregateSchemaChildEnvelope(aggregate: SchemaAggregate, envelope: Sche
       aggregate.streams.push({ ...entry.stream, source: envelope.sourceTag });
     }
     for (const connection of entry.connections) {
-      const key = `${connection?.connection_id ?? ""}::${envelope.member.grant_id}`;
+      const key = `${connection?.instance_id ?? ""}::${envelope.member.grant_id}`;
       if (aggregate.seenConnection.has(key)) {
         continue;
       }
@@ -1208,7 +1269,7 @@ function decorateSearchHitWithSource(hit: SearchHit, fallbackSource: SourceTag):
   const source = isRecord(hit.source) ? { ...fallbackSource, ...hit.source } : fallbackSource;
   return {
     ...hit,
-    connection_id: firstNonEmptyString(hit.connection_id, hit.connector_instance_id, source.connection_id),
+    instance_id: firstNonEmptyString(hit.instance_id),
     connector_key: firstNonEmptyString(hit.connector_key, hit.connector_id, source.connector_key, source.connector_id),
     source,
     ...(firstNonEmptyString(hit.display_name, source.display_name)
@@ -1234,7 +1295,7 @@ function dedupeSearchHits(hits: SearchHit[]): SearchHit[] {
 function searchHitDedupeKey(hit: SearchHit): string {
   const source = isRecord(hit.source) ? hit.source : {};
   return [
-    firstNonEmptyString(hit.connection_id, source.connection_id),
+    firstNonEmptyString(hit.instance_id, source.instance_id),
     firstNonEmptyString(hit.connector_key, hit.connector_id, source.connector_key, source.connector_id),
     firstNonEmptyString(hit.stream, hit.stream_name, hit.streamName),
     firstNonEmptyString(hit.record_key, hit.recordKey, hit.record_id, hit.recordId, hit.id, hit.url),
@@ -1247,17 +1308,17 @@ function sourceMixForHits(hits: SearchHit[]): JsonRow[] {
   const byConnection = new Map();
   for (const hit of hits) {
     const source = isRecord(hit.source) ? hit.source : {};
-    const connectionId = firstNonEmptyString(hit.connection_id, source.connection_id) ?? null;
+    const instanceId = firstNonEmptyString(hit.instance_id, source.instance_id) ?? null;
     const connectorKey =
       firstNonEmptyString(hit.connector_key, hit.connector_id, source.connector_key, source.connector_id) ?? null;
     const displayName = firstNonEmptyString(hit.display_name, source.display_name) ?? null;
-    const key = `${connectionId ?? ""}\0${connectorKey ?? ""}`;
+    const key = `${instanceId ?? ""}\0${connectorKey ?? ""}`;
     const existing = byConnection.get(key);
     if (existing) {
       existing.count += 1;
     } else {
       byConnection.set(key, {
-        connection_id: connectionId,
+        instance_id: instanceId,
         connector_key: connectorKey,
         ...(displayName ? { display_name: displayName } : {}),
         count: 1,

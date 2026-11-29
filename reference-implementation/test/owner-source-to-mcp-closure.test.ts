@@ -611,7 +611,8 @@ test("owner-source-to-mcp-closure", async () => {
       });
       assert.equal(initialized.status, 200, initialized.text);
       const queried = await postMcp(rsUrl, oauth.accessToken, 2, "tools/call", {
-        arguments: { connection_id: gmailConnectionId, limit: 10, stream: "messages" },
+        // The grant covers one connection, so the app names none; it never sees the stored id.
+        arguments: { limit: 10, stream: "messages" },
         name: "query_records",
       });
       assert.equal(queried.status, 200, queried.text);

@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import { createPdppMcpServer } from "../src/server.ts";
 
-const CONFLICTING_CONNECTION_ID_MESSAGE = /id embeds connection_id 'conn_a' but the connection_id argument is 'conn_b'/;
+const CONFLICTING_CONNECTION_ID_MESSAGE = /id embeds instance_id 'conn_a' but the instance_id argument is 'conn_b'/;
 
 interface FetchCall {
   method: string;
@@ -75,9 +75,9 @@ function recordFetchCalls(calls: FetchCall[]) {
 test("fetch id forms dispatch to the expected RS path and connection query", async () => {
   const cases = [
     {
-      name: "self-contained id alone forwards embedded connection_id",
+      name: "self-contained id alone forwards embedded instance_id",
       arguments: { id: "conn_a/orders:o1" },
-      query: { connection_id: "conn_a" },
+      query: { instance_id: "conn_a" },
     },
     {
       name: "legacy id alone keeps the RS request unscoped",
@@ -85,14 +85,14 @@ test("fetch id forms dispatch to the expected RS path and connection query", asy
       query: {},
     },
     {
-      name: "legacy id with connection_id argument forwards the argument",
-      arguments: { id: "orders:o1", connection_id: "conn_b" },
-      query: { connection_id: "conn_b" },
+      name: "legacy id with instance_id argument forwards the argument",
+      arguments: { id: "orders:o1", instance_id: "conn_b" },
+      query: { instance_id: "conn_b" },
     },
     {
-      name: "self-contained id with agreeing connection_id argument is accepted",
-      arguments: { id: "conn_a/orders:o1", connection_id: "conn_a" },
-      query: { connection_id: "conn_a" },
+      name: "self-contained id with agreeing instance_id argument is accepted",
+      arguments: { id: "conn_a/orders:o1", instance_id: "conn_a" },
+      query: { instance_id: "conn_a" },
     },
   ];
 
@@ -123,13 +123,13 @@ test("fetch rejects conflicting embedded and argument connection ids before the 
 
   const result = await client.callTool({
     name: "fetch",
-    arguments: { id: "conn_a/orders:o1", connection_id: "conn_b" },
+    arguments: { id: "conn_a/orders:o1", instance_id: "conn_b" },
   });
 
   assert.equal(result.isError, true);
   const structuredContent = result.structuredContent as { error?: { code?: string; message?: string } };
   assert.match(structuredContent.error?.message ?? "", CONFLICTING_CONNECTION_ID_MESSAGE);
-  assert.equal(structuredContent.error?.code, "conflicting_connection_id");
+  assert.equal(structuredContent.error?.code, "conflicting_instance_id");
   assert.deepEqual(recordFetchCalls(calls), []);
 
   await client.close();

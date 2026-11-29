@@ -131,7 +131,7 @@ interface SchemaStreamRow extends Record<string, unknown> {
   source: {
     connector_id: string | null;
     connector_key: string | null;
-    connection_id: string | null;
+    instance_id: string | null;
     [key: string]: unknown;
   };
 }
@@ -154,20 +154,20 @@ function schemaStreamRows(schemaBody: Record<string, unknown>): SchemaStreamRow[
       ) as Record<string, unknown>;
       const grantedConnections =
         ((streamSource.granted_connections ?? stream?.granted_connections) as
-          | Array<{ connection_id?: string }>
+          | Array<{ instance_id?: string }>
           | undefined) ?? [];
       const connectorGrantedConnections =
-        (connector?.granted_connections as Array<{ connection_id?: string }> | undefined) ?? [];
+        (connector?.granted_connections as Array<{ instance_id?: string }> | undefined) ?? [];
       return {
         ...stream,
         source: {
           ...connectorSource,
           ...streamSource,
-          connection_id:
-            (streamSource.connection_id as string | undefined) ??
-            (stream?.connection_id as string | undefined) ??
-            grantedConnections[0]?.connection_id ??
-            connectorGrantedConnections[0]?.connection_id ??
+          instance_id:
+            (streamSource.instance_id as string | undefined) ??
+            (stream?.instance_id as string | undefined) ??
+            grantedConnections[0]?.instance_id ??
+            connectorGrantedConnections[0]?.instance_id ??
             null,
           connector_id:
             (streamSource.connector_id as string | undefined) ??
@@ -3035,8 +3035,8 @@ test("query_records with connection_id routes to one source only (G1 source-targ
     const sources = schemaPackageMetadata(schemaData)?.sources ?? [];
     assert.equal(sources.length, 2, "package exposes two sources");
 
-    const spotifySource = sources.find((s) => s.connection_id === spotifyConnId);
-    const githubSource = sources.find((s) => s.connection_id === githubConnId);
+    const spotifySource = sources.find((s) => s.connector_id.endsWith(`/${spotify.connector_id}`));
+    const githubSource = sources.find((s) => s.connector_id.endsWith(`/${github.connector_id}`));
     assert.ok(spotifySource, "spotify connection is present in package sources");
     assert.ok(githubSource, "github connection is present in package sources");
 
@@ -3047,10 +3047,15 @@ test("query_records with connection_id routes to one source only (G1 source-targ
     const allConnectorIds = new Set(allRows.map((r) => r.source?.connector_id).filter(Boolean));
     assert.ok(allConnectorIds.has(spotify.connector_id), "schema fan-out includes spotify streams");
     assert.ok(allConnectorIds.has(github.connector_id), "schema fan-out includes github streams");
-    const spotifyRow = allRows.find((r) => r.source?.connection_id === spotifyConnId);
-    const githubRow = allRows.find((r) => r.source?.connection_id === githubConnId);
+    const spotifyRow = allRows.find((r) => r.source?.connector_id === spotify.connector_id);
+    const githubRow = allRows.find((r) => r.source?.connector_id === github.connector_id);
     assert.ok(spotifyRow?.name, "spotify connection has a stream to query");
     assert.ok(githubRow?.name, "github connection has a stream to query");
+    // The caller names a connection by the public handle schema published, never by the stored id.
+    const spotifyHandle = mustExist(spotifyRow.source.instance_id, "schema publishes spotify's instance_id");
+    const githubHandle = mustExist(githubRow.source.instance_id, "schema publishes github's instance_id");
+    assert.notEqual(spotifyHandle, spotifyConnId);
+    assert.notEqual(githubHandle, githubConnId);
 
     // Step 3: query_records scoped to spotify's connection_id routes to that child.
     const spotifyQuery = await postMcpJson(rsUrl, accessToken, {
@@ -3058,7 +3063,7 @@ test("query_records with connection_id routes to one source only (G1 source-targ
       jsonrpc: "2.0",
       method: "tools/call",
       params: {
-        arguments: { connection_id: spotifyConnId, limit: 1, stream: spotifyRow.name },
+        arguments: { instance_id: spotifyHandle, limit: 1, stream: spotifyRow.name },
         name: "query_records",
       },
     });
@@ -3071,7 +3076,7 @@ test("query_records with connection_id routes to one source only (G1 source-targ
       jsonrpc: "2.0",
       method: "tools/call",
       params: {
-        arguments: { connection_id: githubConnId, limit: 1, stream: githubRow.name },
+        arguments: { instance_id: githubHandle, limit: 1, stream: githubRow.name },
         name: "query_records",
       },
     });
@@ -3086,7 +3091,7 @@ test("query_records with connection_id routes to one source only (G1 source-targ
       jsonrpc: "2.0",
       method: "tools/call",
       params: {
-        arguments: { connection_id: "cin_does_not_exist", limit: 1, stream: spotifyRow.name },
+        arguments: { instance_id: "cin_does_not_exist", limit: 1, stream: spotifyRow.name },
         name: "query_records",
       },
     });
