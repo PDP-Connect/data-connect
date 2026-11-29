@@ -169,7 +169,8 @@ export default async function DashboardPage({
     inputs = await loadHomeInputs(params);
   }
 
-  const data = buildHomeViewModel({...inputs,offset:await readPersonOffset()});
+  const offset = await readPersonOffset();
+  const data = buildHomeViewModel({...inputs,offset});
   const host = stripScheme(
     await (async () => {
       try {
@@ -194,7 +195,7 @@ export default async function DashboardPage({
   }, []);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }
