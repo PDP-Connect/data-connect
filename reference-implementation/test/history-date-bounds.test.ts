@@ -70,7 +70,7 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     const seen:string[]=[];
     let cursor:string|undefined;
     for(let index=0;index<3;index++) {
-      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",limit:1,cursor},backend,query);
+      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",limit:1,...(cursor ? {cursor} : {})},backend,query);
       assert.equal(page.mode,"syncs");
       assert.equal(page.data.length,1);
       if(page.mode!=="syncs")throw Error("mode");
