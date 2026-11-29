@@ -157,7 +157,7 @@ function formatNeutralNumber(n: number): string {
 // must NEVER become a row's primary line (the live `Id: <uuid>` attachments wall). This
 // is value-ROLE filtering of an identifier (like the empty-collection de-noising below),
 // NOT field-name guessing of MEANING — it never promotes anything, it only drops keys.
-const IDENTIFIER_FIELD_RE = /(id|uuid|guid)$/i;
+const IDENTIFIER_FIELD_RE = /^(?:id|uuid|guid)$|[_-](?:id|uuid|guid)$|(?:Id|ID|Uuid|UUID|Guid|GUID)$/;
 
 // Maximum chars for a generic value cell before truncation.
 const GENERIC_VALUE_MAX = 120;
@@ -183,7 +183,7 @@ function roleValue(
     return;
   }
   const field = fieldForRole(roles, role);
-  return field && !IDENTIFIER_FIELD_RE.test(field) ? str(data[field], max) : undefined;
+  return field ? str(data[field], max) : undefined;
 }
 
 /** Compact a single field value for a generic key/value cell. */
@@ -522,7 +522,7 @@ function genericFieldLine(field: GenericField): string {
  * preview yields no declared content, and to "Record" only when even `fallback` is empty.
  */
 export function rowPrimary(preview: RecordPreview | null, fallback?: string | null): string {
-  return humanRecordTitle(preview?.title) ?? (fallback?.trim() || "Record");
+  return humanRecordTitle(preview?.title) ?? humanRecordTitle(fallback ?? undefined) ?? "Record";
 }
 
 /**
