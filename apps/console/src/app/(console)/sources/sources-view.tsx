@@ -65,7 +65,7 @@ export function SourcesView({
     !instance.archived && !instance.revoked && !instance.setupFailed
   ));
   const filteredRows = filterSourcesForList(listRows, query);
-  const showFilter = listRows.length > 10;
+  const showFilter = listRows.length > 10 || pagingInPlay;
   // Nothing is connected: the disconnected group is the page, so it starts open.
   const onlyDisconnected = listRows.length === 0 && disconnected.length > 0;
 

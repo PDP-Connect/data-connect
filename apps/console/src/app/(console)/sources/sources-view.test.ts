@@ -416,3 +416,10 @@ test("round-4: the source menu is the row's only navigation affordance", () => {
   const {instances} = seededViews("mixed");
   assert.doesNotMatch(renderSourcesView(instances), /rr-g-row__chevron/);
 });
+
+test("a short page with a continuation keeps its local filter", () => {
+  const { instances } = seededViews("healthy");
+  const html = renderSourcesView(instances.slice(0, 1), true);
+  assert.match(html, /id="sources-filter"/);
+  assert.match(html, /Filtering the 1 data sources on this page/);
+});
