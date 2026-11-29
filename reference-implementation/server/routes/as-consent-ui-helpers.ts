@@ -27,6 +27,7 @@ import {
   resolveClientTrust,
 } from "../client-trust-registry.ts";
 import { type FetchClientLogoOptions, fetchAndCacheClientLogo } from "../client-logo-cache.ts";
+import consentMarkCorpus from "../../../apps/console/src/app/(console)/lib/connector-icons/sanitized-assets.json" with { type: "json" };
 import { hexColorOrNull } from "../../vendor/brand-react/src/hex-color.ts";
 import {
   type StreamScopeCapability,
@@ -1185,6 +1186,7 @@ export function createConsentSourceNameLookup(
     }
     if (!manifest) return connectionId ? { name: null, showAccountId: true } : null;
 
+    if (manifest.connector_id) displayConnectorId = caps.canonicalConnectorKey(manifest.connector_id) || manifest.connector_id;
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
     const connectorLabel = consentSourceName ?? ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
     if (connectionId) {
@@ -1205,7 +1207,11 @@ export function createConsentSourceNameLookup(
           });
           // Like the picker row, keep the service beside the owner's connection name.
           if (connectionName) {
-            const name = `${connectorLabel} · ${connectionName}`;
+            const prefix = connectionName.match(/^(.+?)\s*-\s*(.*)$/u);
+            const account = prefix && normalizeConnectorLabel(prefix[1] || "") === normalizeConnectorLabel(connectorLabel) ? prefix[2] : connectionName;
+            const sameAccount = (value: string) => value.replace(/\s+/gu, " ").trim();
+            showAccountId = bindings.filter(candidate => sameAccount(caps.projectBindingForWire(candidate)?.display_name || "") === sameAccount(projected?.display_name || "")).length > 1;
+            const name = `${connectorLabel} · ${account}`;
             return showAccountId ? { name, showAccountId } : name;
           }
         }
@@ -1454,7 +1460,7 @@ function renderConsentSummary(
     ? sources
         .map(
           (name) =>
-            `<div class="hosted-ui-consent-source"><input type="checkbox" checked disabled aria-hidden="true" /><span>${ui.escapeHtml(
+            `<div class="hosted-ui-consent-source"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><span>${ui.escapeHtml(
               name
             )}</span></div>`
         )
@@ -1469,12 +1475,16 @@ ${rows}
 }
 
 function renderConsentIntro(client: ConsentClientDisplay, ui: ConsentUiRenderer): string {
-  return `<div class="hosted-ui-consent-head"><span class="hosted-ui-client-monogram" aria-hidden="true">${ui.escapeHtml(client.monogram)}</span>${ui.renderPageIntro({ title: `${client.displayName} wants to read your data` })}</div>`;
+  const knownMark = consentMarkCorpus.entries.find(entry => entry.connector_key === client.displayName.trim().toLowerCase());
+  const mark = knownMark && /^#[0-9a-f]{6}$/iu.test(knownMark.background_color)
+    ? `<img class="hosted-ui-client-mark" alt="" width="40" height="40" style="background-color:${knownMark.background_color}" src="${ui.escapeHtml(`data:image/svg+xml,${encodeURIComponent(knownMark.svg)}`)}" />`
+    : `<span class="hosted-ui-client-monogram" aria-hidden="true">${ui.escapeHtml(client.monogram)}</span>`;
+  return `<div class="hosted-ui-consent-head">${mark}${ui.renderPageIntro({ title: `${client.displayName} wants to read your data` })}</div>`;
 }
 
 function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUiRenderer, claims: string): string {
-  const host = client.domainLabel || "App website";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(client.domainLabel || "the app")} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  const host = client.domainLabel;
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><p class="hosted-ui-client-trust">${host ? `${ui.escapeHtml(host)} · ${client.verifiedDomain ? "verified" : "not verified"}` : "Not verified"}</p>${!client.verifiedDomain ? `<p>DataConnect could not confirm who runs this app. Allow it only if you started this from ${ui.escapeHtml(client.domainLabel || "the app")} yourself.</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
@@ -1514,7 +1524,7 @@ function renderConsentDetails(children: string): string {
 }
 
 function renderConsentActionPair(actions: string, confirmation = ""): string {
-  return `${confirmation}<div class="hosted-ui-consent-pair">${actions}</div>`;
+  return `<div class="hosted-ui-consent-pair">${confirmation}${actions}</div>`;
 }
 
 function renderReviewedConfirmation(): string {
@@ -2199,9 +2209,11 @@ function batchAccountNames(cards: PendingConsentCard[], sourceNames?: ConsentSou
     const shortId = (id: string) => id.length > 12 ? id.slice(-8) : id;
     const parts = label.split(" · ");
     if (parts[1]?.startsWith("Account ") && ids.length === 1) parts[1] = `Account ${shortId(ids[0]!)}`;
-    return { label: parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(" · ")})` : service && service !== label ? `${service} (${label})` : `${label} (${ids.map(shortId).join(", ") || "account"})`, ids };
+    const accountDisplay = sourceNames?.[index];
+    const collides = parts.length > 1 && !parts[1]?.startsWith("Account ") && typeof accountDisplay === "object" && accountDisplay !== null && accountDisplay.showAccountId;
+    return { collides, label: parts.length > 1 ? `${parts[0]} · ${parts.slice(1).join(" · ")}` : service && service !== label ? `${service} · ${label}` : `${label} · Account ${ids.map(shortId).join(", ") || "unknown"}`, ids };
   });
-  return names.map(entry => names.filter(other => other.label === entry.label).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
+  return names.map(entry => entry.collides || names.filter(other => other.label.replace(/\s+/gu, " ") === entry.label.replace(/\s+/gu, " ")).length > 1 ? `${entry.label} · ${entry.ids.map(id => id.slice(-8)).join(", ")}` : entry.label);
 }
 
 function buildBatchSourceCards(
@@ -2773,10 +2785,14 @@ function renderReviewedSingleConsentHtml(
   const groups = groupedAccountIds.map((accountId, index) => {
     const ids = accountId ? [accountId] : accountIds;
     const streams = accountId ? review.resolved_streams.filter(stream => stream.instance_ids.includes(accountId)) : review.resolved_streams;
-    const name = ids.reduce((label, id) => id.length > 20 ? label.replaceAll(id, id.slice(-8)) : label, sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids))).replace(/^(.+?) · (.+)$/u, "$1 ($2)");
+    const name = ids.reduce((label, id) => id.length > 20 ? label.replaceAll(id, id.slice(-8)) : label, sourceNameOrFallback(sourceNames, index, reviewedSourceName(review, ids)));
     const evidence = ` data-source-id="${ui.escapeHtml(review.source.id)}" data-account-ids="${ui.escapeHtml(ids.join(" "))}"`;
     const display = sourceNames?.[index];
-    const showAccountId = accountId !== null || (typeof display === "object" && display !== null && display.showAccountId);
+    const accountDisplay = sourceNameOrFallback(sourceNames, index, "");
+    const serviceName = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
+    const hasAccountLabel = accountDisplay && accountDisplay !== serviceName && !accountDisplay.includes(" · Account ");
+    const sameLabelCount = (sourceNames ?? []).filter((_, candidate) => sourceNameOrFallback(sourceNames, candidate, "").replace(/\s+/gu, " ") === accountDisplay.replace(/\s+/gu, " ")).length;
+    const showAccountId = !hasAccountLabel || sameLabelCount > 1 || (typeof display === "object" && display !== null && display.showAccountId);
     return { accountId: showAccountId ? (ids[0] && ids[0].length > 20 ? ids[0].slice(-8) : ids[0]) : null, evidence, name, streams };
   });
   const body = [

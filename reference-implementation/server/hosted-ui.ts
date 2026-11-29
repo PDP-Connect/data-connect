@@ -1328,6 +1328,12 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-eyebrow { font-size: 13px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer) { font-size: 13px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
+.hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
+.hosted-ui-console-page .hosted-ui-consent-pair:has(#hosted-ui-final-review) { position: sticky; width: calc(100% + 32px); max-width: none; margin-inline: -16px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; font-size: 16px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
+.hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
+.hosted-ui-reviewed-check { flex: 0 0 18px; }
 .hosted-ui-consent-head { display: flex; align-items: flex-start; gap: 12px; }
 .hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }

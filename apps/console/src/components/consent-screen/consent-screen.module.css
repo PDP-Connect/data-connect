@@ -618,3 +618,19 @@
 .page :global(.rr-g-page__body) { margin-top: 0; }
 .sourceRow { padding-block: 4px; }
 .fieldList { gap: 0; }
+
+/* Account choices share the mark column's trailing tick column. */
+.sourceRow[data-grouped=true] > .sourceHead, .bulkLabel { padding-left: 38px; }
+.sourceHead { align-items: flex-start; }
+.sourceLabel { align-items: start; grid-template-rows: auto; }
+.sourceLabel > input { grid-row: 1; align-self: start; margin-top: 4px; }
+.sourceName { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
+.sourceCount { margin-top: 3px; }
+.sourceHead::after { margin-top: 9px; }
+.streamList { padding-left: 38px; }
+.streamRow > input { top: 30px; }
+.kindLabel { align-items: flex-end; line-height: 26px; }
+.description summary { align-items: flex-start; line-height: 20px; }
+.description summary > :first-child { flex: 1; }
+.fieldPanelLegend { display: flex; align-items: baseline; gap: 8px; }
+.fieldBulkActions { display: inline-flex; margin-left: auto; white-space: nowrap; }

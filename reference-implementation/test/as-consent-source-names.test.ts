@@ -321,16 +321,16 @@ test("reviewed accounts with the same display name retain distinct frozen identi
 	const html = String(response.body);
 	assert.match(
 		html,
-		/<span>Spotify \(Listening\)<\/span><p class="pdpp-caption">Account first-account<\/p>/,
+		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account first-account<\/p>/,
 	);
 	assert.match(
 		html,
-		/<span>Spotify \(Listening\)<\/span><p class="pdpp-caption">Account second-account<\/p>/,
+		/<span>Spotify · Listening<\/span><p class="pdpp-caption">Account second-account<\/p>/,
 	);
 	assert.deepEqual(seen, ["first-account", "second-account"]);
 	assert.match(
 		html,
-		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify \(Listening\)/,
+		/data-authorship="protocol"[\s\S]*Data source[\s\S]*Spotify · Listening/,
 	);
 });
 
@@ -364,7 +364,7 @@ test("final default page visibly identifies the frozen account when its name is 
 		assert.equal(response.statusCode, 200);
 		assert.match(
 			String(response.body),
-			/<span>Spotify \(Account cin_spotify_1\)<\/span>/,
+			/<span>Spotify · Account cin_spotify_1<\/span>/,
 			scenario,
 		);
 	}
@@ -413,8 +413,13 @@ test("final default page groups each account with only its frozen kinds and limi
 		);
 		assert.ok(first);
 		assert.ok(second);
-		assert.match(first, /<p class="pdpp-caption">Account first-account<\/p>/);
-		assert.match(second, /<p class="pdpp-caption">Account second-account<\/p>/);
+		if (scenario !== "distinct") {
+          assert.match(first, /<p class="pdpp-caption">Account first-account<\/p>/);
+          assert.match(second, /<p class="pdpp-caption">Account second-account<\/p>/);
+        } else {
+          assert.doesNotMatch(first, /<p class="pdpp-caption">Account/);
+          assert.doesNotMatch(second, /<p class="pdpp-caption">Account/);
+        }
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
@@ -724,4 +729,33 @@ test("legacy continuous requests do not promise an unknown expiry", async () => 
  const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi);
  assert.doesNotMatch(html,/until you remove it/);
  assert.match(html,/Ongoing access/);
+});
+
+test("review name lookup reads accounts under the canonical storage key", async () => {
+ const sourceId="https://registry.pdpp.dev/connectors/amazon";
+ const seen:string[]=[];
+ const caps={canonicalConnectorKey:(id:string)=>id===sourceId?"amazon":id,
+ getConnectorManifest:async()=>({connector_id:sourceId,display_name:"Live catalog name",source_declaration:{source:{id:sourceId,kind:"connector"}}}),
+ listActiveBindingsForGrant:async({connectorId}:{connectorId:string})=>{seen.push(connectorId);return connectorId==="amazon"?[{connectorInstanceId:"account"}]:[];},
+ projectBindingForWire:()=>({connection_id:"account",display_name:"Amazon - owner@example.com"}),listRegisteredConnectorIds:async()=>["amazon"]} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+ const result=await createConsentSourceNameLookup(caps,"owner")({connectorId:sourceId,connectionId:"account",consentSourceName:"Amazon",matchSourceDeclaration:true,sourceKind:"connector"});
+ assert.deepEqual(seen,["amazon"]);
+ assert.equal(typeof result==="object"?result?.name:result,"Amazon · owner@example.com");
+});
+
+test("final review uses plain check marks and a required associated confirmation", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const pending=structuredClone(PENDING);
+ pending.batch=true;
+ pending.review={...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",approved_source_indexes:[0],source_narrowing:{},sources:[{...structuredClone(REVIEW),index:0}]} as unknown as NonNullable<PendingGrant["review"]>;
+ pending.request.client={client_id:"example",client_display:{name:"ChatGPT"}};
+ if(pending.review) pending.review.client={client_id:"example",registration_mode:"pre_registered",client_display:{name:"ChatGPT"}};
+ const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify · owner@example.com"]);
+ assert.match(html,/hosted-ui-reviewed-check/);
+ assert.doesNotMatch(html,/type="checkbox" checked disabled/);
+ assert.match(html,/<input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required/);
+ assert.match(html,/class="hosted-ui-client-mark"/);
+ assert.doesNotMatch(html,/App website ·/);
+ assert.match(html,/>Not verified<\/p>/);
+ assert.match(html,/Spotify · owner@example.com/);
 });

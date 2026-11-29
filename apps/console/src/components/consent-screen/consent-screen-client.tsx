@@ -376,8 +376,8 @@ function SourceRow({
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
   const allSelected = selected.length === total && total > 0;
-  const accountLabel = sourceAccountLabel(source.name, source.account) || source.connectionId || source.id;
-  const shownAccount = duplicateAccount ? `${accountLabel} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
+  const accountLabel = sourceAccountLabel(source.name, source.account);
+  const shownAccount = duplicateAccount ? `${accountLabel || "Account"} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -390,6 +390,7 @@ function SourceRow({
     <details
       className={styles.sourceRow}
       data-active={active}
+      data-grouped={grouped}
       data-hidden={hidden}
       hidden={hidden}
       key={searching ? "search" : "browse"}
@@ -420,7 +421,7 @@ function SourceRow({
             }}
           >
             <input
-              aria-label={`Share data from ${source.name}, ${accountLabel}`}
+              aria-label={`Share data from ${source.name}, ${shownAccount || source.connectionId || source.id}`}
               checked={allSelected}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
@@ -430,8 +431,8 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}>{grouped ? shownAccount : source.name}</span>
-            {!grouped && <span className={`pdpp-caption ${styles.sourceAccount}`}>{shownAccount}</span>}
+            <span className={`pdpp-body ${styles.sourceName}`}>{grouped ? shownAccount || "Account" : source.name}</span>
+            {!grouped && shownAccount ? <span className={`pdpp-caption ${styles.sourceAccount}`}>{shownAccount}</span> : null}
           </label>
         </span>
         <span className={styles.sourceCount}>
@@ -828,15 +829,13 @@ export function ConsentScreen({
                         </button>
                       )}
                     </div>
-                    <div className={styles.searchCount}>
-                      {query
-                        ? `${visibleSources.length} of ${model.sources.length} data sources match`
-                        : `${visibleSources.length} data source${visibleSources.length === 1 ? "" : "s"}`}
-                    </div>
+                    {query ? <div className={styles.searchCount}>
+                      {visibleSources.length} of {model.sources.length} data sources match
+                    </div> : null}
                   </>
                 ) : null}
                 {model.sources.length > 1 ? (
-                  <label className={styles.sourceLabel}>
+                  <label className={`${styles.sourceLabel} ${styles.bulkLabel}`}>
                     <input
                       aria-label={query ? `All ${visibleSources.length} shown` : `All ${model.sources.length} data sources`}
                       checked={visibleSources.length > 0 && visibleSources.every(source => source.streams.every(stream => selection[source.id]?.[stream.name]))}
