@@ -1701,8 +1701,8 @@ export async function resolvePendingSourceNames(
         : []
     ))];
     try {
-      const fallbackName = display ? display.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId)) : null;
-      const resolved = await resolve({ ...(fallbackName ? { consentSourceName: fallbackName } : {}), connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
+      const fallbackName = display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId));
+      const resolved = await resolve({ consentSourceName: fallbackName, connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
       return fallbackName && (!resolved || (typeof resolved === "object" && !resolved.name))
         ? { name: fallbackName, showAccountId: typeof resolved === "object" && resolved !== null ? resolved.showAccountId : connectionIds.length > 0 }
         : resolved;

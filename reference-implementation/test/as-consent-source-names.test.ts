@@ -212,7 +212,7 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	assert.equal(response.statusCode, 200);
 	assert.match(String(response.body), /Spotify · Personal listening/);
 	assert.deepEqual(seen, [
-		{ connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
+		{ consentSourceName: "Spotify", connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
 	]);
 });
 
@@ -250,6 +250,7 @@ test("HTML consent review resolves a server name only for the frozen source and 
 	assert.deepEqual(
 		seen,
 		Array(2).fill({
+			consentSourceName: "Spotify",
 			connectorId: "spotify",
 			connectionId: "cin_spotify_1",
 			matchSourceDeclaration: true,
@@ -648,12 +649,9 @@ test("default frozen source label requires an exact declaration on storage hits 
 			);
 			const html = String(response.body);
 			assert.doesNotMatch(html, /Wrong storage label/);
-			assert.match(
-				html,
-				hasMatch
-					? /Verified provider · Account cin_spotify_1/
-					: /Spotify · Account cin_spotify_1/,
-			);
+			assert.doesNotMatch(html, /Verified provider/);
+			assert.match(html, /Spotify/);
+			assert.match(html, /Account cin_spotify_1/);
 		}
 	}
 });
@@ -705,4 +703,16 @@ test("a manifest names a frozen source only when both id and kind match", async 
   assert.match(summary,/account-0/);
   assert.match(summary,/account-1/);
   assert.doesNotMatch(summary,/from Spotify and Spotify/);
+ });
+
+ test("missing display projections always pass a frozen source-name fallback", async () => {
+  const {resolvePendingSourceNames} = await import("../server/routes/as-consent-ui-helpers.ts");
+  const single = structuredClone(SINGLE_PENDING);
+  const reviewed = structuredClone(PENDING);
+  const batch = {...structuredClone(SINGLE_PENDING),batch:true,cards:[{index:0,source:{id:"spotify",kind:"connector"},resolvedStreams:[{name:"saved_tracks",instance_ids:["account"]}]}]};
+  const reviewedBatch = {...batch,review:{...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",sources:[{...structuredClone(REVIEW),index:0}],source_narrowing:{},approved_source_indexes:[0]}} as unknown as PendingGrant;
+  for (const pending of [single,reviewed,batch,reviewedBatch]) {
+   const names=await resolvePendingSourceNames(pending,async input => input.consentSourceName || "Live catalog name");
+   assert.deepEqual(names,["Spotify"]);
+  }
  });
