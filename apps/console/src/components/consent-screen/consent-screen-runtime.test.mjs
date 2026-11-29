@@ -113,6 +113,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   );
   assert.ok(view.getByRole("heading", { name: `${verifiedModel.client.name} wants to read your data` }));
   assert.ok(view.getByText("Anything you leave unticked stays private."));
+  assert.ok(view.getByText(/· Verified domain$/));
   assert.equal(view.queryByText("Verified"), null);
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
@@ -685,7 +686,7 @@ test("Everything below posts the same decision as ticking each data source", asy
   assert.deepEqual(await decide(true), await decide(false));
 });
 
-test("operator registration alone cannot borrow the domain-control mark", () => {
+test("operator registration names the server as the verifier", () => {
   const registered = buildConsentDemoModel("normal");
   registered.client.trust = "verified";
   registered.client.domain = "app.example";
@@ -697,7 +698,8 @@ test("operator registration alone cannot borrow the domain-control mark", () => 
     })
   );
   assert.equal(view.queryByText("Verified"), null);
-  assert.ok(view.getByText(/· not verified$/));
+  assert.ok(view.getByText(/· Verified by this server$/));
+  assert.doesNotMatch(view.container.textContent ?? "", /could not confirm/);
 });
 test("a missing retention promise is omitted instead of attributed to the app", () => {
   const missing = buildConsentDemoModel("normal");

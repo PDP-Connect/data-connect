@@ -808,7 +808,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p class="hosted-ui-client-trust" data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified<\/span><\/p>/,
+    /<p class="hosted-ui-client-trust" data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain<\/span><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -840,7 +840,7 @@ test("the approval surface follows the console wording and order", async () => {
     },
   });
   const titleIndex = html.indexOf("<h1>ChatGPT wants to read your data</h1>");
-  const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified');
+  const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');

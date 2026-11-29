@@ -194,10 +194,11 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 
 /** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
 function WhoIsAsking({ client, purpose, retention }: { client: ConsentScreenModel["client"]; purpose?: string; retention?: string }) {
-  const verified = client.trust === "domain";
+  const verified = client.trust !== "unverified";
+  const trustLabel = client.trust === "domain" ? "Verified domain" : verified ? "Verified by this server" : "not verified";
   return (
     <div className={styles.identity}>
-      <p className="rr-g-second">{client.returnTo || client.domain || "App website"} · {verified ? "verified" : "not verified"}</p>
+      <p className="rr-g-second">{client.returnTo || client.domain || "App website"} · {trustLabel}</p>
       {!verified ? <p className={styles.identityWarning}>DataConnect could not confirm who runs this app. Allow it only if you started this from {client.returnTo || "the app"} yourself.</p> : null}
       {purpose ? <p>It says it will: {purpose}</p> : null}
       {retention ? <p>It says it keeps what it reads: {retention}</p> : null}
