@@ -1,0 +1,15 @@
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  :is(button, [role="button"], .pdpp-btn, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
+    transform: scale(0.97);
+    transition: transform var(--duration-press) var(--ease-enter);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition-property: opacity !important;
+    transition-duration: var(--duration-small) !important;
+    scroll-behavior: auto !important;
+  }
+}

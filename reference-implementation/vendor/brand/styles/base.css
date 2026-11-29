@@ -69,16 +69,7 @@
 
   /* Hard stop for non-token animations/transitions. Duration tokens are already
      zeroed in tokens/motion.css; this covers keyframes and ad-hoc transitions. */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: var(--duration-small) !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: var(--duration-small) !important;
-      scroll-behavior: auto !important;
-    }
-  }
+
 }
 
 /* Keyframes stay unlayered — @keyframes are not cascade-layer participants. */
@@ -105,12 +96,5 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
-  :is(button, [role="button"], .pdpp-btn, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
-    transform: scale(0.97);
-    transition: transform var(--duration-press) var(--ease-enter);
   }
 }

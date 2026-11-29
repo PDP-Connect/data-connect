@@ -19,6 +19,8 @@
  * (see `HOSTED_UI_CSS_PATH` and `HOSTED_UI_CSS`).
  */
 
+import { readFileSync } from "node:fs";
+
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
@@ -162,15 +164,10 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // hosted UI is a security-sensitive first-party surface and does not load
 // third-party font CDNs; it falls back to the closest installed system
 // faces until (if ever) fonts are self-hosted.
-export const HOSTED_UI_CSS = `:root { --duration-press: 120ms; --ease-enter: cubic-bezier(0.23, 1, 0.32, 1); }
+const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
 
-@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
-  :is(button, [role="button"], .pdpp-btn, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
-    transform: scale(0.97);
-    transition: transform var(--duration-press) var(--ease-enter);
-  }
-}
-:root {
+export const HOSTED_UI_CSS = `:root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
    * hosted page rendered in system UI under a stylesheet that claimed
@@ -1364,7 +1361,7 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
 
-`;
+` + motionTokens + interactionRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────
 
