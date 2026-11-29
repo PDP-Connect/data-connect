@@ -55,10 +55,15 @@ export async function resolvePersistentWebPushConfig({
     if (!pair || typeof pair !== "object" ||
       !("publicKey" in pair) || typeof pair.publicKey !== "string" || !pair.publicKey.trim() ||
       !("privateKey" in pair) || typeof pair.privateKey !== "string" || !pair.privateKey.trim()) return invalid
+    const privateKey = Buffer.from(pair.privateKey, "base64url")
+    const normalized = fixedWidthPrivateKey(privateKey)
+    const verifier = createECDH("prime256v1")
+    verifier.setPrivateKey(privateKey)
+    if (!verifier.getPublicKey().equals(Buffer.from(pair.publicKey, "base64url"))) return invalid
     return resolveWebPushConfig({
       ...env,
       PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: pair.publicKey,
-      PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: fixedWidthPrivateKey(Buffer.from(pair.privateKey, "base64url")),
+      PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: normalized,
     })
   } catch {
     return invalid
