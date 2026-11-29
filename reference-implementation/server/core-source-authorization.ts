@@ -191,7 +191,7 @@ function resolveFields(
     return { fields: includeRequiredFields(view.fields, stream), view: request.view };
   }
   const properties = isObject(stream.schema.properties) ? stream.schema.properties : {};
-  if (!request.fields) {
+  if (!request.fields || (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*")) {
     // JSONB does not preserve object-key insertion order. Field sets must
     // resolve identically after a pending snapshot round-trips through either
     // persistence backend.
@@ -204,7 +204,7 @@ function resolveFields(
   if (!(stream.selection.fields && isNonEmptyStringArray(request.fields))) {
     fail(`Stream '${stream.name}' does not support the requested field selection`, [stream.name]);
   }
-  const unknown = request.fields.filter((field) => !(field in properties));
+  const unknown = request.fields.filter((field) => !Object.hasOwn(properties, field));
   if (unknown.length > 0) {
     fail(`Unknown fields on stream '${stream.name}': ${unknown.join(", ")}`, [stream.name]);
   }

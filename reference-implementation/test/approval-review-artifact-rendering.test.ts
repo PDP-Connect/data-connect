@@ -110,7 +110,7 @@ function loadSpotifyManifest(): Record<string, unknown> & { connector_id: string
 
 function sourceManifest() {
   const manifest = loadSpotifyManifest();
-  const topArtists = (manifest.streams as Array<Record<string, unknown> & { name: string; description?: string }>).find((stream) => stream.name === "top_artists");
+  const topArtists = (manifest.streams as Array<Record<string, unknown> & { name: string; description?: string; schema: { properties: Record<string, unknown>; required: string[] }; selection: { fields: boolean } }>).find((stream) => stream.name === "top_artists");
   assert.ok(topArtists);
   const {
     coverage_strategy: _coverageStrategy,
@@ -709,4 +709,76 @@ test("review omits optional streams but refuses dropping required streams after 
       });
     }
   }
+});
+
+test("all-fields requests resolve before review even without field projection support", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const supportsProjection of [true, false]) {
+      const manifest = sourceManifest();
+      const stream = manifest.source_declaration.streams[0]!;
+      if (!supportsProjection) {
+        (manifest as Record<string, unknown>).version = "1.0.1";
+        manifest.source_declaration.declaration_version = "full-fields-v2";
+        (stream.selection as { fields: boolean }).fields = false;
+        const registration = await fetch(`${asUrl}/connectors`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(manifest) });
+        assert.equal(registration.status, 201, await registration.text());
+      }
+      const detail = selection("Recommendations");
+      (detail.streams as Array<Record<string, unknown>>)[0]!.fields = ["*"];
+      const uri = await stage(asUrl, [detail]);
+      const { artifact } = await finalizeJsonReview(asUrl, uri);
+      assert.ok(artifact.resolved_streams);
+      assert.deepEqual([...artifact.resolved_streams[0]!.fields].sort(), Object.keys((stream.schema as { properties: Record<string, unknown> }).properties).sort());
+      assert.equal(artifact.resolved_streams[0]!.fields.includes("*"), false);
+    }
+    const subset = selection("Recommendations");
+    (subset.streams as Array<Record<string, unknown>>)[0]!.fields = ["name"];
+    const response = await fetch(`${asUrl}/oauth/par`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: CLIENT_ID, authorization_details: [subset] }) });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /does not support the requested field selection/);
+  } finally { await closeServer(server); }
+});
+
+test("request fields must be declared own properties rather than inherited names", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    for (const fields of [["toString"], ["constructor"], ["__proto__"], ["*", "id"]]) {
+      const detail = selection("Recommendations");
+      (detail.streams as Array<Record<string, unknown>>)[0]!.fields = fields;
+      const response = await fetch(`${asUrl}/oauth/par`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: CLIENT_ID, authorization_details: [detail] }) });
+      assert.equal(response.status, 400, JSON.stringify(fields));
+      const body = await response.json() as { error: { code: string } };
+      assert.equal(body.error.code, "invalid_authorization_details");
+    }
+    const manifest = sourceManifest();
+    (manifest as Record<string, unknown>).version = "1.0.1";
+    manifest.source_declaration.declaration_version = "declared-constructor-v2";
+    const schema = manifest.source_declaration.streams[0]!.schema as { properties: Record<string, unknown>; required: string[] };
+    schema.properties = { ...schema.properties, ["constructor"]: { type: "string" } };
+    schema.required = [...schema.required, "constructor"];
+    const registration = await fetch(`${asUrl}/connectors`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(manifest) });
+    assert.equal(registration.status, 201, await registration.text());
+    const detail = selection("Recommendations");
+    (detail.streams as Array<Record<string, unknown>>)[0]!.fields = ["constructor"];
+    const uri = await stage(asUrl, [detail]);
+    const { artifact } = await finalizeJsonReview(asUrl, uri);
+    assert.ok(artifact.resolved_streams);
+    assert.ok(artifact.resolved_streams[0]!.fields.includes("constructor"));
+  } finally { await closeServer(server); }
+});
+
+test("declarations reject required fields absent from their root properties", async () => {
+  const { asUrl, server } = await setup();
+  try {
+    const manifest = sourceManifest();
+    (manifest as Record<string, unknown>).version = "1.0.1";
+    manifest.source_declaration.declaration_version = "invalid-required-field-v2";
+    const schema = manifest.source_declaration.streams[0]!.schema as { required: string[] };
+    schema.required = [...schema.required, "not_declared"];
+    const response = await fetch(`${asUrl}/connectors`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(manifest) });
+    const text = await response.text();
+    assert.equal(response.status, 400, text);
+    assert.match(text, /This source requires fields it does not define: not_declared/);
+  } finally { await closeServer(server); }
 });
