@@ -7160,10 +7160,12 @@ function narrowResolvedStream(
 }
 
 function requiredReviewedStreamNames(selection: GrantSelection, resolved: readonly StreamSelection[]): string[] {
-  const required = (selection.streams ?? []).filter((stream) => stream.necessity === "required");
-  if (required.some((stream) => stream.name === "*")) {
+  const streams = selection.streams ?? [];
+  if (streams.some((stream) => stream.name === "*" && stream.necessity === "required")) {
     return resolved.map((stream) => stream.name);
   }
+  // A named type is required unless explicitly optional, matching the review page.
+  const required = streams.filter((stream) => stream.name !== "*" && stream.necessity !== "optional");
   return required.filter((stream) => isNonEmptyString(stream.name)).map((stream) => stream.name as string);
 }
 

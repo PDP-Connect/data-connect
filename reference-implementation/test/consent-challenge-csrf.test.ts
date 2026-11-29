@@ -154,6 +154,26 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
     };
     const initialCount = await countGrantPackagesForOwner();
 
+    await t.test("tampered decision digests cannot issue grants or consume the challenge", async () => {
+      for (const decision of [
+        { accessMode: "continuous", sources: [{ sourceKey: source.id, streamNames: [stream.name] }] },
+        { accessMode: "single_use", sources: [] },
+      ]) {
+        const response = await fetch(`${endpoint}/accept`, {
+          method: "POST",
+          headers: { accept: "application/json", "content-type": "application/json", cookie: session },
+          body: JSON.stringify({
+            ...body,
+            decision_digest: computeHostedMcpDecisionDigest({ clientId: client.client_id, grantExpiry: model.grantExpiry.defaultId, ...decision }),
+          }),
+        });
+        assert.equal(response.status, 400);
+        assert.match(await response.text(), /This request changed since you reviewed it/);
+        assert.equal(await countGrantPackagesForOwner(), initialCount);
+        assert.equal(getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)?.status, "pending");
+      }
+    });
+
     for (const accessMode of ["one_time", "banana"]) {
       await t.test(`unsupported access mode ${accessMode} cannot issue a grant`, async () => {
         const response = await fetch(`${endpoint}/accept`, {

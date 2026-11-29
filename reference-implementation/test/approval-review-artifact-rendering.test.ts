@@ -702,7 +702,7 @@ test("review omits optional streams but refuses dropping required streams after 
             body: JSON.stringify({ request_uri: uri, subject_id: "owner_local", ...(batch ? { approved_source_indexes: [0] } : {}), source_narrowing: { 0: { streams: ["more_artists"] } } }),
           });
           const text = await response.text();
-          const optional = kind !== "required" && kind !== "wildcard-required";
+          const optional = kind !== "required" && kind !== "wildcard-required" && kind !== "default";
           assert.equal(response.status, optional ? 200 : 400, text);
           if (!optional) assert.match(text, /required streams|requires the kinds of records you left out/);
         } finally { await closeServer(server); }
@@ -782,3 +782,37 @@ test("declarations reject required fields absent from their root properties", as
     assert.match(text, /This source requires fields it does not define: not_declared/);
   } finally { await closeServer(server); }
 });
+
+for (const batch of [false, true]) {
+  test(`${batch ? "batch" : "single"} accept refuses dropping a named type with unspecified necessity`, async () => {
+    const { asUrl, server } = await setup();
+    try {
+      const manifest = sourceManifest();
+      manifest.source_declaration.streams.push({ ...manifest.source_declaration.streams[0]!, name: "more_artists" });
+      await registerConnector(manifest);
+      const detail = selection("Recommendations");
+      const first = (detail.streams as Array<Record<string, unknown>>)[0]!;
+      detail.streams = [first, { ...first, name: "more_artists", necessity: "optional" }];
+      const uri = await stage(asUrl, batch ? [detail, { ...detail, purpose_description: "Other recommendations" }] : [detail]);
+      const before = getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count;
+      const response = await fetch(`${asUrl}/consent/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ request_uri: uri, subject_id: "owner_local", ...(batch ? { approved_source_indexes: [0] } : {}), source_narrowing: { 0: { streams: ["more_artists"] } } }),
+      });
+      const text = await response.text();
+      const review = JSON.parse(text) as { approval_review_revision?: string };
+      const accepted = await fetch(`${asUrl}/consent/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ request_uri: uri, approval_review_revision: review.approval_review_revision || "no-approved-review", confirm_reviewed_decision: true }),
+      });
+      assert.equal(accepted.status, 400, await accepted.text());
+      assert.equal(response.status, 400, text);
+      assert.match(text, /This app requires the kinds of records you left out/);
+      assert.equal(getDb().prepare("SELECT COUNT(*) AS count FROM grants").get<{ count: number }>()!.count, before);
+      const pending = getDb().prepare("SELECT status FROM pending_consents WHERE device_code = ?").get<{ status: string }>(parsePendingConsentRequestUri(uri));
+      assert.equal(pending?.status, "pending");
+    } finally { await closeServer(server); }
+  });
+}

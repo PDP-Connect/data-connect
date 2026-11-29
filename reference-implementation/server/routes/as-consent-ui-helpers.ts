@@ -460,8 +460,7 @@ export function buildHostedMcpAuthorizationDetailsForConnector(
  * Builds one source-bounded `authorization_details` entry for a hosted MCP
  * package. `streamNames` narrows the grant to those streams when provided and
  * non-empty; null preserves the wildcard default. `accessMode` is validated
- * against `HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES`; unknown values fall back
- * to `HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE` (continuous).
+ * against `HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES`; unknown values are rejected.
  *
  * `connectionId`, when a non-empty string, pins every stream entry to that
  * connector instance by stamping its opaque handle into `instance_ids`.
@@ -1503,7 +1502,7 @@ function renderSingleConsentIdentity(client: ConsentClientDisplay, ui: ConsentUi
 /** Read permission and data retention are separate facts. An absent expiry is not a known unlimited grant. */
 export function consentAccessWords(accessMode: unknown, expiresAt?: string | null): string {
   if (expiresAt) return `Access lasts until ${expiresAt}.`;
-  if (accessMode === "single_use" || accessMode === "one_time") return "One-time access.";
+  if (accessMode === "single_use") return "One-time access.";
   if (accessMode === "continuous") return expiresAt === null ? "Access lasts until you remove it." : "Ongoing access.";
   return "Access duration is not known yet.";
 }
@@ -1947,7 +1946,8 @@ export function buildConsentClientDisplay(
     { client_id: clientId, registration_mode: client.registration_mode ?? null },
     trustConfig
   );
-  const nameNotice = providedName || trust.operatorDisplayName ? null : "This app did not provide a name.";
+  const operatorNameIsDisplayed = client.registration_mode !== "client_id_metadata_document" && Boolean(trust.operatorDisplayName);
+  const nameNotice = providedName || operatorNameIsDisplayed ? null : "This app did not provide a name.";
   if (client.registration_mode !== "client_id_metadata_document") {
     // Pre-registered/public client: the "Requesting app" name is whatever the
     // client supplied at registration — a client-authored claim, not a fact.
