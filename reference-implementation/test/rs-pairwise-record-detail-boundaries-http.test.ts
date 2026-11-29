@@ -335,3 +335,15 @@ test("selector normalization leaves detail authentication failures intact", asyn
 		}
 	}
 });
+
+test("an unknown projected field is a 400 that names only the field the app sent", async (t) => {
+	const fx = await makeFixture(t);
+	const reply = await fx.client(
+		`/v1/streams/top_artists/records/shared?instance_id=${CLIENT_A}&fields=id,not_a_real_field`,
+	);
+	assert.equal(reply.status, 400, reply.text);
+	const error = reply.body.error as Record<string, unknown>;
+	assert.equal(error.code, "unknown_field");
+	assert.equal(error.message, "Unknown field: not_a_real_field");
+	assertNoInternalIds(reply.text);
+});

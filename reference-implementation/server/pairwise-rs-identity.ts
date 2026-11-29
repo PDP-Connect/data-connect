@@ -309,6 +309,13 @@ export function safePairwiseDetailError(value: unknown): Error & {
 			...(param ? { param } : {}),
 		});
 	}
+	const unknownField = /^Unknown field: [\w.-]{1,128}$/.exec(
+		String((source as { message?: unknown } | null)?.message ?? ""),
+	);
+	if (code === "unknown_field" && unknownField) {
+		// The message repeats only the field name the caller sent.
+		return Object.assign(new Error(unknownField[0]), { code });
+	}
 	if (code === "stream_not_declared" || code === "invalid_expand") {
 		const message = code === "stream_not_declared"
 			? "The requested stream is not declared"
