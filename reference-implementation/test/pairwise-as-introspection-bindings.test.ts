@@ -25,6 +25,7 @@ import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from ".
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
@@ -82,15 +83,6 @@ async function fetchJson(
     /* keep the raw text */
   }
   return { body, status: response.status, text };
-}
-
-async function closeServer(server: Server): Promise<void> {
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
 }
 
 async function ownerToken(asUrl: string): Promise<string> {
@@ -209,7 +201,7 @@ async function scenario(
       asUrl: `http://localhost:${server.asPort}`,
       rsUrl: `http://localhost:${server.rsPort}`,
       stop: async () => {
-        await closeServer(server);
+        await closeTestServer(server);
         configureNativeManifest(null);
         await closePostgresStorage();
         closeDb();
@@ -221,7 +213,7 @@ async function scenario(
     await run({ boot, connectorKey, instanceId: `cin_${suffix}`, sourceId });
   } finally {
     if (running) {
-      await closeServer(running);
+      await closeTestServer(running);
     }
     configureNativeManifest(null);
     await closePostgresStorage();
