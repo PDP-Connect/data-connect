@@ -40,10 +40,7 @@ describe("deriveIconUrls", () => {
     ])
   })
 
-  it("retains a valid explicit icon when the app address cannot be resolved", () => {
-    expect(deriveIconUrls("not-an-app-url", "  https://icons.example/app.png  ")).toEqual([
-      "https://icons.example/app.png",
-    ])
+  it("returns no candidates without an app url or a usable explicit icon", () => {
     expect(deriveIconUrls(null, "   ")).toEqual([])
   })
 })

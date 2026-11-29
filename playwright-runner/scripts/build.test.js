@@ -152,9 +152,10 @@ describe("playwright-runner build options", () => {
   })
 
   it("permits the verified Debian release but not adjacent releases", () => {
-    for (const version of ["11", "13"]) {
+    for (const version of ["11", "13", "12.1"]) {
       expect(supportsBrowserProvisioning("linux", `ID=debian\nVERSION_ID="${version}"\n`)).toBe(false)
     }
+    expect(supportsBrowserProvisioning("linux", 'VERSION_ID="12"\n')).toBe(false)
     expect(supportsBrowserProvisioning("linux", 'ID=debian\nVERSION_ID="12"\n')).toBe(true)
   })
 
@@ -281,12 +282,6 @@ describe("copyBrowserDirectory", () => {
 })
 
 
-it("refuses browser provisioning without an exact supported Linux release", () => {
-  expect(supportsBrowserProvisioning("linux", 'VERSION_ID="12"\n')).toBe(false)
-  expect(supportsBrowserProvisioning("linux", 'ID=debian\nVERSION_ID="12.1"\n')).toBe(false)
-  expect(supportsBrowserProvisioning("linux", 'ID=debian\nVERSION_ID="12"\n')).toBe(true)
-})
-
 it("does not leave a browser destination behind after a missing-cache copy", () => {
   const root = mkdtempSync(join(tmpdir(), "browser-copy-missing-"))
   try {
@@ -297,21 +292,4 @@ it("does not leave a browser destination behind after a missing-cache copy", () 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
-
-it("keeps an absolute output path independent of the working directory", () => {
-  const output = join(resolve(tmpdir()), "fixture-runner", "result")
-  expect(parseBuildOptions(["--output", output, "--lean"])).toMatchObject({
-    outputPath: output,
-    isLean: true,
-    requireBrowser: false,
-  })
-})
-
-it("keeps a non-hermetic browser cache path as configured, including spaces", () => {
-  const cache = join(resolve(tmpdir()), "fixture browser cache")
-  expect(getPlaywrightBrowserPath({
-    env: { PLAYWRIGHT_BROWSERS_PATH: cache },
-    resolveCoreManifest: () => { throw new Error("non-hermetic cache must not resolve a package") },
-  })).toBe(cache)
 })

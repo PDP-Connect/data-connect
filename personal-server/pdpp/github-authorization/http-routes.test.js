@@ -48,19 +48,19 @@ function createRedemptionApp({ externalOrigin } = {}) {
   return { app, redemptions }
 }
 
-function consentHandler(adapter) {
+function routeHandler(path, adapter) {
   const routes = new Map()
   registerGithubAuthorizationRoutes({
-    app: { post: (path, ...handlers) => routes.set(path, handlers.at(-1)) },
-    devToken: "test-only",
+    app: { post: (route, ...handlers) => routes.set(route, handlers.at(-1)) },
+    devToken: "test-only-placeholder",
     adapter,
   })
-  return routes.get("/v1/pdpp/consent-requests")
+  return routes.get(path)
 }
 
 test("consent handler rejects malformed JSON before invoking the adapter", async () => {
   let called = false
-  const handle = consentHandler({ createConsentRequest() { called = true } })
+  const handle = routeHandler("/v1/pdpp/consent-requests", { createConsentRequest() { called = true } })
   const response = await handle({
     req: { json: async () => { throw new SyntaxError("invalid fixture JSON") } },
     json: (body, status) => ({ body, status }),
@@ -72,19 +72,9 @@ test("consent handler rejects malformed JSON before invoking the adapter", async
   })
 })
 
-function timelineHandler(path, adapter) {
-  const routes = new Map()
-  registerGithubAuthorizationRoutes({
-    app: { post: (route, ...handlers) => routes.set(route, handlers.at(-1)) },
-    devToken: "test-only-placeholder",
-    adapter,
-  })
-  return routes.get(path)
-}
-
 test("timeline revoke reports body read failure and never invokes the adapter", async () => {
   let revokeCalls = 0
-  const handle = timelineHandler("/v1/pdpp/local-timeline/revoke", {
+  const handle = routeHandler("/v1/pdpp/local-timeline/revoke", {
     revokeLocalTimelineSession() { revokeCalls++ },
   })
   const response = await handle({
@@ -99,7 +89,7 @@ test("timeline revoke reports body read failure and never invokes the adapter", 
 })
 
 test("timeline approval does not acknowledge a failed local grant write", async () => {
-  const handle = timelineHandler("/v1/pdpp/local-timeline/consent-requests/:requestId/approve", {
+  const handle = routeHandler("/v1/pdpp/local-timeline/consent-requests/:requestId/approve", {
     issueLocalTimelineGrant() {
       throw Object.assign(new Error("Grant store unavailable"), { code: "store_unavailable" })
     },
@@ -118,7 +108,7 @@ test("timeline approval does not acknowledge a failed local grant write", async 
 })
 
 test("consent handler returns the adapter's explicit refusal code", async () => {
-  const handle = consentHandler({
+  const handle = routeHandler("/v1/pdpp/consent-requests", {
     createConsentRequest() {
       throw Object.assign(new Error("The request has no data selection"), { code: "missing_selection" })
     },
@@ -138,7 +128,7 @@ test("consent handler forwards rich authorization details without replacing lega
   const payload = { session_id: "fixture", scopes: ["repo:read"], authorization_details: details }
   const seen = []
   const grant = { request_id: "request-fixture" }
-  const handle = consentHandler({ createConsentRequest(input) { seen.push(input); return grant } })
+  const handle = routeHandler("/v1/pdpp/consent-requests", { createConsentRequest(input) { seen.push(input); return grant } })
   const response = await handle({
     req: { json: async () => payload },
     json: (body, status) => ({ body, status }),
@@ -148,7 +138,7 @@ test("consent handler forwards rich authorization details without replacing lega
 })
 
 test("consent handler supplies a stable default code for an uncoded adapter error", async () => {
-  const handle = consentHandler({ createConsentRequest() { throw new Error("synthetic fixture error") } })
+  const handle = routeHandler("/v1/pdpp/consent-requests", { createConsentRequest() { throw new Error("synthetic fixture error") } })
   const response = await handle({
     req: { json: async () => ({ session_id: "fixture", scopes: ["repo:read"] }) },
     json: (body, status) => ({ body, status }),
@@ -269,7 +259,7 @@ test("disabling local timeline preserves the non-timeline routes", () => {
 test("consent handler forwards the full selection DTO and the adapter response", async () => {
   let received
   const agreed = { request_id: "fixture-request" }
-  const handle = consentHandler({
+  const handle = routeHandler("/v1/pdpp/consent-requests", {
     createConsentRequest(input) { received = input; return agreed },
   })
   const scopes = ["fixture.records"]
@@ -283,7 +273,7 @@ test("consent handler forwards the full selection DTO and the adapter response",
 })
 
 test("consent handler assigns invalid_request when an adapter refusal has no code", async () => {
-  const handle = consentHandler({ createConsentRequest() { throw new Error("synthetic refusal") } })
+  const handle = routeHandler("/v1/pdpp/consent-requests", { createConsentRequest() { throw new Error("synthetic refusal") } })
   const response = await handle({
     req: { json: async () => ({ session_id: "fixture-session" }) },
     json: (body, status) => ({ body, status }),
