@@ -216,7 +216,7 @@
   border-right: 1.5px solid var(--muted-foreground);
   border-bottom: 1.5px solid var(--muted-foreground);
   transform: rotate(-45deg);
-  transition: transform var(--duration-small) var(--ease-enter);
+  transition: none;
 }
 .sourceRow[open] .sourceHead::after {
   transform: rotate(45deg);

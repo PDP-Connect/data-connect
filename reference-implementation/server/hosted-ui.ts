@@ -960,7 +960,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 }
 .hosted-ui-disclosure-chevron {
   display: block;
-  transition: transform var(--duration-small);
+  transition: none;
 }
 .hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
   transform: rotate(90deg);

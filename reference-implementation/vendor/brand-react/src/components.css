@@ -550,7 +550,7 @@
   /* Same elevation exception as IcDialog: a floating surface earns one shadow. */
   box-shadow: var(--shadow-floating);
   /* Fade on open/close (base-ui data attrs). */
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .pdpp-select-popup[data-starting-style],
 .pdpp-select-popup[data-ending-style] {
@@ -630,12 +630,9 @@
   inset: 0;
   z-index: 50;
   background: color-mix(in oklab, var(--foreground) 32%, transparent);
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.pdpp-dialog-backdrop[data-starting-style],
-.pdpp-dialog-backdrop[data-ending-style] {
-  opacity: 0;
-}
+
 .pdpp-dialog {
   position: fixed;
   top: 50%;
@@ -655,14 +652,9 @@
   /* The one shadow exception: a floating modal earns soft elevation. */
   box-shadow: var(--shadow-floating);
   transform: translate(-50%, -50%);
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    transform var(--duration-state) var(--ease-standard);
+  transition: none;
 }
-.pdpp-dialog[data-starting-style],
-.pdpp-dialog[data-ending-style] {
-  opacity: 0;
-}
+
 /* Plain sans title for the modal heading. */
 .pdpp-dialog__title {
   margin: 0;
@@ -1832,7 +1824,7 @@
   background: none;
   border: 0;
   opacity: 0;
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-rel:hover .rr-rel__revoke,
 .rr-rel:focus-within .rr-rel__revoke {
@@ -2222,9 +2214,7 @@
   background: transparent;
   border: 0;
   opacity: 0;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-views-tab-wrap:hover .rr-x-views-tab__del,
 .rr-x-views-tab__del:focus-visible {
@@ -2351,7 +2341,7 @@
   font-size: 9px;
   color: var(--muted-foreground);
   content: "▸";
-  transition: transform var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-source-group[open] > .rr-x-source-group__summary::before {
   transform: rotate(90deg);
@@ -2813,7 +2803,7 @@
   background: var(--primary);
   border: 1px solid var(--primary);
   border-radius: var(--radius-control);
-  transition: opacity var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-datechip__apply:hover:not(:disabled) {
   opacity: 0.9;
@@ -3270,9 +3260,7 @@
   background: var(--primary-tint);
   border: none;
   opacity: 0.7;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-chip__x:hover {
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
@@ -3321,7 +3309,7 @@
   display: inline-block;
   font-size: 11px;
   content: "›";
-  transition: transform var(--duration-small) var(--ease-enter);
+  transition: none;
 }
 .rr-x-compiled[open] .rr-x-compiled__label::before {
   transform: rotate(90deg);
@@ -3510,9 +3498,7 @@
   width: 100%;
   background: var(--foreground);
   opacity: 0.82;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    background var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-chart__bar.is-empty .rr-x-chart__bar-fill {
   /* An empty bucket is an explicit faint baseline tick — present, never a gap. */
@@ -4417,10 +4403,7 @@ a.rr-x-row {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   opacity: 0;
-  transition:
-    opacity var(--duration-state) var(--ease-standard),
-    color var(--duration-state) var(--ease-standard),
-    border-color var(--duration-state) var(--ease-standard);
+  transition: none;
 }
 .rr-x-row-wrap--desktop:hover .rr-x-row-open,
 .rr-x-row-wrap--desktop:focus-within .rr-x-row-open,

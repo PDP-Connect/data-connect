@@ -25,7 +25,6 @@ const PopoverPopup = forwardRef<HTMLDivElement, ComponentProps<typeof PopoverPri
     <PopoverPrimitive.Popup
       className={cn(
         "z-40 rounded-md border border-border/80 bg-background shadow-lg outline-none",
-        "transition-[opacity,transform] duration-(--duration-small) data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
         className
       )}
       data-slot="popover-popup"

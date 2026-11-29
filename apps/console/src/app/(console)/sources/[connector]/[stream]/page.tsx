@@ -420,7 +420,7 @@ export default async function StreamPage({
                           </tr>
                         </thead>
                         <tbody>
-                          <tr className="transition-colors hover:bg-muted/30">
+                          <tr className="hover:bg-muted/30">
                             {columns.map((c) => {
                               const display = cellText(r, c);
                               const rawValue = r.data?.[c];

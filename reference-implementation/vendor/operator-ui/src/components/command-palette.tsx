@@ -330,7 +330,7 @@ function PaletteGroup({
             <li key={key}>
               <button
                 className={cn(
-                  "flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left transition-colors",
+                  "flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left ",
                   active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
                 data-active={active ? "true" : undefined}

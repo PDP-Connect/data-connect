@@ -77,7 +77,7 @@ function PackageRow({ pkg }: { pkg: GrantPackageSummary }) {
   const href = `/grants/packages/${encodeURIComponent(pkg.package_id)}`;
   const memberLabel = pkg.member_count === 1 ? "1 source" : `${pkg.member_count} sources`;
   return (
-    <Link className="block px-3 py-2.5 transition-colors hover:bg-muted/40" href={href}>
+    <Link className="block px-3 py-2.5 hover:bg-muted/40" href={href}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <code className="pdpp-caption break-all font-medium font-mono text-foreground">{pkg.package_id}</code>
         <div className="flex items-center gap-2">

@@ -19,7 +19,7 @@ const DialogBackdrop = forwardRef<HTMLDivElement, ComponentProps<typeof DialogPr
   ({ className, ...props }, ref) => (
     <DialogPrimitive.Backdrop
       className={cn(
-        "fixed inset-0 z-50 bg-black/40 backdrop-blur-sm transition-opacity duration-(--duration-small) data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
+        "fixed inset-0 z-50 bg-black/40 backdrop-blur-sm",
         className
       )}
       data-slot="dialog-backdrop"
@@ -35,7 +35,6 @@ const DialogPopup = forwardRef<HTMLDivElement, ComponentProps<typeof DialogPrimi
     <DialogPrimitive.Popup
       className={cn(
         "fixed top-1/2 left-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-3 rounded-lg border border-border/80 bg-background p-5 shadow-2xl outline-none",
-        "transition-[opacity,transform] duration-(--duration-small) data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
         className
       )}
       data-slot="dialog-popup"

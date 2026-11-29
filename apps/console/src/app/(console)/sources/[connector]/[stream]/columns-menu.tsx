@@ -73,7 +73,7 @@ export function ColumnsMenu({
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger className="pdpp-label inline-flex h-8 items-center rounded-md border border-border/80 bg-background px-3 text-foreground transition-colors hover:bg-muted/60 data-[popup-open]:bg-muted/60">
+      <PopoverTrigger className="pdpp-label inline-flex h-8 items-center rounded-md border border-border/80 bg-background px-3 text-foreground hover:bg-muted/60 data-[popup-open]:bg-muted/60">
         {label}
         <span aria-hidden className="ml-2 text-muted-foreground">
           ▾

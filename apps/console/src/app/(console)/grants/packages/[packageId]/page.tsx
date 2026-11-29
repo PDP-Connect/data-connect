@@ -238,7 +238,7 @@ export default async function GrantPackageDetailPage({
             {cumulative.packages.map((member) => (
               <li key={member.package_id}>
                 <Link
-                  className="block px-3 py-2.5 transition-colors hover:bg-muted/40"
+                  className="block px-3 py-2.5  hover:bg-muted/40"
                   href={`/grants/packages/${encodeURIComponent(member.package_id)}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -312,7 +312,7 @@ function ChildRow({
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
-    <Link className="block px-3 py-2.5 transition-colors hover:bg-muted/40" href={grantHref}>
+    <Link className="block px-3 py-2.5  hover:bg-muted/40" href={grantHref}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <code className="pdpp-caption break-all font-medium font-mono text-foreground">{child.grant_id}</code>
         <div className="flex items-center gap-2">

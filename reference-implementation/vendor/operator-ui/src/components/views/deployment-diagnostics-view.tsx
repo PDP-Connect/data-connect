@@ -104,7 +104,7 @@ function DeploymentSectionNav() {
     >
       {SECTION_NAV_ITEMS.map((item) => (
         <Link
-          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          className="pdpp-caption rounded px-2.5 py-1 text-muted-foreground  hover:bg-muted/60 hover:text-foreground"
           href={`#${item.id}`}
           key={item.id}
         >
@@ -438,7 +438,7 @@ function ParticipationSection({
       ) : (
         <details className="group">
           <summary className="pdpp-caption flex cursor-pointer select-none list-none items-center gap-2 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-            <span className="inline-flex size-4 items-center justify-center rounded text-xs transition-transform group-open:rotate-90">
+            <span className="inline-flex size-4 items-center justify-center rounded text-xs  group-open:rotate-90">
               ▶
             </span>
             <span>

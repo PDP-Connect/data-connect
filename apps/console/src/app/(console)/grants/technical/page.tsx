@@ -353,7 +353,7 @@ function GrantRow({
   return (
     <div
       aria-current={peeked ? "true" : undefined}
-      className={`block px-3 py-2.5 transition-colors ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
+      className={`block px-3 py-2.5  ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
     >
       {/* Mobile (below xl): navigate to full-page detail route. */}
       <Link className="block xl:hidden" href={detailHref}>
