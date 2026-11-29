@@ -10,10 +10,10 @@ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.me
 
 let labelFailed = true;
 const redirect = Object.assign(Error("redirect"), { digest: "NEXT_REDIRECT;replace;/login;307;" });
-let detailFailure: Error = Error("detail offline");
+let detailFailure: Error | null = Object.assign(Error("detail offline"), { name: "ReferenceServerUnreachableError" });
 mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, { namedExports: {
   listClientEventSubscriptions: async () => ({ data: [{ subscription_id: "sub/a", client_id: "app" }] }),
-  getClientEventSubscription: async () => { throw detailFailure; },
+  getClientEventSubscription: async () => { if (detailFailure) throw detailFailure; return null; },
   listGrants: async () => { if (labelFailed) throw Error("label offline"); return { data: [] }; },
   listOwnerIssuedClients: async () => ({ data: [] }),
 } });
@@ -31,4 +31,19 @@ test("a failed selected webhook read keeps the list and retries the same selecti
   assert.doesNotMatch(unnamed, /App names could not be loaded/);
   detailFailure = redirect;
   await assert.rejects(Page({ searchParams: Promise.resolve({ peek: "sub/a" }) }), error => error === redirect);
+});
+
+test("ordinary webhook rows distinguish unavailable scope from absent scope", async () => {
+  const { default: Page } = await import("./page.tsx");
+  labelFailed = false;
+  detailFailure = Object.assign(Error("offline"), { name: "ReferenceServerUnreachableError" });
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ status: "active" }) }));
+  assert.match(html, /1 webhook/);
+  assert.match(html, /Could not load scope for some webhooks/);
+  assert.match(html, /href="\/event-subscriptions\?status=active"/);
+  detailFailure = null;
+  const absent = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  assert.doesNotMatch(absent, /Could not load scope/);
+  detailFailure = Error("unexpected");
+  await assert.rejects(Page({ searchParams: Promise.resolve({}) }), /unexpected/);
 });
