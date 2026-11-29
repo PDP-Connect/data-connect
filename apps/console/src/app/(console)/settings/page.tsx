@@ -54,7 +54,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         <RowGroup label="Updates">
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
-          <DeveloperModeSetting />
         </RowGroup>
         <RowGroup label="Tools and integrations">
           <Row href="/deployment/tokens" name="Tokens for scripts and tools" second={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
@@ -74,6 +73,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           </RowGroup>
         ) : null}
         <AboutSection identity={identity} />
+        <DeveloperModeSetting />
       </ListPage>
     </RecordroomShellWithPalette>
   )

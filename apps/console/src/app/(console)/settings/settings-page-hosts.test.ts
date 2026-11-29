@@ -6,6 +6,7 @@ import { mock, test } from "node:test"
 import * as React from "react"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { JSDOM } from "jsdom"
 
 // The vendored operator-ui primitives use the classic JSX runtime.
 Object.assign(globalThis, { React })
@@ -134,4 +135,24 @@ test("settings keeps the required section order and links to access tokens", asy
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
   // Brief settings-pages, decision 3: the Access tokens row opens the unchanged address.
   assert.match(html, /href="\/deployment\/tokens"[\s\S]*?Tokens for scripts and tools/)
+})
+
+test("developer mode follows About and is the last settings content", async () => {
+  for (const managedDesktopHost of [false, true]) {
+    const dom = new JSDOM(await render(managedDesktopHost))
+    try {
+      const body = dom.window.document.querySelector(".rr-g-page__body")
+      assert.ok(body)
+      const developerMode = body.querySelector("#developer-mode")
+      const about = [...body.querySelectorAll("section")].find(section =>
+        section.querySelector("h2")?.textContent === "About"
+      )
+      assert.ok(about)
+      assert.ok(developerMode)
+      assert.equal(about.nextElementSibling, developerMode)
+      assert.equal(body.lastElementChild, developerMode)
+    } finally {
+      dom.window.close()
+    }
+  }
 })

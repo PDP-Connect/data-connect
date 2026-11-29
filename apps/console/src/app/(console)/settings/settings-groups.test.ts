@@ -28,7 +28,7 @@ function group(label: string) {
   return page.split(`<RowGroup label="${label}">`)[1]?.split("</RowGroup>")[0] ?? "";
 }
 
-test("Settings places tools, pairing and experimental sources under their tasks", () => {
+test("Settings places tools and pairing under their tasks", () => {
   assert.equal(page.includes('label="Advanced"'), false);
   assert.ok(group("Access and alerts").includes("<DesktopPairingSetting"));
   for (const name of [
@@ -42,5 +42,5 @@ test("Settings places tools, pairing and experimental sources under their tasks"
   assert.ok(group("Help and checks").includes('name="Server checks"'));
   const updates = group("Updates");
   assert.ok(updates.includes("Data source updates"));
-  assert.ok(updates.indexOf("<DeveloperModeSetting") > updates.indexOf("Data source updates"));
+  assert.equal(updates.includes("<DeveloperModeSetting"), false);
 });
