@@ -43,6 +43,7 @@ import { admitOwnerRunConnection, isExpectedMissingConnectorInstance } from "./s
 import { getDefaultSchedulerStore } from "./stores/scheduler-store.ts";
 import type { StaticSecretCredentialStore } from "./stores/static-secret-run-credentials.ts";
 import {
+  buildSchedulerPushText,
   createWebPushSubscriptionStore,
   fanoutEscalationWebPush,
   fanoutPendingInteractionWebPush,
@@ -310,16 +311,6 @@ function relevantAttentionRecord(records: readonly Parameters<typeof isAttention
   return null;
 }
 
-function interactionDisplayName(interaction: Interaction): string {
-  if (typeof interaction.connector_display_name === "string" && interaction.connector_display_name.trim()) {
-    return interaction.connector_display_name.trim();
-  }
-  if (typeof interaction.connector_id === "string" && interaction.connector_id.trim()) {
-    return interaction.connector_id.trim();
-  }
-  return "Connector";
-}
-
 // Reports one skipped schedule row at the level its cause deserves. A schedule
 // row naming a connection that no longer exists is expected and fully handled —
 // the row is skipped and the scheduler keeps running — so it reports at debug
@@ -390,7 +381,7 @@ async function projectEscalation(
     if (summary) {
       return {
         connectionUrl: `/sources/${encodeURIComponent(summary.connection_id || routeId)}`,
-        connectorDisplayName: interactionDisplayName({ connector_display_name: summary.connector_display_name, connector_id: connectorId }),
+        connectorDisplayName: buildSchedulerPushText({ connector_display_name: summary.connector_display_name, connector_id: connectorId }).connectorDisplayName,
         renderedVerdict:
           summary.rendered_verdict && typeof summary.rendered_verdict === "object" ? summary.rendered_verdict : null,
       };
@@ -861,7 +852,7 @@ export function createReferenceSchedulerManager({
       },
       onInteraction: async (interaction: unknown) => {
         const interactionRecord: Interaction = isRecord(interaction) ? interaction : {};
-        const connectorDisplayName = interactionDisplayName(interactionRecord);
+        const connectorDisplayName = buildSchedulerPushText(interactionRecord, interactionRecord).connectorDisplayName;
         const runId = typeof interactionRecord.run_id === "string" ? interactionRecord.run_id : null;
         if (runId) {
           try {
