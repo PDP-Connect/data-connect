@@ -840,3 +840,23 @@ test("unlabelled accounts keep IDs inside their disclosure, without a redundant 
   await act(async () => fireEvent.click(view.getByRole("button", {name:"Allow"})));
   assert.deepEqual(posted.sources.map(s=>s.sourceId), ["account-0"]);
  });
+
+
+test("search distinguishes accounts with the same label in its live message", () => {
+  const sample = structuredClone(buildConsentDemoModel("normal"));
+  sample.sources = Array.from({ length: 9 }, (_, index) => ({
+    ...sample.sources[0], id: `account-${index}`, connectionId: `connection-${index}`,
+    account: index < 2 ? "Personal" : `Person ${index}`,
+  }));
+  const view = render(createElement(ConsentScreen, {
+    model: sample, acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const search = view.getByRole("searchbox");
+  for (const source of sample.sources.slice(0, 2)) {
+    const label = `Personal · ${source.connectionId.slice(-8)}`;
+    assert.ok(view.getByText(label));
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    assert.ok(view.getByRole("status").textContent.includes(`Spotify, ${label}.`));
+  }
+});

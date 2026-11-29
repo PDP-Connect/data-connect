@@ -338,10 +338,19 @@ function StreamRow({
   );
 }
 
+function sourceShownAccount(source: ConsentSourceModel, sources: readonly ConsentSourceModel[]): string {
+  const accountLabel = sourceAccountLabel(source.name, source.account);
+  const duplicate = sources.filter(item =>
+    (item.connectorId || item.name) === (source.connectorId || source.name) &&
+    sourceAccountLabel(item.name, item.account) === accountLabel
+  ).length > 1;
+  return duplicate ? `${accountLabel || "Account"} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
+}
+
 function SourceRow({
   source,
   grouped = false,
-  duplicateAccount = false,
+  shownAccount,
   selection,
   fieldSelection,
   ranges,
@@ -357,7 +366,7 @@ function SourceRow({
   setRange,
 }: {
   grouped?: boolean;
-  duplicateAccount?: boolean;
+  shownAccount: string;
   active: boolean;
   hidden: boolean;
   onToggleSource: (checked: boolean) => void;
@@ -376,8 +385,6 @@ function SourceRow({
   const selected = source.streams.filter((s) => selection[source.id]?.[s.name]);
   const total = source.streams.length;
   const allSelected = selected.length === total && total > 0;
-  const accountLabel = sourceAccountLabel(source.name, source.account);
-  const shownAccount = duplicateAccount ? `${accountLabel || "Account"} · ${(source.connectionId || source.id).slice(-8)}` : accountLabel;
   // Collapsed by default; open only for sources the request pre-selects. A
   // fixed initial state, not tied to live selection — checking a source
   // doesn't jump it open, unchecking doesn't collapse it. Reuses the same
@@ -837,7 +844,7 @@ export function ConsentScreen({
                       )}
                     </div>
                     <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-                      {activeSource ? `${activeSource.name}, ${sourceAccountLabel(activeSource.name, activeSource.account) || activeSource.connectionId || activeSource.id}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
+                      {activeSource ? `${activeSource.name}, ${sourceShownAccount(activeSource, model.sources) || activeSource.connectionId || activeSource.id}. Enter ${activeSource.streams.every(stream => selection[activeSource.id]?.[stream.name]) ? "unticks" : "ticks"} it.` : ""}
                     </span>
                     {query ? <div className={styles.searchCount}>
                       {visibleSources.length} of {model.sources.length} data sources match
@@ -882,7 +889,7 @@ export function ConsentScreen({
                   return (
                     <SourceRow
                       grouped={accounts.length > 1}
-                      duplicateAccount={accounts.filter(item => sourceAccountLabel(item.name, item.account) === sourceAccountLabel(source.name, source.account)).length > 1}
+                      shownAccount={sourceShownAccount(source, model.sources)}
                       active={visibleIndex >= 0 && visibleIndex === activeIndex}
                       fieldSelection={fieldSelection}
                       hidden={isHidden}
