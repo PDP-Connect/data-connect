@@ -169,7 +169,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           <label className="grid min-w-36 gap-1 text-[13px] text-muted-foreground">
             Search access
             <input
-              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground   "
               defaultValue={params.q ?? ""}
               name="q"
               placeholder="ID contains…"
@@ -275,7 +275,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {result.has_more && result.next_cursor ? (
           <div className="py-4 text-right">
             <Link
-              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 text-[13px] text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 text-[13px] text-primary hover:bg-muted   "
               href={listHref(params, { cursor: result.next_cursor, peek: undefined })}
             >
               Next →

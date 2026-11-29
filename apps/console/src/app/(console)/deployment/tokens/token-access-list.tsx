@@ -84,7 +84,7 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
         <Menu.Root>
           <Menu.Trigger
             aria-label={`More actions for ${token.client_name ?? "access token"}`}
-            className="inline-flex size-11 items-center justify-center rounded-[6px] text-[20px] text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-11 items-center justify-center rounded-[6px] text-[20px] text-muted-foreground hover:bg-muted   "
             type="button"
           >
             …

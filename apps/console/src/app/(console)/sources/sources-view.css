@@ -60,8 +60,6 @@
 .rr-s-menu-trigger:focus-visible,
 .rr-s-menu__item:focus-visible,
 .rr-s-row__link:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 
 .rr-s-filter__note {

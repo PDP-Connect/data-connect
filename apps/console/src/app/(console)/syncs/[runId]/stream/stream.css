@@ -202,8 +202,6 @@ html:has(.pdpp-stream-dialog) {
 }
 
 .pdpp-stream-control-button:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--primary) 50%, transparent);
-  outline-offset: 2px;
 }
 
 .pdpp-stream-keyboard-affordance {

@@ -349,7 +349,7 @@ function RecentSyncRow({
       data-source-id={entry.connectionId ?? undefined}
       data-status-row={sourceStatus?.row}
     >
-      <Link className="flex min-h-16 min-w-0 items-center gap-3 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} prefetch={false}>
+      <Link className="flex min-h-16 min-w-0 items-center gap-3 py-3" href={entry.href} prefetch={false}>
         <span aria-hidden="true" className="inline-flex size-8 shrink-0 items-center justify-center rounded-[26%] border border-border bg-muted">
           {entry.connectorId ? (
             <ConnectorMark connectorId={entry.connectorId} icon={connectorIcons[entry.connectorId]} name={entry.connectionName} />
@@ -479,7 +479,7 @@ function RecentSyncsFilterPopover({
               <li key={option.value}>
                 <a
                   aria-current={selected ? "true" : undefined}
-                  className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-[14px] text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-[14px] text-foreground hover:bg-muted"
                   href={recentSyncsFilterHref(params, name, option.value)}
                 >
                   <span aria-hidden="true" className="w-4 shrink-0 text-center">{selected ? "✓" : ""}</span>

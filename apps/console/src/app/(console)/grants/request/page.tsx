@@ -70,7 +70,7 @@ function WorkspaceError({ message }: { message: string }) {
     <div className="pdpp-caption mb-6 rounded-md border border-destructive/30 border-l-4 border-l-destructive/60 bg-destructive/5 px-4 py-2.5">
       <p className="font-medium text-destructive">The request could not be completed.</p>
       <details className="mt-2">
-        <summary className="min-h-11 cursor-pointer text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
+        <summary className="min-h-11 cursor-pointer text-muted-foreground   ">Details</summary>
         <p className="break-words text-muted-foreground">{message}</p>
       </details>
     </div>

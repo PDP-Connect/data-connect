@@ -804,8 +804,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-button:hover { background: var(--muted); }
 }
 .hosted-ui-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+
+
 }
 .hosted-ui-button[data-variant="primary"] {
   background: var(--human);
@@ -862,8 +862,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--foreground);
 }
 .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+
+
   border-color: var(--primary);
 }
 
@@ -977,8 +977,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-disclosure:hover { color: var(--foreground); }
 }
 .hosted-ui-disclosure:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
+
+
 }
 .hosted-ui-disclosure-chevron {
   display: block;
@@ -1197,8 +1197,8 @@ html[data-theme="dark"][data-console-style="true"] {
 }
 .hosted-ui-console-page .hosted-ui-button:focus-visible,
 .hosted-ui-console-page .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+
+
 }
 .hosted-ui-console-page .hosted-ui-actions {
   margin-top: 1.25rem;

@@ -225,7 +225,7 @@ function TraceFilterBand({ params, hasFilters }: { params: Params; hasFilters: b
 function FilterPopover({ children, label }: { children: ReactNode; label: string }) {
   return (
     <details className="relative">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm focus-visible:outline-2 focus-visible:outline-primary">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-md border border-border px-3 py-1 text-foreground text-sm  ">
         {label}
       </summary>
       <div className="absolute left-0 z-20 mt-1 min-w-48 rounded-md border border-border bg-background p-3 shadow-md">

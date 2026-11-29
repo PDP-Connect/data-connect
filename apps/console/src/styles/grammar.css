@@ -415,8 +415,6 @@ button.rr-g-row:hover {
 }
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--focus-width);
 }
 button.rr-g-row {
   width: 100%;
@@ -552,8 +550,6 @@ button.rr-g-row {
   border-radius: var(--radius-control);
 }
 .rr-g-field :is(input, select, textarea):focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--hairline);
 }
 .rr-g-field :is(input, textarea)::placeholder {
   color: var(--foreground-faint);
@@ -627,8 +623,6 @@ button.rr-g-row {
   min-width: 0;
 }
 .rr-g-copy:focus-within {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--hairline);
 }
 .rr-g-copy {
   display: flex;
@@ -767,8 +761,6 @@ button.rr-g-chip:hover {
 }
 }
 button.rr-g-chip:focus-visible {
-  outline: var(--focus-width) solid var(--ring);
-  outline-offset: var(--focus-width);
 }
 .rr-g-chip {
   display: inline-flex;

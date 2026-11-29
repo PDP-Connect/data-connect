@@ -58,8 +58,8 @@ export function CopyButton({ value, ariaLabel, size = "sm", className }: CopyBut
       className={[
         "relative inline-flex shrink-0 items-center justify-center rounded",
         dim,
-        "text-muted-foreground/70  hover:bg-muted/60 hover:text-foreground",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "text-muted-foreground/70 hover:bg-muted/60 hover:text-foreground",
+        "  ",
         "before:absolute before:content-['']",
         hitAreaExpansion,
         className ?? "",

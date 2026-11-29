@@ -80,8 +80,6 @@
 .explore-page .rr-x-toolbar-button:focus-visible,
 .explore-page .rr-x-datechip__trigger:focus-visible,
 .explore-page .rr-x-options__summary:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 
 .explore-page .rr-x-datechip__chip {

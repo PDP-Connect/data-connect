@@ -38,7 +38,7 @@ function PageWarning({ href }: { href: string }) {
     <Text as="p" className="mb-5 text-[13px] text-muted-foreground">
       DataConnect could not check the record totals, so they may be out of date.{" "}
       <Link
-        className="text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-primary underline-offset-4 hover:underline"
         href={href}
       >
         Check server status
@@ -53,7 +53,7 @@ function ReadFailure({ href }: { href: string }) {
     <Text as="p" className={SECOND_LINE}>
       This could not be loaded.{" "}
       <Link
-        className="text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-primary underline-offset-4 hover:underline"
         href={href}
       >
         Try again
@@ -154,7 +154,7 @@ function NeedsBlock({ data }: { data: HomeData }) {
         {data.needsMore ? (
           <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
             <Link
-              className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="text-[13px] text-primary underline-offset-4 hover:underline"
               href={data.allAppsHref}
             >
               All apps
@@ -192,7 +192,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
       {data.sourceTotalLink ? (
         <div className="border-border/70 border-t py-3">
           <Link
-            className="text-[13px] text-primary tabular-nums underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="text-[13px] text-primary tabular-nums underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             {data.sourceTotalLink}
@@ -204,7 +204,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
             Showing {data.shownSourceCount.toLocaleString("en-US")} of your data sources.
           </Text>
           <Link
-            className="text-[13px] text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="text-[13px] text-primary underline-offset-4 hover:underline"
             href={data.sourcesHref}
           >
             All data sources
@@ -239,7 +239,7 @@ function AppsBlock({ data }: { data: HomeData }) {
       {data.activeTokenCount > 0 ? (
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
-          className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+          className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
           href={data.tokensHref}
         >
           {data.activeTokenCount.toLocaleString("en-US")}{" "}

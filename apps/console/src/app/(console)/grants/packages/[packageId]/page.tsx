@@ -160,7 +160,7 @@ export default async function GrantPackageDetailPage({
       ) : null}
 
       <details className="mt-5 border-t border-border pt-2">
-        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Details</summary>
+        <summary className="min-h-11 cursor-pointer text-[13px] text-muted-foreground   ">Details</summary>
 
       <Section title="Identity">
         <dl className="pdpp-caption grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-1 text-muted-foreground">

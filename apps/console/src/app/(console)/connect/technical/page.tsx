@@ -174,7 +174,7 @@ function ClientIdentityList({
                 {selected ? "Selected" : "Use"}
               </Link>
               <details className="min-w-0">
-                <summary className="flex min-h-11 cursor-pointer items-center rounded-[6px] px-3 text-[13px] text-destructive underline-offset-2 hover:bg-muted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <summary className="flex min-h-11 cursor-pointer items-center rounded-[6px] px-3 text-[13px] text-destructive underline-offset-2 hover:bg-muted hover:underline   ">
                   Remove identity
                 </summary>
                 <div className="mt-2 rounded-md border border-border-strong p-3">
@@ -370,7 +370,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </Section>
 
       <details className="group border-y border-border py-3">
-        <summary className="min-h-11 cursor-pointer text-[15px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="min-h-11 cursor-pointer text-[15px] font-medium text-foreground   ">
           Other apps
         </summary>
         <ul className="divide-y divide-border/70 border-border/70 border-y">
@@ -390,7 +390,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </Link>
         </div>
         <details className="mt-4 border-t border-border pt-3">
-          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground   ">
             Details
           </summary>
           <Section title="Connection details">

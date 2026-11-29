@@ -301,7 +301,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
                 44px floor via an invisible inset ::before, same technique as
                 .rr-s-link / .rr-x-facet-not. */}
             <Link
-              className="pdpp-body relative min-h-11 font-medium text-foreground before:absolute before:-inset-3 before:content-[''] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="pdpp-body relative min-h-11 font-medium text-foreground before:absolute before:-inset-3 before:content-[''] hover:underline   "
               href={recordsHref}
             >
               <ConnectorMark spacing="after" connectorId={connectorKey} icon={connectorIcon} name={displayName} />

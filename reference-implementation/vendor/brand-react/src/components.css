@@ -358,11 +358,8 @@
     none;
 }
 .pdpp-btn:focus {
-  outline: none;
 }
 .pdpp-btn:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .pdpp-btn:disabled {
   pointer-events: none;
@@ -441,12 +438,9 @@
   transition: none;
 }
 .pdpp-input:focus {
-  outline: none;
   border-color: var(--ring);
 }
 .pdpp-input:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 .pdpp-input::placeholder {
   color: var(--muted-foreground);
@@ -509,8 +503,6 @@
   transition: none;
 }
 .pdpp-select__trigger:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
   border-color: var(--ring);
 }
 .pdpp-select__trigger[data-disabled],
@@ -768,11 +760,8 @@
 .pdpp-sheet button:focus,
 .pdpp-table button:focus,
 .pdpp-btn:focus {
-  outline: none;
 }
 :is(button, a, input, [tabindex]):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -1058,8 +1047,6 @@
 }
 }
 .rr-recent-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
 }
 .rr-recent-row__name {
   display: flex;
@@ -2338,7 +2325,6 @@
   color: var(--muted-foreground);
 }
 .rr-x-facets__search:focus-visible {
-  outline: none;
   border-color: var(--ring);
 }
 /* W4: source-grouped stream facets — a collapsible <details> per source (parent
@@ -2716,8 +2702,6 @@
   color: var(--primary);
 }
 .rr-x-datechip__trigger:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 .rr-x-datechip__phrase {
   font-family: var(--font-sans);
@@ -2744,7 +2728,6 @@
 }
 }
 .rr-x-datechip__x:focus-visible {
-  outline: none;
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
   opacity: 1;
 }
@@ -2791,8 +2774,6 @@
 }
 }
 .rr-x-datechip__preset:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: -2px;
 }
 /* The active preset reads as selected (the radio's current value). */
 .rr-x-datechip__preset.is-on {
@@ -2844,8 +2825,6 @@
   border-radius: var(--radius-control);
 }
 .rr-x-datechip__date:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 1px;
   border-color: var(--primary);
 }
 .rr-x-datechip__apply {
@@ -2870,8 +2849,6 @@
   opacity: 0.45;
 }
 .rr-x-datechip__apply:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 /* Search-mode header: the descriptor-claim title + its escape ramp / sort toggle.
    Without an explicit layout the title span and the escape link ran together
@@ -3131,8 +3108,6 @@
   list-style: none;
 }
 .rr-x-help > summary:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
   border-radius: 2px;
 }
 .rr-x-help > summary::-webkit-details-marker {
@@ -3206,8 +3181,6 @@
 }
 }
 .rr-x-options__summary:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-  outline-offset: 2px;
 }
 .rr-x-options__summary::-webkit-details-marker {
   display: none;
@@ -3300,7 +3273,6 @@
 }
 .rr-x-chip__op[role="button"]:focus-visible {
   color: var(--foreground);
-  outline: none;
   background: color-mix(in oklab, var(--primary) 15%, var(--background));
 }
 /* Negated operator gets a stronger tint so "is not" reads as distinct */
@@ -3393,8 +3365,6 @@
   transform: rotate(90deg);
 }
 .rr-x-compiled__label:focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
-  outline-offset: 2px;
   border-radius: 2px;
   opacity: 1;
 }
@@ -3454,8 +3424,6 @@
   color: var(--muted-foreground);
 }
 .rr-x-raw > summary:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .rr-x-raw > pre {
   padding: 10px;
@@ -4509,8 +4477,6 @@ a.rr-x-row {
   opacity: 1;
 }
 .rr-x-row-open:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
 }
 .rr-x-role {
   flex-shrink: 0;
@@ -4968,8 +4934,6 @@ a.rr-x-row {
   }
   }
   .rr-x-rail__toggle:focus-visible {
-    outline: 2px solid color-mix(in oklab, var(--ring) 35%, transparent);
-    outline-offset: 2px;
   }
   .rr-x-rail__toggle::-webkit-details-marker {
     display: none;
@@ -5332,7 +5296,6 @@ a.rr-x-row {
 .rr-link:focus,
 .rr-s-item:focus,
 .rr-x-row:focus {
-  outline: none;
 }
 
 /* B-1 — keyboard-visible focus rings on interactive chrome */
@@ -5347,8 +5310,6 @@ a.rr-x-row {
 .rr-link:focus-visible,
 .rr-s-item:focus-visible,
 .rr-x-row:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
   border-radius: var(--radius-control);
 }
 
