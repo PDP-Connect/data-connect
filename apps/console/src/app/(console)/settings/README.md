@@ -1,6 +1,6 @@
 # Settings
 
-`page.tsx` composes settings. Developer mode remains browser-local and controls optional connector development surfaces.
+`page.tsx` composes settings. Developer mode remains browser-local. It controls the developer connector sources panel and development-tier connectors on Add source; the hidden-count notice there links back to Settings. It does not change what can be installed. Separately, once the package catalog has answered, a connector with no package, no installed package and no registration is not listed; while the catalog is unavailable that filter is deferred.
 
 `remote-access-setting.tsx` renders the provider inventory from `/v1/owner/reachability`, with no initial selection. Declared fields and actions drive setup drafts. `reachability-consent.tsx` renders separate setup and route approvals from their exact consent snapshots. Missing or inconsistent snapshots disable approval.
 
