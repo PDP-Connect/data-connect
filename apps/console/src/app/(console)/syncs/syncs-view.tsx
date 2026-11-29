@@ -648,7 +648,7 @@ function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIc
           {group.name}
         </span>
         <span className="rr-sync-group__count">
-          {group.streams.length} {group.streams.length === 1 ? "kind of record" : "kinds of records"}
+          {group.streams.length} {group.streams.length === 1 ? "type of data" : "types of data"}
         </span>
         <SyncGroupLastRun
           outcome={group.lastRunOutcome}
