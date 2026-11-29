@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type ReactNode } from "react";
@@ -266,9 +267,9 @@ function RevokeForm({
 					<form action={revokeConnectionAction}>
 						<input name="connection_id" type="hidden" value={connectionId} />
 						<input name="confirm_revoke" type="hidden" value="yes" />
-						<QuestionButtons onCancel={() => setOpen(false)}><Button tone="outlined" type="submit">
+						<QuestionButtons onCancel={() => setOpen(false)}><PendingButton tone="outlined" type="submit" pendingLabel="Working…">
 							{label}
-						</Button></QuestionButtons>
+						</PendingButton></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}
@@ -323,12 +324,12 @@ function DeleteForm({
 								value={typed}
 							/>
 						</Field> : null}
-						<QuestionButtons onCancel={close}><Button tone="danger"
+						<QuestionButtons onCancel={close}><PendingButton tone="danger"
 							disabled={!confirmed}
 							type="submit"
-						>
+						 pendingLabel="Working…">
 							{activeRunId ? "Stop the sync and delete" : label}
-						</Button></QuestionButtons>
+						</PendingButton></QuestionButtons>
 					</form>
 				</ActionQuestion>
 			) : null}

@@ -1060,10 +1060,9 @@ function FeedStatusLine({
   exactTotal: number | null;
   visibleCount: number;
 }) {
-  if (!exactCountIsCurrent || exactTotal === null) return null;
   return (
     <p className="rr-x-pulse__note">
-      {exploreCountLine({ exactTotal: exactCountIsCurrent ? exactTotal : null, pageCount: visibleCount })}
+      {exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleCount }) : "\u00a0"}
     </p>
   );
 }

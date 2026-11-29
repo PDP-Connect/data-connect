@@ -201,13 +201,17 @@ export function CommandPalette({
         <DialogBackdrop />
         <DialogPopup
           aria-label="Search or jump"
-          className="top-24 left-1/2 mx-auto w-[calc(100%-2rem)] max-w-lg translate-x-[-50%] translate-y-0 gap-3 p-3"
+          className={cn(
+            "top-4 left-1/2 mx-auto sm:top-24",
+            "flex max-h-[50dvh] w-[calc(100%-2rem)] max-w-lg flex-col sm:max-h-[calc(100dvh-112px)]",
+            "translate-x-[-50%] translate-y-0 gap-3 overflow-hidden p-3"
+          )}
           // Autofocus the input deterministically via the primitive.
           initialFocus={inputRef}
         >
           <Input
             aria-label="Search pages"
-            className="h-10 py-2"
+            className="h-10 shrink-0 py-2"
             data-testid="command-palette-input"
             // biome-ignore lint/performance/noJsxPropsBind: Handler captures the current row or component state; extracting it would add indirection without a stable consumer boundary.
             onChange={(e) => setQuery(e.target.value)}
@@ -232,7 +236,7 @@ export function CommandPalette({
             searchRow={searchRow}
           />
 
-          <div className="pdpp-caption text-muted-foreground">↑↓ move · ⏎ open · ⎋ close · ⌘/ctrl+k toggle</div>
+          <div className="pdpp-caption shrink-0 text-muted-foreground">↑↓ move · ⏎ open · ⎋ close · ⌘/ctrl+k toggle</div>
         </DialogPopup>
       </DialogPortal>
     </Dialog>
@@ -256,6 +260,11 @@ function PaletteList({
   rows: PaletteRow[];
   searchRow: PaletteRow | undefined;
 }) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [highlight, rows]);
+
   if (rows.length === 0) {
     return <div className="pdpp-caption px-1 text-muted-foreground">No matching pages.</div>;
   }
@@ -263,7 +272,12 @@ function PaletteList({
   // selection agree.
   const indexOf = (row: PaletteRow) => rows.indexOf(row);
   return (
-    <div className="flex flex-col gap-3">
+    <div
+      className="flex min-h-0 flex-col gap-3 overflow-y-auto"
+      data-testid="command-palette-list"
+      onFocusCapture={(event) => event.target.scrollIntoView({ block: "nearest" })}
+      ref={listRef}
+    >
       {navRows.length > 0 ? (
         <PaletteGroup
           heading="Navigate"
@@ -330,7 +344,7 @@ function PaletteGroup({
             <li key={key}>
               <button
                 className={cn(
-                  "flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left transition-colors",
+                  "flex w-full flex-col items-start rounded-md px-2.5 py-1.5 text-left ",
                   active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 )}
                 data-active={active ? "true" : undefined}

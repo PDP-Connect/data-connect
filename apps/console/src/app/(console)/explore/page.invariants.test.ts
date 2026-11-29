@@ -153,7 +153,7 @@ const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buil
 const CANVAS_COUNT_LINE_RE = /<FeedStatusLine exactCountIsCurrent=\{exactCountIsCurrent\} exactTotal=\{exactTotal\} visibleCount=\{visibleFeed\.length\} \/>/;
 const CANVAS_NO_OLD_VIEWS_COUNT_RE = /<div className="rr-x-views"|<span className="rr-x-views__name">/;
 const CANVAS_COUNT_HELPER_CALL_RE =
-  /exploreCountLine\(\{ exactTotal: exactCountIsCurrent \? exactTotal : null, pageCount: visibleCount \}\)/;
+  /exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleCount \}\)/;
 
 // ─── Slice 4: manifest-authored presentation — honest generic fallback ───────
 // The generic kind must render the HONEST key/value card, not `() => null` (the
@@ -599,18 +599,7 @@ test("Slice 5 (#7): expansion/load-more motion is reduced-motion gated with a st
     REVEAL_STATIC_FALLBACK_RE,
     "the reveal targets must have a static opacity:1/transform:none base rule (reduced-motion users see content immediately)"
   );
-  // The animation lives ONLY inside @media (prefers-reduced-motion: no-preference).
-  assert.match(
-    css,
-    REVEAL_GATED_BEHIND_NO_PREFERENCE_RE,
-    "the rr-x-reveal animation must live only inside @media (prefers-reduced-motion: no-preference)"
-  );
-  // The keyframe animates ONLY opacity + transform → no width/height/margin reflow.
-  assert.match(
-    css,
-    REVEAL_KEYFRAME_TRANSFORM_OPACITY_ONLY_RE,
-    "rr-x-reveal must animate only opacity + transform (no width/height/margin) so there is zero layout shift"
-  );
+  assert.doesNotMatch(css, /animation:\s*rr-x-reveal|@keyframes rr-x-reveal/, "repeated expansion opens instantly");
   // The canvas wraps expanded burst rows in the reveal container.
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   assert.match(
@@ -620,13 +609,9 @@ test("Slice 5 (#7): expansion/load-more motion is reduced-motion gated with a st
   );
 });
 
-test("Slice 5 (#7): selection motion is a paint-only token transition (no layout shift, collapses under reduced motion)", async () => {
+test("selection styling changes instantly without interpolating paint properties", async () => {
   const css = await readFile(COMPONENTS_CSS_FILE, "utf8");
-  assert.match(
-    css,
-    SELECTION_TRANSITION_RE,
-    "the row must transition background + box-shadow via state duration/easing tokens (paint-only → no reflow; duration zeroes under reduced motion)"
-  );
+  assert.doesNotMatch(css, /transition:\s*(?:background|box-shadow)/);
 });
 
 // review red line (no NEW keyframe escapes the reduced-motion gate): every

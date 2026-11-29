@@ -129,7 +129,11 @@
      primary way in. A navigation affordance is always visible. */
   opacity: 1;
 }
-.rr-rel__manage:hover,
+@media (hover: hover) and (pointer: fine){
+.rr-rel__manage:hover {
+  color: var(--primary);
+}
+}
 .rr-rel__manage:focus-visible {
   color: var(--primary);
 }

@@ -19,6 +19,8 @@
  * (see `HOSTED_UI_CSS_PATH` and `HOSTED_UI_CSS`).
  */
 
+import { readFileSync } from "node:fs";
+
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 
 export const HOSTED_UI_CSS_PATH = "/__pdpp/hosted-ui.css";
@@ -162,6 +164,9 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // hosted UI is a security-sensitive first-party surface and does not load
 // third-party font CDNs; it falls back to the closest installed system
 // faces until (if ever) fonts are self-hosted.
+const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
+
 export const HOSTED_UI_CSS = `:root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
@@ -439,8 +444,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-footer-attribution-link:hover .hosted-ui-footer-attribution {
   text-decoration: underline;
+}
 }
 .hosted-ui-footer-attribution {
   font-size: 0.75rem;
@@ -544,8 +551,11 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .hosted-ui-option:hover {
   background: var(--muted);
+}
 }
 
 .hosted-ui-option:has(input:checked) {
@@ -637,8 +647,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   padding: 0.75rem 0;
   margin: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-option-source-legend .hosted-ui-option:hover {
   background: transparent;
+}
 }
 .hosted-ui-option-source-legend .hosted-ui-option:has(input:checked) {
   border: none;
@@ -786,20 +798,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   border: 1px solid var(--border);
   background: var(--card);
   color: var(--foreground);
-  transition: background-color 150ms, border-color 150ms;
+  transition: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }
-.hosted-ui-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
 }
 .hosted-ui-button[data-variant="primary"] {
   background: var(--human);
   color: var(--human-foreground);
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="primary"]:hover {
   filter: brightness(0.94);
+}
 }
 /* The refusal. Declining is not an error and is not dressed as one — but it
  * must not read as a second primary either. Copper (--human) is reserved for
@@ -809,16 +821,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="ghost"]:hover {
   background: var(--muted);
   color: var(--foreground);
+}
 }
 .hosted-ui-button[data-variant="danger"] {
   color: var(--destructive);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="danger"]:hover {
   background: color-mix(in oklch, var(--destructive) 8%, transparent);
+}
 }
 
 .hosted-ui-form { display: contents; }
@@ -842,8 +858,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--foreground);
 }
 .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 1px;
+
+
   border-color: var(--primary);
 }
 
@@ -953,14 +969,12 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
   flex-shrink: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-disclosure:hover { color: var(--foreground); }
-.hosted-ui-disclosure:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
 }
 .hosted-ui-disclosure-chevron {
   display: block;
-  transition: transform 150ms;
+  transition: none;
 }
 .hosted-ui-option-source[open] .hosted-ui-disclosure-chevron {
   transform: rotate(90deg);
@@ -1173,11 +1187,6 @@ html[data-theme="dark"][data-console-style="true"] {
   color: var(--background);
   border-color: var(--foreground);
 }
-.hosted-ui-console-page .hosted-ui-button:focus-visible,
-.hosted-ui-console-page .hosted-ui-field input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
 .hosted-ui-console-page .hosted-ui-actions {
   margin-top: 1.25rem;
   width: 100%;
@@ -1339,7 +1348,7 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
 
-`;
+` + motionTokens + interactionRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────
 

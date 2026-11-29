@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingButton } from "../../components/pending-button.tsx";
 import { IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
@@ -19,7 +20,7 @@ import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
 import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
-import { Button } from "../../components/button.tsx";
+
 
 export const dynamic = "force-dynamic";
 
@@ -152,9 +153,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="All data sources"
             />
           </label>
-          <Button tone="outlined" type="submit">
+          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
             Filter
-          </Button>
+          </PendingButton>
         </form>
         <form
           action="/grants/technical"
@@ -169,7 +170,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           <label className="grid min-w-36 gap-1 text-[13px] text-muted-foreground">
             Search access
             <input
-              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 rounded-[6px] border border-border bg-background px-3 text-foreground"
               defaultValue={params.q ?? ""}
               name="q"
               placeholder="ID contains…"
@@ -192,9 +193,9 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               placeholder="Any state"
             />
           </label>
-          <Button tone="outlined" type="submit">
+          <PendingButton tone="outlined" type="submit" pendingLabel="Working…">
             Filter
-          </Button>
+          </PendingButton>
           {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
             <Link
               className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 py-2 text-[13px] text-muted-foreground"
@@ -275,7 +276,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {result.has_more && result.next_cursor ? (
           <div className="py-4 text-right">
             <Link
-              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 text-[13px] text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex min-h-11 items-center rounded-[6px] border border-border px-3 text-[13px] text-primary hover:bg-muted"
               href={listHref(params, { cursor: result.next_cursor, peek: undefined })}
             >
               Next →
@@ -353,7 +354,7 @@ function GrantRow({
   return (
     <div
       aria-current={peeked ? "true" : undefined}
-      className={`block px-3 py-2.5 transition-colors ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
+      className={`block px-3 py-2.5  ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
     >
       {/* Mobile (below xl): navigate to full-page detail route. */}
       <Link className="block xl:hidden" href={detailHref}>

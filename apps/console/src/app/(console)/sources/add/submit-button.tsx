@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../../components/button.tsx";
-import { useState, type ReactNode } from "react";
-import { useFormStatus } from "react-dom";
+import { type ReactNode } from "react";
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 
 /**
  * The one submit button of a connect form. It disables itself and says it is busy once pressed,
@@ -13,18 +13,11 @@ import { useFormStatus } from "react-dom";
  * cannot start a second sign-in.
  */
 export function SubmitButton({ children }: { children: ReactNode }) {
-  const { pending } = useFormStatus();
-  const [pressed, setPressed] = useState(false);
-  const busy = pending || pressed;
   return (
-    <button
-      aria-busy={busy || undefined}
+    <PendingSubmit
       className={buttonClass({ size: "large", tone: "filled" })}
-      disabled={busy}
-      onClick={() => setTimeout(() => setPressed(true), 0)}
-      type="submit"
     >
       {children}
-    </button>
+    </PendingSubmit>
   );
 }

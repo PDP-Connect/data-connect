@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import {
   formatConnectorKeyForDisplay,
   formatConnectorNameForDisplay,
@@ -23,7 +24,7 @@ import {
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { defaultWindow } from "../../lib/timeline.ts";
-import { Button, buttonVariants } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Input } from "../../ui/input.tsx";
 import { Timestamp } from "../../ui/timestamp.tsx";
 import { EmptyState } from "../empty-state.tsx";
@@ -502,9 +503,9 @@ function ExplorerControls({
           <span className="pdpp-eyebrow text-muted-foreground">Until</span>
           <Input defaultValue={until} id="records-explorer-until" name="until" type="date" />
         </label>
-        <Button className="mt-5" size="sm" type="submit" variant="default">
+        <PendingSubmit className={buttonVariants({size:"sm",variant:"default",className:"mt-5"})} pendingLabel="Working…">
           Find
-        </Button>
+        </PendingSubmit>
         {hasDateWindow ? (
           <Link
             className={`${buttonVariants({ size: "sm", variant: "ghost" })} mt-5`}
@@ -591,7 +592,7 @@ function ConnectionFacets({
         return (
           <Link
             aria-pressed={isOn}
-            className={`inline-flex items-baseline gap-1.5 rounded-full border px-2 py-0.5 transition-colors ${
+            className={`inline-flex items-baseline gap-1.5 rounded-full border px-2 py-0.5  ${
               isOn
                 ? "border-foreground/60 bg-muted text-foreground"
                 : "border-border/80 bg-background hover:bg-muted/50"
@@ -657,7 +658,7 @@ function StreamFacets({
         return (
           <Link
             aria-pressed={isOn}
-            className={`inline-flex items-baseline gap-1.5 rounded-full border px-2 py-0.5 font-sans tabular-nums transition-colors ${
+            className={`inline-flex items-baseline gap-1.5 rounded-full border px-2 py-0.5 font-sans tabular-nums  ${
               isOn
                 ? "border-foreground/60 bg-muted text-foreground"
                 : "border-border/80 bg-background hover:bg-muted/50"
@@ -992,7 +993,7 @@ function ExplorerCard({
     </>
   );
   return (
-    <div className={`${rule} ${surface} transition-colors`}>
+    <div className={`${rule} ${surface} `}>
       {/* Responsive master-detail dual-link (mirrors SplitLayout's `xl` peek
           breakpoint): on desktop the peek pane is visible, so the row opens it
           via ?peek=; on mobile the peek pane is HIDDEN (SplitLayout), so the row

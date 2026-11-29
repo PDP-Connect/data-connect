@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
 import { useRouter } from "next/navigation"
@@ -73,9 +74,9 @@ function RemoveOne({
               <form action={revokeOwnerClientTokenAction}>
                 <input type="hidden" name="client_id" value={token.clientId} />
                 <input type="hidden" name="token_id_public" value={token.id} />
-                <Button tone="filled" disabled={practice} type="submit">
+                <PendingButton tone="filled" disabled={practice} type="submit" pendingLabel="Removing…">
                   Remove
-                </Button>
+                </PendingButton>
               </form>
             ) : (
               <Button tone="filled" disabled={practice || busy} onClick={remove}>
@@ -83,7 +84,7 @@ function RemoveOne({
               </Button>
             )}
             <Button tone="outlined"
-             
+
               onClick={() => setConfirm(false)}
             >
               Cancel
@@ -151,9 +152,9 @@ function TokenRow({
                     <IcInput id={`rename-${group.key}`} name="client_name" defaultValue={group.name} required />
                   </Field>
                   <div className="rr-g-form__submit">
-                    <Button tone="filled" disabled={practice} type="submit">
+                    <PendingButton tone="filled" disabled={practice} type="submit" pendingLabel="Saving…">
                       Save name
-                    </Button>
+                    </PendingButton>
                     <Button tone="outlined" onClick={() => setRename(false)}>
                       Cancel
                     </Button>
@@ -194,9 +195,9 @@ function TokenRow({
                   <p>Remove {group.name}? Anything using it stops working at once.</p>
                   <form action={revokeOwnerTokenAction} className="rr-g-buttons">
                     <input type="hidden" name="client_id" value={group.clientId} />
-                    <Button tone="danger" disabled={practice} type="submit">
+                    <PendingButton tone="danger" disabled={practice} type="submit" pendingLabel="Working…">
                       {removeLabel}
-                    </Button>
+                    </PendingButton>
                     <Button tone="outlined" onClick={() => setRemove(false)}>
                       Cancel
                     </Button>

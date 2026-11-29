@@ -1,6 +1,7 @@
 "use client"
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useState } from "react"
@@ -103,9 +104,9 @@ export function WebhookDetail({
                   them back on.
                 </label>
                 <div className="rr-g-form__submit">
-                  <Button tone="filled" disabled={practice} type="submit">
+                  <PendingButton tone="filled" disabled={practice} type="submit" pendingLabel="Working…">
                     Stop
-                  </Button>
+                  </PendingButton>
                   <Button tone="outlined" onClick={() => setConfirm(false)}>
                     Cancel
                   </Button>
