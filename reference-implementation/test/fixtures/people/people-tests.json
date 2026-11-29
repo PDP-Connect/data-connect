@@ -8,7 +8,7 @@
 			"status": "known_red"
 		},
 		"P2-consent-approval-is-by-the-person-signed-in": {
-			"failsWith": "B reviewed and approved A's pending request",
+			"failsWith": "B (reviewed|approved) A's pending request",
 			"file": "people-risks.test.ts",
 			"reason": "Consent resolves the configured install owner. B's session reviews and approves a pending request that names A's connection.",
 			"slice": "S2",
@@ -36,7 +36,7 @@
 			"status": "known_red"
 		},
 		"P6-silent-collector-alert-goes-to-its-owner": {
-			"failsWith": "(sent no alert to B's own push subscription|sent an alert to A's push subscription)",
+			"failsWith": "sent an alert to A's push subscription",
 			"file": "people-risk-push.test.ts",
 			"reason": "The device-silence callback passes OWNER_AUTH_DEFAULT_SUBJECT_ID to the push fan-out. B's silent collector alerts A's subscriptions.",
 			"slice": "S2",

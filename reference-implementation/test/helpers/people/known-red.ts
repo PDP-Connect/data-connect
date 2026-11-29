@@ -92,6 +92,7 @@ export function judge(
 }
 
 const registered = new Set<string>();
+const executed = new Set<string>();
 
 /**
  * Register one people test. `id` must name an entry in people-tests.json.
@@ -101,6 +102,7 @@ const registered = new Set<string>();
 export function peopleTest(id: string, body: () => Promise<void>): void {
 	registered.add(id);
 	test(id, async () => {
+		executed.add(id);
 		const entry = loadPeopleTestManifest()[id];
 		let outcome: Outcome = { kind: "passed" };
 		try {
@@ -122,7 +124,10 @@ export function peopleTest(id: string, body: () => Promise<void>): void {
 
 /**
  * Fail if the manifest names a test in `file` that the file never registered,
- * so a manifest entry cannot outlive its test. Call once, last, per file.
+ * so a manifest entry cannot outlive its test, and fail if a registered test did
+ * not run in this process. `people-known-red-ratchet.test.ts` also reconciles
+ * the files themselves, so removing a file or its call to this function fails
+ * there. Call once, last, per file.
  */
 export function registerCompletenessCheck(file: string): void {
 	test(`${file}: every people-tests.json entry for this file has a test`, () => {
@@ -131,5 +136,9 @@ export function registerCompletenessCheck(file: string): void {
 			.map(([id]) => id);
 		const missing = owned.filter((id) => !registered.has(id));
 		assert.deepEqual(missing, [], "manifest entries with no registered test");
+		// Registered is not run: a name filter or a skipped test would leave the
+		// body unexecuted while the entry still looks covered.
+		const notRun = owned.filter((id) => !executed.has(id));
+		assert.deepEqual(notRun, [], "manifest entries whose test did not run");
 	});
 }

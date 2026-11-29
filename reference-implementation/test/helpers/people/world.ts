@@ -53,6 +53,7 @@ import {
 	createOwnerPasswordVerifierStore,
 	setOwnerPassword,
 } from "../../../server/stores/owner-password-verifier-store.ts";
+import type { WebPushSubscriptionStore } from "../../../server/web-push-notifications.ts";
 import { getOwnerSessionStore } from "../../../server/stores/owner-session-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
@@ -543,6 +544,54 @@ export interface PeopleWorldOptions {
 	 * the only mode where the server lets a signed-in person change it.
 	 */
 	readonly appManagedPassword?: boolean;
+	/** The push store the server uses, so a test can see whose subscriptions it reads. */
+	readonly webPushSubscriptionStore?: WebPushSubscriptionStore;
+}
+
+/**
+ * The route keys of a server nobody has claimed yet: owner sign-in required and
+ * no password set, so the server mounts `/setup`. A person's world never has
+ * that configuration, so the inventory reads it from this throwaway server.
+ */
+interface ListeningRoutes {
+	asServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
+	rsServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
+}
+
+export async function unclaimedServerRoutes(): Promise<{
+	asServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
+	rsServer: { __pdppRegisteredRoutes: readonly { method: string; url: string }[] };
+}> {
+	const before = process.env.PDPP_OWNER_AUTH_REQUIRED;
+	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";
+	try {
+		const server = await startServer({
+			asPort: 0,
+			autoEnrollEligibleSchedules: false,
+			dbPath: ":memory:",
+			quiet: true,
+			rsPort: 0,
+			startClientEventDeliveryWorker: false,
+			storageBackend: "sqlite",
+		});
+		const routes = {
+			asServer: {
+				__pdppRegisteredRoutes: [
+					...(server as unknown as ListeningRoutes).asServer.__pdppRegisteredRoutes,
+				],
+			},
+			rsServer: {
+				__pdppRegisteredRoutes: [
+					...(server as unknown as ListeningRoutes).rsServer.__pdppRegisteredRoutes,
+				],
+			},
+		};
+		await closeTestServer(server);
+		return routes;
+	} finally {
+		if (before === undefined) delete process.env.PDPP_OWNER_AUTH_REQUIRED;
+		else process.env.PDPP_OWNER_AUTH_REQUIRED = before;
+	}
 }
 
 export async function startPeopleWorld(
@@ -581,6 +630,9 @@ export async function startPeopleWorld(
 		rsPort: 0,
 		startClientEventDeliveryWorker: false,
 		storageBackend: postgresUrl ? "postgres" : "sqlite",
+		...(options.webPushSubscriptionStore
+			? { webPushSubscriptionStore: options.webPushSubscriptionStore }
+			: {}),
 		webPushConfig: {
 			enabled: true as const,
 			privateKey: VAPID_PRIVATE,

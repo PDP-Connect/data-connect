@@ -1,5 +1,5 @@
 {
-	"_doc": "One entry per server route, console page/route/action and background job, generated keys from test/helpers/people/inventory.ts. result: refused (status) | not_applicable (reason) | known_red (slice) | needs_decision (question). 'B acts on A's thing' is the case each entry answers. evidence 'replayed' entries are re-run by people-access-manifest.test.ts; others are read or probed once. See TESTING notes in the PR.",
+	"_doc": "One entry per server route, console page/route/action and background job, generated keys from test/helpers/people/inventory.ts. result: refused (status) | not_applicable (reason) | known_red (slice) | needs_decision (question) | conflict (an admin route that returns person-specific content: exposes). class: person | admin | public (who the route acts for). 'B acts on A's thing' is the case each entry answers. evidence 'replayed' entries are re-run by people-access-manifest.test.ts and must also leave A's things unchanged; others are read or probed once. See TESTING notes in the PR.",
 	"jobKinds": [
 		"sync",
 		"schedule",
@@ -10,11 +10,14 @@
 	],
 	"entries": {
 		"AS DELETE /_ref/cimd-client-documents/:documentId": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Client-identity documents are stored with no subject; any signed-in person can delete any (read the store). Not probed: the world seeds none.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"question": "person; best guess: scoped by owner (listOwnerIssuedClients(subject)). 404 for both people in this world.",
 			"result": "needs_decision"
 		},
 		"AS DELETE /_ref/connections/:connectorInstanceId": {
@@ -28,8 +31,11 @@
 			"status": 403
 		},
 		"AS DELETE /_ref/connectors/:connectorId/schedule": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "B's call answers 404 and A's reads are unchanged (probed); handler keys on the caller's own subject.",
+			"result": "not_applicable",
+			"status": 404
 		},
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"evidence": "replayed",
@@ -38,8 +44,11 @@
 			"status": 200
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS DELETE /neko": {
 			"evidence": "read",
@@ -79,15 +88,17 @@
 		},
 		"AS GET /_ref/approvals/:approvalId": {
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"note": "B's session gets A's approval back by id (probed).",
+			"result": "known_red",
+			"slice": "S2",
+			"class": "person"
 		},
 		"AS GET /_ref/cimd-client-documents": {
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"evidence": "read",
+			"note": "Client-identity documents are stored with no subject, so the list is one shared namespace. Not probed: the world seeds none.",
+			"result": "known_red",
+			"slice": "S2",
+			"class": "person"
 		},
 		"AS GET /_ref/clients": {
 			"evidence": "replayed",
@@ -96,7 +107,7 @@
 			"status": 200
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
-			"question": "B's request stopped at 404 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: scoped by owner. 404 for both people in this world (no such client).",
 			"result": "needs_decision"
 		},
 		"AS GET /_ref/collection-profile": {
@@ -121,8 +132,11 @@
 			"status": 404
 		},
 		"AS GET /_ref/connections/:connectorInstanceId/record-rejections/:receiptId": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 404 for A's receipt (probed); lookup is scoped by subject (ref-record-rejections.ts).",
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /_ref/connections/:connectorInstanceId/setup-status": {
 			"evidence": "replayed",
@@ -141,8 +155,11 @@
 			"status": 403
 		},
 		"AS GET /_ref/connectors": {
-			"question": "Connector list with per-connection summaries: confirm it filters to the signed-in person's connections (not probed: needs a limit parameter).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A).",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS GET /_ref/connectors/:connectorId": {
 			"evidence": "replayed",
@@ -151,8 +168,10 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/connectors/:connectorId/manual-upload-setup": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Returns the connector manifest's setup text, no stored record (ref-manual-upload-draft-connection.ts:1299).",
+			"result": "not_applicable"
 		},
 		"AS GET /_ref/connectors/:connectorId/schedule": {
 			"evidence": "replayed",
@@ -167,24 +186,35 @@
 			"status": 200
 		},
 		"AS GET /_ref/dataset/size": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "probed on SQLite",
+			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns per-connection rows (probed: B's call returns A's connection id and its size); an admin would see which source each person has.",
+			"result": "conflict"
 		},
 		"AS GET /_ref/dataset/summary": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "probed on SQLite",
+			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns record counts over all people (probed: B sees A+B total, 4), per connection and stream; no person filter.",
+			"result": "conflict"
 		},
 		"AS GET /_ref/dataset/summary/streams": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns stream names with counts across all people's connections (ref-dataset.ts summary-streams adapter).",
+			"result": "conflict"
 		},
 		"AS GET /_ref/dataset/top": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns the largest streams and connections across all people (ref-dataset.ts /_ref/dataset/top).",
+			"result": "conflict"
 		},
 		"AS GET /_ref/deployment": {
-			"question": "Deployment details (database path and size, top tables): admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server diagnostics (redacted env, runtime capabilities); nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS GET /_ref/device-exporters": {
 			"evidence": "replayed",
@@ -228,8 +258,11 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/explore/records/buckets": {
-			"question": "Record counts over time cover every connection: filtered to the signed-in person, or admin only?",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "probed on SQLite",
+			"note": "B's bucket counts include A's records (probed: total 4 = A + B).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/fleet-health": {
 			"evidence": "replayed",
@@ -244,12 +277,18 @@
 			"status": 200
 		},
 		"AS GET /_ref/grant-packages/:id": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/grant-packages/:id/cumulative": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/grant-packages/count": {
 			"evidence": "replayed",
@@ -270,16 +309,25 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/inbox/:runId": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/inbox/:runId.json": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "Artifact lookup compares ownerSubjectId (ref-manual-upload-draft-connection.ts:1443); B gets 404.",
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /_ref/owner-live/:token/events": {
 			"evidence": "read",
@@ -287,8 +335,11 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/provider-app-config": {
-			"question": "Provider app settings (OAuth and OIDC clients): admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Sign-in apps for data sources: server-wide client settings; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS GET /_ref/provider-auth/callback": {
 			"evidence": "read",
@@ -350,8 +401,11 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/runs/:runId/observations": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 404 for A's connection (probed with A's connection id); scoped by subject (ref-run-observations.ts).",
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /_ref/runs/:runId/timeline": {
 			"evidence": "replayed",
@@ -366,10 +420,9 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/search": {
-			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"evidence": "read",
+			"question": "Does B's search return A's indexed records? Not probed: the world has no indexed record, so the empty answer proves nothing.",
+			"result": "needs_decision"
 		},
 		"AS GET /_ref/traces": {
 			"evidence": "replayed",
@@ -379,9 +432,10 @@
 		},
 		"AS GET /_ref/traces/:traceId": {
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"note": "B's session gets A's trace by id (probed); timeline dispatch passes the id with no subject (ref-spine-timelines.ts:118).",
+			"result": "known_red",
+			"slice": "S2",
+			"class": "person"
 		},
 		"AS GET /_ref/web-push/config": {
 			"evidence": "read",
@@ -406,8 +460,10 @@
 			"slice": "S2"
 		},
 		"AS GET /device": {
-			"question": "The device approval page: shows pending device codes of every person?",
-			"result": "needs_decision"
+			"class": "public",
+			"evidence": "read",
+			"reason": "Public device-code entry page; shows no person content (as-device-ui.ts).",
+			"result": "not_applicable"
 		},
 		"AS GET /neko": {
 			"evidence": "read",
@@ -452,8 +508,11 @@
 			"result": "not_applicable"
 		},
 		"AS GET /owner/password": {
-			"question": "Reports whether the install password comes from the environment: shown to every person, or admin only?",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Answers about the caller's own sign-in (probed: no needle of A).",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS GET /owner/session": {
 			"evidence": "replayed",
@@ -462,8 +521,11 @@
 			"status": 204
 		},
 		"AS GET /owner/sessions": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Lists the caller's own sessions only (probed: none of A's session ids appear).",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS OPTIONS /neko": {
 			"evidence": "read",
@@ -491,12 +553,18 @@
 			"result": "not_applicable"
 		},
 		"AS PATCH /oauth/register/:clientId": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 403 for A's client (probed).",
+			"result": "refused",
+			"status": 403
 		},
 		"AS POST /_ref/cimd-client-documents": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Client-identity documents are stored with no subject, so B's write shares one namespace with A's. Not probed.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"evidence": "replayed",
@@ -569,67 +637,95 @@
 			"status": 403
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 403 for A's connection (probed).",
+			"result": "refused",
+			"status": 403
 		},
 		"AS POST /_ref/connectors/:connectorId/browser-enrollment-shell": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/draft-connection": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/run": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/pause": {
+			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"note": "B pauses the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
+			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "not_applicable",
-			"status": 200
+			"note": "B resumes the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"exposes": "The rebuild answer carries the whole size projection, per connection (ref-dataset.ts:669).",
+			"result": "conflict"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Storage maintenance; the answer is a stream count only. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"exposes": "The rebuild answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/rebuild).",
+			"result": "conflict"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
-			"question": "Install-wide size and summary counts and their rebuild actions: admin only, or does each person see and rebuild only their own?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"exposes": "The reconcile answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/reconcile).",
+			"result": "conflict"
 		},
 		"AS POST /_ref/dev/playground/session": {
-			"question": "Developer playground session: dev-only, admin only?",
+			"question": "person or admin (developer surface); best guess: known_red S2, one shared playground session.",
 			"result": "needs_decision"
 		},
 		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
@@ -678,12 +774,17 @@
 			"status": 401
 		},
 		"AS POST /_ref/device-exporters/enroll": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Redeems a single-use enrollment code; authority is the code's maker (ref-device-exporters.ts:785), not a session.",
+			"result": "not_applicable"
 		},
 		"AS POST /_ref/device-exporters/enrollment-codes": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 404 for A's connection (ref-device-exporters.ts:1840 compares owner).",
+			"result": "refused",
+			"status": 404
 		},
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable": {
 			"evidence": "replayed",
@@ -692,16 +793,25 @@
 			"slice": "S2"
 		},
 		"AS POST /_ref/grant-packages/:id/revoke": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/inbox/:runId/dismiss": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/inbox/:runId/respond": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/owner-live/sessions": {
 			"evidence": "replayed",
@@ -710,8 +820,11 @@
 			"status": 201
 		},
 		"AS POST /_ref/provider-app-config": {
-			"question": "Provider app settings (OAuth and OIDC clients): admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Sign-in apps for data sources: server-wide write; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS POST /_ref/run-interaction-streams/:token/clipboard": {
 			"evidence": "read",
@@ -729,24 +842,39 @@
 			"result": "not_applicable"
 		},
 		"AS POST /_ref/runs/:runId/cancel": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "A foreign owner's active run is refused with run_owner_mismatch (runtime/controller.ts:5068, status in ref-error-status.ts:196). Not replayed: the world's runs are terminal, so the replay stops at 409 first.",
+			"result": "refused",
+			"status": 403
 		},
 		"AS POST /_ref/runs/:runId/interaction": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/web-push/subscriptions": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "A subscription is upserted by endpoint and the upsert rewrites owner_subject_id (web-push-notifications.ts:641): B can take over A's subscription.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/web-push/test": {
 			"evidence": "replayed",
@@ -755,11 +883,14 @@
 			"status": 200
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /agent-connect": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: known_red S2, no subject in as-agent-connect.ts.",
 			"result": "needs_decision"
 		},
 		"AS POST /agent-connect/:attemptId/token": {
@@ -769,7 +900,7 @@
 			"status": 401
 		},
 		"AS POST /connectors": {
-			"question": "Registering a connector manifest changes the catalog for everyone: admin only?",
+			"question": "admin (registers a connector); best guess: known_red S3.",
 			"result": "needs_decision"
 		},
 		"AS POST /consent/approve": {
@@ -785,8 +916,10 @@
 			"slice": "S2"
 		},
 		"AS POST /consent/exchange": {
-			"question": "The exchange code is redeemed by whoever holds it: confirm it binds to the approving person.",
-			"result": "needs_decision"
+			"class": "public",
+			"evidence": "read",
+			"reason": "Exchanges a consent code the caller holds for a token: capability code, no session (as-consent.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /consent/review": {
 			"evidence": "test",
@@ -795,12 +928,18 @@
 			"slice": "S2"
 		},
 		"AS POST /device/approve": {
-			"question": "Device approval resolves the install owner as the approver: should B's session approve a device flow A's CLI started?",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Approving a device code has no subject: any signed-in person can approve a code started for another (as-device-ui.ts).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /device/deny": {
-			"question": "Device approval resolves the install owner as the approver: should B's session approve a device flow A's CLI started?",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Denying a device code has no subject (as-device-ui.ts).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /grants/:grantId/revoke": {
 			"evidence": "replayed",
@@ -867,12 +1006,18 @@
 			"result": "not_applicable"
 		},
 		"AS POST /owner/bearers/:publicId/revoke": {
-			"question": "Owner bearers: confirm list and revoke only touch the signed-in person's bearers.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "B gets 404 for A's bearer id (probed); lookup is by the caller's own subject.",
+			"result": "refused",
+			"status": 404
 		},
 		"AS POST /owner/desktop-pairings": {
-			"question": "A desktop pairing code gives the desktop app owner authority on this install: per person, or admin only?",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Creates a pairing for the caller (probed: none of A's objects appear).",
+			"result": "not_applicable",
+			"status": 201
 		},
 		"AS POST /owner/desktop-pairings/identity": {
 			"evidence": "read",
@@ -890,8 +1035,10 @@
 			"result": "not_applicable"
 		},
 		"AS POST /owner/logout": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps.",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/password/change": {
 			"evidence": "test",
@@ -900,16 +1047,23 @@
 			"slice": "S1"
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"note": "Revoke looks up the id among the caller's own sessions only (owner-auth.ts; keyed by the signed-in subject). Not replayed: the replay's session is already logged out by /owner/logout.",
+			"result": "refused",
+			"status": 404
 		},
 		"AS POST /owner/sessions/revoke-all": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/sessions/revoke-others": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject).",
+			"result": "not_applicable"
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
@@ -917,7 +1071,7 @@
 			"status": 403
 		},
 		"AS PUT /_ref/connectors/:connectorId/schedule": {
-			"question": "Connector-level actions name a connector, not a connection: which person's connection does this act on? (B's probe stopped at a capability check.)",
+			"question": "person; best guess: known_red S2 (scheduler default owner).",
 			"result": "needs_decision"
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
@@ -926,8 +1080,11 @@
 			"status": 401
 		},
 		"AS PUT /admin/runs/:runId/interactions/:interactionId/streaming-target": {
-			"question": "Run interaction and cancel routes key on run id: confirm only the run's owner may respond or cancel. Needs a seeded pending interaction to probe.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS PUT /neko": {
 			"evidence": "read",
@@ -1032,12 +1189,18 @@
 			"status": 404
 		},
 		"RS GET /v1/owner/app-config": {
-			"question": "Desktop and server settings: admin only, or per person?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/autostart": {
-			"question": "Desktop and server settings: admin only, or per person?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/connections": {
 			"evidence": "replayed",
@@ -1066,20 +1229,32 @@
 			"status": 403
 		},
 		"RS GET /v1/owner/connector-install/catalog": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/connector-install/local-sources": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/connector-install/readiness": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/connector-install/status": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Data source updates: server-wide install state (which kinds are installed); nothing about who uses them. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/connector-templates": {
 			"evidence": "replayed",
@@ -1098,60 +1273,99 @@
 			"result": "not_applicable"
 		},
 		"RS GET /v1/owner/credential/reveal": {
-			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"question": "person (own sign-in); best guess: refused. 404 for B; not read to the end.",
 			"result": "needs_decision"
 		},
 		"RS GET /v1/owner/live/revisions": {
-			"question": "Live revision counters include host settings: admin only, or filtered per person?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Not replayed: state on the host. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/catalog": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/drafts/:id": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/events": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/host-capabilities": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/host-settings": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/operations/:id": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/setup-operations/:id": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/state": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/reachability/state-paths": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/remote-access/config": {
-			"question": "Remote access setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/remote-access/inspect": {
-			"question": "Remote access setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/owner/remote-access/inspect/:providerId": {
-			"question": "Remote access setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS GET /v1/schema": {
 			"evidence": "read",
@@ -1233,11 +1447,11 @@
 			"status": 403
 		},
 		"RS POST /v1/blobs": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: refused. The replay answers 400 before any connection check.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/event-subscriptions": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: known_red S2 (the list route is red). The replay answers 400.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
@@ -1251,23 +1465,29 @@
 			"status": 403
 		},
 		"RS POST /v1/owner/app-config": {
-			"question": "Desktop and server settings: admin only, or per person?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/autostart": {
-			"question": "Desktop and server settings: admin only, or per person?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
-			"question": "Is the lookup by this id limited to the signed-in person's objects? Not probed: the world seeds no such object.",
+			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/owner/connections/:connectionId/pause": {
@@ -1311,36 +1531,59 @@
 			"status": 404
 		},
 		"RS POST /v1/owner/connections/intents": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "read",
+			"reason": "Creates under the caller's own token subject (owner-connection-intent.ts:156); names no existing connection.",
+			"result": "not_applicable"
 		},
 		"RS POST /v1/owner/connector-install/install": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/add": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/reload": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/remove": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/local-sources/select": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/uninstall": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connector-install/update": {
-			"question": "Installing, updating and removing connectors changes the catalog for everyone: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/connectors/:connectorId/pause": {
 			"evidence": "replayed",
@@ -1381,115 +1624,190 @@
 			"status": 404
 		},
 		"RS POST /v1/owner/reachability/drafts": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/actions/:actionId": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/clear/:actionId": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/commit": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/discard-if-stale": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/drafts/:id/review": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/host-settings": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/operations": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/operations/:id/reconcile": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/providers/:providerId/earlier-drafts/:draftId/discard": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/recovery/check": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/approve": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/check": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/review": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/routes/:id/stop": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/cancel": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setup-operations/:id/handoff": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setups": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/setups/adopt-draft": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/reachability/state-paths/fix": {
-			"question": "Remote reachability setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Remote access or data source updates: server-wide; nothing person-specific in the answer. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
-			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/owner/recovery-kit/export": {
-			"question": "Credential recovery export and reveal are install-wide: whose key, and who may use them?",
+			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
 			"result": "needs_decision"
 		},
 		"RS POST /v1/owner/remote-access/config": {
-			"question": "Remote access setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/remote-access/console-port": {
-			"question": "Remote access setup is a host setting: admin only?",
-			"result": "needs_decision"
+			"class": "admin",
+			"evidence": "read",
+			"note": "Server-wide setting or status for this host; nothing person-specific. Needs the admin check in S3.",
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
-			"question": "B's request stopped at 400 (body or capability validation) before ownership could be seen: probe again with a valid body or setup.",
+			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
 			"result": "needs_decision"
 		},
 		"RS PUT /v1/state/:connectorId": {
@@ -2284,7 +2602,7 @@
 		},
 		"console route GET /consent/*path": {
 			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"console route GET /device": {
@@ -2294,7 +2612,7 @@
 		},
 		"console route GET /device/*path": {
 			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"console route GET /llms-full.txt": {
@@ -2314,7 +2632,7 @@
 		},
 		"console route GET /oauth/*path": {
 			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"console route GET /owner": {
@@ -2324,7 +2642,7 @@
 		},
 		"console route GET /owner/*path": {
 			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"console route GET /setup": {
@@ -2334,7 +2652,7 @@
 		},
 		"console route GET /v1/*path": {
 			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
 			"evidence": "read: import graph"
 		},
 		"console route GET /well-known/oauth-authorization-server": {
@@ -2414,10 +2732,12 @@
 			"evidence": "read"
 		},
 		"job handle schedulerManager": {
-			"result": "needs_decision",
-			"question": "Same question as job kind schedule: does each schedule run with its connection owner's authority?",
 			"kind": "schedule",
-			"evidence": "read"
+			"class": "person",
+			"evidence": "read",
+			"note": "Schedules run under the scheduler's default owner, not the connection's owner (scheduler-manager-factory.ts).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"job handle startupBackfillDone": {
 			"result": "not_applicable",
@@ -2463,48 +2783,53 @@
 			"evidence": "read"
 		},
 		"job handle stopReachability": {
-			"result": "needs_decision",
-			"question": "Remote reachability runs for the host: admin only (same question as the reachability routes)?",
 			"kind": "install_maintenance",
-			"evidence": "read"
+			"class": "admin",
+			"evidence": "read",
+			"reason": "Shutdown hook that stops host reachability; touches no person's content.",
+			"result": "not_applicable"
 		},
-		"job interval runtime/scheduler.ts": {
-			"result": "needs_decision",
-			"question": "Same question as job kind schedule.",
+		"job interval runtime/scheduler.ts#timer": {
 			"kind": "schedule",
-			"evidence": "read"
+			"class": "person",
+			"evidence": "read",
+			"note": "The tick starts schedules under the default owner (see job kind schedule).",
+			"result": "known_red",
+			"slice": "S2"
 		},
-		"job interval server/client-event-delivery-worker.ts": {
+		"job interval server/client-event-delivery-worker.ts#timer": {
 			"result": "not_applicable",
 			"reason": "Delivers by subscription; see job kind webhook.",
 			"kind": "webhook",
 			"evidence": "read"
 		},
-		"job interval server/connector-summary-evidence-engine.ts": {
+		"job interval server/connector-summary-evidence-engine.ts#interval": {
 			"result": "not_applicable",
 			"reason": "Rebuilds derived summaries keyed by connection; no subject chosen.",
 			"kind": "search_index",
 			"evidence": "read"
 		},
-		"job interval server/live-revisions.ts": {
-			"result": "needs_decision",
-			"question": "Live revision counters include host settings and every person's changes: filtered per person, or admin only?",
+		"job interval server/live-revisions.ts#timer": {
 			"kind": "live_stream",
-			"evidence": "read"
+			"class": "admin",
+			"evidence": "read",
+			"reason": "Tick over desktop settings files; carries revision hashes of host settings only (live-revisions.ts).",
+			"result": "not_applicable"
 		},
-		"job interval server/routes/owner-live.ts": {
-			"result": "needs_decision",
-			"question": "Owner live sessions stream change events: scoped to the signed-in person's connections?",
+		"job interval server/routes/owner-live.ts#ping": {
 			"kind": "live_stream",
-			"evidence": "read"
+			"class": "admin",
+			"evidence": "read",
+			"reason": "Keep-alive for the live channel; carries host-settings topics only (live-topics.ts).",
+			"result": "not_applicable"
 		},
-		"job interval server/streaming/routes.ts": {
+		"job interval server/streaming/routes.ts#keepAliveInterval": {
 			"result": "not_applicable",
 			"reason": "Keeps browser-stream channels alive; authority is the capability token.",
 			"kind": "install_maintenance",
 			"evidence": "read"
 		},
-		"job interval server/streaming/run-target-registry.ts": {
+		"job interval server/streaming/run-target-registry.ts#sweepTimer": {
 			"result": "not_applicable",
 			"reason": "Expires browser-stream targets; no person's data.",
 			"kind": "install_maintenance",
@@ -2526,14 +2851,19 @@
 		},
 		"job kind schedule": {
 			"kind": "schedule",
-			"result": "needs_decision",
-			"question": "server/scheduler-manager-factory.ts and stores/scheduler-store.ts name the default owner: does each schedule run with its own connection owner's authority?"
+			"class": "person",
+			"evidence": "read",
+			"note": "Schedules run under the scheduler's default owner, not the connection's owner (scheduler-manager-factory.ts).",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"job kind search_index": {
 			"kind": "search_index",
-			"result": "not_applicable",
-			"reason": "Derived rows are keyed by connection and no subject is chosen; park and rearm routes are refused for another person's connection (server entries).",
-			"evidence": "read"
+			"result": "known_red",
+			"slice": "S2",
+			"evidence": "read",
+			"note": "Backfill finds connections under the default owner (server/search.ts:1427), not each connection's owner.",
+			"class": "person"
 		},
 		"job kind sync": {
 			"kind": "sync",
@@ -2560,6 +2890,88 @@
 			"reason": "Database maintenance window; no person's data.",
 			"kind": "install_maintenance",
 			"evidence": "read"
+		},
+		"console route POST /v1/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route PUT /v1/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route PATCH /v1/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route DELETE /v1/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /oauth/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route DELETE /oauth/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /owner/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /consent/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /device/*path": {
+			"result": "not_applicable",
+			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /device": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /owner": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console route POST /setup": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#acceptAction": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"console action consent/page.tsx#rejectAction": {
+			"result": "not_applicable",
+			"reason": "Reaches the server only with the signed-in person's own session cookie; isolation is that of the server routes it calls (see their entries).",
+			"evidence": "read: import graph"
+		},
+		"AS GET /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
+		},
+		"AS POST /setup": {
+			"class": "public",
+			"evidence": "read",
+			"reason": "Claims an unclaimed server with the one-time setup token printed to the host's log; mounted only while no password exists (server/owner-setup.ts:52).",
+			"result": "not_applicable"
 		}
 	}
 }

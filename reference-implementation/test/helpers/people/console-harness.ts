@@ -84,8 +84,39 @@ const CONSOLE_LIB = new URL(
 export interface ConsoleHarness {
 	/** Run `fn` as one browser request that carries `person`'s session cookie. */
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
-	bootstrap: typeof import("../../../../apps/console/src/app/(console)/lib/operator-bootstrap.ts");
-	ownerToken: typeof import("../../../../apps/console/src/app/(console)/lib/owner-token.ts");
+	bootstrap: OperatorBootstrapModule;
+	ownerToken: OwnerTokenModule;
+}
+
+/**
+ * The parts of the console modules these tests call, written out by hand.
+ * The modules are loaded by a computed path, and typed here, so this
+ * package's `tsc` never follows them into `apps/console` (which has its own
+ * compiler settings and typecheck). `connector-readiness.test.ts` does the
+ * same.
+ */
+export interface BootstrapFlow {
+	flowId: string;
+	token?: string | null;
+}
+
+export interface OperatorBootstrapModule {
+	DASHBOARD_BOOTSTRAP_CLIENT_ID: string;
+	approveOwnerBootstrapFlow(
+		flowId: string,
+		subjectId: string,
+	): Promise<BootstrapFlow>;
+	exchangeOwnerBootstrapToken(flowId: string): Promise<BootstrapFlow>;
+	getOwnerBootstrapFlow(flowId: string): BootstrapFlow | null;
+	startOwnerBootstrapFlow(
+		clientId: string,
+		name: string,
+	): Promise<BootstrapFlow>;
+}
+
+export interface OwnerTokenModule {
+	clearOwnerToken(): void;
+	getOwnerToken(force?: boolean): Promise<string>;
 }
 
 export async function startConsoleHarness(
@@ -94,10 +125,10 @@ export async function startConsoleHarness(
 	process.env.PDPP_AS_URL = world.asUrl;
 	process.env.PDPP_RS_URL = world.rsUrl;
 	installShims();
-	const ownerToken = await import(
+	const ownerToken: OwnerTokenModule = await import(
 		pathToFileURL(new URL("owner-token.ts", CONSOLE_LIB).pathname).href
 	);
-	const bootstrap = await import(
+	const bootstrap: OperatorBootstrapModule = await import(
 		pathToFileURL(new URL("operator-bootstrap.ts", CONSOLE_LIB).pathname).href
 	);
 	return {

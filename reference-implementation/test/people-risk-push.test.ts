@@ -15,38 +15,47 @@
 import assert from "node:assert/strict";
 import { after, before, mock } from "node:test";
 
+import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { getDefaultDeviceExporterStore } from "../server/stores/device-exporter-store.ts";
-import { getDefaultWebPushSubscriptionStore } from "../server/web-push-notifications.ts";
+import {
+	createWebPushSubscriptionStore,
+	type WebPushSubscriptionStore,
+} from "../server/web-push-notifications.ts";
 import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
+/** Only a guard so a dead sweep fails the test instead of hanging it. */
+const SWEEP_GUARD_MS = 5000;
+
 let world: PeopleWorld;
+/** Whose push subscriptions the server read, in order. Each read is one alert attempt. */
+const subscriptionReads: string[] = [];
+let firstRead: () => void = () => undefined;
+const firstReadSeen = new Promise<void>((resolve) => {
+	firstRead = resolve;
+});
 
 before(async () => {
 	mock.timers.enable({ apis: ["setInterval"] });
-	world = await startPeopleWorld();
+	const real = createWebPushSubscriptionStore();
+	const recording: WebPushSubscriptionStore = {
+		...real,
+		listActiveRaw: (subject: unknown) => {
+			subscriptionReads.push(String(subject));
+			firstRead();
+			return real.listActiveRaw(subject);
+		},
+	};
+	world = await startPeopleWorld({ webPushSubscriptionStore: recording });
 });
 
 after(async () => {
 	mock.timers.reset();
 	await world.close();
 });
-
-async function lastUsed(subject: string): Promise<(string | null)[]> {
-	const subscriptions = await getDefaultWebPushSubscriptionStore().list(
-		subject,
-		{
-			activeOnly: false,
-			includeEndpoint: true,
-		},
-	);
-	return subscriptions.map(
-		(subscription) => subscription?.last_used_at ?? null,
-	);
-}
 
 // P6. The silence callback passes the default owner to the push fan-out.
 peopleTest("P6-silent-collector-alert-goes-to-its-owner", async () => {
@@ -64,24 +73,38 @@ peopleTest("P6-silent-collector-alert-goes-to-its-owner", async () => {
 		},
 	);
 	mock.timers.tick(60_000);
-	const deadline = Date.now() + 5000;
-	let notifiedA: (string | null)[] = [];
-	let notifiedB: (string | null)[] = [];
-	while (Date.now() < deadline) {
-		[notifiedA, notifiedB] = await Promise.all([
-			lastUsed(world.people.A.subject),
-			lastUsed(b.subject),
-		]);
-		if (notifiedA.some(Boolean) || notifiedB.some(Boolean)) break;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
+	let guard: ReturnType<typeof setTimeout> | undefined;
+	await Promise.race([
+		firstReadSeen,
+		new Promise<void>((resolve) => {
+			guard = setTimeout(resolve, SWEEP_GUARD_MS);
+		}),
+	]);
+	clearTimeout(guard);
+
+	// The sweep must have run for B's collector and tried to alert someone.
+	// These two checks fail with their own messages, so a dead sweep never
+	// passes for the leak below.
+	const open = await getDefaultConnectorAttentionStore().listOpenAttentionByConnectorInstanceIds(
+		[b.collector.connectorInstanceId],
+	);
 	assert.ok(
-		!notifiedA.some(Boolean),
+		(open.get(b.collector.connectorInstanceId) ?? []).length > 0,
+		"harness: the sweep opened no silence alert for B's collector connection",
+	);
+	assert.ok(
+		subscriptionReads.length > 0,
+		"harness: the sweep opened B's alert but never looked up any push subscription",
+	);
+
+	// The alert for B's connection was attempted. Whose subscription was it addressed to?
+	assert.ok(
+		!subscriptionReads.includes(world.people.A.subject),
 		"B's silent collector sent an alert to A's push subscription",
 	);
 	assert.ok(
-		notifiedB.some(Boolean),
-		"B's silent collector sent no alert to B's own push subscription",
+		subscriptionReads.includes(b.subject),
+		"B's silent collector's alert was not addressed to B's own push subscription",
 	);
 });
 
