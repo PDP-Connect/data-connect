@@ -1773,6 +1773,12 @@ async function streamConnectorIntoOutbox(
     child.once("error", reject);
     child.once("close", resolve);
   });
+  // Settles when the direct child is gone (or never started), so a failed run
+  // can wait out the bounded stop before it reports the failure.
+  const childGone = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
+  });
   const outputPromise = (async () => {
     const lines = createInterface({ input: child.stdout, terminal: false });
     let lineNumber = 0;
@@ -1808,8 +1814,10 @@ async function streamConnectorIntoOutbox(
       input.abortSignal.removeEventListener("abort", abortListener);
     }
     // Unreadable output ends the run but not the process; stop it so it does
-    // not keep running unsupervised.
+    // not keep running unsupervised, and do not report the failure until it
+    // has exited.
     stopChild();
+    await childGone;
     // Records already parsed and accepted before the failure must reach the
     // durable outbox; the next runner pass will drain them. State stays
     // buffered-only so the checkpoint cannot advance past acknowledged work.
