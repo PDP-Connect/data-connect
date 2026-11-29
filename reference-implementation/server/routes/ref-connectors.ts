@@ -42,10 +42,12 @@ import {
 import {
   type ConnectorSummaryPageProfile,
   type ConnectorSummaryPageRequest,
+  CONNECTOR_SUMMARY_CURSOR_MAX_LENGTH,
   ConnectorSummaryPageRequestError,
   parseConnectorSummaryPageRequest,
 } from "../../operations/ref-connectors-list/pagination.ts";
 import type { RunAdmission } from "../../runtime/controller.ts";
+import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -59,6 +61,8 @@ interface RouteRequest {
   readonly body?: unknown;
   readonly params: Readonly<Record<string, string>>;
   readonly query: Readonly<Record<string, unknown>>;
+  /** The request as received on the wire; absent when a handler is called without a transport. */
+  readonly raw?: WireRequest;
 }
 
 interface RouteResponse {
@@ -222,11 +226,13 @@ export interface MountRefConnectorsContext {
   markConnectorSummaryEvidenceDirty?: (input: { connectorInstanceId: string; reason?: string }) => Promise<void> | void;
   now?: () => string;
   onScheduleMutation?: () => Promise<unknown> | unknown;
+  parkSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   pdppError: PdppErrorFn;
   // Post-commit browser-profile purge for delete and revoke
   // (server/browser-profile-purge.ts). Never throws; its result is reported in
   // the response and the audit event.
   purgeBrowserProfile?: BrowserProfilePurger;
+  rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
@@ -502,6 +508,16 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         const { listConnectorSummaryPage } = ctx;
         if (!listConnectorSummaryPage) {
           throw new Error("Connector summary page capability is not configured.");
+        }
+        // Refuse before reading a page when the next request could not be sent
+        // back: the client repeats this whole request plus a cursor. An
+        // unmeasurable request throws, so no cursor is ever issued unchecked.
+        const budget = measureContinuation({ cursorMaxLength: CONNECTOR_SUMMARY_CURSOR_MAX_LENGTH, request: req.raw });
+        if (!budget.fits) {
+          throw new ConnectorSummaryPageRequestError(
+            "cursor",
+            `this request is too large to page: its target takes ${budget.targetBytes} bytes and its headers ${budget.headerBytes} bytes, and the next page needs up to ${budget.reserveBytes} more for the cursor, against a header limit of ${budget.limit} bytes. Shorten the connector_id list or the request headers (cookies, for example), or omit connector_id and filter the full list.`
+          );
         }
         const envelope = await executeRefConnectorsList({
           getRuntimeStatus: ctx.getRuntimeStatus,
@@ -1581,6 +1597,55 @@ export function mountRefConnectionResetState(app: AppLike, ctx: MountRefConnecto
       }
     }
   );
+}
+
+/** Owner-session control of one existing dirty search-index scope. */
+export function mountRefConnectionSearchIndexControl(app: AppLike, ctx: MountRefConnectorsContext): void {
+  const register = (
+    action: "park" | "rearm",
+    mutate:
+      | MountRefConnectorsContext["parkSearchIndexDirtyScope"]
+      | MountRefConnectorsContext["rearmSearchIndexDirtyScope"]
+  ) => {
+    app.post(
+      `/_ref/connections/:connectorInstanceId/search-index/:stream/${action}`,
+      ctx.requireOwnerSession,
+      async (req: RouteRequest, res: RouteResponse) => {
+        try {
+          const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
+          const stream = decodeURIComponent(req.params.stream as string);
+          const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
+          const changed = mutate
+            ? await mutate({
+                connectorInstanceId: namespace.connectorInstanceId,
+                stream,
+              })
+            : false;
+          if (!changed) {
+            ctx.pdppError(
+              res,
+              404,
+              "search_index_scope_not_found",
+              "No dirty search-index scope exists for this connection and stream."
+            );
+            return;
+          }
+          res.status(200).json({
+            action,
+            connector_instance_id: namespace.connectorInstanceId,
+            dirty: true,
+            object: "ref_search_index_scope_control",
+            stream,
+          });
+        } catch (err) {
+          ctx.handleError(res, err);
+        }
+      }
+    );
+  };
+
+  register("park", ctx.parkSearchIndexDirtyScope);
+  register("rearm", ctx.rearmSearchIndexDirtyScope);
 }
 
 // DELETE /_ref/connections/:connectorInstanceId — owner-session delete of one

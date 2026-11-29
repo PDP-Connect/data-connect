@@ -338,6 +338,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly controllerMergeRunHistoryBatchFacts: MutationQuery;
   readonly controllerListSchedules: SmallEnumerationQuery;
   readonly controllerMergeRunHistoryCollectionRate: MutationQuery;
+  readonly controllerResetConnectorStateByInstance: MutationQuery;
   readonly controllerStartRunHistory: MutationQuery;
   readonly controllerUpdateSchedule: MutationQuery;
   readonly controllerUpdateScheduleEnabled: MutationQuery;
@@ -452,7 +453,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly recordsIngestRepairCurrentDerivedFacts: MutationQuery;
   readonly recordsIngestUpsertRecord: MutationQuery;
   readonly recordsListStreamVisibleCandidates: IterateQuery;
-  readonly recordsSnapshotsGetMinRecordChangeVersion: ReadOneQuery;
   // Records — change-log snapshot/page reads for /changes feed.
   readonly recordsSnapshotsGetSnapshotAtVersion: ReadOneQuery;
   readonly recordsSnapshotsListChangeGroups: IterateQuery;
@@ -466,6 +466,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexCountByStream: ReadOneQuery;
   // Lexical retrieval — FTS5 index maintenance.
   readonly searchIndexDeleteByRecordKey: MutationQuery;
+  readonly searchIndexDeleteByRowid: MutationQuery;
   readonly searchIndexDeleteByStream: MutationQuery;
   // Search — scope-keyed (connector_instance_id, stream) dirty flag for
   // deferred lexical+semantic index maintenance.
@@ -474,8 +475,19 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
   readonly searchIndexDirtyListDirty: IterateQuery;
   readonly searchIndexDirtyMarkDirty: MutationQuery;
+  readonly searchIndexDirtyMarkStartupFailure: MutationQuery;
+  readonly searchIndexDirtyPark: MutationQuery;
+  readonly searchIndexDirtyRearm: MutationQuery;
+  readonly searchIndexDirtyRecordEvidence: MutationQuery;
   readonly searchIndexDirtyRecordFailure: MutationQuery;
+  readonly searchIndexDirtyStartupIndexInstances: IterateQuery;
+  readonly searchIndexDirtyStartupSemanticState: ReadOneQuery;
+  readonly searchIndexDirtyStartupStreams: IterateQuery;
   readonly searchIndexInsertRow: MutationQuery;
+  readonly searchIndexPageAfterRowid: ReadManyQuery;
+  readonly searchIndexPageByRecordKeysAfterRowid: ReadManyQuery;
+  readonly searchIndexRowByIdentity: ReadOneQuery;
+  readonly searchIndexRowsByRecordKeys: ReadManyQuery;
   readonly searchMetaDeleteByStream: MutationQuery;
   // Lexical retrieval — backfill drift detection metadata.
   readonly searchMetaExistsByStream: ReadOneQuery;
@@ -485,14 +497,13 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchRecordsCountIndexableTextValues: ReadOneQuery;
   readonly searchRecordsCountNonDeleted: ReadOneQuery;
   // Lexical retrieval — record paging for backfill scans + counts.
+  readonly searchRecordsLiveKeysByRecordKeys: ReadManyQuery;
   readonly searchRecordsPageNonDeleted: ReadManyQuery;
   readonly searchSemanticBlobCountAll: ReadOneQuery;
   readonly searchSemanticBlobCountByScope: ReadOneQuery;
   readonly searchSemanticBlobDeleteByConnector: MutationQuery;
   readonly searchSemanticBlobDeleteByRecordAndStreamPrefix: MutationQuery;
   readonly searchSemanticBlobDeleteByScope: MutationQuery;
-  readonly searchSemanticBlobDeleteByStreamPrefix: MutationQuery;
-  readonly searchSemanticBlobListExistingKeysByStreamPrefix: ReadManyQuery;
   // Semantic retrieval — BLOB-flat vector store.
   readonly searchSemanticBlobUpsert: MutationQuery;
   readonly searchSemanticMetaDeleteAll: MutationQuery;
@@ -521,15 +532,12 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticRowidDeleteByConnector: MutationQuery;
   readonly searchSemanticRowidDeleteByIdentity: MutationQuery;
   readonly searchSemanticRowidDeleteByScope: MutationQuery;
-  readonly searchSemanticRowidDeleteByStreamPrefix: MutationQuery;
   readonly searchSemanticRowidGetRowidByIdentity: ReadOneQuery;
   readonly searchSemanticRowidInsert: MutationQuery;
-  readonly searchSemanticRowidListExistingKeysByStreamPrefix: ReadManyQuery;
   readonly searchSemanticRowidPageByConnector: ReadManyQuery;
   // Semantic retrieval — sqlite-vec sidecar rowid mapping.
   readonly searchSemanticRowidPageByRecordAndStreamPrefix: ReadManyQuery;
   readonly searchSemanticRowidPageByScope: ReadManyQuery;
-  readonly searchSemanticRowidPageByStreamPrefix: ReadManyQuery;
   readonly searchSemanticSnapshotsDeleteAll: MutationQuery;
   readonly searchSemanticSnapshotsGetById: ReadOneQuery;
   // Semantic retrieval — opaque-cursor snapshots.
@@ -547,6 +555,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Spine — controller-side terminal-event existence probe.
   readonly spineCheckRunTerminal: ReadOneQuery;
   // Spine — run-handle status lookups (bounded LIMIT 1 lifecycle reads).
+  readonly spineGetRunRecordOutcomes: ReadOneQuery;
   readonly spineGetRunStartedEvent: ReadOneQuery;
   readonly spineGetRunTerminalEvent: ReadOneQuery;
   readonly spineGetTerminalRunCommitReceipt: ReadOneQuery;
@@ -796,6 +805,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "spineListEventsByTraceId",
     "spineListEventsByGrantId",
     "spineListEventsByRunId",
+    "spineGetRunRecordOutcomes",
     "spineGetRunStartedEvent",
     "spineGetRunTerminalEvent",
     "spineGetTerminalRunCommitReceipt",
@@ -887,7 +897,6 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "recordsGetFieldWindow",
     // Records — change-log snapshot/page.
     "recordsSnapshotsGetSnapshotAtVersion",
-    "recordsSnapshotsGetMinRecordChangeVersion",
     "recordsSnapshotsListChangeGroups",
     // Records — deletion.
     "recordsDeleteCountRecordsByStream",
@@ -987,7 +996,12 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "spineSearchListRunSummariesByLike",
     // Lexical retrieval — FTS5 index maintenance.
     "searchIndexDeleteByRecordKey",
+    "searchIndexDeleteByRowid",
     "searchIndexInsertRow",
+    "searchIndexPageAfterRowid",
+    "searchIndexPageByRecordKeysAfterRowid",
+    "searchIndexRowsByRecordKeys",
+    "searchIndexRowByIdentity",
     "searchIndexDeleteByStream",
     "searchIndexCountByStream",
     // Lexical retrieval — backfill drift detection metadata.
@@ -997,6 +1011,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchMetaUpsertFingerprint",
     "searchMetaListStreamsForConnector",
     // Lexical retrieval — record paging for backfill scans + counts.
+    "searchRecordsLiveKeysByRecordKeys",
     "searchRecordsPageNonDeleted",
     "searchRecordsCountNonDeleted",
     "searchRecordsCountIndexableTextValues",
@@ -1006,29 +1021,24 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     // Semantic retrieval — BLOB-flat vector store.
     "searchSemanticBlobUpsert",
     "searchSemanticBlobDeleteByRecordAndStreamPrefix",
-    "searchSemanticBlobDeleteByStreamPrefix",
     "searchSemanticBlobDeleteByScope",
     "searchSemanticBlobDeleteByConnector",
     "searchSemanticBlobCountAll",
     "searchSemanticBlobCountByScope",
-    "searchSemanticBlobListExistingKeysByStreamPrefix",
     // Semantic retrieval — sqlite-vec virtual-table introspection.
     "searchSemanticVecGetTableSql",
     // Semantic retrieval — sqlite-vec sidecar rowid mapping.
     "searchSemanticRowidPageByRecordAndStreamPrefix",
-    "searchSemanticRowidPageByStreamPrefix",
     "searchSemanticRowidPageByScope",
     "searchSemanticRowidPageByConnector",
     "searchSemanticRowidGetRowidByIdentity",
     "searchSemanticRowidInsert",
     "searchSemanticRowidDeleteByIdentity",
-    "searchSemanticRowidDeleteByStreamPrefix",
     "searchSemanticRowidDeleteByScope",
     "searchSemanticRowidDeleteByConnector",
     "searchSemanticRowidDeleteAll",
     "searchSemanticRowidCountAll",
     "searchSemanticRowidCountByScope",
-    "searchSemanticRowidListExistingKeysByStreamPrefix",
     // Semantic retrieval — drift detection metadata.
     "searchSemanticMetaExistsByStream",
     "searchSemanticMetaDeleteByStream",
