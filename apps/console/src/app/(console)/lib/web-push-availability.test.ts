@@ -27,6 +27,7 @@ const CASES: ReadonlyArray<[WebPushUnavailableCause, Parameters<typeof webPushUn
   ["incomplete_override", { config: serverOff("incomplete_override"), device: CAPABLE, permission: "default" }],
   ["stored_keys_unreadable", { config: serverOff("stored_keys_unreadable"), device: CAPABLE, permission: "default" }],
   ["not_configured", { config: serverOff("not_configured"), device: CAPABLE, permission: "default" }],
+  ["server_not_ready", { config: serverOff("keys_expired" as WebPushConfig["unavailable_cause"]), device: CAPABLE, permission: "default" }],
   ["insecure_context", { config: READY, device: { ...CAPABLE, isSecureContext: false }, permission: "default" }],
   ["no_service_worker", { config: READY, device: { ...CAPABLE, hasServiceWorker: false }, permission: "default" }],
   ["no_push_api", { config: READY, device: { ...CAPABLE, hasPushManager: false }, permission: "default" }],
@@ -61,13 +62,17 @@ test("browser causes follow the order a browser needs them", () => {
 });
 
 test("a server that is off without a known cause still reads as a server problem", () => {
-  assert.equal(webPushUnavailableCause({ config: serverOff(undefined), device: CAPABLE, permission: "default" }), "not_configured");
+  assert.equal(webPushUnavailableCause({ config: serverOff(undefined), device: CAPABLE, permission: "default" }), "server_not_ready");
   assert.equal(
     webPushUnavailableCause({ config: serverOff("future_cause" as WebPushConfig["unavailable_cause"]), device: CAPABLE, permission: "default" }),
-    "not_configured"
+    "server_not_ready"
   );
   // Enabled without a public key cannot subscribe either.
-  assert.equal(webPushUnavailableCause({ config: { ...READY, public_key: null }, device: CAPABLE, permission: "default" }), "not_configured");
+  assert.equal(webPushUnavailableCause({ config: { ...READY, public_key: null }, device: CAPABLE, permission: "default" }), "server_not_ready");
+  // A cause the console does not understand never gets a prescribed fix.
+  const copy = describeWebPushUnavailable("server_not_ready");
+  assert.doesNotMatch(`${copy.sentence} ${copy.action}`, /encryption key/i);
+  assert.equal(copy.setting, undefined);
 });
 
 test("every cause has its own plain sentence and an action, with no developer words", () => {

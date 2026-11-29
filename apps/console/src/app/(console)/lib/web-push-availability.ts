@@ -8,7 +8,11 @@
 
 import type { WebPushConfig, WebPushServerUnavailableCause } from "./ref-client.ts";
 
-export type ServerUnavailableCause = WebPushServerUnavailableCause;
+/**
+ * A cause the server reported, or `server_not_ready` for the server being off
+ * with a cause this console does not know (a newer server, or none given).
+ */
+export type ServerUnavailableCause = WebPushServerUnavailableCause | "server_not_ready";
 
 export type DeviceUnavailableCause =
   | "insecure_context"
@@ -38,7 +42,7 @@ export interface UnavailableCopy {
   setting?: string;
 }
 
-const SERVER_CAUSES: readonly ServerUnavailableCause[] = [
+const REPORTED_SERVER_CAUSES: readonly WebPushServerUnavailableCause[] = [
   "incomplete_override",
   "no_encryption_key",
   "not_configured",
@@ -62,8 +66,8 @@ export function webPushUnavailableCause({
 }): WebPushUnavailableCause | null {
   if (!(config.enabled && config.public_key)) {
     const cause = config.unavailable_cause;
-    // An unknown code (a newer server) still reads as "the server is not ready".
-    return cause && SERVER_CAUSES.includes(cause) ? cause : "not_configured";
+    // Never prescribe a fix for a cause this console does not understand.
+    return cause && REPORTED_SERVER_CAUSES.includes(cause) ? cause : "server_not_ready";
   }
   if (!device) return null;
   if (!device.isSecureContext) return "insecure_context";
@@ -75,14 +79,14 @@ export function webPushUnavailableCause({
 }
 
 export function isServerCause(cause: WebPushUnavailableCause | null): cause is ServerUnavailableCause {
-  return cause !== null && (SERVER_CAUSES as readonly string[]).includes(cause);
+  return cause === "server_not_ready" || (cause !== null && (REPORTED_SERVER_CAUSES as readonly string[]).includes(cause));
 }
 
 const ENCRYPTION_KEY_SETTING = "PDPP_CREDENTIAL_ENCRYPTION_KEY (or PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE)";
 
 const COPY: Readonly<Record<WebPushUnavailableCause, UnavailableCopy>> = {
   insecure_context: {
-    action: "Turn on remote access to get one.",
+    action: "Turn on remote access to get one. This makes the server reachable from the internet.",
     href: "/settings/remote-access",
     sentence: "Notifications need a secure address.",
   },
@@ -116,6 +120,10 @@ const COPY: Readonly<Record<WebPushUnavailableCause, UnavailableCopy>> = {
     action: "Check that the server still has the credential encryption key it was set up with, then restart it.",
     sentence: "Notifications are off because the server can’t read its saved notification keys.",
     setting: ENCRYPTION_KEY_SETTING,
+  },
+  server_not_ready: {
+    action: "Check the server’s notification settings, then check again.",
+    sentence: "Notifications are off because the server isn’t ready to send them.",
   },
   not_configured: {
     action: "Add a credential encryption key to the server’s configuration and restart it.",

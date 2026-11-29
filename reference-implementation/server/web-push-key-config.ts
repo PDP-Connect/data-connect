@@ -29,8 +29,9 @@ export async function resolvePersistentWebPushConfig({
   store: Pick<ProviderAppConfigStore, "getOrCreate">
 }): Promise<WebPushConfig> {
   const explicit = resolveWebPushConfig(env)
-  // A complete override wins; a partial one is an operator error: never mix pairs.
-  if (explicit.enabled || explicit.unavailableCause === "incomplete_override") return explicit
+  // If the operator set either override key, the override's result is the answer,
+  // whatever it is: never mix it with the stored pair.
+  if (explicit.enabled || explicit.unavailableCause !== "not_configured") return explicit
   const unreadable = unavailableWebPushConfig("stored_keys_unreadable", explicit.subject)
   let saved: string
   try {

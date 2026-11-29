@@ -27,6 +27,7 @@ const CASES: ReadonlyArray<[WebPushUnavailableCause, WebPushConfig, Browser]> = 
   ["incomplete_override", { ...READY, enabled: false, public_key: null, unavailable_cause: "incomplete_override" }, CAPABLE],
   ["stored_keys_unreadable", { ...READY, enabled: false, public_key: null, unavailable_cause: "stored_keys_unreadable" }, CAPABLE],
   ["not_configured", { ...READY, enabled: false, public_key: null, unavailable_cause: "not_configured" }, CAPABLE],
+  ["server_not_ready", { ...READY, enabled: false, public_key: null, unavailable_cause: "keys_expired" as WebPushConfig["unavailable_cause"] }, CAPABLE],
   ["insecure_context", READY, { ...CAPABLE, secure: false }],
   ["no_service_worker", READY, { ...CAPABLE, serviceWorker: false }],
   ["no_push_api", READY, { ...CAPABLE, pushManager: false }],

@@ -163,3 +163,28 @@ for (const invalidKey of ["zero", "mismatched"] as const) {
     assert.equal(calls, 1)
   })
 }
+
+test("an operator's override owns the answer, however malformed, and never falls back to the stored pair", async () => {
+  const stored = createECDH("prime256v1")
+  stored.generateKeys()
+  let storeCalls = 0
+  const config = await resolvePersistentWebPushConfig({
+    env: {
+      PDPP_CREDENTIAL_ENCRYPTION_KEY: "practice-encryption-key",
+      PDPP_WEB_PUSH_VAPID_PUBLIC_KEY: "not-a-key",
+      PDPP_WEB_PUSH_VAPID_PRIVATE_KEY: "also-not-a-key",
+    },
+    store: {
+      getOrCreate: async () => {
+        storeCalls++
+        return JSON.stringify({
+          publicKey: stored.getPublicKey().toString("base64url"),
+          privateKey: stored.getPrivateKey().toString("base64url"),
+        })
+      },
+    },
+  })
+  assert.equal(storeCalls, 0)
+  assert.notEqual(config.publicKey, stored.getPublicKey().toString("base64url"))
+  assert.equal(config.publicKey, "not-a-key")
+})
