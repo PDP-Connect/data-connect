@@ -464,7 +464,7 @@ test("client claims are frozen in final review evidence without becoming grant r
 function withoutLiveSourceDisplay(html: string): string {
   const row = html.match(/(data-source-id="[^"]*" data-account-ids="([^"]*)">)(?:<div>)?<span>([^<]*)<\/span>(?:<p class="pdpp-caption">Account ([^<]*)<\/p><\/div>)?/);
   assert.ok(row, "server-authored display is present beside frozen identity evidence");
-  if (row[4] !== undefined) assert.equal(row[4], row[2], "a count-driven caption must show the frozen account ID");
+  if (row[4] !== undefined) assert.equal(row[4], row[2]!.length > 20 ? row[2]!.slice(-8) : row[2], "a count-driven caption must show the short frozen account ID");
   return html
     .replace(/(<h1\b[^>]*>[^<]* wants to read )[^<]*(<\/h1>)/, "$1SERVER DISPLAY NAME$2")
     .replace(row[0], `${row[1]}<span>SERVER DISPLAY NAME</span>`);

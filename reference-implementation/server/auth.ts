@@ -6892,6 +6892,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
         ? snapshot.declaration.streams.map((stream) => stream.name).filter((name) => typeof name === "string")
         : null,
       purpose_code: entry.selection?.purpose_code || null,
+      purpose_description: entry.selection?.purpose_description || null,
       resolvedStreams,
       retention: entry.selection?.retention ?? null,
       sensitivity: snapshot.source_sensitivity,
@@ -6918,6 +6919,7 @@ function buildBatchConsentCardsFromReviewArtifact(
       index: source.index,
       manifestStreamNames: null,
       purpose_code: source.purpose_code || null,
+      purpose_description: source.purpose_description || null,
       resolvedStreams: source.resolved_streams,
       retention: source.retention ?? null,
       sensitivity: null,

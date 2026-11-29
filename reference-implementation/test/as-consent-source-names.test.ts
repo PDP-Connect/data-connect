@@ -210,9 +210,9 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	const response = await invoke(app, "GET /consent", "html");
 
 	assert.equal(response.statusCode, 200);
-	assert.match(String(response.body), /Spotify · Personal listening/);
+	assert.match(String(response.body), /Spotify (?:· Personal listening|\(Personal listening\))/);
 	assert.deepEqual(seen, [
-		{ connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
+		{ consentSourceName: "Spotify", connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
 	]);
 });
 
@@ -236,7 +236,7 @@ test("HTML consent review resolves a server name only for the frozen source and 
 	for (const route of ["GET /consent", "POST /consent/review"]) {
 		const response = await invoke(app, route, "html");
 		assert.equal(response.statusCode, 200);
-		assert.match(String(response.body), /Spotify · Personal listening/);
+		assert.match(String(response.body), /Spotify (?:· Personal listening|\(Personal listening\))/);
 		assert.doesNotMatch(
 			String(response.body),
 			/<p class="pdpp-caption">Account/,
@@ -250,6 +250,7 @@ test("HTML consent review resolves a server name only for the frozen source and 
 	assert.deepEqual(
 		seen,
 		Array(2).fill({
+			consentSourceName: "Spotify",
 			connectorId: "spotify",
 			connectionId: "cin_spotify_1",
 			matchSourceDeclaration: true,
@@ -412,8 +413,13 @@ test("final default page groups each account with only its frozen kinds and limi
 		);
 		assert.ok(first);
 		assert.ok(second);
-		assert.match(first, /<p class="pdpp-caption">Account first-account<\/p>/);
-		assert.match(second, /<p class="pdpp-caption">Account second-account<\/p>/);
+		if (scenario !== "distinct") {
+          assert.match(first, /<p class="pdpp-caption">Account first-account<\/p>/);
+          assert.match(second, /<p class="pdpp-caption">Account second-account<\/p>/);
+        } else {
+          assert.doesNotMatch(first, /<p class="pdpp-caption">Account/);
+          assert.doesNotMatch(second, /<p class="pdpp-caption">Account/);
+        }
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
@@ -548,7 +554,7 @@ test("one requested account shows its id on both default steps when the connecto
 			assert.equal(response.statusCode, 200);
 			const html = String(response.body);
 			if (scenario === "one") {
-				assert.match(html, /Spotify · Work Listening/);
+				assert.match(html, /Spotify (?:· Work Listening|\(Work Listening\))/);
 				assert.doesNotMatch(html, /<p class="pdpp-caption">Account/);
 			} else {
 				assert.match(
@@ -598,7 +604,7 @@ test("default frozen continuous review distinguishes omitted, null and dated exp
 	}
 });
 
-test("default legacy continuous review retains its explicit no-expiry warning", async () => {
+test("default legacy continuous request does not infer a known expiry", async () => {
 	const pending = structuredClone(SINGLE_PENDING);
 	assert.ok(pending.request.selection);
 	pending.request.selection.access_mode = "continuous";
@@ -614,8 +620,8 @@ test("default legacy continuous review retains its explicit no-expiry warning", 
 	assert.match(duration, /class="hosted-ui-warning"/);
 	assert.match(duration, /<span aria-hidden="true">!<\/span>/);
 	assert.match(duration, /This app can keep reading your records/);
-	assert.match(duration, /no explicit expiry/i);
-	assert.match(duration, /until you remove it/);
+	assert.doesNotMatch(duration, /no explicit expiry/i);
+	assert.doesNotMatch(duration, /until you remove it/);
 });
 
 test("default frozen source label requires an exact declaration on storage hits and scanned matches", async () => {
@@ -648,12 +654,9 @@ test("default frozen source label requires an exact declaration on storage hits 
 			);
 			const html = String(response.body);
 			assert.doesNotMatch(html, /Wrong storage label/);
-			assert.match(
-				html,
-				hasMatch
-					? /Verified provider · Account cin_spotify_1/
-					: /Spotify · Account cin_spotify_1/,
-			);
+			assert.doesNotMatch(html, /Verified provider/);
+			assert.match(html, /Spotify/);
+			assert.match(html, /Account cin_spotify_1/);
 		}
 	}
 });
@@ -693,4 +696,104 @@ test("a manifest names a frozen source only when both id and kind match", async 
 		if (declaredKind === "provider_native") assert.match(String(batchText), /Payments connector/);
 		else assert.equal(batchText, null);
 	}
+});
+
+ test("batch final rows distinguish accounts of the same service", async () => {
+  const pending = structuredClone(PENDING);
+  pending.batch = true;
+  pending.review = {...structuredClone(REVIEW), version:"reference.batch-approval-review.v1", approved_source_indexes:[0,1], source_narrowing:{}, sources:[0,1].map(index=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}))} as unknown as NonNullable<PendingGrant["review"]>;
+  const {renderPendingGrantConsentHtml} = await import("../server/routes/as-consent-ui-helpers.ts");
+  const html = renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify","Spotify"]);
+  const summary = html.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1] || "";
+  const rows=[...html.matchAll(/<span class="hosted-ui-reviewed-check"[^>]*>✓<\/span><span>([^<]*)<\/span>/g)].map(match=>match[1]);
+  assert.equal(rows.length,2);
+  assert.match(rows[0] || "",/account-0/);
+  assert.match(rows[1] || "",/account-1/);
+  assert.equal(summary,"It will read 2 kinds of records from these 2 accounts.");
+ });
+
+ test("missing display projections always pass a frozen source-name fallback", async () => {
+  const {resolvePendingSourceNames} = await import("../server/routes/as-consent-ui-helpers.ts");
+  const single = structuredClone(SINGLE_PENDING);
+  const reviewed = structuredClone(PENDING);
+  const batch = {...structuredClone(SINGLE_PENDING),batch:true,cards:[{index:0,source:{id:"spotify",kind:"connector"},resolvedStreams:[{name:"saved_tracks",instance_ids:["account"]}]}]};
+  const reviewedBatch = {...batch,review:{...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",sources:[{...structuredClone(REVIEW),index:0}],source_narrowing:{},approved_source_indexes:[0]}} as unknown as PendingGrant;
+  for (const pending of [single,reviewed,batch,reviewedBatch]) {
+   const names=await resolvePendingSourceNames(pending,async input => input.consentSourceName || "Live catalog name");
+   assert.deepEqual(names,["Spotify"]);
+  }
+ });
+
+test("legacy continuous requests do not promise an unknown expiry", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const pending=structuredClone(SINGLE_PENDING);
+ pending.request.selection!.access_mode="continuous";
+ const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi);
+ assert.doesNotMatch(html,/until you remove it/);
+ assert.match(html,/Ongoing access/);
+});
+
+test("review name lookup reads accounts under the canonical storage key", async () => {
+ const sourceId="https://registry.pdpp.dev/connectors/amazon";
+ const seen:string[]=[];
+ const caps={canonicalConnectorKey:(id:string)=>id===sourceId?"amazon":id,
+ getConnectorManifest:async()=>({connector_id:sourceId,display_name:"Live catalog name",source_declaration:{source:{id:sourceId,kind:"connector"}}}),
+ listActiveBindingsForGrant:async({connectorId}:{connectorId:string})=>{seen.push(connectorId);return connectorId==="amazon"?[{connectorInstanceId:"account"}]:[];},
+ projectBindingForWire:()=>({connection_id:"account",display_name:"Amazon - owner@example.com"}),listRegisteredConnectorIds:async()=>["amazon"]} as unknown as Parameters<typeof createConsentSourceNameLookup>[0];
+ const result=await createConsentSourceNameLookup(caps,"owner")({connectorId:sourceId,connectionId:"account",consentSourceName:"Amazon",matchSourceDeclaration:true,sourceKind:"connector"});
+ assert.deepEqual(seen,["amazon"]);
+ assert.equal(typeof result==="object"?result?.name:result,"Amazon · owner@example.com");
+});
+
+test("final review uses plain check marks and a required associated confirmation", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const pending=structuredClone(PENDING);
+ pending.batch=true;
+ pending.review={...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",approved_source_indexes:[0],source_narrowing:{},sources:[{...structuredClone(REVIEW),index:0}]} as unknown as NonNullable<PendingGrant["review"]>;
+ pending.request.client={client_id:"example",client_display:{name:"ChatGPT"}};
+ if(pending.review) pending.review.client={client_id:"example",registration_mode:"pre_registered",client_display:{name:"ChatGPT"}};
+ const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,["Spotify · owner@example.com"]);
+ assert.match(html,/hosted-ui-reviewed-check/);
+ assert.doesNotMatch(html,/type="checkbox" checked disabled/);
+ assert.match(html,/<input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required/);
+ assert.match(html,/class="hosted-ui-client-monogram"[^>]*>CH<\/span>/);
+ assert.doesNotMatch(html,/class="hosted-ui-client-mark"|data:image\/svg/);
+ assert.doesNotMatch(html,/App website ·/);
+ assert.match(html,/>Not verified<\/p>/);
+ assert.match(html,/Spotify · owner@example.com/);
+});
+
+test("listed account summaries refer to the rows without repeating their names", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ for(const count of [1,2]) {
+  const sources=Array.from({length:count},(_,index)=>({...structuredClone(REVIEW),index,resolved_streams:[{name:"saved_tracks",fields:[],instance_ids:[`account-${index}`]}]}));
+  const pending={...structuredClone(PENDING),batch:true,review:{...structuredClone(REVIEW),version:"reference.batch-approval-review.v1",approved_source_indexes:sources.map(s=>s.index),source_narrowing:{},sources}} as unknown as PendingGrant;
+  const names=sources.map((_,index)=>`Spotify · Owner ${index}`);
+  const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi,names);
+  const summary=html.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1];
+  assert.equal(summary,count===1?"It will read 1 kind of record from this account.":"It will read 2 kinds of records from these 2 accounts.");
+  for(const name of names) assert.ok(html.includes(`<span>${name}</span>`));
+  const initial={...pending,review:null,reviewRevision:null,cards:sources.map(s=>({index:s.index,source:s.source,resolvedStreams:s.resolved_streams}))};
+  const initialHtml=renderPendingGrantConsentHtml(initial,"request-uri",null,"csrf","DataConnect",consentUi,names);
+  const initialSummary=initialHtml.match(/<p data-hosted-consent-summary>(.*?)<\/p>/s)?.[1] || "";
+  for(const name of names) assert.ok(initialSummary.includes(name));
+ }
+});
+
+test("single final approve requires browser confirmation while deny stays independent", async () => {
+ const {createRequire}=await import("node:module");
+ type Form = {checkValidity():boolean;querySelectorAll(selector:string):Array<{getAttribute(name:string):string|null}>};
+ type Tick = {form:Form|null;checked:boolean};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string)=>{window:{document:{querySelector<T>(selector:string):T|null};close():void}}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>`<form action="${a.action}">${(a.hidden||[]).map(h=>`<input type="hidden" name="${h.name}" value="${h.value}">`).join("")}<button>${a.label}</button></form>`).join("")};
+ const dom=new JSDOM(renderPendingGrantConsentHtml(PENDING,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]));
+ try {
+  const doc=dom.window.document,allow=doc.querySelector<Form>('form[action="/consent/approve"]')!,deny=doc.querySelector<Form>('form[action="/consent/deny"]')!;
+  assert.ok(allow);assert.equal(allow.checkValidity(),false);
+  const tick=doc.querySelector<Tick>('[name="confirm_reviewed_decision"]')!;
+  assert.equal(tick.form,allow);assert.equal(deny.checkValidity(),true);
+  tick.checked=true;assert.equal(allow.checkValidity(),true);
+  assert.deepEqual([...allow.querySelectorAll('input[type="hidden"]')].map(e=>[e.getAttribute("name"),e.getAttribute("value")]),[["approval_review_revision","review-revision"],["request_uri","request-uri"]]);
+ } finally {dom.window.close();}
 });

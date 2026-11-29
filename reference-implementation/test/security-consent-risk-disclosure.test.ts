@@ -206,7 +206,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
   );
 
   await t.test(
-    "continuous-access request renders a distinct long-lived-access warning with no-expiry disclosure",
+    "continuous-access request warns without inferring an unknown expiry",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
@@ -228,8 +228,8 @@ test("security: consent-risk disclosure invariants", async (t) => {
           "consent HTML SHALL include a distinct continuous-access affordance"
         );
         assert.ok(
-          lower.includes("no explicit expiry"),
-          "consent HTML SHALL state that the requested access has no explicit expiry when no retention bound is present"
+          !lower.includes("no explicit expiry") && !lower.includes("until you remove it"),
+          "consent HTML SHALL not infer a known expiry from an omitted expiry"
         );
         // The affordance SHALL be a distinct visual block, not just a key/value row.
         assert.ok(
