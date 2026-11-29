@@ -34,11 +34,13 @@ const pending: ConnectStatus = {
       created_at: "2026-11-28T00:00:00Z",
     },
   ],
+  approvalClients: {},
   approvalNames: { "request-1": "ChatGPT" },
 };
 const connected: ConnectStatus = {
   appId: "chatgpt",
   approvals: [],
+  approvalClients: {},
   approvalNames: {},
   access: [
     {

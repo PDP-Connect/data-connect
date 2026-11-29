@@ -8,6 +8,7 @@ import { selectedAssistant } from "./assistants.ts";
 export interface ConnectStatus {
   access: RegisteredApp[];
   appId: string;
+  approvalClients: Record<string, Pick<AppAccess, "place" | "verified">>;
   approvalNames: Record<string, string>;
   approvals: PendingApproval[];
 }
@@ -20,7 +21,11 @@ export function connectionApps(status: ConnectStatus, sourceNames: Record<string
     return [];
   }
   return groupGrantAccessByApp(status.access, Date.now(), status.approvals, new Map(Object.entries(sourceNames)))
-    .map((app) => (app.pendingId ? { ...app, name: status.approvalNames[app.pendingId] || app.name } : app))
+    .map((app) => (app.pendingId ? {
+      ...app,
+      ...status.approvalClients[app.pendingId],
+      name: status.approvalNames[app.pendingId] || app.name,
+    } : app))
     .filter(
       (app) =>
         app.name.toLowerCase() === assistant.name.toLowerCase() && (app.state === "reading" || app.state === "waiting")

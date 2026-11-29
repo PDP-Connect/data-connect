@@ -5,6 +5,7 @@ import test, { mock } from "node:test";
 
 mock.module("server-only", { namedExports: {} });
 const calls: string[] = [];
+let sameLabel = false;
 const SESSION_REDIRECT = /NEXT_REDIRECT/;
 let denied = false;
 mock.module("../lib/ref-client.ts", {
@@ -43,7 +44,14 @@ mock.module("../lib/ref-client.ts", {
       calls.push(`review:${id}`);
       return Promise.resolve({
         kind: "consent",
-        approval_review: { client: { client_display: { name: id === "ours" ? "ChatGPT" : "Another app" } } },
+        approval_review: { client: {
+          client_id: id === "ours" ? "https://real.example/metadata" : "dynamic-client",
+          registration_mode: id === "ours" ? "client_metadata_document" : "dynamic",
+          client_display: {
+            name: id === "ours" || sameLabel ? "ChatGPT" : "Another app",
+            uri: id === "ours" ? "https://real.example" : "https://other.example",
+          },
+        } },
       });
     },
   },
@@ -76,12 +84,30 @@ test("connection status uses only owner-gated access and approval reads and filt
 test("unknown assistant requests read no owner data and session redirects are not swallowed", async () => {
   const { GET } = await route;
   calls.length = 0;
-  assert.equal((await GET(new Request("https://public.example/api/connect-status?app=unknown"))).status, 400);
+  const response = await GET(new Request("https://public.example/api/connect-status?app=unknown"));
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(calls, []);
   denied = true;
   try {
     await assert.rejects(GET(new Request("https://public.example/api/connect-status?app=chatgpt")), SESSION_REDIRECT);
   } finally {
     denied = false;
+  }
+});
+
+test("same-label requests retain separate hosts and verification evidence through status projection", async () => {
+  const { GET } = await route;
+  const { connectionApps } = await import("./connect-status.ts");
+  sameLabel = true;
+  try {
+    const response = await GET(new Request("https://public.example/api/connect-status?app=chatgpt"));
+    const apps = connectionApps(await response.json());
+    assert.equal(apps.length, 2);
+    assert.deepEqual(apps.map(app => [app.pendingId, app.place, app.verified]), [
+      ["ours", "real.example", true], ["other", "other.example", false],
+    ]);
+  } finally {
+    sameLabel = false;
   }
 });

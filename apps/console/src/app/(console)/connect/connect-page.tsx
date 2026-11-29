@@ -7,6 +7,7 @@ import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { buttonClass } from "../components/button.tsx";
+import { appPlaceLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
@@ -51,8 +52,15 @@ export function ConnectView({
     );
   // Names are display metadata supplied by the client, not proof of identity. Exact names only; never guess from a hostname.
   const matching = apps.filter((app) => app.name.toLowerCase() === assistant.name.toLowerCase());
-  const connected = matching.find((app) => app.state === "reading");
-  const pending = matching.find((app) => app.state === "waiting" && app.pendingId);
+  const connectedApps = matching.filter((app) => app.state === "reading");
+  const connected = connectedApps[0];
+  const pending = matching.filter((app) => app.state === "waiting" && app.pendingId);
+  const pendingRows = pending.map((app) => (
+    <div key={app.pendingId}>
+      <p className="rr-g-second">Asked from {app.place || "no address given"}{app.verified ? "" : " · not verified"}</p>
+      <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
+    </div>
+  ));
   if (connected) {
     const questions = questionsForKinds(heldKinds);
     return (
@@ -74,17 +82,21 @@ export function ConnectView({
           </RowGroup>
         ) : null}
         <RowGroup label={assistant.name}>
-          <Row
-            name="What it can read"
-            second={connected.sources.join(", ")}
-            href={`/grants/${encodeURIComponent(connected.hrefId)}`}
-          />
+          {connectedApps.map((app) => (
+            <Row
+              key={app.hrefId}
+              name="What it can read"
+              second={[connectedApps.length > 1 ? appPlaceLine(app) : "", app.sources.join(", ")].filter(Boolean).join(" · ")}
+              href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            />
+          ))}
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         </RowGroup>
+        {pendingRows}
       </TaskPage>
     );
   }
-  const blocked = !pending && assistantNeedsAddress(assistant.id, origin);
+  const blocked = !pending.length && assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
   if (blocked)
     steps.push({
@@ -102,8 +114,8 @@ export function ConnectView({
     });
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
-    state: pending ? "done" : blocked ? "later" : "current",
-    content: blocked || pending ? undefined : (
+    state: pending.length ? "done" : blocked ? "later" : "current",
+    content: blocked || pending.length ? undefined : (
       <>
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
@@ -119,17 +131,17 @@ export function ConnectView({
   });
   steps.push({
     title: `Choose what ${assistant.name} may read`,
-    state: pending ? "current" : blocked ? "later" : "waiting",
+    state: pending.length ? "current" : blocked ? "later" : "waiting",
     content: blocked ? undefined : (
       <>
         {readFailed ? (
           <StateMark tone="attention">Requests could not be checked. Trying again.</StateMark>
-        ) : pending ? (
-          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(pending.pendingId!)}`}>Review the request</Link>
+        ) : pending.length ? (
+          pendingRows
         ) : (
           <StateMark tone="accent">Waiting for {assistant.name} to ask</StateMark>
         )}
-        {!pending ? <p className="rr-g-second">This page updates when {assistant.name} asks.</p> : null}
+        {!pending.length ? <p className="rr-g-second">This page updates when {assistant.name} asks.</p> : null}
       </>
     ),
   });

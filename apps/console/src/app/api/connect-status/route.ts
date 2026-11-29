@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   const appId = new URL(request.url).searchParams.get("app");
   if (!(appId && selectedAssistant(appId))) {
-    return Response.json({ error: "Unknown assistant" }, { status: 400 });
+    return Response.json({ error: "Unknown assistant" }, { status: 400, headers: { "cache-control": "no-store" } });
   }
   try {
     // The ref-client reads verify the current owner's session on every request.
