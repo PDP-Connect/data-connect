@@ -244,6 +244,7 @@ function errorOf(result: HttpResult): { code: string; type: string } {
   return { code: result.body.error.code, type: result.body.error.type };
 }
 
+// As history pruning does: drop the rows and raise the stream's floor.
 async function pruneChangesThrough(ctx: Ctx, instanceId: string, version: number): Promise<void> {
   if (ctx.backend === "postgres") {
     await postgresQuery("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2 AND version <= $3", [
@@ -251,11 +252,18 @@ async function pruneChangesThrough(ctx: Ctx, instanceId: string, version: number
       STREAM,
       version,
     ]);
+    await postgresQuery(
+      "UPDATE version_counter SET changes_floor = GREATEST(changes_floor, $3) WHERE connector_instance_id = $1 AND stream = $2",
+      [instanceId, STREAM, version + 1]
+    );
     return;
   }
   getDb()
     .prepare("DELETE FROM record_changes WHERE connector_instance_id = ? AND stream = ? AND version <= ?")
     .run(instanceId, STREAM, version);
+  getDb()
+    .prepare("UPDATE version_counter SET changes_floor = MAX(changes_floor, ?) WHERE connector_instance_id = ? AND stream = ?")
+    .run(version + 1, instanceId, STREAM);
 }
 
 // A legitimately issued sync token for the current state (Core §4 two
@@ -531,9 +539,11 @@ acceptance("D3/D4 tombstones and missing-cursor changes page by primary key", as
   assert.equal(tombstone.object, "record");
   assert.equal(tombstone.stream, STREAM);
   assert.equal(tombstone.deleted, true);
+  // A client-token tombstone carries only Core members (Core §4).
   assert.equal(tombstone.data, undefined, "no data on a tombstone");
-  assert.equal(typeof tombstone.deleted_at, "string");
-  assert.equal(typeof tombstone.emitted_at, "string");
+  assert.equal(tombstone.deleted_at, undefined);
+  assert.equal(tombstone.emitted_at, undefined);
+  assert.equal(tombstone.connection_id, undefined);
   assert.equal(typeof d3.last.next_changes_since, "string");
 
   const [a4, b4, e4] = [await seedInstance("d4a"), await seedInstance("d4b"), await seedInstance("d4e")];

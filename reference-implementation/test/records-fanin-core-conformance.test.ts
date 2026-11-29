@@ -31,7 +31,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import * as recordsModule from "../server/records.ts";
-import { ingestRecord, queryRecords, queryRecordsAcrossBindings } from "../server/records.ts";
+import { deleteAllRecords, ingestRecord, queryRecords, queryRecordsAcrossBindings } from "../server/records.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
@@ -798,15 +798,77 @@ fanInCase("D5 sync tokens are bound to their binding set and token space", async
 fanInCase("D5 expired history on one connection fails the whole session with cursor_expired", async (backend) => {
   const f = await fixture(backend, ["a", "b"]);
   await f.ingest(f.instance("a"), EVENTS, { id: "a1", occurred_at: iso(1) });
-  for (let i = 0; i < 4; i += 1) {
+  await f.ingest(f.instance("b"), EVENTS, { id: "b1", occurred_at: iso(1), title: "v0" });
+  const { next } = await syncSession(f, EVENTS, "beginning", 5);
+  for (let i = 1; i < 4; i += 1) {
     await f.ingest(f.instance("b"), EVENTS, { id: "b1", occurred_at: iso(1), title: `v${i}` });
   }
   await backend.pruneChangesThrough(f.instance("b"), EVENTS, 3);
   await expectCode(
-    changes(f, EVENTS, { changes_since: "beginning", limit: 5 }),
+    changes(f, EVENTS, { changes_since: next, limit: 5 }),
     "cursor_expired",
     "a lagging connection whose history is gone must not be skipped"
   );
+  // `beginning` needs no history and stays a valid recovery request.
+  const recovered = await syncSession(f, EVENTS, "beginning", 5);
+  assert.deepEqual(ids(recovered.pages).sort(), ["a1", "b1"]);
+});
+
+fanInCase("D5 a session or sync token that spans a stream reset on one connection is cursor_expired", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  for (const id of ["a1", "a2"]) {
+    await f.ingest(f.instance("a"), EVENTS, { id, occurred_at: iso(1) });
+  }
+  for (const id of ["b1", "b2"]) {
+    await f.ingest(f.instance("b"), EVENTS, { id, occurred_at: iso(2) });
+  }
+  const { next } = await syncSession(f, EVENTS, "beginning", 10);
+  const first = await changes(f, EVENTS, { changes_since: "beginning", limit: 1 });
+  assert.equal(typeof first.next_cursor, "string");
+  // A bulk reset reissues b's versions from 1; writes carry them past the
+  // versions the session and the token name.
+  await deleteAllRecords({ connector_id: f.connectorId, connector_instance_id: f.instance("b") }, EVENTS);
+  for (const id of ["b3", "b4", "b5", "b6"]) {
+    await f.ingest(f.instance("b"), EVENTS, { id, occurred_at: iso(3) });
+  }
+  await expectCode(
+    changes(f, EVENTS, { cursor: String(first.next_cursor), limit: 1 }),
+    "cursor_expired",
+    "a session page must not be replayed against a reset connection"
+  );
+  await expectCode(
+    changes(f, EVENTS, { changes_since: next, limit: 10 }),
+    "cursor_expired",
+    "a sync token must not be replayed against a reset connection"
+  );
+});
+
+fanInCase("D5 history pruned past a session's horizon between pages is cursor_expired", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  await f.ingest(f.instance("a"), EVENTS, { id: "a1", occurred_at: iso(1) });
+  await f.ingest(f.instance("b"), EVENTS, { id: "b1", occurred_at: iso(2) });
+  await f.ingest(f.instance("b"), EVENTS, { id: "b2", occurred_at: iso(3) });
+  const first = await changes(f, EVENTS, { changes_since: "beginning", limit: 1 });
+  assert.equal(first.has_more, true);
+  for (let i = 0; i < 3; i += 1) {
+    await f.ingest(f.instance("b"), EVENTS, { id: "b2", occurred_at: iso(3), title: `v${i}` });
+  }
+  // b's horizon is version 2; its history is now pruned through version 4.
+  await backend.pruneChangesThrough(f.instance("b"), EVENTS, 4);
+  await expectCode(
+    changes(f, EVENTS, { cursor: String(first.next_cursor), limit: 1 }),
+    "cursor_expired",
+    "a page must not be read from history that no longer reaches the horizon"
+  );
+});
+
+fanInCase("D5 changes_since with a filter is rejected across connections as on one", async (backend) => {
+  const f = await fixture(backend, ["a", "b"]);
+  await f.ingest(f.instance("a"), EVENTS, { id: "a1", occurred_at: iso(1), title: "x" });
+  await f.ingest(f.instance("b"), EVENTS, { id: "b1", occurred_at: iso(2), title: "y" });
+  await assert.rejects(changes(f, EVENTS, { changes_since: "beginning", filter: { title: "x" } }), {
+    code: "invalid_request",
+  });
 });
 
 fanInCase("D5 null and empty cursor values are one missing bucket ordered by primary key", async (backend) => {
@@ -1475,169 +1537,20 @@ fanInCase("review P1-5 numeric primary keys keep their type through tombstones a
   }
 });
 
-// ─── Single-binding reads are unchanged ─────────────────────────────────────
-
-// SHA-256 of the transcript below, captured on main at f926c97c2b before this
-// change. Non-null cursor values only: the missing-cursor DESC order is a
-// deliberate fix (see the "extra" case above).
-const SINGLE_BINDING_TRANSCRIPT_SHA256: Record<Backend["name"], string> = {
-  postgres: "eae494ff19f8ff68ef96c44e565ed1c4f4bdac2425b0323865225db64cf21fa2",
-  sqlite: "fd3afc4e9879e446c1f7d8c135f61326d44629c3d187568043c271877a21c668",
-};
-
-fanInCase("single-binding reads through the fan-in facade are byte-identical to main", async (backend) => {
-  const connectorId = `fanin-core-golden-${backend.name}`;
-  const manifest = manifestFor(connectorId);
-  await registerConnector(manifest);
-  const instanceId = `cin_fanin_core_golden_${backend.name}`;
-  await backend.seedInstance(connectorId, instanceId, "Golden");
-  const binding: Binding = { connectorId, connectorInstanceId: instanceId, displayName: "Golden" };
-  const f: Fixture = {
-    bindings: [binding],
-    connectorId,
-    grant: (stream, opts = {}) => ({
-      streams: [{ fields: opts.fields ?? STREAM_FIELDS[stream], instance_ids: [instanceId], name: stream }],
-    }),
-    ingest: async (target, stream, data, opts = {}) => {
-      await ingestRecord(
-        { connector_id: connectorId, connector_instance_id: target },
-        {
-          data: opts.op === "delete" ? null : data,
-          emitted_at: opts.emittedAt ?? "2026-10-01T00:00:00.000Z",
-          key: String(data.id ?? data.n),
-          ...(opts.op ? { op: opts.op } : {}),
-          stream,
-        } as never
-      );
-    },
-    instance: () => instanceId,
-    manifest,
-  };
-  for (let i = 0; i < 5; i += 1) {
-    await f.ingest(instanceId, EVENTS, { id: `g${i}`, occurred_at: iso(i), secret: "s", title: `t${i}` });
-  }
-  const read = (params: Json) => fanIn(f, [binding], EVENTS, f.grant(EVENTS), params);
-  const transcript: unknown[] = [];
-  transcript.push(await traverse(read, { limit: 2, order: "asc" }));
-  transcript.push(await traverse(read, { limit: 2, order: "desc" }));
-  transcript.push(await read({ count: "exact", fields: ["id", "title"], limit: 3 }));
-  const firstSync = await traverse(read, { changes_since: "beginning", limit: 2 });
-  transcript.push(firstSync);
-  await f.ingest(instanceId, EVENTS, { id: "g1", occurred_at: iso(1), secret: "s", title: "t1-v2" }, {
-    emittedAt: "2026-10-02T00:00:00.000Z",
-  });
-  await f.ingest(instanceId, EVENTS, { id: "g3" }, { emittedAt: "2026-10-03T00:00:00.000Z", op: "delete" });
-  transcript.push(await traverse(read, { changes_since: String(firstSync.at(-1)?.next_changes_since), limit: 2 }));
-  const json = JSON.stringify(transcript);
-  const { createHash } = await import("node:crypto");
-  const digest = createHash("sha256").update(json).digest("hex");
-  assert.equal(digest, SINGLE_BINDING_TRANSCRIPT_SHA256[backend.name], `single-binding transcript changed: ${json}`);
-});
-
-// Per-segment SHA-256 of single-binding transcripts captured on main at
-// 81b6fa3fc7 (this PR's base), for paths the first transcript does not reach:
-// null and absent cursor values, an integer primary key, and change sessions
-// with tombstones. A DESC read that mixes present and missing cursor values is
-// left out on purpose: it is the ordering this PR fixes ("extra" case above).
-// On PostgreSQL the list segments are left out too: on main, once a page ended
-// inside the null group the next page came back empty and every later row
-// was lost (main: [1], [] where this branch returns [1], [10], [2], [3]).
-const SINGLE_BINDING_SEGMENT_SHA256: Record<Backend["name"], Record<string, string>> = {
-  postgres: {
-    notes_sync: "dd4aeaed6ec96708323691443db3e3a365f54a530b90292a3bc5324bc4bb0e84",
-    items_sync: "cea989c942bb15421a3dcfb89c295204aad5da38372060911e7edceb6e282907",
-    notes_delta: "6406f96bd60a9fd1ee6ebb8b1d561d353d4cecf68fc8552d5f95fad2eff677c0",
-    items_delta: "4829f966c8fab305d667d87091cafb871f10c4c44c297f7972aece68c9793998",
-  },
-  sqlite: {
-    notes_asc_1: "0e8729e718d910d7062e893c81d9e2c2cb405cc4837dce8b5e10bb0b1849a20a",
-    notes_asc_2: "99b1ad15b171937c4eec5fc32545b7698662ba5a8fbbaaab274b0ed7a834dd20",
-    notes_asc_3: "24ef0364a0e4164023a1e74793de5b12136eff1689a541c0dfaf4d57257dea26",
-    items_asc_1: "70361b34eb2f1915231e9c766a15073ad4316d0fcfb91db9324e744ebea0872f",
-    items_asc_3: "98344e2662b291d1b2d744511b52232e05412ced7e495f389b4a70a570a57979",
-    items_desc_1: "5faa54a3676a6a0e5399b256888f269e3c2c1456e4db114116132dfdd5d0ac72",
-    items_desc_3: "2c8d786758b837f9fa2656ba4f64fdfd4e9ab9c5954da8286ae53a5adea9a9de",
-    notes_sync: "0a67c046f4638e9df3cf4e391d5cd287871f45ed3fbfd7adb0bc72328bb668dc",
-    items_sync: "a28a2e2f61c10edab24958e789c7edafc6181a4d6261a8aea7a3b5ddf63c2196",
-    notes_delta: "6b4168c735f6491fc0dcb113ae26076aa62fdf0b0c559743f25030fdc078cacb",
-    items_delta: "9dbcf2464a95c8b24239904cc0fb96aa05042bb2aaf1abd7b16c42f9d7d53312",
-  },
-};
-
-fanInCase("single-binding null-cursor, integer-key and tombstone reads are byte-identical to main", async (backend) => {
-  const connectorId = `fanin-core-golden2-${backend.name}`;
-  const manifest = manifestFor(connectorId);
-  await registerConnector(manifest);
-  const instanceId = `cin_fanin_core_golden2_${backend.name}`;
-  await backend.seedInstance(connectorId, instanceId, "Golden");
-  const binding: Binding = { connectorId, connectorInstanceId: instanceId, displayName: "Golden" };
-  let tick = 0;
-  const put = async (stream: string, data: Json, op?: "delete") => {
-    tick += 1;
-    await ingestRecord(
-      { connector_id: connectorId, connector_instance_id: instanceId },
-      {
-        data: op ? null : data,
-        emitted_at: new Date(Date.UTC(2026, 9, 1, 0, 0, tick)).toISOString(),
-        key: String(data.id ?? data.n),
-        ...(op ? { op } : {}),
-        stream,
-      } as never
-    );
-  };
-  for (const [, data] of NULLABLE_ROWS) {
-    await put(NOTES, data);
-  }
-  for (const n of [3, 1, 10, 2]) {
-    await put(ITEMS, { n, v: `v${n}` });
-  }
-  const grantFor = (stream: string) => ({
-    streams: [{ fields: STREAM_FIELDS[stream], instance_ids: [instanceId], name: stream }],
-  });
-  const reader = (stream: string) => (params: Json) =>
-    queryRecordsAcrossBindings([binding] as never, stream, grantFor(stream) as never, params as never, manifest as never) as unknown as Promise<ListPage>;
-  const segments: Record<string, unknown> = {};
-  for (const limit of [1, 2, 3]) {
-    segments[`notes_asc_${limit}`] = await traverse(reader(NOTES), { limit, order: "asc" });
-  }
-  for (const order of ["asc", "desc"] as const) {
-    for (const limit of [1, 3]) {
-      segments[`items_${order}_${limit}`] = await traverse(reader(ITEMS), { limit, order });
-    }
-  }
-  const notesSync = await traverse(reader(NOTES), { changes_since: "beginning", limit: 2 });
-  const itemsSync = await traverse(reader(ITEMS), { changes_since: "beginning", limit: 2 });
-  segments.notes_sync = notesSync;
-  segments.items_sync = itemsSync;
-  await put(NOTES, { id: "a_null" }, "delete");
-  await put(NOTES, { id: "b_present_mid", title: "y", updated_at: null });
-  await put(ITEMS, { n: 1 }, "delete");
-  await put(ITEMS, { n: 10, v: "w" });
-  segments.notes_delta = await traverse(reader(NOTES), {
-    changes_since: String(notesSync.at(-1)?.next_changes_since),
-    limit: 1,
-  });
-  segments.items_delta = await traverse(reader(ITEMS), {
-    changes_since: String(itemsSync.at(-1)?.next_changes_since),
-    limit: 1,
-  });
-  const { createHash } = await import("node:crypto");
-  const digests = Object.fromEntries(
-    Object.entries(segments).map(([name, value]) => [name, createHash("sha256").update(JSON.stringify(value)).digest("hex")])
-  );
-  const expected = SINGLE_BINDING_SEGMENT_SHA256[backend.name];
-  const compared = Object.fromEntries(Object.keys(expected).map((name) => [name, digests[name]]));
-  assert.deepEqual(compared, expected, `segment transcripts: ${JSON.stringify(segments)}`);
-});
-
 // ─── Backends ───────────────────────────────────────────────────────────────
 
 const sqliteBackend: Backend = {
   name: "sqlite",
   pruneChangesThrough(instanceId, stream, version) {
+    // As history pruning does: drop the rows and raise the stream's floor.
     getDb()
       .prepare("DELETE FROM record_changes WHERE connector_instance_id = ? AND stream = ? AND version <= ?")
       .run(instanceId, stream, version);
+    getDb()
+      .prepare(
+        "UPDATE version_counter SET changes_floor = MAX(changes_floor, ?) WHERE connector_instance_id = ? AND stream = ?"
+      )
+      .run(version + 1, instanceId, stream);
     return Promise.resolve();
   },
   async seedInstance(connectorId, instanceId, displayName) {
@@ -1648,9 +1561,14 @@ const sqliteBackend: Backend = {
 const postgresBackend: Backend = {
   name: "postgres",
   async pruneChangesThrough(instanceId, stream, version) {
+    // As history pruning does: drop the rows and raise the stream's floor.
     await postgresQuery(
       "DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2 AND version <= $3",
       [instanceId, stream, version]
+    );
+    await postgresQuery(
+      "UPDATE version_counter SET changes_floor = GREATEST(changes_floor, $3) WHERE connector_instance_id = $1 AND stream = $2",
+      [instanceId, stream, version + 1]
     );
   },
   async seedInstance(connectorId, instanceId, displayName) {

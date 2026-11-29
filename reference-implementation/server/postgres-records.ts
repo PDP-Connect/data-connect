@@ -20,6 +20,7 @@ import {
   resolveRequestConnectionId,
 } from "./connection-id-request.ts";
 import { assertConnectorInstanceWritableStatus } from "./connector-instance-admission.ts";
+import { crashPoint } from "./crash-point.ts";
 import {
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
@@ -33,6 +34,7 @@ import {
   postgresQuery as rawPostgresQuery,
   runBulkChunksWithinStatementBudget,
   withPostgresBulkTransaction,
+  withPostgresSnapshotRead,
   withPostgresTransaction,
 } from "./postgres-storage.ts";
 import {
@@ -57,6 +59,7 @@ import {
   nonNullSchemaTypes,
   passesRequestFilters,
   passesTimeConstraint,
+  rejectFiltersWithChangesFeed,
 } from "./record-filters.ts";
 import { firstSemanticTimeValue, SEMANTIC_TIME_UNKNOWN } from "./semantic-time-coercion.ts";
 import {
@@ -137,6 +140,7 @@ interface PgRow {
   blob_bytes?: number | string;
   blob_id?: string;
   bytes?: number | string;
+  changes_floor?: number | string;
   connector_count?: number | string;
   connector_id?: string;
   connector_instance_id?: string;
@@ -170,6 +174,7 @@ interface PgRow {
   record_json: unknown;
   record_json_bytes?: number | string;
   record_key: string;
+  reset_generation?: string;
   semantic_time?: string | null;
   sha256?: string;
   size_bytes?: number | string;
@@ -1116,12 +1121,13 @@ function deletedResponseRecord({
   row: PgRow;
   identity?: RecordIdentity | null;
 }): ResponseRecord {
-  const record = {
+  const record: ResponseRecord = {
     deleted: true,
     deleted_at: row.deleted_at || row.emitted_at,
     emitted_at: row.emitted_at,
     id: row.record_key,
     object: "record",
+    removal: "deleted",
     stream,
   };
   decorateRecordWithConnectionIdentity(record, identity);
@@ -1145,6 +1151,10 @@ function decorateRecordWithConnectionIdentity(record: JsonObject | null, identit
   if (connectionId) {
     record.connection_id = connectionId;
     record.connector_instance_id = connectionId;
+    // instance_id is the grant's handle for this source instance. Grants carry
+    // the stored connector instance id today; switch to clientVisibleInstanceId
+    // when pairwise grants are wired.
+    record.instance_id = connectionId;
   }
   const displayName = typeof identity.displayName === "string" ? identity.displayName.trim() : "";
   if (displayName) {
@@ -1276,6 +1286,7 @@ function isVisiblePostgresSnapshot(snapshot: RecordSnapshot | null, effective: E
 }
 
 async function getPostgresSnapshotAtVersion(
+  client: PgClient,
   connectorInstanceId: string,
   stream: string,
   recordKey: string,
@@ -1284,7 +1295,7 @@ async function getPostgresSnapshotAtVersion(
   if (!Number.isInteger(version) || version < 0) {
     return null;
   }
-  const result = await postgresQuery(
+  const result = await client.query(
     `SELECT version, record_json, emitted_at, deleted, deleted_at
        FROM record_changes
       WHERE connector_instance_id = $1
@@ -1755,9 +1766,29 @@ async function prunePostgresRecordChanges({
              AND r.stream = rc.stream
              AND r.record_key = rc.record_key
              AND r.version = rc.version
+        )
+        AND EXISTS (
+          SELECT 1 FROM record_changes n
+           WHERE n.connector_instance_id = rc.connector_instance_id
+             AND n.stream = rc.stream
+             AND n.record_key = rc.record_key
+             AND n.version > rc.version
+             AND n.version <= $3
         )`,
     [connectorInstanceId, stream, cutoff]
   );
+  // Pruning keeps an anchor per live key plus each key's newest row at or below
+  // the horizon, so every cursor at or above the horizon can still be
+  // reconstructed. MIN(version) in record_changes cannot say that (a cold
+  // anchor pins it near 1), so record the horizon durably, in the transaction
+  // that removes the rows. Cursors below it return cursor_expired.
+  if (cutoff > 0) {
+    await client.query(
+      `UPDATE version_counter SET changes_floor = GREATEST(changes_floor, $3)
+        WHERE connector_instance_id = $1 AND stream = $2`,
+      [connectorInstanceId, stream, cutoff]
+    );
+  }
   await client.query(
     `DELETE FROM record_changes rc
      WHERE rc.connector_instance_id = $1 AND rc.stream = $2 AND rc.version <= $3
@@ -1767,6 +1798,14 @@ async function prunePostgresRecordChanges({
             AND r.stream = rc.stream
             AND r.record_key = rc.record_key
             AND r.version = rc.version
+       )
+       AND EXISTS (
+         SELECT 1 FROM record_changes n
+          WHERE n.connector_instance_id = rc.connector_instance_id
+            AND n.stream = rc.stream
+            AND n.record_key = rc.record_key
+            AND n.version > rc.version
+            AND n.version <= $3
        )`,
     [connectorInstanceId, stream, cutoff]
   );
@@ -2014,6 +2053,7 @@ export async function postgresIngestRecord(
   // keeps the row's existing semantic_time). Falls back to emitted_at.
   const storedSemanticTime = op === "delete" ? null : semanticTimeValue(data ?? null, manifestStream);
 
+  crashPoint("ingest:before-write-transaction");
   const outcome = await withPostgresTransaction<DurableIngestOutcome>(
     async (client) => {
       if (options.requireConnectionAdmission) {
@@ -2076,6 +2116,7 @@ export async function postgresIngestRecord(
       const selfHeal = ingestDisposition === "self_heal";
 
       const nextVersion = await allocateNextVersion(client, resolvedConnectorId, connectorInstanceId, stream);
+      crashPoint("ingest:after-version-allocation");
       const currentRecordJsonBytes = current && !current.deleted ? Number(current.record_json_bytes || 0) : 0;
       const nextRecordJsonBytes = await writePostgresIngestMutation({
         client,
@@ -2092,6 +2133,7 @@ export async function postgresIngestRecord(
         storedSemanticTime,
         stream,
       });
+      crashPoint("ingest:after-record-write");
 
       // Scope-keyed dirty mark, inside the SAME transaction/client as the
       // record mutation above: this scope's lexical/semantic index may now be
@@ -2101,6 +2143,7 @@ export async function postgresIngestRecord(
         { connectorId: resolvedConnectorId, connectorInstanceId, stream },
         nowIso()
       );
+      crashPoint("ingest:after-dirty-mark");
 
       const insertedChangeJsonBytes = op === "delete" ? currentRecordJsonBytes : nextRecordJsonBytes;
       const { bytes: prunedBytesForDelta, rows: prunedRowsForDelta } = await prunePostgresRecordChanges({
@@ -2111,6 +2154,7 @@ export async function postgresIngestRecord(
         stream,
       });
 
+      crashPoint("ingest:before-commit");
       return finishDurableOutcome({
         kind: "changed",
         op,
@@ -2138,6 +2182,7 @@ export async function postgresIngestRecord(
     },
     { lockConnectorInstanceId: connectorInstanceId }
   );
+  crashPoint("ingest:after-commit-before-ack");
 
   if (outcome.kind === "noop") {
     return { accepted: true, changed: false };
@@ -2182,6 +2227,7 @@ interface RecordListResponse extends JsonObject {
 }
 
 async function visiblePostgresChange({
+  client,
   row,
   connectorInstanceId,
   stream,
@@ -2190,6 +2236,7 @@ async function visiblePostgresChange({
   compiledFilters,
   identity,
 }: {
+  client: PgClient;
   row: PgRow;
   connectorInstanceId: string;
   stream: string;
@@ -2198,8 +2245,20 @@ async function visiblePostgresChange({
   compiledFilters: Parameters<typeof passesRequestFilters>[1];
   identity: RecordIdentity | null;
 }): Promise<ResponseRecord | null> {
-  const previous = await getPostgresSnapshotAtVersion(connectorInstanceId, stream, row.record_key, decodedVersion);
-  const current = await getPostgresSnapshotAtVersion(connectorInstanceId, stream, row.record_key, Number(row.version));
+  const previous = await getPostgresSnapshotAtVersion(
+    client,
+    connectorInstanceId,
+    stream,
+    row.record_key,
+    decodedVersion
+  );
+  const current = await getPostgresSnapshotAtVersion(
+    client,
+    connectorInstanceId,
+    stream,
+    row.record_key,
+    Number(row.version)
+  );
   const previousVisible = isVisiblePostgresSnapshot(previous, effective);
   const currentVisible = isVisiblePostgresSnapshot(current, effective);
   if (row.deleted) {
@@ -2224,65 +2283,77 @@ async function visiblePostgresChange({
   });
 }
 
-function decodePostgresChangesSince(changesSince: string | null | undefined): number {
-  const decoded = changesSince === "beginning" ? { v: 0 } : decodeCursor(changesSince ?? "");
-  const decodedVersion = decoded && typeof decoded.v === "number" ? decoded.v : null;
-  if (decodedVersion === null || !Number.isInteger(decodedVersion)) {
-    const err: PgQueryError = new Error("Malformed changes_since cursor");
-    err.code = "invalid_cursor";
-    throw err;
-  }
-  return decodedVersion;
-}
-
-async function postgresStreamMaxVersion(connectorInstanceId: string, stream: string): Promise<number> {
-  const maxResult = await postgresQuery(
-    "SELECT max_version FROM version_counter WHERE connector_instance_id = $1 AND stream = $2",
-    [connectorInstanceId, stream]
+/** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
+async function readPostgresRecordResetGeneration(client: PgClient, connectorInstanceId: string): Promise<string> {
+  const result = await client.query(
+    "SELECT record_reset_generation::text AS reset_generation FROM connector_instances WHERE connector_instance_id = $1",
+    [connectorInstanceId]
   );
-  return maxResult.rows[0] ? Number(maxResult.rows[0].max_version) : 0;
+  return String(result.rows[0]?.reset_generation ?? "0");
 }
 
-async function assertPostgresChangesRetained(
+type PostgresChangesSinceReadHook = (point: string, context: Record<string, unknown>) => Promise<void> | void;
+let postgresChangesSinceReadHook: PostgresChangesSinceReadHook | null = null;
+
+/**
+ * Test-only seam: runs between the changes feed's epoch/floor read and its
+ * history reads, so a test can land a concurrent prune at exactly that point.
+ */
+export function __setPostgresChangesSinceReadHookForTest(hook: unknown): void {
+  postgresChangesSinceReadHook = typeof hook === "function" ? (hook as PostgresChangesSinceReadHook) : null;
+}
+
+function postgresCursorExpired(message: string): PgQueryError {
+  const err: PgQueryError = new Error(message);
+  err.code = "cursor_expired";
+  return err;
+}
+
+/**
+ * Check one connection's change window against its stream's history inside
+ * the caller's snapshot, and return the reset generation and the window's
+ * horizon. `sessionMax` is null when a session starts (the horizon becomes
+ * the current head) and the frozen horizon on a continued page.
+ */
+async function validatePostgresChangesWindow(
+  client: PgClient,
   connectorInstanceId: string,
   stream: string,
-  sinceVersion: number
-): Promise<void> {
-  const minChangeResult = await postgresQuery(
-    `SELECT MIN(version)::bigint AS min_version
-       FROM record_changes
-      WHERE connector_instance_id = $1 AND stream = $2`,
+  window: { epoch: string | undefined; sessionMax: number | null; since: number }
+): Promise<{ epoch: string; max: number }> {
+  const { since, sessionMax } = window;
+  // A bulk reset deletes the stream's records, history and version counter and
+  // advances the connection's reset generation in one transaction, so versions
+  // can be reissued afterwards. A token minted under an earlier generation
+  // names a version space that no longer exists. `beginning` and version-0
+  // tokens hold no consumer state and stay valid.
+  const epoch = await readPostgresRecordResetGeneration(client, connectorInstanceId);
+  const holdsNoState = sessionMax === null && since === 0;
+  if (!holdsNoState && (window.epoch ?? "0") !== epoch) {
+    throw postgresCursorExpired("changes_since cursor predates a stream reset; full re-sync required");
+  }
+  const maxResult = await client.query(
+    "SELECT max_version, changes_floor FROM version_counter WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );
-  const minVersion =
-    minChangeResult.rows[0]?.min_version === null || minChangeResult.rows[0]?.min_version === undefined
-      ? null
-      : Number(minChangeResult.rows[0].min_version);
-  if (minVersion !== null && sinceVersion < minVersion - 1) {
-    const err: PgQueryError = new Error("changes_since cursor is too old; full re-sync required");
-    err.code = "cursor_expired";
-    throw err;
+  const head = maxResult.rows[0] ? Number(maxResult.rows[0].max_version) : 0;
+  const changesFloor = maxResult.rows[0] ? Number(maxResult.rows[0].changes_floor) : 0;
+  await postgresChangesSinceReadHook?.("after-floor-read", { connectorInstanceId, stream });
+  // `changes_floor` is the horizon below which history was pruned or compacted:
+  // a cursor below it would get its deletions silently suppressed. `beginning`
+  // needs no predecessor. A continued page is read at its frozen horizon; once
+  // the floor passes that horizon the session expires.
+  if ((since > 0 && since < changesFloor) || (sessionMax !== null && sessionMax < changesFloor)) {
+    throw postgresCursorExpired("changes_since cursor predates pruned change history; full re-sync required");
   }
-}
-
-// The latest change of every record key in the (since, max] window, in
-// version order.
-async function listPostgresChangeGroups(
-  connectorInstanceId: string,
-  stream: string,
-  sinceVersion: number,
-  maxVersion: number
-): Promise<PgRow[]> {
-  const rows = await postgresQuery(
-    `SELECT DISTINCT ON (record_key)
-            record_key, record_json, deleted, deleted_at, emitted_at, version
-     FROM record_changes
-     WHERE connector_instance_id = $1 AND stream = $2
-       AND version > $3 AND version <= $4
-     ORDER BY record_key, version DESC`,
-    [connectorInstanceId, stream, sinceVersion, maxVersion]
-  );
-  return [...rows.rows].sort((a, b) => Number(a.version) - Number(b.version));
+  // The counter only grows within a generation, so a token past the head names
+  // versions this database never issued, as after restoring an older backup.
+  // Answering it would return an empty page and a token at the older head,
+  // which cannot tell the client to drop what it learned after that head.
+  if (Math.max(since, sessionMax ?? 0) > head) {
+    throw postgresCursorExpired("changes_since cursor is ahead of the stream's history; full re-sync required");
+  }
+  return { epoch, max: sessionMax ?? head };
 }
 
 async function queryPostgresChangesSince({
@@ -2303,80 +2374,71 @@ async function queryPostgresChangesSince({
   stream: string;
 }): Promise<RecordListResponse> {
   rejectListOnlyParamsForChangesFeed(requestParams);
-  const decodedVersion = decodePostgresChangesSince(requestParams.changes_since);
-  const sessionMax = await postgresStreamMaxVersion(connectorInstanceId, stream);
-  await assertPostgresChangesRetained(connectorInstanceId, stream, decodedVersion);
-  const sorted = await listPostgresChangeGroups(connectorInstanceId, stream, decodedVersion, sessionMax);
-  const visibleChanges: ResponseRecord[] = [];
-  await sorted.reduce(async (previous, row) => {
-    await previous;
-    const visible = await visiblePostgresChange({
-      compiledFilters,
-      connectorInstanceId,
-      decodedVersion,
-      effective,
-      identity,
-      row,
-      stream,
+  const changesSince = requestParams.changes_since;
+  const decoded = changesSince === "beginning" ? { v: 0 } : decodeCursor(changesSince ?? "");
+  const decodedVersion = decoded && typeof decoded.v === "number" ? decoded.v : null;
+  const tokenEpoch = decoded && "e" in decoded ? decoded.e : undefined;
+  if (
+    decodedVersion === null ||
+    !Number.isInteger(decodedVersion) ||
+    (tokenEpoch !== undefined && typeof tokenEpoch !== "string")
+  ) {
+    const err: PgQueryError = new Error("Malformed changes_since cursor");
+    err.code = "invalid_cursor";
+    throw err;
+  }
+  // One REPEATABLE READ snapshot covers the epoch, counter/floor, change groups
+  // and every predecessor/current snapshot lookup. Separate pool queries let a
+  // concurrent ingest prune a baseline and raise the floor between them: the
+  // reader would then drop a tombstone yet return a token at the new floor,
+  // which stays valid and so never repairs the loss.
+  const response = await withPostgresSnapshotRead(async (client): Promise<RecordListResponse> => {
+    const { epoch, max: sessionMax } = await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
+      epoch: tokenEpoch as string | undefined,
+      sessionMax: null,
+      since: decodedVersion,
     });
-    if (visible) {
-      visibleChanges.push(visible);
-    }
-  }, Promise.resolve());
-  const response: RecordListResponse = {
-    data: visibleChanges,
-    has_more: false,
-    next_changes_since: encodeCursor({ v: sessionMax }),
-    object: "list",
-  };
+    const rows = await client.query(
+      `SELECT DISTINCT ON (record_key)
+              record_key, record_json, deleted, deleted_at, emitted_at, version
+       FROM record_changes
+       WHERE connector_instance_id = $1 AND stream = $2
+         AND version > $3 AND version <= $4
+       ORDER BY record_key, version DESC`,
+      [connectorInstanceId, stream, decodedVersion, sessionMax]
+    );
+    const sorted = [...rows.rows].sort((a, b) => Number(a.version) - Number(b.version));
+    const visibleChanges: ResponseRecord[] = [];
+    await sorted.reduce(async (previous, row) => {
+      await previous;
+      const visible = await visiblePostgresChange({
+        client,
+        compiledFilters,
+        connectorInstanceId,
+        decodedVersion,
+        effective,
+        identity,
+        row,
+        stream,
+      });
+      if (visible) {
+        visibleChanges.push(visible);
+      }
+    }, Promise.resolve());
+    const response: RecordListResponse = {
+      data: visibleChanges,
+      has_more: false,
+      next_changes_since: encodeCursor({ e: epoch, v: sessionMax }),
+      object: "list",
+    };
+    return response;
+  });
   attachRequestWarningsToResponse(response, requestWarnings);
   return response;
 }
 
-function encodePostgresRecordCursor(row: PgRow, order: "asc" | "desc"): string {
-  return encodeCursor({
-    cursor_value: row.cursor_value ?? null,
-    k: "pg:records",
-    order,
-    primary_key_text: row.primary_key_text,
-  });
-}
-
-/**
- * Rows strictly after `cursorPosition` in `ORDER BY cursor <dir> NULLS LAST,
- * primary_key_text <dir>`. Appends its bind values to `params`.
- */
-function postgresRecordSeekClause({
-  cursorPosition,
-  cursorSql,
-  order,
-  params,
-  primarySql,
-}: {
-  cursorPosition: JsonObject;
-  cursorSql: string;
-  order: "asc" | "desc";
-  params: unknown[];
-  primarySql: string;
-}): string {
-  const cmp = order === "asc" ? ">" : "<";
-  const cursorValue = cursorPosition.cursor_value ?? null;
-  if (cursorValue === null) {
-    // Every present value came first: continue inside the null bucket.
-    params.push(cursorPosition.primary_key_text);
-    return ` AND ${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length}`;
-  }
-  params.push(cursorValue, cursorPosition.primary_key_text);
-  const cursorParam = `$${params.length - 1}`;
-  const keyParam = `$${params.length}`;
-  return ` AND (
-        (${cursorSql} = ${cursorParam} AND ${primarySql} ${cmp} ${keyParam})
-        OR (${cursorSql} IS NOT NULL AND ${cursorSql} ${cmp} ${cursorParam})
-        OR ${cursorSql} IS NULL
-      )`;
-}
-
 async function queryPostgresRecordPage({
+  after,
   connectorInstanceId,
   countParams,
   countWhere,
@@ -2394,6 +2456,9 @@ async function queryPostgresRecordPage({
   requestWarnings,
   stream,
 }: {
+  // A typed sort position to resume strictly after, in place of a
+  // `requestParams.cursor` string (multi-connection reads).
+  after?: JsonObject | null;
   connectorInstanceId: string;
   countParams: unknown[];
   countWhere: string;
@@ -2411,8 +2476,8 @@ async function queryPostgresRecordPage({
   requestWarnings: unknown[];
   stream: string;
 }): Promise<{ pageRows: PgRow[]; response: RecordListResponse }> {
-  let cursorPosition: JsonObject | null = null;
-  if (requestParams.cursor) {
+  let cursorPosition: JsonObject | null = after ?? null;
+  if (after === undefined && requestParams.cursor) {
     cursorPosition = decodeCursor(requestParams.cursor);
     if (cursorPosition?.k !== "pg:records" || cursorPosition.order !== order) {
       const err: PgQueryError = new Error("Malformed cursor");
@@ -2422,12 +2487,28 @@ async function queryPostgresRecordPage({
   }
   const params: unknown[] = [...countParams];
   let where = countWhere;
+  // The seek selects rows strictly after the cursor in the ORDER BY below.
+  // The null-cursor group comes after present rows in both directions (Core
+  // §8 "Stable sort"), ordered by primary key. `cursor = NULL` is never true,
+  // so a cursor that ends inside the null group needs its own predicate.
+  const cmp = order === "asc" ? ">" : "<";
   if (cursorPosition) {
-    where += postgresRecordSeekClause({ cursorPosition, cursorSql, order, params, primarySql });
+    const cursorValue = cursorPosition.cursor_value ?? null;
+    if (cursorValue === null) {
+      params.push(cursorPosition.primary_key_text);
+      where += ` AND (${cursorSql} IS NULL AND ${primarySql} ${cmp} $${params.length})`;
+    } else {
+      params.push(cursorValue, cursorPosition.primary_key_text);
+      const cursorParam = `$${params.length - 1}`;
+      const keyParam = `$${params.length}`;
+      where += ` AND (
+        (${cursorSql} = ${cursorParam} AND ${primarySql} ${cmp} ${keyParam})
+        OR (${cursorSql} IS NOT NULL AND ${cursorSql} ${cmp} ${cursorParam})
+        OR ${cursorSql} IS NULL
+      )`;
+    }
   }
   const dir = order === "asc" ? "ASC" : "DESC";
-  // Null cursor values sort after present values in both directions (Core §8
-  // "Stable sort"); postgresRecordSeekClause seeks in exactly this order.
   const nulls = "NULLS LAST";
   params.push(limit + 1);
   const result = await postgresQuery(
@@ -2457,7 +2538,12 @@ async function queryPostgresRecordPage({
     if (!last) {
       throw new Error("Postgres records page unexpectedly had no last row");
     }
-    response.next_cursor = encodePostgresRecordCursor(last, order);
+    response.next_cursor = encodeCursor({
+      cursor_value: last.cursor_value ?? null,
+      k: "pg:records",
+      order,
+      primary_key_text: last.primary_key_text,
+    });
   }
   const countOutcome = await computePostgresGradedRecordCount({
     connectorInstanceId,
@@ -2585,6 +2671,7 @@ export async function postgresQueryRecords(
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
   const { compiledFilters, connectorInstanceId, effective, identity, requestWarnings } = read;
   if (requestParams.changes_since !== null && requestParams.changes_since !== undefined) {
+    rejectFiltersWithChangesFeed(compiledFilters);
     return queryPostgresChangesSince({
       compiledFilters,
       connectorInstanceId,
@@ -2603,7 +2690,8 @@ async function queryPostgresRecordList(
   read: PreparedPostgresRecordRead,
   stream: string,
   requestParams: QueryRequestParams,
-  manifest: ConnectorManifest | null
+  manifest: ConnectorManifest | null,
+  after?: JsonObject | null
 ): Promise<{ pageRows: PgRow[]; response: RecordListResponse }> {
   const {
     compiledFilters,
@@ -2633,6 +2721,7 @@ async function queryPostgresRecordList(
   const countParams = [...params];
 
   return await queryPostgresRecordPage({
+    ...(after === undefined ? {} : { after }),
     connectorInstanceId,
     countParams,
     countWhere,
@@ -2652,51 +2741,87 @@ async function queryPostgresRecordList(
   });
 }
 
-// ─── Multi-connection fan-in reads (records.ts queryRecordsAcrossBindings) ──
+// ─── Multi-connection storage read: PostgreSQL engine ───────────────────────
+//
+// records.ts merges these per-connection reads into one list. Every function
+// here takes and returns typed sort keys and window state, never a public
+// cursor string. The keys order only through postgresRankFanInKeys, which
+// evaluates the same ORDER BY as the list and change-window queries so text
+// collation matches them exactly.
 
 /**
- * One connection's records page for fan-in, with the backend sort key and
- * the resume cursor of every row. The keys are compared only by
- * postgresRankFanInKeys, in the database's own collation.
+ * A PostgreSQL fan-in sort key: the list ORDER BY columns, plus the record key
+ * as the final tie-break on change windows.
  */
+interface PostgresFanInKey {
+  cursor_value: string | null;
+  primary_key_text: string;
+  record_key?: string;
+}
+
+function postgresFanInKey(value: unknown): PostgresFanInKey | null {
+  if (!(value && typeof value === "object")) {
+    return null;
+  }
+  const key = value as JsonObject;
+  return {
+    cursor_value: key.cursor_value === null || key.cursor_value === undefined ? null : String(key.cursor_value),
+    primary_key_text: String(key.primary_key_text ?? ""),
+    ...(key.record_key === undefined ? {} : { record_key: String(key.record_key) }),
+  };
+}
+
+/** One connection's records page strictly after `after`, with each row's sort key. */
 export async function postgresReadFanInRecordsPage(
   storageTarget: StorageTarget,
   stream: string,
   grant: ConnectorGrant,
   requestParams: QueryRequestParams,
-  manifest: ConnectorManifest | null
+  manifest: ConnectorManifest | null,
+  after: unknown
 ): Promise<{
   hasMore: boolean;
   meta?: unknown;
-  rows: Array<{ key: JsonObject; record: ResponseRecord; resume: string }>;
+  rows: Array<{ key: PostgresFanInKey; record: ResponseRecord }>;
 }> {
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
-  const { pageRows, response } = await queryPostgresRecordList(read, stream, requestParams, manifest);
+  const position = postgresFanInKey(after);
+  const { pageRows, response } = await queryPostgresRecordList(
+    read,
+    stream,
+    requestParams,
+    manifest,
+    position ? { cursor_value: position.cursor_value, primary_key_text: position.primary_key_text } : null
+  );
   const data = response.data as ResponseRecord[];
   return {
     hasMore: !!response.has_more,
     meta: response.meta,
     rows: pageRows.map((row, index) => ({
-      key: { cursor_value: row.cursor_value ?? null, primary_key_text: row.primary_key_text },
+      key: { cursor_value: row.cursor_value ?? null, primary_key_text: String(row.primary_key_text) },
       record: data[index] as ResponseRecord,
-      resume: encodePostgresRecordCursor(row, read.order),
     })),
   };
 }
 
 /**
- * Open (or re-check) one connection's change window for a fan-in session:
- * validates retention for `since` and returns the current version counter,
- * which becomes the session horizon on page 1.
+ * Start one connection's change window for a fan-in session: check `since`
+ * against the stream's history exactly as a single-connection feed does, and
+ * return the reset generation and the current head, which becomes the
+ * session horizon.
  */
-export async function postgresOpenFanInChangesWindow(
+export function postgresOpenFanInChangesWindow(
   connectorInstanceId: string,
   stream: string,
-  sinceVersion: number
-): Promise<number> {
-  const max = await postgresStreamMaxVersion(connectorInstanceId, stream);
-  await assertPostgresChangesRetained(connectorInstanceId, stream, sinceVersion);
-  return max;
+  start: { epoch?: string; since: number }
+): Promise<{ epoch: string; max: number }> {
+  return withPostgresSnapshotRead((client) =>
+    validatePostgresChangesWindow(client, connectorInstanceId, stream, {
+      epoch: start.epoch,
+      sessionMax: null,
+      since: start.since,
+    })
+  );
 }
 
 // PostgreSQL text that equals JavaScript's String(value) for a JSON scalar,
@@ -2727,7 +2852,9 @@ function buildPostgresChangeCandidatesSql(
   const horizonCursor = cursorField
     ? `CASE WHEN c.deleted THEN NULL ELSE ${postgresJsonScalarText(fieldJson(cursorField))} END`
     : "c.emitted_at";
-  const horizonKeyParts = primaryKeyFields.map((field) => `COALESCE(${postgresJsonScalarText(fieldJson(field))}, c.record_key)`);
+  const horizonKeyParts = primaryKeyFields.map(
+    (field) => `COALESCE(${postgresJsonScalarText(fieldJson(field))}, c.record_key)`
+  );
   const horizonKey = horizonKeyParts.length
     ? `CASE WHEN c.deleted THEN c.record_key ELSE ${horizonKeyParts.join(" || chr(1) || ")} END`
     : "c.record_key";
@@ -2735,17 +2862,16 @@ function buildPostgresChangeCandidatesSql(
   const dir = order === "asc" ? "ASC" : "DESC";
   const cmp = order === "asc" ? ">" : "<";
   let seek = "";
-  const after = window.after && typeof window.after === "object" ? (window.after as JsonObject) : null;
+  const after = postgresFanInKey(window.after);
   if (after) {
-    const cursorValue = after.cursor_value === null || after.cursor_value === undefined ? null : String(after.cursor_value);
-    params.push(String(after.primary_key_text ?? ""), String(after.record_key ?? ""));
+    params.push(after.primary_key_text, after.record_key ?? "");
     const keyParam = `$${params.length - 1}`;
     const recordKeyParam = `$${params.length}`;
     const tail = `(t.pk ${cmp} ${keyParam} OR (t.pk = ${keyParam} AND t.record_key ${cmp} ${recordKeyParam}))`;
-    if (cursorValue === null) {
+    if (after.cursor_value === null) {
       seek = `AND t.cv IS NULL AND ${tail}`;
     } else {
-      params.push(cursorValue);
+      params.push(after.cursor_value);
       const cursorParam = `$${params.length}`;
       seek = `AND (t.cv IS NULL OR t.cv ${cmp} ${cursorParam} OR (t.cv = ${cursorParam} AND ${tail}))`;
     }
@@ -2775,11 +2901,12 @@ function buildPostgresChangeCandidatesSql(
 }
 
 /**
- * One connection's changes in the frozen fan-in window `(since, max]`, in the
- * records-list order rather than version order. One key-only query reads at
- * most `limits.budget` candidates after `window.after`; only those are
- * hydrated and checked with visiblePostgresChange, the single-connection
- * eligibility rule. `frontier` is the last candidate examined.
+ * One connection's changes in its frozen fan-in window `(since, max]`, in the
+ * records-list order rather than version order. Inside one snapshot it
+ * re-checks the window (reset generation, pruned history, head), reads at
+ * most `limits.budget` key-only candidates after `window.after`, and hydrates
+ * only those with visiblePostgresChange, the single-connection eligibility
+ * rule. `frontier` is the last candidate examined.
  */
 export async function postgresReadFanInChangesWindow(
   storageTarget: StorageTarget,
@@ -2787,7 +2914,7 @@ export async function postgresReadFanInChangesWindow(
   grant: ConnectorGrant,
   requestParams: QueryRequestParams,
   manifest: ConnectorManifest | null,
-  window: { after: unknown; max: number; since: number },
+  window: { after: unknown; epoch: string; max: number; since: number },
   take: number,
   limits: { budget: number; payloadChars: number }
 ): Promise<{
@@ -2795,11 +2922,11 @@ export async function postgresReadFanInChangesWindow(
   examined: number;
   frontier: unknown;
   hasMore: boolean;
-  rows: Array<{ key: JsonObject; record: ResponseRecord }>;
+  rows: Array<{ key: PostgresFanInKey; record: ResponseRecord }>;
 }> {
   const read = await preparePostgresRecordRead(storageTarget, stream, grant, requestParams, manifest);
+  rejectFiltersWithChangesFeed(read.compiledFilters);
   const { connectorInstanceId } = read;
-  await assertPostgresChangesRetained(connectorInstanceId, stream, window.since);
   const { params, sql } = buildPostgresChangeCandidatesSql(
     connectorInstanceId,
     stream,
@@ -2808,85 +2935,84 @@ export async function postgresReadFanInChangesWindow(
     window,
     limits.budget
   );
-  const candidates = (await postgresQuery(sql, params)).rows as Array<
-    PgRow & { cv?: string | null; pk: string; state_version: number | string }
-  >;
-  const result = {
-    candidates: candidates.length,
-    examined: 0,
-    frontier: window.after,
-    hasMore: false,
-    rows: [] as Array<{ key: JsonObject; record: ResponseRecord }>,
-  };
-  let chars = 0;
-  for (const candidate of candidates) {
-    const key: JsonObject = {
-      cursor_value: candidate.cv ?? null,
-      primary_key_text: candidate.pk,
-      record_key: candidate.record_key,
-    };
-    result.examined += 1;
-    // biome-ignore lint/performance/noAwaitInLoops: stop hydrating once take + 1 eligible changes are known.
-    const record = await visiblePostgresChange({
-      compiledFilters: read.compiledFilters,
-      connectorInstanceId,
-      decodedVersion: window.since,
-      effective: read.effective,
-      identity: read.identity,
-      row: { ...candidate, version: candidate.state_version },
-      stream,
+  return await withPostgresSnapshotRead(async (client) => {
+    await validatePostgresChangesWindow(client, connectorInstanceId, stream, {
+      epoch: window.epoch,
+      sessionMax: window.max,
+      since: window.since,
     });
-    if (record) {
-      const size = JSON.stringify(record).length;
-      if (result.rows.length === take || (result.rows.length > 0 && chars + size > limits.payloadChars)) {
-        result.hasMore = true;
-        return result;
+    const candidates = (await client.query(sql, params)).rows as Array<
+      PgRow & { cv?: string | null; pk: string; state_version: number | string }
+    >;
+    const result = {
+      candidates: candidates.length,
+      examined: 0,
+      frontier: window.after,
+      hasMore: false,
+      rows: [] as Array<{ key: PostgresFanInKey; record: ResponseRecord }>,
+    };
+    let chars = 0;
+    for (const candidate of candidates) {
+      const key: PostgresFanInKey = {
+        cursor_value: candidate.cv ?? null,
+        primary_key_text: candidate.pk,
+        record_key: candidate.record_key,
+      };
+      result.examined += 1;
+      const record = await visiblePostgresChange({
+        client,
+        compiledFilters: read.compiledFilters,
+        connectorInstanceId,
+        decodedVersion: window.since,
+        effective: read.effective,
+        identity: read.identity,
+        row: { ...candidate, version: candidate.state_version },
+        stream,
+      });
+      if (record) {
+        const size = JSON.stringify(record).length;
+        if (result.rows.length === take || (result.rows.length > 0 && chars + size > limits.payloadChars)) {
+          result.hasMore = true;
+          return result;
+        }
+        chars += size;
+        result.rows.push({ key, record });
       }
-      chars += size;
-      result.rows.push({ key, record });
+      result.frontier = key;
     }
-    result.frontier = key;
-  }
-  result.hasMore = candidates.length >= limits.budget;
-  return result;
+    result.hasMore = candidates.length >= limits.budget;
+    return result;
+  });
 }
 
 /**
- * Global order of fan-in candidates under the same ORDER BY the records page
- * and change windows use (cursor NULLS LAST, primary_key_text, record key when
- * present, then connection index), evaluated by PostgreSQL so text collation
- * matches the per-connection reads exactly. Returns each entry's rank,
- * aligned with `entries`.
+ * The PostgreSQL fan-in comparator: ranks keys under the ORDER BY the records
+ * page and change windows use (cursor NULLS LAST, primary_key_text, then the
+ * record key), evaluated by PostgreSQL so text collation matches the
+ * per-connection reads exactly. Equal keys get equal ranks; records.ts breaks
+ * ties by connection.
  */
-export async function postgresRankFanInKeys(
-  entries: ReadonlyArray<{ binding: number; key: unknown }>,
-  order: "ASC" | "DESC"
-): Promise<number[]> {
-  if (entries.length === 0) {
+export async function postgresRankFanInKeys(keys: readonly unknown[], order: "ASC" | "DESC"): Promise<number[]> {
+  if (keys.length === 0) {
     return [];
   }
-  const keyOf = (entry: { key: unknown }) => (entry.key && typeof entry.key === "object" ? (entry.key as JsonObject) : {});
-  const cursorValues = entries.map((entry) => {
-    const value = keyOf(entry).cursor_value;
-    return value === null || value === undefined ? null : String(value);
-  });
-  const primaryKeys = entries.map((entry) => String(keyOf(entry).primary_key_text ?? ""));
-  const recordKeys = entries.map((entry) => String(keyOf(entry).record_key ?? ""));
-  const bindings = entries.map((entry) => entry.binding);
+  const parsed = keys.map((key) => postgresFanInKey(key) ?? { cursor_value: null, primary_key_text: "" });
   const dir = order === "ASC" ? "ASC" : "DESC";
-  // `ord` breaks exact ties by input position, so an entry appended after an
-  // identical key (a cursor boundary) always ranks after it.
   const result = await postgresQuery(
-    `SELECT (t.ord - 1)::int AS __rn
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::int[])
-            WITH ORDINALITY AS t(cursor_value, primary_key_text, record_key, binding, ord)
-      ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir}, t.record_key ${dir}, t.binding ${dir}, t.ord ASC`,
-    [cursorValues, primaryKeys, recordKeys, bindings]
+    `SELECT (t.ord - 1)::int AS __rn,
+            dense_rank() OVER (ORDER BY t.cursor_value ${dir} NULLS LAST, t.primary_key_text ${dir}, t.record_key ${dir})::int AS __rank
+       FROM unnest($1::text[], $2::text[], $3::text[])
+            WITH ORDINALITY AS t(cursor_value, primary_key_text, record_key, ord)`,
+    [
+      parsed.map((key) => key.cursor_value),
+      parsed.map((key) => key.primary_key_text),
+      parsed.map((key) => key.record_key ?? ""),
+    ]
   );
-  const ranks = new Array<number>(entries.length);
-  result.rows.forEach((row, rank) => {
-    ranks[Number(row.__rn)] = rank;
-  });
+  const ranks = new Array<number>(keys.length);
+  for (const row of result.rows as unknown as Array<{ __rank: number; __rn: number }>) {
+    ranks[Number(row.__rn)] = Number(row.__rank);
+  }
   return ranks;
 }
 
@@ -3381,6 +3507,7 @@ export function postgresDeleteAllRecords(storageTarget: StorageTarget, stream: s
       const deletedRecordCount = Number(countResult.rows[0]?.count || 0);
       await advancePostgresRecordResetGenerationForStreams(client, connectorInstanceId, [stream]);
       await deletePostgresRecordTailForPair(client, connectorInstanceId, stream);
+      crashPoint("connector-teardown:before-commit");
       return deletedRecordCount;
     },
     { lockConnectorInstanceId: connectorInstanceId }
