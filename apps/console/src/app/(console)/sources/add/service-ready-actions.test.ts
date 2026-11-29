@@ -22,6 +22,7 @@ function transientRead(overrides: Partial<AddSourceCatalogRead>): AddSourceCatal
     catalog: [],
     catalogNotFresh: null,
     catalogTransientlyUnavailable: true,
+    existingAccountsUnavailable: false,
     existingConnectionCounts: {},
     existingConnectionIds: {},
     lifecycleFor: () => ({ catalog: null, installed: null }),
