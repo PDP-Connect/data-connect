@@ -57,13 +57,15 @@ for (const [code, status, reason, sentence] of [
   })
 }
 
-test("any other failure keeps its raw text for support and never carries the password", async () => {
+test("unexpected errors never return secret-looking dependency messages", async (t) => {
+  const log = t.mock.method(console, "error", () => {})
   outcome = async () => {
-    throw new Error("Cannot reach resource server")
+    throw new Error("secret-token=synthetic-private-value")
   }
   const { exportRecoveryKitAction } = await import("./recovery-key-actions.ts")
   const result = await exportRecoveryKitAction("typed-typed-typed-typed")
-  assert.deepEqual(result, { message: "Cannot reach resource server", ok: false, reason: "failed" })
+  assert.deepEqual(result, { message: "Could not create the recovery key. Try again.", ok: false, reason: "failed" })
+  assert.equal(log.mock.callCount(), 1)
 })
 
 test("an empty password is refused before any request", async () => {
