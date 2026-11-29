@@ -951,21 +951,11 @@ export async function buildHostedMcpConsentChallengeModel(
         )
           .sort()
           .map((name) => {
-            const property = stream.schema?.properties?.[name];
-            // `in` (not a bare property read) is what narrows an `unknown`
-            // schema property to something carrying `description`; the
-            // `typeof === "string"` check still decides whether it is usable.
-            const description =
-              property && typeof property === "object" && "description" in property && typeof property.description === "string"
-                ? property.description.trim()
-                : "";
-            const label =
-              property && typeof property === "object" && "title" in property && typeof property.title === "string"
-                ? property.title.trim()
-                : "";
+            // Omit absent labels so each approval surface keeps its existing humanized fallback.
+            const { label, description } = consentFieldText(stream, name);
             return {
-              description: consentFieldText(stream, name).description || description,
-              label: consentFieldText(stream, name).label || label,
+              ...(description ? { description } : {}),
+              ...(label ? { label } : {}),
               name,
               required: stream.scope.requiredFields.includes(name),
             };
@@ -3064,7 +3054,7 @@ function consentFieldText(stream: Pick<HostedMcpPickerRow["streams"][number], "s
   const field = stream.display?.fields?.[name];
   // Core §5:817,836,860. Language maps need explicit language resolution; never guess a translation.
   return {
-    label: plain(field?.label) || plain(property && typeof property === "object" && "title" in property ? property.title : undefined) || humanizeStreamLabel(name),
+    label: plain(field?.label) || plain(property && typeof property === "object" && "title" in property ? property.title : undefined),
     description: plain(field?.meaning) || plain(property && typeof property === "object" && "description" in property ? property.description : undefined),
   };
 }
@@ -3090,7 +3080,7 @@ function renderStreamScopeControls(
           .map(
             (field) =>
               `<label class="hosted-ui-scope-field hosted-ui-scope-field--required"><input type="checkbox" checked disabled /> <bdi>${ui.escapeHtml(
-                (stream ? consentFieldText(stream, field).label : humanizeStreamLabel(field))
+                (stream ? consentFieldText(stream, field).label : "") || humanizeStreamLabel(field)
               )}</bdi> <span class="hosted-ui-scope-required-note">always included</span>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
           )
           .join("")}
@@ -3099,7 +3089,7 @@ function renderStreamScopeControls(
             (field) =>
               `<label class="hosted-ui-scope-field"><input type="checkbox" name="${ui.escapeHtml(
                 scopeFieldsInputName(sourceKey, streamName)
-              )}" value="${ui.escapeHtml(field)}" checked /> <bdi>${ui.escapeHtml(stream ? consentFieldText(stream, field).label : humanizeStreamLabel(field))}</bdi>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
+              )}" value="${ui.escapeHtml(field)}" checked /> <bdi>${ui.escapeHtml((stream ? consentFieldText(stream, field).label : "") || humanizeStreamLabel(field))}</bdi>${stream && consentFieldText(stream, field).description ? `<span class="pdpp-caption"><bdi>${ui.escapeHtml(consentFieldText(stream, field).description)}</bdi></span>` : ""}</label>`
           )
           .join("")}
       </fieldset>`
