@@ -3452,6 +3452,7 @@
 
 /* ─── Count + lens-description line ─── */
 .rr-x-pulse__note {
+  min-height: 1lh;
   font-family: var(--font-sans);
   font-size: 12px;
   color: var(--muted-foreground);
@@ -4781,6 +4782,7 @@ a.rr-x-row {
   margin-top: 10px;
 }
 .rr-x-blob__img {
+  height: 220px;
   display: block;
   width: 100%;
   max-height: 220px;
