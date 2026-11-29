@@ -560,6 +560,64 @@ test("a sentence that fits has no More button, including after its row grows", a
   assert.equal(view.queryByRole("button", { name: "More" }), null);
 });
 
+test("Less returns focus to the tick when an expanded sentence fits after resizing", async () => {
+  const { view, description, tick } = await kindAccessibilityFixture();
+  await sizeKindDescription(description, 100, 500);
+  const { default: userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup({ document: dom.window.document });
+  view.getByRole("button", { name: "More" }).focus();
+  await act(async () => user.keyboard("{Enter}"));
+  await sizeKindDescription(description, 600, 500);
+  const less = view.getByRole("button", { name: "Less" });
+  less.focus();
+  let submits = 0;
+  less.closest("form").addEventListener("submit", event => { event.preventDefault(); submits++; });
+  await act(async () => user.keyboard("{Enter}"));
+  assert.equal(view.queryByRole("button", { name: "More" }), null);
+  assert.equal(view.queryByRole("button", { name: "Less" }), null);
+  assert.equal(document.activeElement === tick, true);
+  assert.equal(tick.checked, false);
+  assert.equal(submits, 0);
+});
+
+test("font loading remeasures collapsed overflow while expanded and removes its listener on unmount", async () => {
+  const fonts = new dom.window.EventTarget();
+  fonts.ready = Promise.resolve(fonts);
+  const previous = Object.getOwnPropertyDescriptor(document, "fonts");
+  let listeners = 0;
+  const add = fonts.addEventListener.bind(fonts);
+  const remove = fonts.removeEventListener.bind(fonts);
+  fonts.addEventListener = (...args) => { if (args[0] === "loadingdone") listeners++; add(...args); };
+  fonts.removeEventListener = (...args) => { if (args[0] === "loadingdone") listeners--; remove(...args); };
+  Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+  try {
+    const { view, description, tick } = await kindAccessibilityFixture();
+    await sizeKindDescription(description, 100, 500);
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "More" })));
+    const group = description.closest("label").parentElement;
+    // A wrapping sentence reports its box width, while nowrap exposes its natural width.
+    Object.defineProperty(description, "scrollWidth", { configurable: true, get: () => description.style.whiteSpace === "nowrap" ? 500 : group.clientWidth });
+    await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "Less" })));
+    assert.ok(view.getByRole("button", { name: "More" }));
+    await act(async () => fireEvent.click(view.getByRole("button", { name: "More" })));
+    const less = view.getByRole("button", { name: "Less" });
+    less.focus();
+    Object.defineProperty(group, "clientWidth", { configurable: true, value: 600 });
+    await act(async () => fonts.dispatchEvent(new dom.window.Event("loadingdone")));
+    assert.equal(document.activeElement === tick, true);
+    assert.equal(description.style.whiteSpace, "");
+    assert.equal(tick.checked, false);
+    await act(async () => fireEvent.click(less));
+    assert.equal(view.queryByRole("button", { name: "More" }), null);
+    view.unmount();
+    assert.equal(listeners, 0);
+  } finally {
+    if (previous) Object.defineProperty(document, "fonts", previous);
+    else delete document.fonts;
+  }
+});
+
 test("a kind's description shares its tick target while More remains a separate control", async () => {
   const sample = structuredClone(buildConsentDemoModel("normal"));
   const source = sample.sources[0];

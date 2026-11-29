@@ -233,6 +233,8 @@ function StreamRow({
   const [descriptionClamped, setDescriptionClamped] = useState(false);
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const kindSummaryRef = useRef<HTMLDivElement>(null);
+  const tickRef = useRef<HTMLInputElement>(null);
+  const descriptionButtonRef = useRef<HTMLButtonElement>(null);
   const rangeKey = stream.id;
   const tickId = `consent-${stream.id}-tick`;
   const labelId = `consent-${stream.id}-label`;
@@ -244,19 +246,26 @@ function StreamRow({
   useLayoutEffect(() => {
     const description = descriptionRef.current;
     const summary = kindSummaryRef.current;
-    if (!description || !summary || descriptionExpanded) return;
+    if (!description || !summary) return;
     let active = true;
     const measure = () => {
       if (active && summary.clientWidth > 0) {
         // Use the full row so the More button cannot create its own overflow.
-        setDescriptionClamped(description.scrollWidth > summary.clientWidth);
+        const previousWhiteSpace = description.style.whiteSpace;
+        description.style.whiteSpace = "nowrap";
+        const clamped = description.scrollWidth > summary.clientWidth;
+        description.style.whiteSpace = previousWhiteSpace;
+        if (!clamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+        setDescriptionClamped(clamped);
       }
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(summary);
-    document.fonts?.ready.then(measure);
-    return () => { active = false; observer.disconnect(); };
+    const fonts = document.fonts;
+    fonts?.ready.then(measure);
+    fonts?.addEventListener("loadingdone", measure);
+    return () => { active = false; observer.disconnect(); fonts?.removeEventListener("loadingdone", measure); };
   }, [descriptionExpanded, stream.sentence]);
 
   return (
@@ -267,6 +276,7 @@ function StreamRow({
         aria-describedby={descriptionId}
         checked={selected}
         onChange={onToggle}
+        ref={tickRef}
         type="checkbox"
       />
       <div className={styles.streamContent}>
@@ -279,7 +289,12 @@ function StreamRow({
             aria-controls={descriptionId}
             aria-expanded={descriptionExpanded}
             className={styles.description}
-            onClick={() => setDescriptionExpanded(expanded => !expanded)}
+            onClick={() => {
+              // Closing a fitting description removes this button before layout effects run.
+              if (descriptionExpanded && !descriptionClamped && descriptionButtonRef.current === document.activeElement) tickRef.current?.focus();
+              setDescriptionExpanded(expanded => !expanded);
+            }}
+            ref={descriptionButtonRef}
             type="button"
           >{descriptionExpanded ? "Less" : "More"}</button> : null}
         </div>
