@@ -32,7 +32,11 @@ import {
 /** Who the route acts for. An admin route must never show another person's content. */
 type RouteClass = "person" | "admin" | "public";
 
-type Entry = { class?: RouteClass } & (
+type Entry = {
+	class?: RouteClass;
+	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
+	upstream?: string;
+} & (
 	| {
 			kind?: string;
 			evidence?: string;
@@ -86,7 +90,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 7, known_red: 239, needs_decision: 16 };
+const RED_BUDGET = { conflict: 0, known_red: 251, needs_decision: 0 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -174,6 +178,43 @@ test("every entry states its result with the field that result requires", () => 
 			assert.ok(
 				["person", "admin", "public"].includes(entry.class),
 				`${key}: class must be person, admin or public`,
+			);
+	}
+});
+
+test("every console wildcard proxy names an upstream whose routes have entries for its method", () => {
+	const proxies = Object.entries(manifest.entries).filter(
+		([key, entry]) =>
+			key.startsWith("console route ") &&
+			key.includes("*") &&
+			entry.upstream !== undefined,
+	);
+	assert.ok(proxies.length > 0, "no console proxy names an upstream");
+	for (const [key, entry] of proxies) {
+		const method = key.split(" ")[2];
+		const [listener, prefix] = (entry.upstream as string).split(" ");
+		const upstream = Object.keys(manifest.entries).filter((candidate) => {
+			const [l, m, template] = candidate.split(" ");
+			return (
+				l === listener &&
+				(m === method || m === "*") &&
+				template?.startsWith(prefix as string)
+			);
+		});
+		assert.ok(upstream.length > 0, `${key}: no ${entry.upstream} route for ${method}`);
+		for (const candidate of upstream) {
+			const result = manifest.entries[candidate]?.result;
+			assert.ok(
+				result !== "needs_decision" && result !== "conflict",
+				`${key}: its upstream ${candidate} is still ${result}`,
+			);
+		}
+	}
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (key.startsWith("console route ") && key.includes("*"))
+			assert.ok(
+				entry.upstream !== undefined || entry.class === "public",
+				`${key}: a wildcard proxy needs an upstream or class public`,
 			);
 	}
 });

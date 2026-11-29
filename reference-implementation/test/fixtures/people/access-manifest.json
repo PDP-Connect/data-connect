@@ -17,8 +17,11 @@
 			"slice": "S2"
 		},
 		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: scoped by owner (listOwnerIssuedClients(subject)). 404 for both people in this world.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 404
 		},
 		"AS DELETE /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
@@ -56,8 +59,9 @@
 			"result": "not_applicable"
 		},
 		"AS DELETE /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS DELETE /oauth/register/:clientId": {
@@ -107,8 +111,11 @@
 			"status": 200
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: scoped by owner. 404 for both people in this world (no such client).",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 404
 		},
 		"AS GET /_ref/collection-profile": {
 			"evidence": "read",
@@ -186,28 +193,32 @@
 			"status": 200
 		},
 		"AS GET /_ref/dataset/size": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "probed on SQLite",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns per-connection rows (probed: B's call returns A's connection id and its size); an admin would see which source each person has.",
-			"result": "conflict"
+			"note": "B's call returns A's connection id and its size (probed). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/summary": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "probed on SQLite",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns record counts over all people (probed: B sees A+B total, 4), per connection and stream; no person filter.",
-			"result": "conflict"
+			"note": "B's call returns the record total over A and B (4), per connection and stream (probed). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/summary/streams": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns stream names with counts across all people's connections (ref-dataset.ts summary-streams adapter).",
-			"result": "conflict"
+			"note": "Counts stream names over every person's connections (summary-streams adapter in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/dataset/top": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "Storage is an admin page (DESIGN 4.x); this route returns the largest streams and connections across all people (ref-dataset.ts /_ref/dataset/top).",
-			"result": "conflict"
+			"note": "Lists the largest streams and connections over every person's data (/_ref/dataset/top in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/deployment": {
 			"class": "admin",
@@ -420,9 +431,12 @@
 			"slice": "S2"
 		},
 		"AS GET /_ref/search": {
-			"evidence": "read",
+			"class": "person",
+			"evidence": "replayed",
+			"note": "Searches runs, grants and traces by id with no person filter (searchSpine in lib/spine.ts:1819, called from ref-admin.ts mountRefSearch): B's search for A's run id answers 200 with it (probed).",
 			"question": "Does B's search return A's indexed records? Not probed: the world has no indexed record, so the empty answer proves nothing.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS GET /_ref/traces": {
 			"evidence": "replayed",
@@ -471,8 +485,9 @@
 			"result": "not_applicable"
 		},
 		"AS GET /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS GET /neko/__pdpp/status": {
@@ -533,8 +548,9 @@
 			"result": "not_applicable"
 		},
 		"AS OPTIONS /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS PATCH /_ref/connections/:connectorInstanceId": {
@@ -548,8 +564,9 @@
 			"result": "not_applicable"
 		},
 		"AS PATCH /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS PATCH /oauth/register/:clientId": {
@@ -688,22 +705,23 @@
 		"AS POST /_ref/connectors/:connectorId/schedule/pause": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "B pauses the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
-			"result": "known_red",
-			"slice": "S2"
+			"reason": "Acts on the caller's own connection for that connector: B's pause answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "B resumes the connector schedule and A's own schedule read changes (probed): schedules are not kept per person.",
-			"result": "known_red",
-			"slice": "S2"
+			"reason": "Acts on the caller's own connection for that connector: B's resume answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The rebuild answer carries the whole size projection, per connection (ref-dataset.ts:669).",
-			"result": "conflict"
+			"note": "Rebuilds the size projection for all people and answers with it, per connection (ref-dataset.ts:669). It should rebuild and answer for the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
 			"class": "admin",
@@ -713,20 +731,26 @@
 			"slice": "S3"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The rebuild answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/rebuild).",
-			"result": "conflict"
+			"note": "Rebuilds the summary for all people and answers with it (/_ref/dataset/summary/rebuild in ref-dataset.ts). It should rebuild and answer for the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
-			"class": "admin",
+			"class": "person",
 			"evidence": "read",
-			"exposes": "The reconcile answer is the whole dataset summary over all people (ref-dataset.ts /_ref/dataset/summary/reconcile).",
-			"result": "conflict"
+			"note": "Reconciles the summary for all people and answers with it (/_ref/dataset/summary/reconcile in ref-dataset.ts). It should act on the caller's own data only.",
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/dev/playground/session": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Opens or reuses one playground session for the whole install and passes no person (run-interaction.ts:145, getOrCreatePlaygroundSession).",
 			"question": "person or admin (developer surface); best guess: known_red S2, one shared playground session.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /_ref/device-exporters/:deviceId/heartbeat": {
 			"evidence": "replayed",
@@ -890,8 +914,12 @@
 			"slice": "S2"
 		},
 		"AS POST /agent-connect": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Starts a connect attempt with no sign-in and names no person (as-agent-connect.ts:1052); the attempt state is shared by the install (index.ts:4742).",
 			"question": "person; best guess: known_red S2, no subject in as-agent-connect.ts.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S2"
 		},
 		"AS POST /agent-connect/:attemptId/token": {
 			"evidence": "read",
@@ -900,8 +928,12 @@
 			"status": 401
 		},
 		"AS POST /connectors": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Registers a connector manifest for the whole install and is open to any caller unless the registry is locked (index.ts:6731, as-polyfill-connectors.ts:121-124). The answer holds only connector_id and connector_key (operations/as-polyfill-connector-register/index.ts:142): it does not say who uses a connector.",
 			"question": "admin (registers a connector); best guess: known_red S3.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"AS POST /consent/approve": {
 			"evidence": "test",
@@ -957,8 +989,9 @@
 			"result": "not_applicable"
 		},
 		"AS POST /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"AS POST /oauth/authorize/consent-challenges/:challenge/accept": {
@@ -1071,8 +1104,11 @@
 			"status": 403
 		},
 		"AS PUT /_ref/connectors/:connectorId/schedule": {
-			"question": "person; best guess: known_red S2 (scheduler default owner).",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Resolves the caller's own connection for that connector (resolveRefConnectorNamespace, ref-connectors.ts:1072): B's PUT answered 200 for B's connection cin_people_b and left A's schedule as it was (probed).",
+			"result": "not_applicable",
+			"status": 200
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"evidence": "replayed",
@@ -1092,8 +1128,9 @@
 			"result": "not_applicable"
 		},
 		"AS PUT /neko/*": {
+			"class": "person",
 			"evidence": "read",
-			"reason": "Capability URL or host-browser channel: authority is the unguessable token its maker holds (actor: credential maker), not a person's session.",
+			"reason": "Person-scoped end to end by capability: the target comes from the pdpp_neko_stream cookie that GET /_ref/run-interaction-streams/:token/neko sets for one run's stream token (streaming/routes.ts:558), so it reaches only the browser of that one session and nothing person-owned.",
 			"result": "not_applicable"
 		},
 		"RS DELETE /mcp": {
@@ -1273,8 +1310,12 @@
 			"result": "not_applicable"
 		},
 		"RS GET /v1/owner/credential/reveal": {
+			"class": "person",
+			"evidence": "read",
+			"note": "Returns the one owner password the process was started with ({data:{password}}, owner-credential-reveal.ts:111 and index.ts:7050). It reads no person, so with several people it would show everyone the same password; S1 should return the caller's own sign-in credential. Reaching it needs the desktop reveal proof header (index.ts:8154).",
 			"question": "person (own sign-in); best guess: refused. 404 for B; not read to the end.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S1"
 		},
 		"RS GET /v1/owner/live/revisions": {
 			"class": "admin",
@@ -1447,12 +1488,18 @@
 			"status": 403
 		},
 		"RS POST /v1/blobs": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused. The replay answers 400 before any connection check.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/event-subscriptions": {
-			"question": "person; best guess: known_red S2 (the list route is red). The replay answers 400.",
-			"result": "needs_decision"
+			"class": "person",
+			"evidence": "replayed",
+			"reason": "Creates a subscription owned by the caller's own token and names no person's id (rs-mutation.ts:765); B's owner bearer gets 201 for B's own subscription, and A's list is unchanged.",
+			"result": "not_applicable",
+			"status": 201
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"evidence": "replayed",
@@ -1479,16 +1526,25 @@
 			"slice": "S3"
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/confirm": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/config/revisions/:revision/reject": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS POST /v1/owner/connections/:connectionId/pause": {
 			"evidence": "replayed",
@@ -1785,12 +1841,20 @@
 			"slice": "S3"
 		},
 		"RS POST /v1/owner/recovery-key/export": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Relays the desktop database key from the OS keychain through a command file under PDPP_DATA_DIR (owner-recovery-key.ts:63, recovery-key-store.ts); that is the one key for the install's database, not for one person. A person who exported it would hold the key to everyone's data. Needs the admin check in S3.",
 			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/recovery-kit/export": {
+			"class": "admin",
+			"evidence": "read",
+			"note": "Exports key material of the whole install, not of one person: the credential key and the SQLite database key come from process settings (owner-recovery-kit.ts:42-52, resolveCredentialEncryptionKey in stores/credential-encryption.ts:64). A person who exported it would hold the key to everyone's data. Needs the admin check in S3.",
 			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "needs_decision"
+			"result": "known_red",
+			"slice": "S3"
 		},
 		"RS POST /v1/owner/remote-access/config": {
 			"class": "admin",
@@ -1807,8 +1871,11 @@
 			"slice": "S3"
 		},
 		"RS PUT /v1/owner/connections/:connectionId/collection-scope": {
+			"class": "person",
+			"evidence": "replayed",
 			"question": "person; best guess: refused 404. Handler reads no subject; the replay answers 400 before any lookup.",
-			"result": "needs_decision"
+			"result": "refused",
+			"status": 403
 		},
 		"RS PUT /v1/state/:connectorId": {
 			"evidence": "replayed",
@@ -2585,9 +2652,10 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /api/reachability/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route GET /api/reachability/console-proof": {
 			"result": "not_applicable",
@@ -2601,9 +2669,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /consent/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /consent"
 		},
 		"console route GET /device": {
 			"result": "not_applicable",
@@ -2611,9 +2681,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /device/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /device"
 		},
 		"console route GET /llms-full.txt": {
 			"result": "not_applicable",
@@ -2631,9 +2703,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /oauth/"
 		},
 		"console route GET /owner": {
 			"result": "not_applicable",
@@ -2641,9 +2715,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /owner/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /owner/"
 		},
 		"console route GET /setup": {
 			"result": "not_applicable",
@@ -2651,9 +2727,11 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route GET /well-known/oauth-authorization-server": {
 			"result": "not_applicable",
@@ -2666,14 +2744,16 @@
 			"evidence": "read: import graph"
 		},
 		"console route GET /well-known/skills/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route POST /api/reachability/*path": {
-			"result": "not_applicable",
-			"reason": "Makes no call to the server: no person's data to reach.",
-			"evidence": "read: import graph"
+			"class": "public",
+			"evidence": "read: import graph",
+			"reason": "Makes no call to the server, so it reaches no person's data.",
+			"result": "not_applicable"
 		},
 		"console route POST /api/stream-debug": {
 			"result": "not_applicable",
@@ -2892,49 +2972,67 @@
 			"evidence": "read"
 		},
 		"console route POST /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route PUT /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route PATCH /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route DELETE /v1/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every RS /v1/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "RS /v1/"
 		},
 		"console route POST /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /oauth/"
 		},
 		"console route DELETE /oauth/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /oauth/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /oauth/"
 		},
 		"console route POST /owner/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /owner/ route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /owner/"
 		},
 		"console route POST /consent/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /consent route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /consent"
 		},
 		"console route POST /device/*path": {
+			"class": "person",
+			"evidence": "read: import graph",
+			"reason": "Person-scoped end to end: it forwards the caller's own request and headers to the server and adds no credential (apps/console/src/app/reference-proxy.ts:83). Its upstream is every AS /device route; each has its own entry, so isolation is that of the route reached.",
 			"result": "not_applicable",
-			"reason": "Forwards the caller's own request and headers unchanged to the server (apps/console/src/app/reference-proxy.ts:83); it adds no credential, so isolation is that of the server route it reaches (see their entries).",
-			"evidence": "read: import graph"
+			"upstream": "AS /device"
 		},
 		"console route POST /device": {
 			"result": "not_applicable",

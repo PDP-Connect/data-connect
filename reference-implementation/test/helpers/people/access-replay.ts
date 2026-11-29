@@ -45,6 +45,7 @@ export async function replayRoutes(
 		deviceId: a.collector.deviceId,
 		grantId: a.app.grantId,
 		blob_id: a.blobId,
+		revision: "1",
 		id: a.recordKey,
 		key: a.recordKey,
 		runId: a.runs.finished,
@@ -114,7 +115,10 @@ export async function replayRoutes(
 		if (/\/runs\/:runId\/observations/.test(template))
 			query = `connector_id=gmail&connector_instance_id=${a.connectionId}`;
 		if (template === "/_ref/dataset/size") query = "grain=connection";
-		if (template === "/v1/blobs") query = connection;
+		if (template === "/v1/blobs")
+			query = `${connection}&record_key=attach_a_1&stream=attachments`;
+		if (template === "/_ref/search")
+			query = `q=${encodeURIComponent(a.runs.finished)}`;
 		if (template === "/_ref/connectors") query = "limit=10";
 		if (/^\/_ref\/(records\/timeline|explore\/records)$/.test(template))
 			query = `${connection}&stream=messages`;
@@ -122,7 +126,9 @@ export async function replayRoutes(
 			/device-exporters\/(:deviceId|enroll)/.test(template)
 				? { "X-PDPP-Collector-Protocol": a.collector.protocolVersion }
 				: {};
-		let body: Record<string, unknown> | undefined =
+		if (template === "/v1/blobs" && method === "POST")
+			headers["Content-Type"] = "text/plain";
+		let body: Record<string, unknown> | string | undefined =
 			method === "GET" || method === "DELETE" ? undefined : {};
 		if (method === "PATCH")
 			body = /^\/oauth\/register/.test(template)
@@ -133,9 +139,19 @@ export async function replayRoutes(
 		if (template === "/_ref/device-exporters/enrollment-codes")
 			body = { connector_instance_id: a.connectionId };
 		if (template === "/v1/owner/connections/:connectionId/config/revisions" && method === "POST")
-			body = { config: {}, intent: "b edits a" };
+			body = {
+				base_epoch: 1,
+				base_revision: 0,
+				config: {},
+				source_of_change: "b edits a",
+			};
 		if (template === "/v1/owner/connections/:connectionId/collection-scope" && method === "PUT")
-			body = { collection_scope: { since: "2020-01-01T00:00:00Z" } };
+			body = { source_roots: ["/home/b/edits-a"] };
+		if (template === "/v1/blobs" && method === "POST") body = "bytes from b";
+		if (template === "/v1/event-subscriptions" && method === "POST")
+			body = { callback_url: "https://hook.example.invalid/b" };
+		if (template === "/_ref/connectors/:connectorId/schedule" && method === "PUT")
+			body = { enabled: true, interval_seconds: 3600 };
 		if (template === "/_ref/web-push/subscriptions" && method === "POST")
 			body = {
 				subscription: {
@@ -173,11 +189,29 @@ export async function replayRoutes(
 			"/_ref/schedules",
 		];
 		const volatile = /(_at|last|seen|expires|now)/i;
+		// Some lists still show every person's rows (their own entries are red),
+		// so a change B makes to B's own row must not count as a change to A.
+		const mine = [
+			a.connectionId,
+			a.webhook.subscriptionId,
+			a.pushEndpoint,
+			a.collector.connectorInstanceId,
+		];
 		const text: string[] = [];
 		for (const path of paths) {
 			const response = await asA.as(path);
+			const body = response.body as { data?: unknown[] } | null;
+			const shown =
+				body && Array.isArray(body.data)
+					? {
+							...body,
+							data: body.data.filter((item) =>
+								mine.some((id) => JSON.stringify(item).includes(id)),
+							),
+						}
+					: response.body;
 			text.push(
-				`${path} ${response.status} ${JSON.stringify(response.body, (key, value) => (volatile.test(key) ? undefined : value))}`,
+				`${path} ${response.status} ${JSON.stringify(shown, (key, value) => (volatile.test(key) ? undefined : value))}`,
 			);
 		}
 		return text.join("\n");
