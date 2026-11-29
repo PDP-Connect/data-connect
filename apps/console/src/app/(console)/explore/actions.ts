@@ -1,4 +1,3 @@
-import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 "use server";
 
 // Copyright The PDP-Connect Contributors
@@ -8,7 +7,7 @@ import type { ExploreBucketRequest } from "@pdpp/operator-ui/components/views/re
 import { BUCKET_TIME_ZONE, type BucketSeries, chartIsVisible } from "@pdpp/operator-ui/explore/over-time-chart";
 import { mapBucketsResponseToSeries } from "@pdpp/operator-ui/explore/over-time-chart-bucket-mapping";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getOwnerToken } from "../lib/owner-token.ts";
+import { getOwnerToken, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 
 /**
