@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { ThingPage } from "../../components/page-kinds.tsx"
-import { notFound } from "next/navigation"
+import { StateMark } from "../../components/state-mark.tsx"
+import { notFound, unstable_rethrow } from "next/navigation"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import {
   getClientEventSubscription,
@@ -23,12 +24,10 @@ export default async function WebhookPage({
   const subscription = await getClientEventSubscription(subscriptionId)
   if (!subscription) notFound()
   const [grants, clients] = await Promise.all([
-    listGrants({ client_id: subscription.client_id }).catch(() => ({
-      data: [],
-    })),
-    listOwnerIssuedClients().catch(() => ({ data: [] })),
+    listGrants({ client_id: subscription.client_id }).catch((error) => { unstable_rethrow(error); return null; }),
+    listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; }),
   ])
-  const name = appNamesByClientId(grants.data, clients.data).get(
+  const name = appNamesByClientId(grants?.data ?? [], clients?.data ?? []).get(
     subscription.client_id
   )
   return (
@@ -37,6 +36,7 @@ export default async function WebhookPage({
         title="Webhook"
         trail={[{ href: "/settings", label: "Settings" }, { href: "/event-subscriptions", label: "All webhooks" }]}
       >
+        {grants === null || clients === null ? <p role="alert"><StateMark tone="attention">App names could not be loaded. Reload this page to try again.</StateMark></p> : null}
         <WebhookDetail
           row={subscription}
           name={name}
