@@ -273,7 +273,7 @@ test("security: hosted consent renders the three authorship classes distinctly",
 
         // Manifest-authored stream names live in the manifest block.
         assert.ok(
-          manifestBlock.includes("<span>Top artists</span>"),
+          manifestBlock.includes("<span>Your most-listened artists</span>"),
           "the requested stream name SHALL be rendered in the manifest authorship block"
         );
       });

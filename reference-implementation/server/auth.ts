@@ -4032,6 +4032,36 @@ function buildApprovalReviewArtifact(input: {
   return { artifactJson, digest, revision: `reference.approval-review.v1:${digest}` };
 }
 
+function buildConsentDeclarationDisplay(
+  request: Partial<PendingRequest>,
+  streams: { name: string }[],
+  reviewed?: Record<string, unknown>
+): Record<string, unknown> {
+  try {
+    if (!request.selection) throw new Error("Pending consent selection is missing");
+    const retained = request.source_declaration_snapshot;
+    const snapshot = readRetainedSourceDeclarationSnapshot(reviewed && retained ? {
+      ...request,
+      source_binding: retained.source,
+    } : request);
+    if (reviewed && buildApprovalReviewSourceDeclaration(snapshot).digest !== reviewed.digest) {
+      throw new Error("Declaration digest differs from the reviewed declaration");
+    }
+    const declaration = snapshot.declaration;
+    const declared = declaration.streams as { name: string; description?: string; display?: { label?: string } }[];
+    const selected = new Set(streams.map(stream => stream.name));
+    return {
+      sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
+      streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
+        stream.display?.label?.trim() || (stream.description && stream.description.trim().length <= 60 && !/[\r\n]/u.test(stream.description) ? stream.description.trim() : null),
+      ])),
+      allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
+    };
+  } catch {
+    throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
+  }
+}
+
 function buildApprovalReviewSourceDeclaration(snapshot: SourceDeclarationSnapshot): Record<string, unknown> {
   return {
     ...(snapshot.accepted_revision_reference
@@ -4146,6 +4176,13 @@ function requireMatchingApprovalReview(
     throw bindingError("invalid_request", "Pending consent review is stale");
   }
   const parsed = parsePersistedApprovalReviewRow(row);
+  const request = JSON.parse(row.params_json as string);
+  if (parsed.version === "reference.batch-approval-review.v1") {
+    if (!isStagedBatchRequest(request)) throw bindingError("invalid_request", "Pending consent review is stale");
+    buildBatchConsentCardsFromReviewArtifact(parsed, request);
+  } else {
+    buildConsentDeclarationDisplay(request, parsed.resolved_streams as StreamSelection[], parsed.source_declaration as Record<string, unknown>);
+  }
   if (!(isRecord(parsed.subject) && isNonEmptyString(parsed.subject.id))) {
     throw bindingError("invalid_request", "Pending consent review subject is malformed; review the request again");
   }
@@ -6847,6 +6884,7 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
     const snapshot = readRetainedSourceDeclarationSnapshot(slice);
     const resolvedStreams = resolvePendingRequestAgainstSnapshot(slice);
     return {
+      consentDisplay: buildConsentDeclarationDisplay(slice, resolvedStreams),
       access_mode: entry.selection?.access_mode || null,
       client_claims: entry.selection?.client_claims ?? null,
       index,
@@ -6863,14 +6901,18 @@ function buildBatchConsentCards(request: StagedBatchRequest): Record<string, unk
 }
 
 function buildBatchConsentCardsFromReviewArtifact(
-  artifact: Record<string, unknown> & { subject?: { id?: unknown } }
+  artifact: Record<string, unknown> & { subject?: { id?: unknown } },
+  request: StagedBatchRequest
 ): Record<string, unknown>[] {
   requireBatchApprovalReviewArtifact(artifact);
   return artifact.sources.map((source) => {
     if (!isRecord(source)) {
       throw bindingError("invalid_request", "Pending batch review has invalid source facts; review the request again");
     }
+    const entry = request.entries[Number(source.index)];
+    if (!entry) throw bindingError("invalid_request", "Pending consent review is stale; review the request again");
     return {
+      consentDisplay: buildConsentDeclarationDisplay(asSingleEntryRequestSlice(request, entry), source.resolved_streams as StreamSelection[], source.source_declaration as Record<string, unknown>),
       access_mode: source.access_mode || null,
       client_claims: normalizeApprovalReviewClientClaims(source.client_claims),
       index: source.index,
@@ -7197,14 +7239,14 @@ async function getPendingConsentBatch(
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else if (hasPersistedApprovalReview(row)) {
       const persisted = await readValidatedPersistedApprovalReview(row.device_code);
       review = persisted.artifact;
       reviewArtifact = persisted.artifactJson;
       reviewDigest = persisted.digest;
       reviewRevision = persisted.revision;
-      cards = buildBatchConsentCardsFromReviewArtifact(review);
+      cards = buildBatchConsentCardsFromReviewArtifact(review, request);
     } else {
       await requirePendingRequestClientRegistration(request, opts);
       cards = await buildBatchConsentCards(request);
@@ -8034,6 +8076,7 @@ async function getReviewedPendingConsentProjection(
     ? (persisted.artifact.resolved_streams as StreamSelection[])
     : [];
   return {
+    consentDisplay: buildConsentDeclarationDisplay(request, artifactStreams, persisted.artifact.source_declaration as Record<string, unknown>),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames: null,
@@ -8147,6 +8190,7 @@ export async function getPendingConsent(
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     manifestStreamNames,
+    consentDisplay: buildConsentDeclarationDisplay(request, resolvedStreams ?? []),
     request,
     resolvedStreams,
     review,

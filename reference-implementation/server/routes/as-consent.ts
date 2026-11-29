@@ -603,7 +603,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
   }
 
   function resolveSourceNames(pending: PendingGrant): Promise<ConsentSourceName[] | undefined> {
-    return ctx.resolveSourceName ? resolvePendingSourceNames(pending, ctx.resolveSourceName) : Promise.resolve(undefined);
+    return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null));
   }
 
   function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies {
