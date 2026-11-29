@@ -21,6 +21,11 @@ export async function readConnectStatus(appId: string, signal: AbortSignal): Pro
 
 export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false) {
   const [model, setModel] = useState(initial);
+  const [shown, setShown] = useState({ appId, initial });
+  if (shown.appId !== appId || shown.initial !== initial) {
+    setShown({ appId, initial });
+    setModel(initial);
+  }
   const assistant = selectedAssistant(appId);
   const connected = initial.apps.some(
     (app) => app.state === "reading" && app.name.toLowerCase() === assistant?.name.toLowerCase()

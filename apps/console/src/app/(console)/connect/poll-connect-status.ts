@@ -29,6 +29,7 @@ export function startConnectPolling<T>({
   let delay = INTERVAL_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
+  let abandoned: AbortController | undefined;
 
   function stop() {
     stopped = true;
@@ -51,11 +52,12 @@ export function startConnectPolling<T>({
     }
     inFlight = true;
     const at = Date.now();
-    controller = new AbortController();
-    const deadline = setTimeout(() => controller?.abort(), REQUEST_MS);
+    const mine = new AbortController();
+    controller = mine;
+    const deadline = setTimeout(() => mine.abort(), REQUEST_MS);
     try {
-      const status = await read(controller.signal);
-      if (stopped) {
+      const status = await read(mine.signal);
+      if (stopped || abandoned === mine) {
         return;
       }
       if (!onStatus(status)) {
@@ -64,7 +66,7 @@ export function startConnectPolling<T>({
       }
       delay = Math.min(MAX_DELAY_MS, Math.max(INTERVAL_MS, (Date.now() - at) * 2));
     } catch {
-      if (stopped) {
+      if (stopped || abandoned === mine) {
         return;
       }
       onError();
@@ -79,6 +81,10 @@ export function startConnectPolling<T>({
     clearTimeout(timer);
     if (visibility.visibilityState === "visible") {
       await poll();
+    } else if (inFlight) {
+      // A hidden page takes no answer: cancel the read and drop whatever it returns.
+      abandoned = controller;
+      controller?.abort();
     }
   }
   visibility.addEventListener("visibilitychange", changed);

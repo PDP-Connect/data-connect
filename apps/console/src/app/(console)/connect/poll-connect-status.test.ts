@@ -87,15 +87,21 @@ test("hidden tabs pause and returning starts one read without overlapping an exi
   const document = visibility();
   let calls = 0;
   let finish: (() => void) | undefined;
+  let statuses = 0;
+  let signal: AbortSignal | undefined;
   const stop = startConnectPolling({
     visibility: document,
-    read: () => {
+    read: (given) => {
+      signal = given;
       calls += 1;
       return new Promise<void>((resolve) => {
         finish = resolve;
       });
     },
-    onStatus: () => true,
+    onStatus: () => {
+      statuses += 1;
+      return true;
+    },
     onError: () => assert.fail("read should not fail"),
   });
   try {
@@ -108,12 +114,14 @@ test("hidden tabs pause and returning starts one read without overlapping an exi
     assert.equal(calls, 1);
     document.visibilityState = "hidden";
     document.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(signal?.aborted, true);
     document.visibilityState = "visible";
     document.dispatchEvent(new Event("visibilitychange"));
     assert.equal(calls, 1);
     assert.ok(finish);
     finish();
     await flush();
+    assert.equal(statuses, 0);
     t.mock.timers.tick(5000);
     assert.equal(calls, 2);
   } finally {
