@@ -1160,6 +1160,8 @@ export function createConsentSourceNameLookup(
     let displayConnectorId = connectorId;
     let manifest = await caps.getConnectorManifest(connectorId).catch(() => null);
     if (matchSourceDeclaration && !declares(manifest)) manifest = null;
+    // A reviewed batch source never searches other manifests; it only refuses one that declares a different source.
+    if (sourceKind && manifest?.source_declaration?.source && !declares(manifest)) manifest = null;
     if (!manifest && matchSourceDeclaration) {
       // A source declaration may use a different ID from its storage connector.
       // Match the frozen source exactly before using that connector's display text.
@@ -1661,7 +1663,8 @@ export async function resolvePendingSourceNames(
   const resolveSource = async (
     source: { id?: string | null; kind?: string | null } | null | undefined,
     streams: Array<{ instance_ids?: string[] | null }> | null | undefined,
-    matchSourceDeclaration = false
+    matchSourceDeclaration = false,
+    matchSourceKind = false
   ): Promise<ConsentSourceName> => {
     const connectorId = typeof source?.id === "string" ? source.id : "";
     if (!connectorId) return null;
@@ -1671,14 +1674,14 @@ export async function resolvePendingSourceNames(
         : []
     ))];
     try {
-      return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true, sourceKind: source?.kind ?? null } : {}) });
+      return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
     } catch {
       return connectionIds.length ? { name: null, showAccountId: true } : null;
     }
   };
 
   if (pending.review?.version === "reference.batch-approval-review.v1") {
-    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, true)));
+    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, false, true)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // Resolve display text only for the frozen identity; grant rights stay in the artifact.
