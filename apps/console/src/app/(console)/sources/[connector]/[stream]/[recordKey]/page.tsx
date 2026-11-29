@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
@@ -103,8 +104,8 @@ export default async function RecordDetailPage({
     // parent metadata reads; child → parent link semantics come from live
     // `expand_capabilities`, not fabricated manifest fields.
     const [metadataResult, manifests] = await Promise.all([
-      getStreamMetadata(connection.connector_id, streamName, { connectionId, connectorInstanceId }).catch(() => null),
-      listConnectorManifests().catch(() => []),
+      optionalServerData(getStreamMetadata(connection.connector_id, streamName, { connectionId, connectorInstanceId })),
+      listConnectorManifests(),
     ]);
     recordMetadata = metadataResult;
     expandCapabilities = Array.isArray(metadataResult?.expand_capabilities) ? metadataResult.expand_capabilities : [];
@@ -120,15 +121,15 @@ export default async function RecordDetailPage({
     );
     partMetadata = Object.fromEntries(await Promise.all(expandCapabilities.filter(cap => partNames.includes(cap.name)).map(async cap => {
       const target = cap.target_stream ?? cap.stream ?? "";
-      return [target, await getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}).catch(() => null)];
+      return [target, await optionalServerData(getStreamMetadata(connection.connector_id, target, {connectionId, connectorInstanceId}))];
     })));
 
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, streamName).map(async (parentStream) => {
-        const metadata = await getStreamMetadata(connection.connector_id, parentStream, {
+        const metadata = await optionalServerData(getStreamMetadata(connection.connector_id, parentStream, {
           connectionId,
           connectorInstanceId,
-        }).catch(() => null);
+        }));
         return {
           expandCapabilities: Array.isArray(metadata?.expand_capabilities) ? metadata.expand_capabilities : [],
           parentStream,

@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import Link from "next/link"
+import { readServerData } from "../../lib/server-read.ts"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { StateMark } from "../../components/state-mark.tsx"
 import { notFound, unstable_rethrow } from "next/navigation"
@@ -21,7 +23,9 @@ export default async function WebhookPage({
 }) {
   const { subscriptionId } = await params
   const query = await searchParams
-  const subscription = await getClientEventSubscription(subscriptionId)
+  const subscriptionRead = await readServerData(getClientEventSubscription(subscriptionId))
+  if (!subscriptionRead.available) return <RecordroomShellWithPalette><ThingPage title="Webhook" trail={[{ href: "/event-subscriptions", label: "All webhooks" }]}><p role="alert"><StateMark tone="attention">Could not load this webhook. <Link href={`/event-subscriptions/${encodeURIComponent(subscriptionId)}`}>Try again</Link>.</StateMark></p></ThingPage></RecordroomShellWithPalette>
+  const subscription = subscriptionRead.data
   if (!subscription) notFound()
   const [grants, clients] = await Promise.all([
     listGrants({ client_id: subscription.client_id }).catch((error) => { unstable_rethrow(error); return null; }),
