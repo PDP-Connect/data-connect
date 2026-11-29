@@ -44,9 +44,9 @@ fi
 # Match the active n.eko startup screen. A watcher below keeps Chromium aligned
 # when n.eko changes the XRandR mode after the stream attaches.
 SCREEN="${NEKO_DESKTOP_SCREEN:-1440x900@30}"
-# Accept WIDTHxHEIGHT (positive integers) with an optional @RATE; anything else
-# falls back to the default size.
-if printf '%s\n' "${SCREEN}" | grep -Eq '^[1-9][0-9]*x[1-9][0-9]*(@[0-9]+)?$'; then
+# Accept WIDTHxHEIGHT (positive integers) with an optional, possibly empty,
+# @RATE; anything else falls back to the default size.
+if printf '%s\n' "${SCREEN}" | grep -Eq '^[1-9][0-9]*x[1-9][0-9]*(@[0-9]*)?$'; then
   SCREEN_WIDTH="${SCREEN%%x*}"
   SCREEN_HEIGHT="${SCREEN#*x}"
   SCREEN_HEIGHT="${SCREEN_HEIGHT%%@*}"
