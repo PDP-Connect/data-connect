@@ -23,7 +23,11 @@ interface PendingJob {
   readonly generation: number;
   readonly reject: (error: Error) => void;
   readonly resolve: (vector: Float32Array) => void;
-  readonly timer: ReturnType<typeof setTimeout>;
+  readonly submittedAt: number;
+  /** Set when the child reports it began the job; the deadline restarts there. */
+  startedAt: number | null;
+  readonly textChars: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface ChildTelemetry {
@@ -39,6 +43,7 @@ interface ChildReply {
   readonly error?: string;
   readonly generation?: number;
   readonly jobId?: string;
+  readonly started?: boolean;
   readonly telemetry?: ChildTelemetry;
   readonly vector?: unknown;
 }
@@ -100,6 +105,8 @@ export interface LocalTransformerExecutionTelemetry {
 
 interface ChildSession {
   readonly child: TransformerChild;
+  /** The job whose deadline began this session's teardown; the only job that timed out. */
+  deadlineJobId: string | null;
   exitConfirmed: boolean;
   readonly exited: Promise<void>;
   fenced: boolean;
@@ -274,16 +281,16 @@ export class LocalTransformerExecutor {
     // replacement generation cannot accidentally reuse an old job ordinal.
     const attempt = this.#jobNumber;
     const job = new Promise<Float32Array>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#beginTermination(session, "transformer_deadline").catch(() => undefined);
-      }, this.#deadlineMs);
       this.#pending.set(jobId, {
         attempt,
         backendIdentity,
         generation: session.generation,
         reject,
         resolve,
-        timer,
+        startedAt: null,
+        submittedAt: Date.now(),
+        textChars: text.length,
+        timer: this.#deadlineTimer(session, jobId),
       });
     });
 
@@ -308,6 +315,31 @@ export class LocalTransformerExecutor {
       this.#beginTermination(session, "transformer_child_io_failed").catch(() => undefined);
     }
     return job;
+  }
+
+  /**
+   * The deadline bounds a job from submit until the child starts it (queue
+   * wait) and again from start until its reply (run time). Queue wait behind
+   * healthy work must not eat the run budget.
+   */
+  #deadlineTimer(session: ChildSession, jobId: string): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      const pending = this.#pending.get(jobId);
+      if (pending) {
+        const now = Date.now();
+        const startedAt = pending.startedAt;
+        console.warn(
+          `[local-transformer] deadline ${JSON.stringify({
+            pending_jobs: this.#pending.size,
+            queue_wait_ms: (startedAt ?? now) - pending.submittedAt,
+            run_ms: startedAt === null ? 0 : now - startedAt,
+            text_chars: pending.textChars,
+          })}`
+        );
+      }
+      session.deadlineJobId ??= jobId;
+      this.#beginTermination(session, "transformer_deadline").catch(() => undefined);
+    }, this.#deadlineMs);
   }
 
   async close(): Promise<void> {
@@ -390,6 +422,7 @@ export class LocalTransformerExecutor {
     });
     const session: ChildSession = {
       child,
+      deadlineJobId: null,
       exitConfirmed: false,
       exited,
       fenced: false,
@@ -438,6 +471,12 @@ export class LocalTransformerExecutor {
       pending.attempt !== reply.attempt ||
       pending.backendIdentity !== reply.backendIdentity
     ) {
+      return;
+    }
+    if (reply.started) {
+      clearTimeout(pending.timer);
+      pending.startedAt = Date.now();
+      pending.timer = this.#deadlineTimer(session, reply.jobId);
       return;
     }
     this.#pending.delete(reply.jobId);
@@ -567,7 +606,10 @@ export class LocalTransformerExecutor {
       }
       this.#pending.delete(jobId);
       clearTimeout(pending.timer);
-      pending.reject(new LocalTransformerExecutorError(reason));
+      // A deadline tears the whole child down, but only the job whose timer
+      // fired ran past it. The others were waiting on the same child.
+      const collateral = reason === "transformer_deadline" && jobId !== session.deadlineJobId;
+      pending.reject(new LocalTransformerExecutorError(collateral ? "transformer_session_restarted" : reason));
     }
   }
 

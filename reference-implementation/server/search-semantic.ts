@@ -589,6 +589,7 @@ const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
+  "transformer_session_restarted",
   "transformer_child_exited",
   "transformer_child_io_failed",
   "transformer_terminating",
