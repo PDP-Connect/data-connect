@@ -683,5 +683,14 @@ test("a manifest names a frozen source only when both id and kind match", async 
 		const text = typeof named === "string" ? named : (named?.name ?? null);
 		if (declaredKind === "provider_native") assert.match(String(text), /Payments connector/);
 		else assert.equal(text, null);
+		// The batch page passes the kind without asking for a search of other manifests.
+		const batchNamed = await lookup({
+			connectorId: "https://example.test/payments",
+			connectionId: null,
+			sourceKind: "provider_native",
+		});
+		const batchText = typeof batchNamed === "string" ? batchNamed : (batchNamed?.name ?? null);
+		if (declaredKind === "provider_native") assert.match(String(batchText), /Payments connector/);
+		else assert.equal(batchText, null);
 	}
 });
