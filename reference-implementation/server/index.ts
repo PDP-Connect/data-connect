@@ -4577,7 +4577,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // openspec/changes/harden-reference-auth-surfaces/specs/
     //   reference-implementation-architecture/spec.md
     (res as ResLike).setHeader("X-Frame-Options", "DENY");
-    (res as ResLike).setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    (res as ResLike).setHeader("Content-Security-Policy", "frame-ancestors 'none'; font-src 'self'");
     next();
   });
 

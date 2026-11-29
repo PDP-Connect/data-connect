@@ -20,6 +20,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 
@@ -164,10 +165,13 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // hosted UI is a security-sensitive first-party surface and does not load
 // third-party font CDNs; it falls back to the closest installed system
 // faces until (if ever) fonts are self-hosted.
+// Font delivery now supersedes the historical system-only notes above: the
+// allowlisted hosted asset adapter serves the shared packaged Inter files.
 const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
 const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
 
-export const HOSTED_UI_CSS = `:root {
+export const HOSTED_UI_CSS = `${HOSTED_UI_FONT_CSS}
+:root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
    * hosted page rendered in system UI under a stylesheet that claimed
@@ -175,7 +179,7 @@ export const HOSTED_UI_CSS = `:root {
    * is a security-sensitive first-party auth surface — so the honest stack is
    * the system one, which on the platforms the console targets resolves to
    * very nearly the same shapes. */
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   --background: oklch(0.985 0.004 90);
@@ -1063,8 +1067,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
    Shared by setup, sign-in, and device connection pages. Values follow
    apps/console/src/styles/ink-carbon.css and stay scoped away from consent. */
 html[data-console-style="true"] {
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    "Helvetica Neue", sans-serif;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --background: oklch(0.995 0.001 90);
   --foreground: oklch(0.21 0.006 60);
   --card: oklch(0.995 0.001 90);

@@ -24,11 +24,12 @@
 // Auth posture: none. The original route is unauthenticated — it returns a
 // static stylesheet with no user data. This adapter owns Express plumbing only.
 
+import { HOSTED_UI_FONTS } from "../hosted-ui-fonts.ts";
 import { HOSTED_UI_CSS, HOSTED_UI_CSS_PATH } from "../hosted-ui.ts";
 import type { RouteArg } from "./_route-contract.ts";
 
 interface RouteResponse {
-  send: (body: string) => unknown;
+  send: (body: string | Buffer) => unknown;
   setHeader: (name: string, value: string) => unknown;
 }
 
@@ -47,4 +48,11 @@ export function mountHostedUiCss(app: AppLike): void {
     res.send(HOSTED_UI_CSS);
   };
   app.get(HOSTED_UI_CSS_PATH, handler);
+  for (const { url, bytes } of HOSTED_UI_FONTS) {
+    app.get(url, (_req: unknown, res: RouteResponse) => {
+      res.setHeader("Content-Type", "font/ttf");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.send(bytes);
+    });
+  }
 }
