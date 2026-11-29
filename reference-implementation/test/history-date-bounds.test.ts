@@ -6,20 +6,8 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { historyDates, type HistoryInput } from "../lib/history-query.ts";
 
 const input = {first:"1970-01-01",last:"2026-11-29",offset:120,days:7};
-test("date discovery binds the requested first, last and exclusive before on PostgreSQL", async () => {
-  const calls: {sql:string;values:unknown[]}[]=[];
-  await historyDates({...input,before:"2026-11-25"}, "postgres", async (sql,values) => {
-    calls.push({sql,values});
-    return {rows: sql.includes("MIN(") ? [{first_at:"2026-11-01T00:00:00Z"}] : []};
-  }, "FROM run_history", "coalesce(completed_at, started_at)", "connector_instance_id = ?", ["account"]);
-  const discovery=calls.find(call=>call.sql.includes("SELECT DISTINCT"))!;
-  assert.match(discovery.sql, /coalesce\(completed_at, started_at\) >= \$2/);
-  assert.match(discovery.sql, /coalesce\(completed_at, started_at\) < \$3/);
-  assert.match(discovery.sql, /coalesce\(completed_at, started_at\) < \$4/);
-  assert.deepEqual(discovery.values, ["account","1969-12-31T22:00:00.000Z","2026-11-29T22:00:00.000Z","2026-11-24T22:00:00.000Z"]);
-});
 
-test("bounded SQLite discovery preserves active-day pages, gaps and global first day", async () => {
+test("SQLite discovery preserves active-day pages, gaps and global first day", async () => {
   initDb();
   try {
     const db=getDb();
@@ -36,4 +24,73 @@ test("bounded SQLite discovery preserves active-day pages, gaps and global first
       assert.deepEqual(result,{empty:selected.length===0,input:{...request,first:selected.at(-1)?.day??request.last,last:selected[0]?.day??request.last},dates:{first_day:all.at(-1)?.day??null,before_day:eligible.length>selected.length?selected.at(-1)?.day??null:null}});
     }
   } finally { closeDb(); }
+});
+
+async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: string) {
+  const {writeSqliteRunHistoryForSpineEventOn,writePostgresRunHistoryForSpineEvent}=await import("../server/stores/run-history-writer.ts");
+  const pg=await import("pg");
+  const pool=databaseUrl ? new pg.default.Pool({connectionString:databaseUrl}) : null;
+  const client=pool ? await pool.connect() : null;
+  const formats=[backend==="sqlite"?"2026-11-28 22:00:00":"2026-11-28 14:00:00","2026-11-28T22:00:00.000Z","2026-11-29T12:00:00+14:00","2026-11-28T10:00:00-12:00",
+    backend==="sqlite"?"2026-11-29 22:00:00":"2026-11-29 14:00:00","2026-11-29T22:00:00.000Z","2026-11-30T12:00:00+14:00","2026-11-29T10:00:00-12:00",backend==="sqlite"?"2440587.5":"epoch"];
+  try {
+    for(const [index,occurredAt] of formats.entries()) {
+      const connection=`format-${index}`;
+      const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:connection,data:{},eventType:"run.started",occurredAt,runId:connection,status:"started"};
+      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
+      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+      const rows=client ? (await client.query("SELECT started_at FROM run_history WHERE run_id=$1",[connection])).rows : getDb().prepare("SELECT started_at FROM run_history WHERE run_id=?").all(connection);
+      assert.equal((rows[0] as {started_at:string}).started_at,occurredAt,"the real writer preserves the admitted string");
+    }
+    if(client) {
+      assert.equal((await client.query("SHOW TimeZone")).rows[0].TimeZone,"America/Los_Angeles");
+      const types=(await client.query("SELECT data_type FROM information_schema.columns WHERE table_name='run_history' AND column_name IN ('started_at','completed_at')")).rows;
+      assert.deepEqual(types.map(row=>row.data_type),["text","text"]);
+    } else {
+      const types=getDb().prepare("PRAGMA table_info(run_history)").all() as {name:string;type:string}[];
+      assert.deepEqual(types.filter(row=>["started_at","completed_at"].includes(row.name)).map(row=>row.type),["TEXT","TEXT"]);
+    }
+    for(let index=0;index<formats.length;index++) {
+      const request={first:index===8?"1970-01-01":"2026-11-29",last:index===8?"1970-01-01":"2026-11-29",offset:index===8?0:120};
+      const query=client ? async(sql:string,values:unknown[])=>client.query(sql,values) : undefined;
+      const page=await historyDates(request,backend,query,"FROM run_history","coalesce(completed_at, started_at)","connector_instance_id = ?",[`format-${index}`]);
+      assert.equal(page.empty,index>=4&&index<8,`${backend} format ${formats[index]}`);
+      if(index<4) {
+        const before=await historyDates({...request,before:"2026-11-29"},backend,query,"FROM run_history","coalesce(completed_at, started_at)","connector_instance_id = ?",[`format-${index}`]);
+        assert.equal(before.empty,true);
+      }
+    }
+    const {readSyncHistory}=await import("../lib/sync-history.ts");
+    for(let index=0;index<3;index++) {
+      const event={actorType:"runtime",connectorId:"mail",connectorInstanceId:"equal-account",data:{},eventType:"run.completed",occurredAt:"2026-11-28T22:30:00.000Z",runId:`equal-${index}`,status:"succeeded"};
+      if(client) await writePostgresRunHistoryForSpineEvent(client,event);
+      else writeSqliteRunHistoryForSpineEventOn(event,getDb());
+    }
+    const query=client ? async(sql:string,values:unknown[])=>client.query(sql,values) : undefined;
+    const seen:string[]=[];
+    let cursor:string|undefined;
+    for(let index=0;index<3;index++) {
+      const page=await readSyncHistory({first:"2026-11-29",last:"2026-11-29",day:"2026-11-29",offset:120,connection_id:"equal-account",limit:1,cursor},backend,query);
+      assert.equal(page.mode,"syncs");
+      assert.equal(page.data.length,1);
+      if(page.mode!=="syncs")throw Error("mode");
+      seen.push(page.data[0]!.id!);
+      cursor=page.next_cursor??undefined;
+      assert.equal(page.has_more,index<2);
+    }
+    assert.deepEqual(seen,["equal-2","equal-1","equal-0"]);
+  } finally {client?.release();await pool?.end();}
+}
+
+test("SQLite writers preserve supported noncanonical text and history discovers each local-day edge",async()=>{
+  initDb();try{await writerFormats("sqlite");}finally{closeDb();}
+});
+test("PostgreSQL text writers and history day edges work in a non-UTC session",{skip:process.env.PDPP_TEST_POSTGRES_URL?false:"PDPP_TEST_POSTGRES_URL unset"},async()=>{
+  const {randomUUID}=await import("node:crypto");
+  const {withTemporaryPostgresDatabase}=await import("./helpers/postgres-temp-database.ts");
+  const {initPostgresStorage,closePostgresStorage}=await import("../server/postgres-storage.ts");
+  await withTemporaryPostgresDatabase({connectionString:process.env.PDPP_TEST_POSTGRES_URL!,databaseName:`dc_followups_${randomUUID().replaceAll("-","")}`,closeConnections:closePostgresStorage},async databaseUrl=>{
+    await initPostgresStorage({backend:"postgres",databaseUrl});
+    await writerFormats("postgres",databaseUrl);
+  });
 });
