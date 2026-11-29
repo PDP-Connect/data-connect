@@ -132,7 +132,8 @@ export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevi
 // Starvation-avoidance backoff schedule (I5/review): each successive
 // failure pushes next_attempt_at further out, reaching a 24-hour bound for
 // persistent failures. New changed automatic input resets this state; explicit
-// parks and unclassified legacy delays survive changed ingest.
+// parks survive changed ingest. The flag is never NULL: boot reclassifies an old
+// delay as automatic (nothing could park a scope before the flag existed).
 // Values are whole seconds (never sub-second) because SQLite's relative
 // date modifiers ('+N seconds') only support whole-second granularity --
 // the SAME schedule is baked into both queries/search/index-dirty/

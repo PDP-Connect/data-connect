@@ -3748,6 +3748,16 @@ async function bootstrapPostgresSchemaOnce({
         END IF;
       END $$;
       ALTER TABLE search_index_dirty ALTER COLUMN operator_parked SET DEFAULT 0;
+      -- Before this flag existed nothing could park a scope on purpose, so a
+      -- NULL (an old delay) is an automatic failure backoff. Every
+      -- eligibility query reads operator_parked = 0, so a NULL row was never
+      -- retried. Reclassify it as ordinary retry state (revision + 1 makes an
+      -- in-flight attempt on the old state lose its clear, like a rearm), then
+      -- forbid NULL for good. Idempotent: no row is NULL after the first boot.
+      UPDATE search_index_dirty
+      SET operator_parked = 0, attempts = 0, next_attempt_at = NULL, revision = revision + 1
+      WHERE operator_parked IS NULL;
+      ALTER TABLE search_index_dirty ALTER COLUMN operator_parked SET NOT NULL;
 
       ALTER TABLE connector_summary_evidence
         ADD COLUMN IF NOT EXISTS last_record_updated_at TEXT;

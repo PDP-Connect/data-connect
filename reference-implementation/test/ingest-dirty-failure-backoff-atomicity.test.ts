@@ -195,7 +195,7 @@ test("changed marks reset automatic backoff but preserve an explicit park or an 
   }
 });
 
-test("SQLite startup classifies legacy rows only when operator_parked is first added", async () => {
+test("SQLite startup classifies a pre-column delay as automatic retry state, atomically with the column add", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -244,7 +244,10 @@ test("SQLite startup classifies legacy rows only when operator_parked is first a
 
     initDb(dbPath);
     assert.equal(rawRow("cin_retry_legacy_auto", "items").operator_parked, 0);
-    assert.equal(rawRow("cin_retry_legacy_ambiguous", "items").operator_parked, null);
+    const delayed = rawRow("cin_retry_legacy_ambiguous", "items");
+    assert.equal(delayed.operator_parked, 0, "nothing could park a scope before the column: the delay was automatic");
+    assert.equal(delayed.attempts, 0);
+    assert.equal(delayed.next_attempt_at, null);
     getDb()
       .prepare(
         "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at) VALUES (?, ?, ?, 1, ?)"
@@ -263,10 +266,10 @@ test("SQLite startup classifies legacy rows only when operator_parked is first a
     closeDb();
 
     initDb(dbPath);
-    assert.equal(rawRow("cin_retry_unknown", "items").operator_parked, null);
+    assert.equal(rawRow("cin_retry_unknown", "items").operator_parked, 0, "a later boot reclassifies any NULL flag");
     assert.ok(
-      !(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === "cin_retry_unknown"),
-      "a later bootstrap does not reinterpret unknown NULL state as automatic"
+      (await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === "cin_retry_unknown"),
+      "a NULL flag is never left to strand a scope"
     );
   } finally {
     closeDb();

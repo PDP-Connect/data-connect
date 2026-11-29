@@ -2659,8 +2659,8 @@ CREATE TABLE IF NOT EXISTS search_index_dirty (
   last_error            TEXT,
   attempts              INTEGER NOT NULL DEFAULT 0,
   next_attempt_at       TEXT,
-  -- 0 automatic retry state; 1 explicit operator park; NULL legacy delay
-  -- whose provenance cannot be inferred safely.
+  -- 0 automatic retry state; 1 explicit operator park. Never NULL: a NULL
+  -- (a delay from before this column) is reclassified to 0 at every boot.
   operator_parked       INTEGER DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
@@ -6756,15 +6756,24 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // table before these columns existed on it.
   addColumnIfMissing(raw, "search_index_dirty", "attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "search_index_dirty", "next_attempt_at", "TEXT");
-  // Existing delayed rows have no provenance: do not guess whether an old
-  // deadline was automatic or an intentional operator park. New rows use the
-  // default (0) on both fresh and upgraded tables; legacy delayed rows remain
-  // NULL until an automatic failure or explicit control action classifies them.
+  // Before this flag existed nothing could park a scope on purpose, so every
+  // delayed row from before it is an automatic failure backoff. A first boot
+  // leaves such rows NULL and the reclassification below turns them into
+  // ordinary retry state, the same as a database that already ran an older
+  // migration that left them NULL.
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "operator_parked", "INTEGER DEFAULT 0")) {
       raw.exec(`UPDATE search_index_dirty
                 SET operator_parked = CASE WHEN next_attempt_at IS NULL THEN 0 ELSE NULL END`);
     }
+    // Every eligibility query reads `operator_parked = 0`, so a NULL row is
+    // never retried. Idempotent: no row is NULL after the first boot, and no
+    // writer produces NULL (inserts set the flag or take the default).
+    // `revision + 1` makes any in-flight attempt on the old state lose its
+    // clear, the same effect as a rearm.
+    raw.exec(`UPDATE search_index_dirty
+              SET operator_parked = 0, attempts = 0, next_attempt_at = NULL, revision = revision + 1
+              WHERE operator_parked IS NULL`);
   }).immediate();
   // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
   // a pre-existing reference DB created the table before this column
