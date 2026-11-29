@@ -11,6 +11,7 @@ import { loadAppsForConnect } from "./load-connect-status.ts";
 
 export interface ConnectModel {
   apps: AppAccess[];
+  moreApprovals?: number;
   heldKinds: string[];
   heldSources: ConnectSource[];
   origin: string;
@@ -51,6 +52,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
     return {
       origin,
       apps,
+      moreApprovals: status.moreApprovals,
       sourceNames,
       heldSources,
       readFailed: false,

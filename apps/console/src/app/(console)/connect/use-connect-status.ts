@@ -39,7 +39,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       read: (signal) => readConnectStatus(appId, signal),
       onStatus: (status) => {
         const apps = connectionApps(status, initial.sourceNames);
-        setModel({ ...initial, apps, readFailed: false, heldKinds: connectedRecordKinds(apps, initial.heldSources) });
+        setModel({ ...initial, apps, moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(apps, initial.heldSources) });
         return !apps.some((app) => app.state === "reading");
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),

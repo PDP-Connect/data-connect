@@ -11,6 +11,7 @@ export interface ConnectStatus {
   approvalClients: Record<string, Pick<AppAccess, "place" | "verified">>;
   approvalNames: Record<string, string>;
   approvals: PendingApproval[];
+  moreApprovals?: number;
 }
 
 export type ConnectSource = Pick<RefConnectorSummary, "connection_id" | "connector_id" | "stream_records">;

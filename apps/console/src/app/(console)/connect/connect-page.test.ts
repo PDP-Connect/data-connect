@@ -93,3 +93,10 @@ test("same-label connected clients each show their host and access link", () => 
     assert.ok(html.includes(`/grants/${app.hrefId}`));
   }
 });
+
+test("remaining pending requests link to the Apps list", () => {
+  const app = { ...buildAppPractice("several").apps[0]!, name: "ChatGPT", state: "waiting" as const, pendingId: "request-1" };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", moreApprovals: 3 });
+  assert.match(html, /href="\/grants"/);
+  assert.match(html, /3 more requests/);
+});

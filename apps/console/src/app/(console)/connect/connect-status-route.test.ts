@@ -6,6 +6,8 @@ import test, { mock } from "node:test";
 mock.module("server-only", { namedExports: {} });
 const calls: string[] = [];
 let sameLabel = false;
+let unverifiedHttps = false;
+let extraRequests = 0;
 const SESSION_REDIRECT = /NEXT_REDIRECT/;
 let denied = false;
 mock.module("../lib/ref-client.ts", {
@@ -21,6 +23,7 @@ mock.module("../lib/ref-client.ts", {
       calls.push("approvals");
       return Promise.resolve({
         data: [
+          ...Array.from({ length: extraRequests }, (_, index) => ({ approval_id: `extra-${index}`, client_id: `extra-${index}`, kind: "consent", object: "approval", batch: false, created_at: "2026-11-28" })),
           {
             approval_id: "ours",
             client_id: "a",
@@ -46,10 +49,10 @@ mock.module("../lib/ref-client.ts", {
         kind: "consent",
         approval_review: { client: {
           client_id: id === "ours" ? "https://real.example/metadata" : "dynamic-client",
-          registration_mode: id === "ours" ? "client_metadata_document" : "dynamic",
+          registration_mode: id === "ours" && !unverifiedHttps ? "client_id_metadata_document" : "dynamic",
           client_display: {
             name: id === "ours" || sameLabel ? "ChatGPT" : "Another app",
-            uri: id === "ours" ? "https://real.example" : "https://other.example",
+            uri: id === "ours" ? "https://marketing.example" : "https://other.example",
           },
         } },
       });
@@ -105,9 +108,40 @@ test("same-label requests retain separate hosts and verification evidence throug
     const apps = connectionApps(await response.json());
     assert.equal(apps.length, 2);
     assert.deepEqual(apps.map(app => [app.pendingId, app.place, app.verified]), [
-      ["ours", "real.example", true], ["other", "other.example", false],
+      ["ours", "real.example", true], ["other", "no address given", false],
     ]);
   } finally {
     sameLabel = false;
   }
+});
+
+test("HTTPS client ids without server domain evidence remain unverified and show their own host", async () => {
+  const { GET } = await route;
+  unverifiedHttps = true;
+  try {
+    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
+    assert.deepEqual(status.approvalClients.ours, { place: "real.example", verified: false });
+  } finally { unverifiedHttps = false; }
+});
+
+test("matching requests after twelve unrelated requests are found", async () => {
+  const { GET } = await route;
+  extraRequests = 13;
+  try {
+    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
+    assert.deepEqual(status.approvals.map((row: { approval_id: string }) => row.approval_id), ["ours"]);
+  } finally { extraRequests = 0; }
+});
+
+test("only twelve matching requests are returned with the remaining count", async () => {
+  const { GET } = await route;
+  extraRequests = 13;
+  sameLabel = true;
+  try {
+    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
+    assert.equal(status.approvals.length, 12);
+    assert.equal(status.moreApprovals, 3);
+    assert.equal(Object.keys(status.approvalClients).length, 12);
+    assert.equal(Object.keys(status.approvalNames).length, 12);
+  } finally { extraRequests = 0; sameLabel = false; }
 });

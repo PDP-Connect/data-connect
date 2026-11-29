@@ -27,6 +27,7 @@ export function ConnectView({
   apps,
   appId,
   heldKinds = [],
+  moreApprovals = 0,
   readFailed = false,
   remoteAccess,
 }: {
@@ -34,6 +35,7 @@ export function ConnectView({
   apps: AppAccess[];
   appId?: string;
   heldKinds?: string[];
+  moreApprovals?: number;
   readFailed?: boolean;
   remoteAccess?: ReactNode;
 }) {
@@ -55,12 +57,17 @@ export function ConnectView({
   const connectedApps = matching.filter((app) => app.state === "reading");
   const connected = connectedApps[0];
   const pending = matching.filter((app) => app.state === "waiting" && app.pendingId);
-  const pendingRows = pending.map((app) => (
-    <div key={app.pendingId}>
-      <p className="rr-g-second">Asked from {app.place || "no address given"}{app.verified ? "" : " · not verified"}</p>
-      <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
-    </div>
-  ));
+  const pendingRows = (
+    <>
+      {pending.map((app) => (
+        <div key={app.pendingId}>
+          <p className="rr-g-second">Asked from {app.place || "no address given"}{app.verified ? "" : " · not verified"}</p>
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
+        </div>
+      ))}
+      {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
+    </>
+  );
   if (connected) {
     const questions = questionsForKinds(heldKinds);
     return (

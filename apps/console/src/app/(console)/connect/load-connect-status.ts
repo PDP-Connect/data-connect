@@ -17,7 +17,7 @@ export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> 
   // The pending list has no client display name on a first connection. Read the reviewed
   // request, rather than infer an assistant from an untrusted client-id hostname.
   await Promise.all(
-    pending.data.slice(0, 12).map(async (approval) => {
+    pending.data.map(async (approval) => {
       const registration = access.data.find((app) => app.client_id === approval.client_id);
       const known = registration?.client_name?.trim() || "";
       const review = await getPendingApprovalReview(approval.approval_id);
@@ -28,29 +28,24 @@ export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> 
         let verified = false;
         let place = registration?.return_host || "no address given";
         try {
-          verified = new URL(client.client_id).protocol === "https:";
+          const url = new URL(client.client_id);
+          if (url.protocol === "http:" || url.protocol === "https:") {
+            place = url.host;
+            verified = url.protocol === "https:" && client.registration_mode === "client_id_metadata_document";
+          }
         } catch {
           // Dynamically registered client ids are not web addresses.
-        }
-        for (const address of [client.client_display?.uri, verified ? client.client_id : null]) {
-          try {
-            const url = new URL(address || "");
-            if (url.protocol === "http:" || url.protocol === "https:") {
-              place = url.host;
-              break;
-            }
-          } catch {
-            // Try the metadata document host if no usable app website was supplied.
-          }
         }
         approvalClients[approval.approval_id] = { place, verified };
       }
     })
   );
   const matches = (name: string) => name.toLowerCase() === assistant.name.toLowerCase();
-  const approvals = pending.data.filter((approval) => matches(approvalNames[approval.approval_id] || ""));
+  const matchingApprovals = pending.data.filter((approval) => matches(approvalNames[approval.approval_id] || ""));
+  const approvals = matchingApprovals.slice(0, 12);
   return {
     appId,
+    moreApprovals: Math.max(0, matchingApprovals.length - approvals.length),
     access: access.data.filter((app) => matches(app.client_name.trim())),
     approvals,
     approvalClients: Object.fromEntries(
