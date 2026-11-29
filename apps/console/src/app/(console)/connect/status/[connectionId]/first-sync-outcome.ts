@@ -441,14 +441,14 @@ export function firstSyncOutcome(
 				? "a new sign-in"
 				: "the key again"
 			: null;
-	if (missing.length > 0)
+	if (missing.length > 0 || status.run?.status === "succeeded_with_gaps")
 		return {
 			kind: "partial",
 			step,
 			collected,
-			missing: [...missingByKind.values()].map(
+			missing: missing.length ? [...missingByKind.values()].map(
 				({ action: _action, ...gap }) => gap,
-			),
+			) : [{ label: "Some data", message: "Some data may be missing. Details are not available yet.", retryNote: null, needsPerson: false, retryable: false }],
 			primary: {
 				href: sourceRecordsHref(status),
 				label: outcomeCopy.seeData(name),

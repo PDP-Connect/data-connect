@@ -472,3 +472,14 @@ test("paused says what paused means before its buttons", async () => {
   assert.ok(said >= 0, "the one-line meaning is shown");
   assert.ok(said < html.indexOf("Resume"), "and comes before the buttons");
 });
+
+test("a known partial run keeps its warning when gap details are unavailable or empty", () => {
+  for (const gaps of [undefined, []]) {
+    const outcome = firstSyncOutcome(status({ run: { ...status().run!, status: "succeeded_with_gaps" } }), "Amazon", { ...withOrders, gaps });
+    assert.equal(outcome.kind, "partial");
+    if (outcome.kind !== "partial") return;
+    assert.match(outcome.missing[0]!.message, /Some data may be missing/);
+    assert.ok(outcome.technical);
+  }
+  assert.equal(firstSyncOutcome(status(), "Amazon", withOrders).kind, "worked");
+});
