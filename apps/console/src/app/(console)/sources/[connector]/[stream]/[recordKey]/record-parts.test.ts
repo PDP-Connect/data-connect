@@ -257,3 +257,9 @@ test("a confirmed empty attachments expansion has no link, while unavailable evi
   assert.equal(presentRecordParts(links, capabilities, {})[0]?.fallback, true);
   assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:true}})[0]?.fallback, true);
 });
+
+test("a positive attachment total keeps the full-list link even when no preview rows were returned", () => {
+  const part = presentRecordParts([{stream:"attachments",relation:"files",href:"/a"}],capabilities,{files:{data:[],total:3,has_more:false}})[0];
+  assert.equal(part?.fallback,true);
+  assert.equal(part?.href,"/a");
+});
