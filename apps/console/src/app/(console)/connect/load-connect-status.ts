@@ -25,18 +25,17 @@ export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> 
         review.kind === "consent" ? review.approval_review.client.client_display?.name?.trim() || known : known;
       if (review.kind === "consent") {
         const client = review.approval_review.client;
-        let verified = false;
-        let place = registration?.return_host || "no address given";
+        let place = "no address given";
         try {
           const url = new URL(client.client_id);
           if (url.protocol === "http:" || url.protocol === "https:") {
             place = url.host;
-            verified = url.protocol === "https:" && client.registration_mode === "client_id_metadata_document";
           }
         } catch {
           // Dynamically registered client ids are not web addresses.
         }
-        approvalClients[approval.approval_id] = { place, verified };
+        // Approval reviews do not carry the server's resolved trust tier.
+        approvalClients[approval.approval_id] = { place, verified: false };
       }
     })
   );

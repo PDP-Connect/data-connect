@@ -61,7 +61,7 @@ export function ConnectView({
     <>
       {pending.map((app) => (
         <div key={app.pendingId}>
-          <p className="rr-g-second">Asked from {app.place || "no address given"}{app.verified ? "" : " · not verified"}</p>
+          <p className="rr-g-second">Asked from {app.place || "no address given"} · not verified</p>
           <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
         </div>
       ))}
@@ -93,7 +93,7 @@ export function ConnectView({
             <Row
               key={app.hrefId}
               name="What it can read"
-              second={[connectedApps.length > 1 ? appPlaceLine(app) : "", app.sources.join(", ")].filter(Boolean).join(" · ")}
+              second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
               href={`/grants/${encodeURIComponent(app.hrefId)}`}
             />
           ))}

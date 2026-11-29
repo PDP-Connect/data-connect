@@ -108,7 +108,7 @@ test("same-label requests retain separate hosts and verification evidence throug
     const apps = connectionApps(await response.json());
     assert.equal(apps.length, 2);
     assert.deepEqual(apps.map(app => [app.pendingId, app.place, app.verified]), [
-      ["ours", "real.example", true], ["other", "no address given", false],
+      ["ours", "real.example", false], ["other", "no address given", false],
     ]);
   } finally {
     sameLabel = false;
