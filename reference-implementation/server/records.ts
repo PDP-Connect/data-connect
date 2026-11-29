@@ -101,8 +101,8 @@ import {
   type FanInKeyRanker,
   type FanInLocalRows,
   type FanInRowKey,
-  fanInFrontier,
   fanInHasMore,
+  fanInResumeKeys,
   mergeFanInHeads,
   passOverBehindCursor,
 } from "./records-fan-in-merge.ts";
@@ -7531,17 +7531,15 @@ async function readFanInRecords(
   }
 
   const merged = await mergeFanInHeads(pages, read.limit, rankKeys, read.order);
-  merged.consumed.forEach((count, index) => {
-    if (count > 0) {
-      after[index] = pages[index]?.rows[count - 1]?.key ?? after[index] ?? null;
-    }
-  });
   const last = merged.emitted.at(-1);
   return {
     hasMore: fanInHasMore(pages, merged.consumed),
     metas,
     records: merged.emitted.map(({ row }) => row.record),
-    state: { after, at: last ? { binding: last.binding, key: last.row.key } : at },
+    state: {
+      after: fanInResumeKeys(pages, merged.consumed, after),
+      at: last ? { binding: last.binding, key: last.row.key } : at,
+    },
   };
 }
 
@@ -7586,21 +7584,15 @@ async function readFanInChanges(
     fanInMapOptions(read.opts)
   );
   const merged = await mergeFanInHeads(pages, read.limit, engine.ranker(read.manifestStream, "changes"), read.order);
-  const next = windows.map((window, index) => {
-    const page = pages[index];
-    const count = merged.consumed[index] ?? 0;
-    if (!page) {
-      return { ...window };
-    }
-    // Every returned change was emitted (or none was eligible): resume after
-    // everything examined. Otherwise resume after the last emitted change.
-    const after = count === page.rows.length ? fanInFrontier(page) : page.rows[count - 1]?.key;
-    return { ...window, after: after ?? window.after };
-  });
+  const resume = fanInResumeKeys(
+    pages,
+    merged.consumed,
+    windows.map((window) => window.after)
+  );
   return {
     hasMore: fanInHasMore(pages, merged.consumed),
     records: merged.emitted.map(({ row }) => row.record),
-    windows: next,
+    windows: windows.map((window, index) => ({ ...window, after: resume[index] ?? null })),
   };
 }
 

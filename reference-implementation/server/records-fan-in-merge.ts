@@ -162,6 +162,24 @@ export async function mergeFanInHeads<R>(
   return { consumed, emitted };
 }
 
+/**
+ * The key each connection resumes after, once the merge took `consumed[i]`
+ * rows from its buffer: after everything it examined when the whole buffer
+ * was taken (its frontier may lie past rows it filtered out), else after the
+ * last row taken. `previous` holds when nothing moved.
+ */
+export function fanInResumeKeys<R>(
+  pages: readonly FanInLocalRows<R>[],
+  consumed: readonly number[],
+  previous: readonly unknown[]
+): unknown[] {
+  return pages.map((page, index) => {
+    const count = consumed[index] ?? 0;
+    const key = count === page.rows.length ? fanInFrontier(page) : page.rows[count - 1]?.key;
+    return key ?? previous[index] ?? null;
+  });
+}
+
 export function fanInHasMore<R>(pages: readonly FanInLocalRows<R>[], consumed: readonly number[]): boolean {
   return pages.some((page, index) => page.hasMore || (consumed[index] ?? 0) < page.rows.length);
 }
