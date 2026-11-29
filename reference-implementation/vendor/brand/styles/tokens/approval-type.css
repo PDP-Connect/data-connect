@@ -1,0 +1,20 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Plain CSS: shared by the console grammar and server-rendered approvals. */
+:root {
+  --approval-font-family: var(--font-pdpp-sans, "Inter Variable"), ui-sans-serif, system-ui, sans-serif;
+  --approval-title-size: 24px;
+  --approval-title-weight: 600;
+  --approval-title-leading: 1.2;
+  --approval-row-size: 15px;
+  --approval-row-leading: 22px;
+  --approval-meta-size: 13px;
+  --approval-meta-leading: 20px;
+  --approval-action-size: 15px;
+  --approval-action-weight: 600;
+  --approval-control-size: 14px;
+  --approval-control-weight: 500;
+}

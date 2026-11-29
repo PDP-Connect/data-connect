@@ -168,9 +168,11 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // Font delivery now supersedes the historical system-only notes above: the
 // allowlisted hosted asset adapter serves the shared packaged Inter files.
 const motionTokens = readFileSync(new URL("../vendor/brand/styles/tokens/motion.css", import.meta.url), "utf8");
+const approvalTypeTokens = readFileSync(new URL("../vendor/brand/styles/tokens/approval-type.css", import.meta.url), "utf8");
 const interactionRules = readFileSync(new URL("../vendor/brand/styles/interaction.css", import.meta.url), "utf8");
 
 export const HOSTED_UI_CSS = `${HOSTED_UI_FONT_CSS}
+${approvalTypeTokens}
 :root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
@@ -179,7 +181,7 @@ export const HOSTED_UI_CSS = `${HOSTED_UI_FONT_CSS}
    * is a security-sensitive first-party auth surface — so the honest stack is
    * the system one, which on the platforms the console targets resolves to
    * very nearly the same shapes. */
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--approval-font-family);
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
   --background: oklch(0.985 0.004 90);
@@ -1067,7 +1069,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
    Shared by setup, sign-in, and device connection pages. Values follow
    apps/console/src/styles/ink-carbon.css and stay scoped away from consent. */
 html[data-console-style="true"] {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--approval-font-family);
   --background: oklch(0.995 0.001 90);
   --foreground: oklch(0.21 0.006 60);
   --card: oklch(0.995 0.001 90);
@@ -1330,19 +1332,15 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-warning-title { color: var(--foreground); }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(input,button,summary,a,label) { scroll-margin-bottom: 148px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(button,summary,a,label) { min-height: 44px; align-content: center; }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,label) { font-size: 14px; }
 .hosted-ui-console-page .hosted-ui-consent-pair { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; max-width: 720px; margin-inline: auto; padding: 12px 16px; background: var(--background); border-top: 1px solid var(--border); }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggles { display: none; }
-.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-source-toggle { font-size: 14px; }
 .hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button { min-height: 44px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) a { display: inline-flex; align-items: center; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) input:not([type="checkbox"]) { min-height: 44px; }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-eyebrow { font-size: 13px; }
-.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer) { font-size: 13px; }
 .hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-narrow-stream,.hosted-ui-narrow-field) { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 4px; }
 .hosted-ui-console-page:has(#hosted-ui-final-review) { min-height: 0; gap: 12px; padding-bottom: 24px; }
 .hosted-ui-console-page .hosted-ui-consent-pair:has(#hosted-ui-final-review) { position: sticky; width: calc(100% + 32px); max-width: none; margin-inline: -16px; }
-.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; font-size: 16px; }
+.hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-source-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); }
 .hosted-ui-client-mark { flex: 0 0 40px; object-fit: contain; padding: 7px; border-radius: 8px; }
 .hosted-ui-reviewed-check { flex: 0 0 18px; }
@@ -1350,6 +1348,33 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
 .hosted-ui-consent-head .hosted-ui-client-monogram { flex: 0 0 40px; }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
+
+/* Approval-only type roles. Other hosted pages retain their existing size scale. */
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+  font-size: var(--approval-row-size);
+  line-height: var(--approval-row-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .pdpp-display {
+  font-size: var(--approval-title-size);
+  font-weight: var(--approval-title-weight);
+  line-height: var(--approval-title-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-body,.pdpp-body-lg,.hosted-ui-consent-source) {
+  font-size: var(--approval-row-size);
+  line-height: var(--approval-row-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.pdpp-caption,.pdpp-eyebrow,.hosted-ui-kv dt,.hosted-ui-stream-meta,.hosted-ui-client-claim-disclaimer,.hosted-ui-client-identity-domain,.hosted-ui-client-trust,.hosted-ui-client-policy-links) {
+  font-size: var(--approval-meta-size);
+  line-height: var(--approval-meta-leading);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) :is(.hosted-ui-button,.hosted-ui-source-toggle,label) {
+  font-size: var(--approval-control-size);
+  font-weight: var(--approval-control-weight);
+}
+.hosted-ui-console-page .hosted-ui-consent-pair .hosted-ui-button {
+  font-size: var(--approval-action-size);
+  font-weight: var(--approval-action-weight);
+}
 
 ` + motionTokens + interactionRules;
 

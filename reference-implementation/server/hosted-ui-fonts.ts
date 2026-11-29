@@ -18,11 +18,13 @@ export const HOSTED_UI_FONTS = [
   };
 });
 
-export const HOSTED_UI_FONT_CSS = HOSTED_UI_FONTS.map(({ style, url }) => `
+export const HOSTED_UI_FONT_CSS = HOSTED_UI_FONTS.map(
+  ({ style, url }) => `
 @font-face {
   font-family: "Inter Variable";
   font-style: ${style};
   font-weight: 100 900;
   font-display: swap;
   src: url("${url}") format("truetype");
-}`).join("\n");
+}`
+).join("\n");

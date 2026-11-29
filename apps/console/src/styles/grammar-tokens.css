@@ -23,7 +23,10 @@
    only numbers left in grammar.css.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+@import "../../../../reference-implementation/vendor/brand/styles/tokens/approval-type.css";
+
 :root {
+  --font-sans: var(--approval-font-family);
   /* ─── Tier 1: the scale ──────────────────────────────────────────────── */
   --scale-1: 1px;
   --scale-2: 2px;
@@ -45,13 +48,9 @@
   --scale-44: 44px;
   --scale-56: 56px;
   --scale-64: 64px;
-  --type-13: 13px;
-  --type-14: 14px;
-  --type-15: 15px;
   --type-16: 16px;
   --wght-400: 400;
   --wght-500: 500;
-  --wght-600: 600;
   --measure-7: 7rem;
   --measure-22: 22rem;
   --measure-28: 28rem;
@@ -92,21 +91,21 @@
   --pad-sticky-end: var(--scale-16);
   --prose-head-gap: var(--scale-20);
   /* Type: sizes, line heights, weights. */
-  --text-row: var(--type-15);
-  --text-second: var(--type-13);
-  --text-label: var(--type-13);
-  --text-crumb: var(--type-13);
-  --text-intro: var(--type-15);
+  --text-row: var(--approval-row-size);
+  --text-second: var(--approval-meta-size);
+  --text-label: var(--approval-meta-size);
+  --text-crumb: var(--approval-meta-size);
+  --text-intro: var(--approval-row-size);
   --text-state: var(--type-16);
-  --leading-second: var(--scale-20);
-  --leading-row: var(--scale-22);
+  --leading-second: var(--approval-meta-leading);
+  --leading-row: var(--approval-row-leading);
   --leading-state: var(--scale-24);
-  --leading-title: 1.2;
+  --leading-title: var(--approval-title-leading);
   --weight-plain: var(--wght-400);
   --weight-name: var(--wght-500);
   --weight-label: var(--wght-500);
   --weight-emphasis: var(--wght-500);
-  --weight-title: var(--wght-600);
+  --weight-title: var(--approval-title-weight);
   --title-tracking: var(--tracking-tight);
   --underline-offset: var(--scale-4);
   --underline-offset-tight: var(--scale-3);
@@ -115,10 +114,10 @@
   --button-large: var(--scale-44);
   --button-pad: var(--scale-14);
   --button-large-pad: var(--scale-18);
-  --text-button: var(--type-14);
-  --text-button-large: var(--type-15);
-  --weight-button: var(--wght-500);
-  --weight-button-large: var(--wght-600);
+  --text-button: var(--approval-control-size);
+  --text-button-large: var(--approval-action-size);
+  --weight-button: var(--approval-control-weight);
+  --weight-button-large: var(--approval-action-weight);
   --chip: var(--scale-32);
   --chip-pad: var(--scale-12);
   /* Forms: one field height; the control's inner space. */

@@ -6,6 +6,11 @@
 /* The hosted consent page has no console shell, so it pads itself with the shell's own page margin
    (GRAMMAR.md 1); the TaskPage inside owns the head, the width and the spacing. */
 .page {
+  --text-title: var(--approval-title-size);
+  --text-small: var(--approval-meta-size);
+  --text-small--line-height: var(--approval-meta-leading);
+  --text-body: var(--approval-row-size);
+  --text-body--line-height: var(--approval-row-leading);
   width: 100%;
   margin: 0 auto;
   padding: 28px var(--page-margin, 16px) 56px;
@@ -553,8 +558,9 @@
 .page :global(.rr-g-page__body) { gap: 24px; }
 .page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; margin: 0 auto; max-width: 720px; padding: 12px 16px; z-index: 10; }
 .page :global(.rr-g-page__head) { gap: 8px; }
-.page :global(.rr-g-page__title) { font-size: 24px; }
-.page :global(.pdpp-caption) { font-size: 13px; }
+/* Keep approval type roles above the primitive sheet when Next loads it later. */
+.page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
+.page :global(.pdpp-btn--lg) { font-size: var(--approval-action-size); font-weight: var(--approval-action-weight); }
 .page :global(input:not([type=checkbox])) { min-height: 44px; }
 .page :global(summary), .page :global(button), .page :global(a) { min-height: 44px; }
 .page :global(summary), .page :global(a) { align-content: center; }

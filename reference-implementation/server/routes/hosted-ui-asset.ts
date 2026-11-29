@@ -24,8 +24,8 @@
 // Auth posture: none. The original route is unauthenticated — it returns a
 // static stylesheet with no user data. This adapter owns Express plumbing only.
 
-import { HOSTED_UI_FONTS } from "../hosted-ui-fonts.ts";
 import { HOSTED_UI_CSS, HOSTED_UI_CSS_PATH } from "../hosted-ui.ts";
+import { HOSTED_UI_FONTS } from "../hosted-ui-fonts.ts";
 import type { RouteArg } from "./_route-contract.ts";
 
 interface RouteResponse {
