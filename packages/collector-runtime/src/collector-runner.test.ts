@@ -8374,18 +8374,28 @@ test("drainCollectorOutbox waits for checkpoint blocked by delayed predecessor",
   outbox.close();
 });
 
-async function waitForFile(path: string, budgetMs: number): Promise<string> {
-  const deadline = Date.now() + budgetMs;
-  for (;;) {
-    try {
-      return await readFile(path, "utf8");
-    } catch {
-      if (Date.now() > deadline) {
-        throw new Error(`fixture never wrote ${path}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForFile(path: string, budgetMs: number, deadline = Date.now() + budgetMs): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (Date.now() > deadline) {
+      throw new Error(`fixture never wrote ${path}`, { cause: error });
     }
+    await delay(25);
+    return waitForFile(path, budgetMs, deadline);
   }
+}
+
+async function waitForExit(pid: number, deadline: number): Promise<void> {
+  if (!processIsAlive(pid) || Date.now() > deadline) {
+    return;
+  }
+  await delay(50);
+  return waitForExit(pid, deadline);
 }
 
 function processIsAlive(pid: number): boolean {
@@ -8439,7 +8449,8 @@ test("cancelling a run force-stops a connector that ignores SIGTERM", async () =
     });
     const settled = run.then(
       () => "resolved",
-      (error: unknown) => (error instanceof Error && error.name === "AbortError" ? "aborted" : `rejected: ${String(error)}`)
+      (error: unknown) =>
+        error instanceof Error && error.name === "AbortError" ? "aborted" : `rejected: ${String(error)}`
     );
     const pid = Number(await waitForFile(pidFile, 10_000));
     controller.abort();
@@ -8482,10 +8493,7 @@ test("unreadable connector output stops a connector that ignores SIGTERM", async
       /failed to start or stream output/
     );
     const pid = Number(await waitForFile(pidFile, 10_000));
-    const deadline = Date.now() + 10_000;
-    while (processIsAlive(pid) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await waitForExit(pid, Date.now() + 10_000);
     assert.equal(processIsAlive(pid), false, "the connector process must not outlive the failed run");
   } finally {
     await harness.close();
