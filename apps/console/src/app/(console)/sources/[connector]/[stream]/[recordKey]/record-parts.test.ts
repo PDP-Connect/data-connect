@@ -250,3 +250,16 @@ test("each same-stream relation retains its own expansion and cardinality", () =
 	assert.deepEqual(granted[0]?.rows, [archived]);
 	assert.deepEqual(granted[1]?.texts, ["Hi!"]);
 });
+
+test("a confirmed empty attachments expansion has no link, while unavailable evidence keeps a fallback", () => {
+  const links = [{stream:"attachments", relation:"files", href:"/a"}];
+  assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:false, total:0}})[0]?.fallback, false);
+  assert.equal(presentRecordParts(links, capabilities, {})[0]?.fallback, true);
+  assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:true}})[0]?.fallback, true);
+});
+
+test("a positive attachment total keeps the full-list link even when no preview rows were returned", () => {
+  const part = presentRecordParts([{stream:"attachments",relation:"files",href:"/a"}],capabilities,{files:{data:[],total:3,has_more:false}})[0];
+  assert.equal(part?.fallback,true);
+  assert.equal(part?.href,"/a");
+});

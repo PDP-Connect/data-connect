@@ -83,7 +83,7 @@ export function presentRecordParts(
 			...link,
 			texts,
 			rows: rows.slice(0, 5),
-			fallback: !value || !records.length,
+			fallback: !value || (!records.length && (Boolean(list?.has_more) || total > 0)),
 			allLabel:
 				rows.length > 5 || list?.has_more
 					? list?.has_more && list.total === undefined

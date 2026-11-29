@@ -45,7 +45,7 @@ export function HistoryRuns({
     const source = sources.find(source => source.id === row.connection_id)
     const outcome =
       row.outcome === "finished"
-        ? copiedRecords(row.records)
+        ? copiedRecords(row.records).replace(/^c/, "C")
         : row.outcome === "failed"
           ? resolveSyncCause(
               row.evidence ?? { reason: row.cause },

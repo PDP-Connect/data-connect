@@ -11,8 +11,10 @@
  * connection is never told to "log in again".
  */
 
+import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
+export { recentSyncsFilterHref } from "./history-source-filter.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
-import { Band, BandCell, Caption, type ConnectorIconLike, IcPopover, IcPopoverPopup, IcPopoverTrigger, IcTimestamp, KV, KVRow, Rhythm, Table, TableCell, TableHeader, TableHeaderRow } from "@pdpp/brand-react";
+import { Band, BandCell, Caption, type ConnectorIconLike, IcTimestamp, KV, KVRow, Rhythm, Table, TableCell, TableHeader, TableHeaderRow } from "@pdpp/brand-react";
 import { formatCoverageAxis, humanizeFieldLabel } from "@pdpp/display";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { ReactNode } from "react";
@@ -34,11 +36,6 @@ import type {
 } from "./syncs-model.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 
-/** One filterable/pageable option for a recent-syncs filter control. */
-interface RecentSyncsFilterOption {
-  label: string;
-  value: string;
-}
 
 type ConnectorIconMap = Readonly<Record<string, ConnectorIconLike | null | undefined>>;
 
@@ -65,19 +62,7 @@ export interface RecentSyncsPaging {
   statusOptions: readonly RecentSyncsFilterOption[];
 }
 
-const RECENT_SYNCS_PATH = "/syncs";
 const RECENT_SYNCS_PAGER_OWNED_KEYS = new Set(["run_cursor"]);
-
-function recentSyncsHref(
-  params: Readonly<Record<string, string | undefined>>,
-  overrides: Record<string, string | undefined>
-): string {
-  const merged: Record<string, string | undefined> = { ...params, ...overrides };
-  const qs = Object.entries(merged)
-    .flatMap(([k, v]) => (v === undefined || v === "" ? [] : [`${encodeURIComponent(k)}=${encodeURIComponent(v)}`]))
-    .join("&");
-  return qs ? `${RECENT_SYNCS_PATH}?${qs}` : RECENT_SYNCS_PATH;
-}
 
 const SYNC_COLS = "minmax(0,1.4fr) minmax(0,1.2fr)";
 
@@ -399,13 +384,6 @@ function RecentSyncRow({
  * one client-side would only reorder the current page and read as a whole-feed
  * sort, so the list stays newest-first — the one order the feed guarantees.
  */
-export function recentSyncsFilterHref(
-  params: Readonly<Record<string, string | undefined>>,
-  name: "connector_id" | "status",
-  value: string
-): string {
-  return recentSyncsHref(params, { [name]: value === "" ? undefined : value, run_cursor: undefined });
-}
 
 function RecentSyncsFilters({ paging }: { paging: RecentSyncsPaging }) {
   const status = paging.params.status ?? "";
@@ -444,55 +422,6 @@ function RecentSyncsFilters({ paging }: { paging: RecentSyncsPaging }) {
   );
 }
 
-function RecentSyncsFilterPopover({
-  currentValue,
-  label,
-  name,
-  options,
-  params,
-}: {
-  currentValue: string;
-  label: string;
-  name: "connector_id" | "status";
-  options: readonly RecentSyncsFilterOption[];
-  params: Readonly<Record<string, string | undefined>>;
-}) {
-  const selectedLabel = options.find((option) => option.value === currentValue)?.label ?? label;
-  return (
-    <IcPopover>
-      <IcPopoverTrigger
-        aria-label={`${label}: ${selectedLabel}`}
-        className="rr-g-chip"
-        type="button"
-      >
-        <span className="truncate">{selectedLabel}</span>
-        <span aria-hidden="true" className="text-muted-foreground">⌄</span>
-      </IcPopoverTrigger>
-      <IcPopoverPopup
-        aria-label={`Filter by ${label.toLowerCase()}`}
-        className="max-h-[min(24rem,calc(100vh-2rem))] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto p-2"
-      >
-        <ul>
-          {options.map((option) => {
-            const selected = option.value === currentValue;
-            return (
-              <li key={option.value}>
-                <a
-                  aria-current={selected ? "true" : undefined}
-                  className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-[14px] text-foreground hover:bg-muted"
-                  href={recentSyncsFilterHref(params, name, option.value)}
-                >
-                  <span aria-hidden="true" className="w-4 shrink-0 text-center">{selected ? "✓" : ""}</span>
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
-                </a>
-              </li>
-            );
-          })}
-        </ul>
-      </IcPopoverPopup>
-    </IcPopover>
-  );
-}
 
 function RecentSyncsPager({ paging }: { paging: RecentSyncsPaging }) {
   if (!(paging.hasMore || paging.isPaged)) {

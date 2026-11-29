@@ -103,7 +103,7 @@ test("history filters show the applied values on compact keyboard popovers", asy
   // GRAMMAR.md 5: a filter is a chip (32px, one height; its press area is the 44px hit area), and
   // grammar.css keeps a chip inside the screen (button.rr-g-chip: max-width 100%).
   assert.equal(sourceTrigger.className, "rr-g-chip");
-  const view = await readFile(new URL("syncs-view.tsx", import.meta.url), "utf8");
+  const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
   assert.match(view, /IcPopoverPopup[\s\S]{0,120}className="max-h-\[min\(24rem,calc\(100vh-2rem\)\)\] w-\[min\(20rem,calc\(100vw-2rem\)\)\]/);
 });
 
@@ -129,13 +129,41 @@ test("filter options are links that apply at once, so a portaled popup cannot dr
     recentSyncsFilterHref(params, "connector_id", "github"),
     "/syncs?connector_id=github&page_cursor=p2&status=failed"
   );
-  const view = await readFile(new URL("syncs-view.tsx", import.meta.url), "utf8");
+  const view = await readFile(new URL("history-source-filter.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(view, /type="radio"/);
-  assert.match(view, /href=\{recentSyncsFilterHref\(params, name, option\.value\)\}/);
+  assert.match(view, /recentSyncsFilterHref\(params, name as "connector_id" \| "status", option\.value\)/);
 });
 
 test("failed History reads use a plain retry sentence without a technical fold", async () => {
   const source = await readFile(new URL("page.tsx", import.meta.url), "utf8");
   assert.match(source, /This could not be loaded\.[\s\S]*?Try again/);
   assert.doesNotMatch(source, /<details/);
+});
+
+test("selected filter rows expose current state on their link", async () => {
+  const {Row} = await import("../components/row.tsx");
+  const html = renderToStaticMarkup(React.createElement(Row, {href:"/syncs?connection_id=chosen",name:"Chosen", "aria-current":"true"}));
+  assert.match(html, /<a[^>]*aria-current="true"/);
+});
+
+test("source options keep date and problems while clearing paging, with current state on the selected link", async () => {
+  const {RecentSyncsFilterPopover}=await import("./history-source-filter.tsx");
+  const tree=RecentSyncsFilterPopover({path:"/syncs",currentValue:"chosen",label:"Data source",name:"connection_id",options:[{value:"",label:"All data sources"},{value:"chosen",label:"Chosen"},{value:"other",label:"Other"}],params:{connection_id:"chosen",date:"2026-11-29",only_problems:"true",before:"2026-11-20",cursor:"old"}});
+  // Render the real popup children directly: the closed portal is absent from SSR output.
+  const popup=React.Children.toArray(tree.props.children)[1] as React.ReactElement<{children:React.ReactNode}>;
+  const dom=new JSDOM(renderToStaticMarkup(popup.props.children));
+  try {
+    const links=Array.from(dom.window.document.querySelectorAll("a"));
+    assert.equal(links.length,3);
+    for(const [index,expected] of ["","chosen","other"].entries()) {
+      const link=links[index]!;
+      const url=new URL(link.getAttribute("href")!,"https://console.example");
+      assert.equal(url.searchParams.get("connection_id"),expected||null);
+      assert.equal(url.searchParams.get("date"),"2026-11-29");
+      assert.equal(url.searchParams.get("only_problems"),"true");
+      assert.equal(url.searchParams.has("before"),false);
+      assert.equal(url.searchParams.has("cursor"),false);
+      assert.equal(link.getAttribute("aria-current"),expected==="chosen"?"true":null);
+    }
+  } finally {dom.window.close();}
 });

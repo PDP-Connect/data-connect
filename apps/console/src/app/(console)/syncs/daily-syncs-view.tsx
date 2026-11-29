@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 import { HistoryDateFilter } from "./history-date-filter.tsx";
 import { HistoryRuns } from "./history-runs.tsx";
 import type { SyncEntry } from "../lib/ref-client.ts";
@@ -100,7 +101,8 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
   return <ListPage title="Sync history">
     {sources.length ? <HistoryFilters path="/syncs">
       {demo ? <input name="demo" type="hidden" value={demo} /> : null}
-      <select aria-label="Data source" className="rr-x-datechip__trigger" defaultValue={params.connection_id ?? ""} name="connection_id"><option value="">All data sources</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
+      <input name="connection_id" type="hidden" value={params.connection_id ?? ""} />
+      <RecentSyncsFilterPopover path="/syncs" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source=>({value:source.id,label:source.name}))]} params={params} />
       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
     </HistoryFilters> : null}
     {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/syncs/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/syncs/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/syncs/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">Needs you to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${startedAgo(row.at)}`}</StateMark>} />)}</RowGroup> : null}
