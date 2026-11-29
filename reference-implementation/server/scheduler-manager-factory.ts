@@ -49,7 +49,9 @@ import {
   resolveWebPushConfig,
 } from "./web-push-notifications.ts";
 
-const SURFACE_UNAVAILABLE_HANDLE_STATUSES = Object.freeze([
+// Handle statuses with which `controller.runNow` returns without starting a run.
+const NO_START_HANDLE_STATUSES = Object.freeze([
+  "not_started",
   "run_browser_surface_queued",
   "browser_surface_probe_failed",
   "browser_surface_lost",
@@ -76,6 +78,7 @@ interface Controller {
   runNow: (
     connectorId: string,
     options: {
+      beforeStart: () => Promise<boolean>;
       connectorInstanceId: string;
       ownerSubjectId: string;
       ownerToken: string;
@@ -551,6 +554,7 @@ export function createRunManagedConnectorViaController(
       return null;
     }
     const handle = await controller.runNow(connectorId, {
+      beforeStart: opts.beforeStart,
       connectorInstanceId: opts.connectorInstanceId,
       ownerSubjectId: opts.ownerSubjectId,
       ownerToken: opts.ownerToken,
@@ -560,10 +564,10 @@ export function createRunManagedConnectorViaController(
       ...(opts.rsUrl === undefined ? {} : { rsUrl: opts.rsUrl }),
       ...(opts.referenceBaseUrl === undefined ? {} : { referenceBaseUrl: opts.referenceBaseUrl }),
     });
-    // Early-exit statuses (browser_surface_queued, surface_failed, etc.)
-    // mean no run was started — return the handle as-is for the scheduler's
-    // surface-unavailable skip path.
-    if (handle.status && SURFACE_UNAVAILABLE_HANDLE_STATUSES.includes(handle.status)) {
+    // Early-exit statuses (not_started, browser_surface_queued, surface_failed,
+    // etc.) mean no run was started — return the handle as-is for the
+    // scheduler's no-start path.
+    if (handle.status && NO_START_HANDLE_STATUSES.includes(handle.status)) {
       return handle as Awaited<ReturnType<NonNullable<SchedulerOptions["runManagedConnectorViaController"]>>>;
     }
     // From here the run exists: whatever ends it is the outcome of an attempt.

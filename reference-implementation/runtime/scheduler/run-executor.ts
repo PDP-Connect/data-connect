@@ -1498,6 +1498,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
         runNowResult = await via(connectorId, {
+          beforeStart: options.stillAdmitted,
           connectorInstanceId,
           onStarted: () => {
             runStarted = true;
@@ -1533,9 +1534,21 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (runNowResult === null) {
         return null;
       }
+      // The controller refused the run at its final admission: nothing started.
+      if (runNowResult.status === "not_started") {
+        return MANAGED_DISPATCH_DROPPED;
+      }
 
-      // Startup failure is actionable; capacity waits below remain skips.
-      if (runNowResult.status === "surface_failed") {
+      // Startup failure is actionable; capacity waits below remain skips. Either
+      // way no run was started, so recording it needs the dispatch to be valid.
+      const surfaceFailed = runNowResult.status === "surface_failed";
+      if (
+        (surfaceFailed || BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) &&
+        !(await options.stillAdmitted())
+      ) {
+        return MANAGED_DISPATCH_DROPPED;
+      }
+      if (surfaceFailed) {
         const failure = runNowResult.browser_surface_failure;
         persistLastRunTime(connectorId, connectorInstanceId, Date.now());
         return recordAndNotifyDurably({
@@ -1547,12 +1560,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         });
       }
 
-      if (runNowResult.status && BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
-        // No run was started (see `BROWSER_SURFACE_UNAVAILABLE_STATUSES`): the
-        // skip is a side effect of the dispatch and needs it to be valid still.
-        if (!(await options.stillAdmitted())) {
-          return MANAGED_DISPATCH_DROPPED;
-        }
+      if (BROWSER_SURFACE_UNAVAILABLE_STATUSES.has(runNowResult.status)) {
         return recordAndNotify(
           buildBrowserSurfaceUnavailableSkip(connectorId, runNowResult.status, connectorInstanceId)
         );

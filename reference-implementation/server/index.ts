@@ -10022,6 +10022,7 @@ export function createReferenceSchedulerManager({
             return null;
           }
           const handle = await controller.runNow(connectorId, {
+            beforeStart: opts.beforeStart,
             connectorInstanceId: opts.connectorInstanceId,
             ownerSubjectId: opts.ownerSubjectId,
             ownerToken: opts.ownerToken,
@@ -10031,6 +10032,7 @@ export function createReferenceSchedulerManager({
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
           const surfaceUnavailableStatuses = new Set([
+            "not_started",
             "run_browser_surface_queued",
             "browser_surface_probe_failed",
             "browser_surface_lost",

@@ -530,6 +530,7 @@ test("managed run adapter carries the connector error code and commit status of 
   });
   assert.ok(runner);
   const result = await runner(CONNECTOR_ID, {
+    beforeStart: () => Promise.resolve(true),
     connectorInstanceId: CONNECTOR_ID,
     ownerSubjectId: "owner",
     ownerToken: "owner-token",

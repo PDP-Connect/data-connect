@@ -394,8 +394,9 @@ export type DispatchEscalationHandler = (
  * handle that `controller.runNow` returns immediately.
  *
  * Early-exit statuses (browser_surface_queued, browser_surface_probe_failed,
- * browser_surface_lost, surface_failed) are returned without awaiting, since
- * no run was started and there is nothing to await.
+ * browser_surface_lost, surface_failed, not_started) are returned without
+ * awaiting, since no run was started and there is nothing to await.
+ * `not_started` means `beforeStart` refused the run.
  *
  * Returning null signals that this connector is not managed; launchRun falls
  * through to the direct runConnector path unchanged.
@@ -421,6 +422,13 @@ interface ManagedConnectorRun {
 export type RunManagedConnectorViaController = (
   connectorId: string,
   opts: {
+    /**
+     * Final admission of this automatic dispatch (scheduler not stopped, schedule
+     * still enabled). The adapter passes it to `controller.runNow`, which awaits
+     * it after its own preparation, immediately before the run is created and
+     * again before the connector launches; a refusal returns `not_started`.
+     */
+    beforeStart: () => Promise<boolean>;
     connectorInstanceId: string;
     /**
      * The adapter calls this once `controller.runNow` has started a run, before it

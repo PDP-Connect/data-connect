@@ -275,6 +275,15 @@ export interface ActiveRun {
 export type RunAdmission = "collection" | "setup" | "browser_enrollment";
 
 export interface RunNowOptions {
+  /**
+   * Final admission of an automatic run, owned by the caller (the scheduler).
+   * `runNow` awaits it after its last preparation step, immediately before the
+   * run's first side effect (the active-run row), and again immediately before
+   * the connector launches. When it resolves false nothing is created or
+   * launched and `runNow` returns `status: "not_started"`. Manual runs never
+   * set it.
+   */
+  beforeStart?: () => Promise<boolean>;
   connectorInstanceId?: string;
   /**
    * Explicit force-override: bypass provider-pressure cooldown for this run.
@@ -334,7 +343,8 @@ export interface RunNowResult {
    */
   readonly browser_surface_failure?: { readonly code: string; readonly message: string };
   readonly run_id: string;
-  readonly status?: "started" | BrowserSurfaceProjection["browser_surface_status"];
+  /** `"not_started"`: the caller's `beforeStart` refused the run; nothing was created. */
+  readonly status?: "started" | "not_started" | BrowserSurfaceProjection["browser_surface_status"];
   readonly trace_id: string;
   readonly trigger_kind?: RunTriggerKind;
 }
@@ -4486,6 +4496,14 @@ export function createController(opts: ControllerOptions = {}): Controller {
     );
     const ownerToken = options.ownerToken || (await issueRuntimeOwnerToken(runOwnerSubjectId));
 
+    // Every await above is a gap in which the caller may have withdrawn an
+    // automatic run (scheduler stopped, schedule disabled). This is the last
+    // point before the run leaves any trace.
+    const notStarted: RunNowResult = { run_id: runId, status: "not_started", trace_id: traceContext.trace_id };
+    if (options.beforeStart && !(await options.beforeStart())) {
+      return notStarted;
+    }
+
     // Manual owner gestures clear any pending human-attention flag so the
     // scheduler can resume after the owner resolves the issue. Webhook
     // triggers are external automation and must not silently clear this gate.
@@ -4536,9 +4554,16 @@ export function createController(opts: ControllerOptions = {}): Controller {
       }
       browserSurfaceLease = acquireResult.lease;
       browserSurfaceEnv = acquireResult.env;
+      // Recording the active run and acquiring a browser surface both await, so
+      // admission is checked once more immediately before the launch. A refusal
+      // releases what this run holds and launches nothing.
+      if (options.beforeStart && !(await options.beforeStart())) {
+        await finalizeRunCleanup({ browserSurfaceLease, connectorId, connectorInstanceId, key, runId, traceContext });
+        return notStarted;
+      }
     } catch (err) {
       await finalizeRunCleanup({
-        browserSurfaceLease: null,
+        browserSurfaceLease,
         connectorId,
         connectorInstanceId,
         key,

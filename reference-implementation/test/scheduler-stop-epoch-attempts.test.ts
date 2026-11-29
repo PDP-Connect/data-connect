@@ -649,9 +649,15 @@ interface NoStartOutcome {
 const NO_START_OUTCOMES: readonly NoStartOutcome[] = [
   {
     name: "a surface-unavailable status",
-    recorded: /^browser_surface_unavailable: surface_failed$/,
-    settle: () => ({ run_id: "run_none", status: "surface_failed", trace_id: "trace" }),
+    recorded: /^browser_surface_unavailable: waiting_for_browser_surface$/,
+    settle: () => ({ run_id: "run_none", status: "waiting_for_browser_surface", trace_id: "trace" }),
     stamps: false,
+  },
+  {
+    name: "a surface start failure",
+    recorded: /^browser_surface_failed: surface_failed$/,
+    settle: () => ({ run_id: "run_none", status: "surface_failed", trace_id: "trace" }),
+    stamps: true,
   },
   {
     name: "a run_already_active rejection",
