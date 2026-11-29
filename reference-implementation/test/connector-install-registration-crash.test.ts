@@ -56,7 +56,7 @@ import {
   createConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
-import { installTransactionPrefix } from "../server/connector-install/root-swap.ts";
+import { repairBackupOf } from "../server/connector-install/root-swap.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { reconcilePolyfillManifests } from "../server/polyfill-manifest-reconcile.ts";
 import { listPendingRecordDerivedRepairs, runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
@@ -777,7 +777,7 @@ test("a root moved aside by a killed repair is restored before a retry, so a fai
   await withSandbox(async ({ dataDir, dbPath }) => {
     await initDb(dbPath);
     const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
-    const transaction = join(dataDir, "connectors", "gmail", `${installTransactionPrefix(first.root)}abc123`);
+    const transaction = repairBackupOf(first.root);
     mkdirSync(transaction);
     renameSync(first.root, join(transaction, "previous"));
 
@@ -794,3 +794,71 @@ test("a root moved aside by a killed repair is restored before a retry, so a fai
     assert.equal((await agreement()).agree, true);
   });
 });
+
+// A kill after the replacement was published leaves the old root in the repair backup while the new
+// root verifies. The backup is redundant bytes and must not outlive the next install.
+test("a repair backup left by a repair killed after its publish is removed by the next install", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    const backup = repairBackupOf(first.root);
+    mkdirSync(join(backup, "previous"), { recursive: true });
+    writeFileSync(join(backup, "previous", "stale.txt"), "stale");
+
+    const installed = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+
+    assert.equal(executableOf(installed.root), "export {};\n");
+    assert.deepEqual(installLeftovers(dataDir), [], "the stale backup is gone");
+    assert.equal((await agreement()).agree, true);
+  });
+});
+
+// The next repair of a root replaces a backup an earlier killed repair left, so only one ever exists.
+test("a repair replaces the backup of a repair killed earlier instead of adding a second", async () => {
+  await withSandbox(async ({ dataDir, dbPath }) => {
+    await initDb(dbPath);
+    const first = await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+    mkdirSync(join(repairBackupOf(first.root), "previous"), { recursive: true });
+    writeFileSync(join(first.root, "dist", "collection-profile.mjs"), CORRUPTED_EXECUTABLE);
+
+    await installService(dataDir).install("gmail", GMAIL_INSTALL_DIGEST);
+
+    assert.equal(executableOf(first.root), "export {};\n", "the root was repaired");
+    assert.deepEqual(installLeftovers(dataDir), [], "no backup remains");
+  });
+});
+
+// Windows refuses to delete a folder with a file open in it (EPERM, EBUSY). The install must say so,
+// not report an "already exists" error the owner cannot act on.
+for (const code of ["EPERM", "EBUSY"]) {
+  test(`an orphan root that cannot be removed (${code}) is reported with its folder and cause`, async () => {
+    await withSandbox(async ({ dataDir, dbPath }) => {
+      await killChildAt(CHILD, "connector-install:after-publish", {
+        args: [dbPath, dataDir, "install"],
+        env: { PDPP_DATA_DIR: dataDir },
+      });
+      await initDb(dbPath);
+      const realRm = fs.rmSync;
+      fs.rmSync = (() => {
+        throw Object.assign(new Error(`${code}: resource busy or locked, rmdir`), { code });
+      }) as typeof fs.rmSync;
+      syncBuiltinESMExports();
+      let failure: unknown;
+      try {
+        failure = await installService(dataDir)
+          .install("gmail", GMAIL_INSTALL_DIGEST)
+          .then(
+            () => assert.fail("the install should fail"),
+            (error: unknown) => error
+          );
+      } finally {
+        fs.rmSync = realRm;
+        syncBuiltinESMExports();
+      }
+      const message = failure instanceof Error ? failure.message : String(failure);
+      assert.match(message, /Could not remove the folder .*gmail/);
+      assert.ok(message.includes(code), "the cause is named");
+      assert.doesNotMatch(message, /already exists/);
+    });
+  });
+}

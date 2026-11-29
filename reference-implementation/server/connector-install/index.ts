@@ -41,7 +41,13 @@ import {
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
-import { installTransactionPrefix, replaceRoot, restoreAbandonedRoot } from "./root-swap.ts";
+import {
+  discardRepairBackup,
+  installTransactionPrefix,
+  removeFolderOrExplain,
+  replaceRoot,
+  restoreAbandonedRoot,
+} from "./root-swap.ts";
 import {
   checkConfinedFile,
   createFileLocalConnectorSourceStore,
@@ -420,10 +426,11 @@ function removePublishedRootSafely(root: string, dataDir: string, connectorId: s
   }
   try {
     assertNoSymlinkComponents(root);
-    rmSync(root, { force: true, recursive: true });
   } catch {
     // Never follow a path that became symlinked while compensating a failed install.
+    return;
   }
+  removeFolderOrExplain(root);
 }
 
 function assertStoredRecordMetadata(active: ConnectorInstallRecord): void {
@@ -1023,7 +1030,13 @@ async function publishStaged(
     const record = { ...staged, root: options.root };
     return await activateVerifiedRecord({ ...options, previousActive: options.existing, record });
   } catch (error) {
-    removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
+    try {
+      removePublishedRootSafely(options.root, options.dataDir, options.connectorId, options.entry.digest);
+    } catch (removeError) {
+      const removal = removeError instanceof Error ? removeError.message : String(removeError);
+      const original = error instanceof Error ? error.message : String(error);
+      throw new Error(`${original}; ${removal}`, { cause: error });
+    }
     throw error;
   }
 }
@@ -1216,15 +1229,17 @@ export function createConnectorInstallService(options: {
           throw new Error("Connector digest root already exists without a matching active record.");
         }
         if ((await inspectActiveConnector(store, connectorId)).status === "active") {
+          discardRepairBackup(root);
           return await activateVerifiedRecord({ ...publication, previousActive: existing, record: existing });
         }
         // The recorded root no longer verifies. It is set aside only once the replacement is staged.
         try {
           assertNoSymlinkComponents(root);
         } catch (error) {
-          throw new Error("Connector digest root already exists without a matching active record.", {
-            cause: error,
-          });
+          throw new Error(
+            `The connector folder ${root} is a symbolic link, which the installer will not delete. Remove the link by hand, then install again.`,
+            { cause: error }
+          );
         }
         return await withStagedArtifact(publication, (staged) =>
           replaceRoot(root, () => publishStaged(staged, publication))

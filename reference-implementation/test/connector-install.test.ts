@@ -787,7 +787,7 @@ test("reinstall refuses to replace a symlinked active digest root", async () => 
     symlinkSync(outsideDir, active.root, "dir");
 
     assert.deepEqual(await service.status(), []);
-    await assert.rejects(() => service.install("github", digest), /already exists without a matching active record/);
+    await assert.rejects(() => service.install("github", digest), /symbolic link.*Remove the link by hand/);
     assert.deepEqual(readdirSync(outsideDir), []);
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
