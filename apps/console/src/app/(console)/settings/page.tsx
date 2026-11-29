@@ -48,20 +48,22 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         <RowGroup label="Access and alerts">
           {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
           <Row href="/settings/sign-in" name="Password and sign-in" second={signInWords} />
-          <Row href="/deployment/tokens" name="Tokens for scripts and tools" second={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
+          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
         <RowGroup label="Updates">
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
-        </RowGroup>
-        <RowGroup label="Advanced" note="For scripts, other devices, and people who run DataConnect on a server.">
-          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
-          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : summary.collectors ? `${summary.collectors} sending` : "None sending"} />
-          <Row href="/event-subscriptions" name="Webhooks" second={summary.webhooks === null ? "Could not check" : summary.webhooks ? String(summary.webhooks) : "None"} />
-          <Row href="/deployment" name="Server" second="Checks that DataConnect itself is working" />
-          <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
           <DeveloperModeSetting />
+        </RowGroup>
+        <RowGroup label="Tools and integrations">
+          <Row href="/deployment/tokens" name="Tokens for scripts and tools" second={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
+          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : summary.collectors ? `${summary.collectors} sending` : "None sending"} />
+          <Row href="/event-subscriptions" name="Webhooks" second={<>Event notices sent to apps · {summary.webhooks === null ? "Could not check" : summary.webhooks ? String(summary.webhooks) : "None"}</>} />
+          <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
+        </RowGroup>
+        <RowGroup label="Help and checks">
+          <Row href="/deployment" name="Server checks" second="Checks that DataConnect itself is working" />
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

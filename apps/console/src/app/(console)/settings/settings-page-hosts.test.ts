@@ -127,7 +127,7 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and links to access tokens", async () => {
   const html = await render(true)
-  const order = ["Remote access", "Password and sign-in", "Tokens for scripts and tools", "Notifications", "Updates", "Advanced", "This computer", "About"]
+  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Tools and integrations", "Tokens for scripts and tools", "Help and checks", "This computer", "About"]
   // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))

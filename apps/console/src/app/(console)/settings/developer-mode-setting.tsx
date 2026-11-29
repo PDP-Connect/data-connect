@@ -31,7 +31,7 @@ export function DeveloperModeSetting() {
       }
       htmlFor="developer-mode-switch"
       id="developer-mode"
-      name="Show data sources that are still being built"
+      name="Experimental data sources"
       second="This shows in-development data sources on Add a data source. It is stored in this browser and is off by default."
     />
   )

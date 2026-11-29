@@ -359,7 +359,7 @@ export default async function DeploymentTokensPage({
         intro="For scripts and tools that read your data without signing in."
         title="Tokens for scripts and tools"
         trail={[
-          { href: "/deployment", label: "Server" },
+          { href: "/deployment", label: "Server checks" },
           { label: "Tokens for scripts and tools" },
         ]}
       >

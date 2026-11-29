@@ -96,13 +96,13 @@ test("at zero the code and link are gone and the panel says to make a new one", 
 test("the settings page shows the section whenever owner sessions are shown", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8")
   const sessions = page.indexOf("{ownerSessions.enabled ? (")
-  const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('label="Advanced"'))
+  const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('label="Access and alerts"'))
   assert.ok(sessions >= 0 && pairing > sessions)
   const gate = page.slice(page.lastIndexOf("{ownerSessions.enabled ? (", pairing), pairing)
   assert.match(gate, /ownerSessions\.enabled/)
   assert.match(page, /<DesktopPairingSetting \/>/)
   // Brief settings-pages, decision 1: desktop pairing stays within the Sign-in section.
-  assert.match(page, /label="Advanced"[\s\S]*?<DesktopPairingSetting/)
+  assert.match(page, /label="Access and alerts"[\s\S]*?<DesktopPairingSetting/)
 })
 
 test("the pairing action stays a server-only module and the setting a client module", async () => {
