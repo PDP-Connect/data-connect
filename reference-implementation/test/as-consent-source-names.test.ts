@@ -599,7 +599,7 @@ test("default frozen continuous review distinguishes omitted, null and dated exp
 	}
 });
 
-test("default legacy continuous review retains its explicit no-expiry warning", async () => {
+test("default legacy continuous request does not infer a known expiry", async () => {
 	const pending = structuredClone(SINGLE_PENDING);
 	assert.ok(pending.request.selection);
 	pending.request.selection.access_mode = "continuous";
@@ -615,8 +615,8 @@ test("default legacy continuous review retains its explicit no-expiry warning", 
 	assert.match(duration, /class="hosted-ui-warning"/);
 	assert.match(duration, /<span aria-hidden="true">!<\/span>/);
 	assert.match(duration, /This app can keep reading your records/);
-	assert.match(duration, /no explicit expiry/i);
-	assert.match(duration, /until you remove it/);
+	assert.doesNotMatch(duration, /no explicit expiry/i);
+	assert.doesNotMatch(duration, /until you remove it/);
 });
 
 test("default frozen source label requires an exact declaration on storage hits and scanned matches", async () => {
@@ -716,3 +716,12 @@ test("a manifest names a frozen source only when both id and kind match", async 
    assert.deepEqual(names,["Spotify"]);
   }
  });
+
+test("legacy continuous requests do not promise an unknown expiry", async () => {
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const pending=structuredClone(SINGLE_PENDING);
+ pending.request.selection!.access_mode="continuous";
+ const html=renderPendingGrantConsentHtml(pending,"request-uri",null,"csrf","DataConnect",consentUi);
+ assert.doesNotMatch(html,/until you remove it/);
+ assert.match(html,/Ongoing access/);
+});
