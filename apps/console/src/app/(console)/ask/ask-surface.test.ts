@@ -232,7 +232,7 @@ test("a question goes through the real console MCP handler and the answer shows 
 		ui.container.querySelector('[data-ask-step="search"]'),
 		"the search step is shown",
 	);
-	const rows = [...ui.container.querySelectorAll("a")].map(
+	const rows = [...ui.container.querySelectorAll("button[aria-haspopup]")].map(
 		(a) => a.textContent ?? "",
 	);
 	assert.ok(
