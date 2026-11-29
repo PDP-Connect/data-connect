@@ -634,3 +634,6 @@
 .description summary > :first-child { flex: 1; }
 .fieldPanelLegend { display: flex; align-items: baseline; gap: 8px; }
 .fieldBulkActions { display: inline-flex; margin-left: auto; white-space: nowrap; }
+.streamRange > div > span { display: flex; width: 100%; }
+.fieldOption { align-items: flex-start; }
+.fieldOption > input { margin-top: 2px; }
