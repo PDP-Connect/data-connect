@@ -173,6 +173,14 @@ html:has(.rr-app) {
 .rr-nav-item.is-active:hover {
   background: color-mix(in oklab, var(--primary-tint) 70%, var(--muted));
 }
+/* Badge for a deployment-optional item, e.g. "Experimental". */
+.rr-nav-tag {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
 .rr-side__spacer {
   flex: 1;
 }

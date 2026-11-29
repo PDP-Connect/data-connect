@@ -13,7 +13,7 @@ import {
 	useAuiState,
 	useLocalRuntime,
 } from "@assistant-ui/react";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Exchange } from "../../lib/ask/harness/exchange.ts";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
@@ -29,7 +29,14 @@ import { useKeyboardInset } from "./use-keyboard-inset.ts";
  * unmounts the thread and, with it, the conversation ("Chats aren't saved."),
  * so the harness is reset on mount to keep the two in step.
  */
-export function AskThread({ harness }: { harness: AskHarness }) {
+export function AskThread({
+	blocked,
+	harness,
+}: {
+	/** Why Ask cannot take a question right now. The composer is disabled and this shows on the empty thread. */
+	blocked?: ReactNode;
+	harness: AskHarness;
+}) {
 	const adapter = useMemo(() => createAskChatAdapter(harness), [harness]);
 	const runtime = useLocalRuntime(adapter);
 	const inset = useKeyboardInset();
@@ -40,13 +47,19 @@ export function AskThread({ harness }: { harness: AskHarness }) {
 				data-ask-thread=""
 				style={{ paddingBottom: inset }}
 			>
-				<ThreadBody harness={harness} />
+				<ThreadBody blocked={blocked} harness={harness} />
 			</div>
 		</AssistantRuntimeProvider>
 	);
 }
 
-function ThreadBody({ harness }: { harness: AskHarness }) {
+function ThreadBody({
+	blocked,
+	harness,
+}: {
+	blocked: ReactNode;
+	harness: AskHarness;
+}) {
 	const aui = useAui();
 	const epoch = useSyncExternalStore(
 		harness.subscribe,
@@ -123,18 +136,23 @@ function ThreadBody({ harness }: { harness: AskHarness }) {
 					autoScroll
 				>
 					<ThreadPrimitive.Empty>
-						<p
-							className="pt-12 text-muted-foreground text-sm"
+						<div
+							className="space-y-2 pt-12 text-muted-foreground text-sm"
 							data-ask-empty=""
 						>
-							Chats aren't saved.
-						</p>
+							{blocked ? (
+								<p className="text-foreground" data-ask-blocked="" role="status">
+									{blocked}
+								</p>
+							) : null}
+							<p>Chats aren't saved.</p>
+						</div>
 					</ThreadPrimitive.Empty>
 					<ThreadPrimitive.Messages
 						components={messageComponents}
 					/>
 				</ThreadPrimitive.Viewport>
-				<Composer />
+				<Composer disabled={Boolean(blocked)} />
 			</ThreadPrimitive.Root>
 			{open ? (
 				<RecordSheet
@@ -232,12 +250,13 @@ function notice(exchange: Exchange): string | null {
 	}
 }
 
-function Composer() {
+function Composer({ disabled }: { disabled: boolean }) {
 	return (
 		<ComposerPrimitive.Root className="flex shrink-0 items-stretch gap-2 border-border border-t bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
 			<ComposerPrimitive.Input
 				aria-label="Ask about your records"
-				className="min-h-11 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2.5 text-base"
+				disabled={disabled}
+				className="min-h-11 min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2.5 text-base disabled:opacity-60"
 				maxRows={5}
 				placeholder="Ask about your records"
 				rows={1}

@@ -65,6 +65,8 @@ export interface NavItem {
   href: string;
   /** Display label (design vocabulary where it maps). */
   label: string;
+  /** Short badge after the label, e.g. "Experimental". */
+  tag?: string;
 }
 
 export interface NavGroup {
@@ -188,13 +190,22 @@ function BrandMark() {
 
 // ─── Nav list (shared by sidebar + drawer) ────────────────────────
 
-function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: string }) {
+function NavList({
+  extraItems = [],
+  pathname,
+  onNavigate,
+}: {
+  extraItems?: NavItem[];
+  onNavigate?: () => void;
+  pathname: string;
+}) {
   return (
     <>
       {NAV_GROUPS.map((group) => (
         <div className="rr-nav-group" key={group.heading ?? "_top"}>
           {group.heading && <div className="rr-side__group">{group.heading}</div>}
-          {group.items.map((item) => {
+          {/* A deployment's optional items sit with the orientation items, after Explore. */}
+          {(group.heading === null ? [...group.items, ...extraItems] : group.items).map((item) => {
             const active = isNavItemActive(item.href, pathname);
             return (
               <Link
@@ -211,6 +222,7 @@ function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: 
                 {...(onNavigate ? { onClick: onNavigate } : {})}
               >
                 <span>{item.label}</span>
+                {item.tag ? <span className="rr-nav-tag">{item.tag}</span> : null}
               </Link>
             );
           })}
@@ -267,6 +279,8 @@ interface RecordroomShellProps {
   /** Optional build override for development or a downstream distribution. */
   build?: string;
   children: ReactNode;
+  /** Items a deployment turns on (for example an experimental page), shown after Explore. */
+  extraNavItems?: NavItem[];
   /** Host line for the header crumb + sidebar foot, e.g. "rs.owner.example.net". */
   host?: string;
   /** Called when the ⌘K jump affordance is activated (open a command palette). */
@@ -275,6 +289,7 @@ interface RecordroomShellProps {
 
 export function RecordroomShell({
   children,
+  extraNavItems,
   host = "this server",
   onJump,
   build,
@@ -296,7 +311,7 @@ export function RecordroomShell({
             <span className="rr-side__name">{identity.name}</span>
           </div>
           <nav aria-label="Primary" className="rr-side__nav">
-            <NavList pathname={pathname} />
+            <NavList {...(extraNavItems ? { extraItems: extraNavItems } : {})} pathname={pathname} />
           </nav>
           <div className="rr-side__spacer" />
           <FootBlock build={resolvedBuild} host={host} />
@@ -342,7 +357,11 @@ export function RecordroomShell({
                 </IcDialogClose>
               </div>
               <div className="rr-drawer__nav">
-                <NavList onNavigate={closeDrawer} pathname={pathname} />
+                <NavList
+                  {...(extraNavItems ? { extraItems: extraNavItems } : {})}
+                  onNavigate={closeDrawer}
+                  pathname={pathname}
+                />
               </div>
               <FootBlock build={resolvedBuild} host={host} />
             </nav>

@@ -26,6 +26,7 @@ const OWNER_ROUTE_PREFIXES = [
   "/syncs",
   "/audit",
   "/explore",
+  "/ask",
   "/grants",
   "/connect",
   "/consent",
