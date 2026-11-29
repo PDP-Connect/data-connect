@@ -28,11 +28,15 @@ export function canStartDrawerDrag(x: number, screenWidth: number, pointerType: 
 }
 
 export function drawerDragPosition(startOpen: boolean, travel: number, width: number): number {
-  return Math.max(0, Math.min(width, (startOpen ? width : 0) + travel));
+  const position = (startOpen ? width : 0) + travel;
+  if (position < 0) return position * 0.2;
+  if (position > width) return width + (position - width) * 0.2;
+  return position;
 }
 
 export function drawerDragRelease(position: number, width: number, velocity: number): boolean {
-  return position > width / 2 || velocity > 0.4;
+  if (Math.abs(velocity) > 0.11) return velocity > 0;
+  return position > width / 2;
 }
 
 /** A pause before release must not turn an old flick into a new one. */
