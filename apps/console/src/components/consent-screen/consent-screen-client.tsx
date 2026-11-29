@@ -31,7 +31,7 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
-import { ConnectorIcon, IcInput } from "@pdpp/brand-react";
+import { IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
 import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -188,7 +188,7 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   return client.logo ? (
     <img alt="" className={styles.clientLogo} src={client.logo} />
   ) : (
-    <ConnectorIcon name={client.name} />
+    <Monogram name={client.name} tinted />
   );
 }
 
