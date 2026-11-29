@@ -44,3 +44,12 @@ test("webhook page names the app with the Apps naming functions and keeps status
   assert.match(page, /name="status"/);
   assert.match(page, /An app can ask to be told when your data changes/);
 });
+
+
+test("status filtering has exactly one empty option", async () => {
+  const src = await readFile(new URL("./page.tsx", import.meta.url), "utf8");
+  const select = src.match(/<select[\s\S]*?name="status"[\s\S]*?<\/select>/)?.[0];
+  assert.ok(select);
+  assert.equal(select.match(/<option\s+value=""/g)?.length, 1);
+  assert.doesNotMatch(select, /<option[^>]*value=["'](?:all|any)["']/);
+});
