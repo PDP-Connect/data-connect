@@ -183,3 +183,40 @@ for (const [name, storedRecord] of malformedEnvelopes) {
 		assert.ok(!JSON.stringify(outcome.responseBody).includes(INTERNAL_B));
 	});
 }
+
+test("detail prelude normalizes a frozen public connection_id without mutating the input or URL", async () => {
+	const handle = "inst_v1_prelude_handle";
+	let guard: ((...args: unknown[]) => unknown) | undefined;
+	let rejection: unknown;
+	let downstreamQuery: Readonly<Record<string, unknown>> | undefined;
+	const originalQuery = Object.freeze({ connection_id: handle });
+	const originalUrl = `/v1/streams/stream/records/record?connection_id=${handle}`;
+	const request = {
+		query: originalQuery as Readonly<Record<string, unknown>>,
+		url: originalUrl,
+		originalUrl,
+	};
+	const app = {
+		get: (_path: string, ...args: unknown[]) => {
+			// Detail registration includes contract metadata before its middleware.
+			guard = args.find((arg) => typeof arg === "function") as typeof guard;
+			return app;
+		},
+	};
+	mountRsRecordDetail(app as never, {
+		handleError: (_response: unknown, error: unknown) => {
+			rejection = error;
+		},
+	} as never);
+	assert.ok(guard);
+	await guard(request, {}, () => {
+		downstreamQuery = request.query;
+	});
+	assert.equal(rejection, undefined);
+	assert.notEqual(downstreamQuery, originalQuery);
+	assert.deepEqual(downstreamQuery, { instance_id: handle });
+	assert.ok(Object.isFrozen(originalQuery));
+	assert.deepEqual(originalQuery, { connection_id: handle });
+	assert.equal(request.url, originalUrl);
+	assert.equal(request.originalUrl, originalUrl);
+});

@@ -299,3 +299,39 @@ test("owner connector scope narrows omission to one source while unscoped multi-
 	);
 	assertNoInternalIds(unscoped.text);
 });
+
+test("client detail keeps selector semantics for the deprecated public alias before scope resolution", async (t) => {
+	const fx = await makeFixture(t);
+	for (const query of [
+		`instance_id=${CLIENT_A}`,
+		`connection_id=${CLIENT_A}`,
+		`instance_id=${CLIENT_A}&connection_id=${CLIENT_A}`,
+	]) {
+		const reply = await fx.client(`/v1/streams/top_artists/records/shared?${query}`);
+		assert.equal(reply.status, 200, reply.text);
+		assert.equal(reply.body.instance_id, CLIENT_A);
+	}
+	for (const [query, status, errorCode] of [
+		[`connection_id=${INTERNAL_A}`, 400, "invalid_request"],
+		["connection_id=inst_foreign", 404, "not_found"],
+		[`instance_id=${CLIENT_A}&connection_id=inst_foreign`, 400, "invalid_request"],
+	] as const) {
+		const reply = await fx.client(`/v1/streams/top_artists/records/shared?${query}`);
+		assert.equal(reply.status, status, reply.text);
+		assert.equal((reply.body.error as Record<string, unknown>)?.code, errorCode);
+		assertNoInternalIds(reply.text);
+	}
+});
+
+test("selector normalization leaves detail authentication failures intact", async (t) => {
+	const fx = await makeFixture(t);
+	for (const selector of ["instance_id", "connection_id"]) {
+		for (const authorization of [undefined, "Bearer wrong-token"] as const) {
+			const reply = await fx.request(
+				`/v1/streams/top_artists/records/shared?${selector}=${CLIENT_A}`,
+				authorization,
+			);
+			assert.equal(reply.status, 401, reply.text);
+		}
+	}
+});

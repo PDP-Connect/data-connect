@@ -83,6 +83,7 @@ import {
   pairwiseOwnerReadMap,
   pairwiseOwnerReadMapForSource,
   parsePairwiseReadSelector,
+  parsePairwiseReadSelectorSyntax,
   projectPairwiseDetailRecord,
   safePairwiseDetailError,
   type PairwiseReadMap,
@@ -529,6 +530,29 @@ function canonicalDetailUrl(req: RouteRequest, publicHandle: string): string {
   query.set("instance_id", publicHandle);
   const search = query.toString();
   return search ? `${pathname}?${search}` : pathname;
+}
+
+function pairwiseSelectorPrelude(
+  ctx: MountRsReadContext,
+  projectError: (error: unknown) => Error & { code: string; param?: string },
+): MiddlewareHandler {
+  return (...args: unknown[]) => {
+    const req = args[0] as RouteRequest;
+    const res = args[1] as RouteResponse;
+    const next = args[2];
+    try {
+      const handle = parsePairwiseReadSelectorSyntax(req.query ?? {});
+      if (Object.hasOwn(req.query ?? {}, "connection_id")) {
+        const query = { ...req.query };
+        delete query.connection_id;
+        if (!Object.hasOwn(query, "instance_id")) query.instance_id = handle;
+        (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = query;
+      }
+    } catch (error) {
+      return ctx.handleError(res, projectError(error));
+    }
+    return typeof next === "function" ? next() : undefined;
+  };
 }
 
 async function ownerDetailSourceId(
@@ -2214,6 +2238,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
   app.get(
     "/v1/streams/:stream/records/:id",
     { contract: "getRecord" },
+    pairwiseSelectorPrelude(ctx, safePairwiseDetailError),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {
