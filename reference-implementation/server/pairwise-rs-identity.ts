@@ -311,6 +311,12 @@ export function safePairwiseDetailError(value: unknown): Error & {
 			...(param ? { param } : {}),
 		});
 	}
+	if (code === "stream_not_declared" || code === "invalid_expand") {
+		const message = code === "stream_not_declared"
+			? "The requested stream is not declared"
+			: "The record expansion request is invalid";
+		return Object.assign(new Error(message), { code });
+	}
 	if (code === "grant_invalid") {
 		return Object.assign(
 			new Error("Authenticated instance bindings are invalid"),
