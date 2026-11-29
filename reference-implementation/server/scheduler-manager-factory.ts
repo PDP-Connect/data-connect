@@ -65,6 +65,7 @@ interface Logger {
 
 interface Controller {
   awaitRun: (runId: string) => Promise<string>;
+  blobUploadCredentialHooks?: SchedulerOptions["blobUploadCredentialHooks"];
   browserSurfaceLeaseManager?: {
     isManagedConnector: (connectorId: string) => boolean;
   };
@@ -467,6 +468,25 @@ type ConnectorPathResolver = (
   options?: { priorityClass: "background" }
 ) => string | null | Promise<string | null>;
 
+/** Both managed adapters preserve the controller's runtime facts without minting a connector error. */
+export function projectManagedRuntimeFailure(
+  terminalData: Record<string, unknown>,
+  connectorError: object | null
+) {
+  const runtimeFailure = terminalData.runtime_failure;
+  return {
+    failure_message: typeof terminalData.failure_message === "string" ? terminalData.failure_message : null,
+    failure_reason: typeof terminalData.reason === "string" ? terminalData.reason : null,
+    runtime_retryable:
+      connectorError === null &&
+      runtimeFailure &&
+      typeof runtimeFailure === "object" &&
+      typeof (runtimeFailure as { retryable?: unknown }).retryable === "boolean"
+        ? (runtimeFailure as { retryable: boolean }).retryable
+        : null,
+  };
+}
+
 function projectManagedControllerTerminalRun(
   handle: ManagedRunHandle,
   terminalStatus: string,
@@ -499,7 +519,6 @@ function projectManagedControllerTerminalRun(
     typeof terminalData.checkpoint_commit_status === "string"
       ? { commit_status: terminalData.checkpoint_commit_status }
       : null;
-  const failureReason = typeof terminalData.reason === "string" ? terminalData.reason : null;
   const knownGaps = Array.isArray(terminalData.known_gaps)
     ? terminalData.known_gaps.filter((gap): gap is Record<string, unknown> => Boolean(gap && typeof gap === "object"))
     : [];
@@ -508,7 +527,7 @@ function projectManagedControllerTerminalRun(
   return {
     checkpoint_summary: checkpointSummary,
     connector_error: connectorError,
-    failure_reason: failureReason,
+    ...projectManagedRuntimeFailure(terminalData, connectorError),
     known_gaps: knownGaps,
     run_id: handle.run_id,
     status: terminalStatus,
@@ -686,6 +705,7 @@ export function createReferenceSchedulerManager({
         : runtimeContext.referenceBaseUrl;
     const schedulerRsUrl = "selfCallRsUrl" in runtimeContext ? runtimeContext.selfCallRsUrl : runtimeContext.rsUrl;
     scheduler = createScheduler({
+      ...(controller.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId: requestedOwnerSubjectId }) => {
         if (typeof requestedOwnerSubjectId !== "string" || requestedOwnerSubjectId.trim().length === 0) {
           throw new Error("scheduler ownerSubjectId is required for connection admission");

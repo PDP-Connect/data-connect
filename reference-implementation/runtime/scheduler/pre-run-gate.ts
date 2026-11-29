@@ -17,6 +17,7 @@
  * that is dropped therefore leaves no record, no dedup mark and no escalation.
  */
 
+import { getRunConfigRepairAttention } from "../../server/connector-run-config.ts";
 import { createEscalationLedger, type EscalationLedger } from "./escalation-ledger.ts";
 import { type AutomationRefreshPolicy, projectRunAutomationPolicy } from "../run-automation-policy.ts";
 import type {
@@ -361,7 +362,9 @@ export function createPreRunGate(deps: PreRunGateDeps): PreRunGate {
   }
 
   async function gateAttention(connectorId: string, connectorInstanceId: string, key: string): Promise<GateDecision> {
-    const attentionEvidence = await probeUnresolvedAttention(connectorId, connectorInstanceId);
+    const attentionEvidence =
+      (await probeUnresolvedAttention(connectorId, connectorInstanceId)) ??
+      (await getRunConfigRepairAttention(connectorInstanceId));
     if (!attentionEvidence?.key) {
       return runtime.notifiedAttentionSkips.has(key)
         ? proceedWith(() => {

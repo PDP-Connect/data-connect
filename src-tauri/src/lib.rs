@@ -5,12 +5,21 @@ mod webview_cookies;
 #[cfg(desktop)]
 mod atomic_write;
 #[cfg(desktop)]
+mod attach;
+mod attach_identity;
+#[cfg(desktop)]
+mod attach_window;
+#[cfg(desktop)]
 mod console_port;
 #[cfg(desktop)]
 mod main_thread_watchdog;
 #[cfg(desktop)]
 mod owner_credential;
+#[cfg(desktop)]
+mod private_data_dir;
 mod processors;
+#[cfg(desktop)]
+mod profile;
 #[cfg(desktop)]
 mod recovery_code;
 #[cfg(desktop)]
@@ -46,12 +55,12 @@ pub use commands::test_support;
 use commands::{
     add_developer_connector_source, check_browser_available, check_connected_platforms,
     check_connector_updates, cleanup_browser_surface_host, cleanup_installed_pdpp_connector_runs,
-    cleanup_personal_server, cleanup_playwright_processes, cleanup_reference_server,
+    cleanup_personal_server, cleanup_reference_server,
     clear_browser_session, clear_personal_server_data, close_reference_server_view,
     debug_connector_paths, delete_exported_run, download_browser, download_chromium_rust,
-    download_connector, get_app_config, get_installed_connectors, get_log_path,
+    download_connector, get_app_config, get_log_path,
     get_personal_server_data_path, get_personal_server_status, get_platforms,
-    get_reference_server_status, get_registry_url, get_run_files, get_user_data_path,
+    get_reference_server_status, get_run_files, get_user_data_path,
     handle_download, hide_reference_server_view, is_installed_pdpp_browser_setup_complete,
     list_browser_sessions, list_developer_connector_sources, load_latest_source_export_full,
     load_latest_source_export_preview, load_run_export_data, load_runs,
@@ -61,9 +70,9 @@ use commands::{
     reference_server_has_connection,
     reload_developer_connector_source, remove_developer_connector_source,
     reset_installed_pdpp_browser_profile, resize_reference_server_view,
-    select_developer_connector_source, set_app_config, start_connector_run,
+    select_developer_connector_source, set_app_config,
     start_installed_pdpp_connector_run, start_personal_server, start_reference_server,
-    stop_connector_run, stop_installed_pdpp_connector_run, stop_personal_server,
+    stop_installed_pdpp_connector_run, stop_personal_server,
     stop_reference_server, submit_installed_pdpp_interaction_response, test_nodejs,
     write_export_data, BrowserSurfaceHost,
 };
@@ -92,8 +101,38 @@ fn create_legacy_main_window<R: tauri::Runtime>(app: &tauri::App<R>) -> tauri::R
     Ok(())
 }
 
+/// Size at which the app log rotates. The plugin default (40 KB) held only
+/// minutes of sidecar output.
+const LOG_MAX_FILE_BYTES: u128 = 10 * 1024 * 1024;
+/// Rotated files kept next to the active one, so the log directory holds at
+/// most (1 + 4) x 10 MiB = 50 MiB. Syncthing ships the same 10 MiB file size
+/// with 3 old files; VS Code keeps its last 10 sessions.
+const LOG_ROTATED_FILES_KEPT: usize = 4;
+
+/// The app log: the Tauri app plus every sidecar's stdout/stderr, which the
+/// process supervisor forwards line by line. The plugin's default rotation
+/// (`KeepOne`) deletes the full file, which destroyed the evidence of a failed
+/// run minutes after it happened; `KeepSome` renames it to a dated file instead.
+fn desktop_log_builder() -> tauri_plugin_log::Builder {
+    tauri_plugin_log::Builder::default()
+        .level(log::LevelFilter::Info)
+        .max_file_size(LOG_MAX_FILE_BYTES)
+        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(
+            LOG_ROTATED_FILES_KEPT,
+        ))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // GTK sends the program name as the Wayland app_id; it must equal productName so it matches DataConnect.desktop.
+    #[cfg(target_os = "linux")]
+    gtk::glib::set_prgname(Some("DataConnect"));
+
+    // First, before any thread exists: a test-profile build moves HOME and
+    // the XDG base directories here, and nothing may have read them yet.
+    #[cfg(desktop)]
+    profile::enter();
+
     // rustls cannot pick a process-level CryptoProvider when both `ring` and
     // `aws-lc-rs` are present in the tree (they both are, transitively), and
     // it panics on first TLS use instead of failing gracefully. ngrok opens a
@@ -109,6 +148,11 @@ pub fn run() {
     // Load .env file into process environment so VITE_* vars are available
     // to std::env::var() calls (e.g. VITE_ACCOUNT_URL, VITE_CHAIN_ID).
     let _ = dotenvy::dotenv();
+
+    // Before any thread starts: a restart after attaching may pass a
+    // memory-only session in the environment. Take it out at once.
+    #[cfg(desktop)]
+    attach::take_session_handoff_from_env();
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -172,17 +216,44 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // Before the log plugin creates its directory: a profile build
+            // must find the Tauri paths inside its root or not start.
+            #[cfg(desktop)]
+            if profile::current().is_some() {
+                profile::require_identifier(&app.config().identifier);
+                profile::require_inside_root(
+                    "Tauri app data directory",
+                    &app.path().app_data_dir()?,
+                );
+                profile::require_inside_root("Tauri log directory", &app.path().app_log_dir()?);
+            }
+
             // Enable logging in both debug and release builds, writing to both stdout and a file
             // Default targets are already [Stdout, LogDir] — do NOT add
             // .target() calls or each log line gets written twice.
-            app.handle().plugin(
-                tauri_plugin_log::Builder::default()
-                    .level(log::LevelFilter::Info)
-                    .build(),
-            )?;
+            app.handle().plugin(desktop_log_builder().build())?;
+
+            #[cfg(desktop)]
+            if let Some(profile) = profile::current() {
+                log::info!(
+                    "profile {profile}: root={}",
+                    profile::root().map(|root| root.display().to_string()).unwrap_or_default()
+                );
+            }
 
             let version = app.config().version.clone().unwrap_or_default();
             log::info!("DataConnect v{} starting", version);
+
+            #[cfg(unix)]
+            {
+                let app_data_dir = app.path().app_data_dir()?;
+                private_data_dir::ensure_app_state(&app_data_dir).map_err(|error| {
+                    std::io::Error::other(format!(
+                        "could not secure the app data directory {}: {error}",
+                        app_data_dir.display()
+                    ))
+                })?;
+            }
 
             #[cfg(desktop)]
             if main_thread_watchdog::is_enabled() {
@@ -263,7 +334,10 @@ pub fn run() {
                 cleanup_personal_server();
                 cleanup_reference_server();
                 cleanup_installed_pdpp_connector_runs();
-                cleanup_playwright_processes();
+                // Last: an attach or detach asked for a new process, and
+                // everything this one ran has stopped.
+                #[cfg(desktop)]
+                attach_window::relaunch_if_requested();
             }
             _ => {}
         });
@@ -283,7 +357,6 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         reload_developer_connector_source,
         remove_developer_connector_source,
         select_developer_connector_source,
-        start_connector_run,
         start_installed_pdpp_connector_run,
         prepare_installed_pdpp_import,
         stop_installed_pdpp_connector_run,
@@ -296,7 +369,6 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         commands::pdpp_connections::remove_pdpp_connection,
         is_installed_pdpp_browser_setup_complete,
         submit_installed_pdpp_interaction_response,
-        stop_connector_run,
         check_connected_platforms,
         check_browser_available,
         download_browser,
@@ -319,8 +391,6 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         delete_exported_run,
         check_connector_updates,
         download_connector,
-        get_registry_url,
-        get_installed_connectors,
         get_app_config,
         set_app_config,
         get_log_path,
@@ -356,9 +426,18 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
 /// Commands served by `runtime_generic_invoke_handler`. The native
 /// owner-password window (`public/owner-password.html`) calls
 /// `set_desktop_owner_password`; v0.7.59 registered no handler for it, so
-/// saving a password there failed with "command not found".
+/// saving a password there failed with "command not found". The attach
+/// window (`public/attach.html`) calls the rest.
 #[cfg(desktop)]
-const RUNTIME_GENERIC_COMMANDS: &[&str] = &["set_desktop_owner_password"];
+const RUNTIME_GENERIC_COMMANDS: &[&str] = &[
+    "set_desktop_owner_password",
+    "attach_window_view",
+    "preview_attach_target",
+    "inspect_server",
+    "attach_with_pairing_code",
+    "attach_with_owner_password",
+    "detach_from_server",
+];
 #[cfg(not(desktop))]
 const RUNTIME_GENERIC_COMMANDS: &[&str] = &[];
 
@@ -367,6 +446,18 @@ pub(crate) fn runtime_generic_invoke_handler<R: Runtime>(
     tauri::generate_handler![
         #[cfg(desktop)]
         owner_credential::set_desktop_owner_password,
+        #[cfg(desktop)]
+        attach_window::attach_window_view,
+        #[cfg(desktop)]
+        attach_window::preview_attach_target,
+        #[cfg(desktop)]
+        attach_window::inspect_server,
+        #[cfg(desktop)]
+        attach_window::attach_with_pairing_code,
+        #[cfg(desktop)]
+        attach_window::attach_with_owner_password,
+        #[cfg(desktop)]
+        attach_window::detach_from_server,
     ]
 }
 
@@ -413,13 +504,24 @@ pub(crate) fn invoke_from(
     command: &str,
     body: serde_json::Value,
 ) -> Result<tauri::ipc::InvokeResponseBody, serde_json::Value> {
+    invoke_from_url(webview, command, body, "tauri://localhost")
+}
+
+/// Like `invoke_from`, but the call carries the URL of the page that made it,
+/// so a test can say a window has navigated away from the app's own pages.
+pub(crate) fn invoke_from_url(
+    webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    command: &str,
+    body: serde_json::Value,
+    page_url: &str,
+) -> Result<tauri::ipc::InvokeResponseBody, serde_json::Value> {
     tauri::test::get_ipc_response(
         webview,
         tauri::webview::InvokeRequest {
             cmd: command.into(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "tauri://localhost".parse().expect("app URL"),
+            url: page_url.parse().expect("page URL"),
             body: tauri::ipc::InvokeBody::Json(body),
             headers: Default::default(),
             invoke_key: tauri::test::INVOKE_KEY.to_string(),
@@ -503,6 +605,114 @@ mod tests {
         assert_eq!(
             response.expect_err("reaches the authority check"),
             serde_json::json!("Open the password window from Settings before saving.")
+        );
+    }
+
+    /// Writes info lines of about 1 KiB until the active log file shrinks,
+    /// which means the plugin rotated it. Fails after twice the rotation
+    /// size of output, so a logger that never writes or never rotates fails
+    /// the test instead of running forever.
+    fn fill_until_rotation(logger: &dyn log::Log, active: &std::path::Path) {
+        const LINES_PER_ROUND: usize = 256;
+        let padding = "x".repeat(1024);
+        let max_rounds = 2 * LOG_MAX_FILE_BYTES as usize / (LINES_PER_ROUND * 1024) + 1;
+        let mut last_len = 0;
+        for _ in 0..max_rounds {
+            for _ in 0..LINES_PER_ROUND {
+                logger.log(
+                    &log::Record::builder()
+                        .level(log::Level::Info)
+                        .args(format_args!("[reference] stdout: {padding}"))
+                        .build(),
+                );
+            }
+            let len = std::fs::metadata(active)
+                .unwrap_or_else(|error| panic!("cannot read the active log {}: {error}", active.display()))
+                .len();
+            if len < last_len {
+                return;
+            }
+            last_len = len;
+        }
+        panic!("the log did not rotate within {max_rounds} rounds: {}", active.display());
+    }
+
+    /// Each log file's name, size and whether it holds `marker`.
+    fn log_dir_contents(dir: &std::path::Path, marker: &str) -> Vec<(String, u64, bool)> {
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .expect("read the log dir")
+            .map(|entry| {
+                let path = entry.expect("dir entry").path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let len = std::fs::metadata(&path).expect("metadata").len();
+                let has_marker = std::fs::read_to_string(&path).expect("read log file").contains(marker);
+                (name, len, has_marker)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// A failed run must still be in the log after the next rotation, and
+    /// the log directory must stay within a fixed disk budget however long
+    /// the app runs. This drives the real plugin logger with the production
+    /// limits. Rotated files are named to the second, so the test waits a
+    /// second between rotations, as any real 10 MiB of logging does.
+    #[test]
+    fn desktop_log_keeps_rotated_history_within_a_disk_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let active = dir.path().join("DataConnect.log");
+        let app = tauri::test::mock_app();
+        let (_plugin, _level, logger) = desktop_log_builder()
+            .clear_targets()
+            .target(tauri_plugin_log::Target::new(
+                tauri_plugin_log::TargetKind::Folder {
+                    path: dir.path().to_path_buf(),
+                    file_name: Some("DataConnect".into()),
+                },
+            ))
+            .split(app.handle())
+            .expect("build the file logger");
+
+        logger.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .args(format_args!("run r-1 failed: marker-7f3a"))
+                .build(),
+        );
+        fill_until_rotation(logger.as_ref(), &active);
+        assert!(
+            log_dir_contents(dir.path(), "marker-7f3a")
+                .iter()
+                .any(|(_, _, has_marker)| *has_marker),
+            "the failed run's line was deleted by the first rotation"
+        );
+
+        for _ in 0..LOG_ROTATED_FILES_KEPT + 1 {
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            fill_until_rotation(logger.as_ref(), &active);
+        }
+        let files = log_dir_contents(dir.path(), "marker-7f3a");
+        let names: Vec<_> = files.iter().map(|(name, _, _)| name.as_str()).collect();
+        assert_eq!(
+            files.len(),
+            LOG_ROTATED_FILES_KEPT + 1,
+            "expected the active file plus {LOG_ROTATED_FILES_KEPT} rotated files: {names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .all(|name| name.starts_with("DataConnect") && name.ends_with(".log")),
+            "{names:?}"
+        );
+        let total: u64 = files.iter().map(|(_, len, _)| len).sum();
+        assert!(
+            total <= (LOG_ROTATED_FILES_KEPT as u64 + 1) * LOG_MAX_FILE_BYTES as u64,
+            "log dir holds {total} bytes"
+        );
+        assert!(
+            !files.iter().any(|(_, _, has_marker)| *has_marker),
+            "the oldest rotated file must be deleted once the budget is full"
         );
     }
 
