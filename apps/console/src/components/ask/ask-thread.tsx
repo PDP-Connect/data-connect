@@ -13,11 +13,13 @@ import {
 	useAuiState,
 	useLocalRuntime,
 } from "@assistant-ui/react";
-import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Exchange } from "../../lib/ask/harness/exchange.ts";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
+import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
 import { AnswerFooter } from "./answer-footer.tsx";
 import { createAskChatAdapter } from "./ask-runtime.ts";
+import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
 import { ToolStepView } from "./tool-step.tsx";
 import { useKeyboardInset } from "./use-keyboard-inset.ts";
 
@@ -64,6 +66,28 @@ function ThreadBody({
 		() => harness.epoch,
 		() => harness.epoch,
 	);
+	const [open, setOpen] = useState<{
+		record: RecordRef;
+		trigger: HTMLElement;
+	} | null>(null);
+	const openRecord = useCallback(
+		(record: RecordRef, trigger: HTMLElement) => setOpen({ record, trigger }),
+		[],
+	);
+	const returnFocusTo = useRef<HTMLElement | null>(null);
+	const closeRecord = useCallback(() => {
+		returnFocusTo.current = open?.trigger ?? null;
+		setOpen(null);
+	}, [open]);
+	// Once the sheet is gone, hand focus back to the row that opened it.
+	useEffect(() => {
+		if (open === null && returnFocusTo.current?.isConnected) {
+			returnFocusTo.current.focus();
+		}
+		if (open === null) {
+			returnFocusTo.current = null;
+		}
+	}, [open]);
 	// Start clean, and clear the thread whenever the host resets the harness.
 	useEffect(() => {
 		if (harness.exchanges.length > 0) {
@@ -73,11 +97,21 @@ function ThreadBody({
 	useEffect(() => {
 		if (epoch > 0) {
 			aui.thread().reset();
+			setOpen(null);
 		}
 	}, [epoch, aui]);
 
+	// One stable component type: a new one per render would remount every message, and the row that opened the sheet with it.
+	const messageComponents = useMemo(
+		() => ({
+			AssistantMessage: () => <AssistantMessage harness={harness} />,
+			UserMessage,
+		}),
+		[harness],
+	);
+
 	return (
-		<>
+		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
 					<h1 className="font-semibold text-2xl">Ask</h1>
@@ -115,15 +149,19 @@ function ThreadBody({
 						</div>
 					</ThreadPrimitive.Empty>
 					<ThreadPrimitive.Messages
-						components={{
-							AssistantMessage: () => <AssistantMessage harness={harness} />,
-							UserMessage,
-						}}
+						components={messageComponents}
 					/>
 				</ThreadPrimitive.Viewport>
 				<Composer disabled={Boolean(blocked)} />
 			</ThreadPrimitive.Root>
-		</>
+			{open ? (
+				<RecordSheet
+					harness={harness}
+					onClose={closeRecord}
+					record={open.record}
+				/>
+			) : null}
+		</OpenRecordContext.Provider>
 	);
 }
 

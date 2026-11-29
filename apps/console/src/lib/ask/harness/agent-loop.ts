@@ -13,6 +13,7 @@ import {
 	parseToolArguments,
 	selectReadOnlyTools,
 } from "./tool-set.ts";
+import { prefixKeyOf, toolsForModel } from "./tool-prompt.ts";
 import type {
 	HarnessLimits,
 	Model,
@@ -33,6 +34,8 @@ export interface AgentRun {
 	mcp: McpClient;
 	model: Model;
 	now: () => number;
+	/** Told the identity of the system prompt + tools every turn starts with. */
+	onPrefix: (key: string) => void;
 	question: string;
 	settings: ModelSettings;
 	signal: AbortSignal;
@@ -101,6 +104,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 
 	yield snapshot();
 	let tools: ToolSpec[] = [];
+	let toolsShown: ToolSpec[] = [];
 	try {
 		tools = selectReadOnlyTools(
 			await run.mcp.listTools(signal),
@@ -109,6 +113,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (!run.isCurrent()) {
 			return;
 		}
+		toolsShown = toolsForModel(tools, run.settings.toolDescriptionMode);
+		run.onPrefix(prefixKeyOf(run.systemPrompt, toolsShown));
 
 		for (let step = 1; step <= limits.maxSteps; step++) {
 			exchange.details.steps = step;
@@ -182,7 +188,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			messages: messagesForModel,
 			settings: run.settings,
 			signal,
-			tools,
+			tools: toolsShown,
 		});
 		try {
 			for await (const event of abortable(stream, signal)) {

@@ -1,0 +1,442 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { useState, useSyncExternalStore } from "react";
+import type {
+	EngineModelProvider,
+	ModelStatus,
+} from "../../lib/ask/engine/index.ts";
+import { isCustom } from "../../lib/ask/engine/models.ts";
+
+const VERDICT_WORDS = {
+	"may-be-slow": "May be slow here",
+	"should-run": "Should run here",
+	"will-not-run": "Will not run here",
+} as const;
+
+const gb = (bytes: number) =>
+	bytes > 0 ? `${(bytes / 1e9).toFixed(2)} GB` : "size unknown";
+const percent = (loaded: number, total: number) =>
+	total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
+
+const buttonClass =
+	"inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-border px-4 text-sm disabled:opacity-50";
+
+export interface AskModelSettingsProps {
+	provider: EngineModelProvider;
+	/** Tokens the tool list takes in each mode, when the page can count them (`estimateToolPromptTokens`). */
+	toolTokenCounts?: { full: number; short: number };
+}
+
+/** Where the person picks, downloads and tunes the model that runs on this device. */
+export function AskModelSettings({
+	provider,
+	toolTokenCounts,
+}: AskModelSettingsProps) {
+	const snap = useSyncExternalStore(
+		provider.subscribe,
+		provider.getSnapshot,
+		provider.getSnapshot,
+	);
+	const entry =
+		snap.entries.find((e) => e.id === snap.selectedId) ?? snap.entries[0];
+	if (!entry) return null;
+	const status: ModelStatus = snap.statuses[entry.id] ?? { kind: "absent" };
+	const settings = provider.getSettings(entry.id);
+	const working =
+		status.kind === "downloading" ||
+		status.kind === "verifying" ||
+		status.kind === "loading";
+
+	return (
+		<section aria-label="On-device model" className="space-y-4 text-sm">
+			<p className="text-muted-foreground">
+				Ask runs a small model on this device. Your questions and records stay
+				here; nothing is sent to a model provider.
+			</p>
+
+			<fieldset className="space-y-2">
+				<legend className="font-medium">Model</legend>
+				{snap.entries.map((e) => (
+					<label
+						className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2"
+						key={e.id}
+					>
+						<input
+							checked={e.id === entry.id}
+							className="mt-1 size-4"
+							disabled={working}
+							name="ask-model"
+							onChange={() => provider.select(e.id)}
+							type="radio"
+						/>
+						<span className="min-w-0 flex-1">
+							<span className="block">
+								{e.label}{" "}
+								<span className="text-muted-foreground">
+									({gb(e.sizeBytes)})
+								</span>
+								{!e.sha256 ? (
+									<span className="ml-2 text-xs">unverified</span>
+								) : null}
+							</span>
+							<span className="block text-muted-foreground text-xs">
+								{e.description}
+							</span>
+						</span>
+					</label>
+				))}
+			</fieldset>
+
+			<StatusBlock
+				entryId={entry.id}
+				provider={provider}
+				size={entry.sizeBytes}
+				status={status}
+			/>
+
+			{snap.device ? (
+				<p data-ask-device-check={snap.device.report.verdict}>
+					<span className="font-medium">
+						{VERDICT_WORDS[snap.device.report.verdict]}.
+					</span>{" "}
+					{snap.device.report.reason}{" "}
+					<span className="text-muted-foreground">
+						{snap.device.report.backendLabel}
+					</span>
+				</p>
+			) : (
+				<button
+					className={buttonClass}
+					onClick={() => void provider.refresh()}
+					type="button"
+				>
+					Check this device
+				</button>
+			)}
+
+			<div className="space-y-3">
+				{entry.thinking.switchable ? (
+					<label className="flex min-h-11 items-center gap-3">
+						<input
+							checked={settings.thinking}
+							className="size-4"
+							onChange={(e) =>
+								provider.setSettings(entry.id, { thinking: e.target.checked })
+							}
+							type="checkbox"
+						/>
+						<span>
+							Let the model think before it answers
+							<span className="block text-muted-foreground text-xs">
+								Slower, and it finds the right tool more often on the stock
+								model.
+							</span>
+						</span>
+					</label>
+				) : null}
+
+				<fieldset className="space-y-1">
+					<legend className="font-medium">Tool descriptions</legend>
+					{(["full", "short"] as const).map((mode) => (
+						<label className="flex min-h-11 items-center gap-3" key={mode}>
+							<input
+								checked={settings.toolDescriptionMode === mode}
+								className="size-4"
+								name="ask-tool-mode"
+								onChange={() =>
+									provider.setSettings(entry.id, { toolDescriptionMode: mode })
+								}
+								type="radio"
+							/>
+							<span>
+								{mode === "full" ? "Full" : "Short"}
+								{toolTokenCounts ? (
+									<span className="text-muted-foreground">
+										{" "}
+										({toolTokenCounts[mode].toLocaleString()} tokens)
+									</span>
+								) : null}
+								<span className="block text-muted-foreground text-xs">
+									{mode === "full"
+										? "The server's own descriptions. Most reliable."
+										: "First sentence only. Faster to start on a slow device."}
+								</span>
+							</span>
+						</label>
+					))}
+				</fieldset>
+
+				<details>
+					<summary className="flex min-h-11 cursor-pointer items-center">
+						Sampling
+					</summary>
+					<div className="grid grid-cols-2 gap-3 pb-2">
+						<NumberField
+							label="Temperature"
+							min={0}
+							onChange={(temperature) =>
+								provider.setSettings(entry.id, { temperature })
+							}
+							step={0.05}
+							value={settings.temperature}
+						/>
+						<NumberField
+							label="Top k"
+							min={0}
+							onChange={(topK) => provider.setSettings(entry.id, { topK })}
+							step={1}
+							value={settings.topK}
+						/>
+						<NumberField
+							label="Repeat penalty"
+							min={1}
+							onChange={(repeatPenalty) =>
+								provider.setSettings(entry.id, { repeatPenalty })
+							}
+							step={0.05}
+							value={settings.repeatPenalty}
+						/>
+						<NumberField
+							label="Longest answer (tokens)"
+							min={64}
+							onChange={(maxTokens) =>
+								provider.setSettings(entry.id, { maxTokens })
+							}
+							step={64}
+							value={settings.maxTokens}
+						/>
+					</div>
+				</details>
+			</div>
+
+			{snap.lastTurn ? (
+				<p className="text-muted-foreground text-xs" data-ask-last-turn>
+					Last turn:{" "}
+					{snap.lastTurn.cachedPromptTokens !== undefined
+						? `${snap.lastTurn.cachedPromptTokens} prompt tokens reused, `
+						: ""}
+					{snap.lastTurn.decodeTokensPerSecond !== undefined
+						? `${snap.lastTurn.decodeTokensPerSecond.toFixed(1)} tokens/s writing`
+						: "no speed reported"}
+				</p>
+			) : null}
+
+			<CustomModelForm provider={provider} />
+			{isCustom(entry) ? (
+				<p className="text-muted-foreground text-xs">
+					This model was added by address
+					{entry.sha256 ? "" : " and has no checksum, so it is unverified"}.
+				</p>
+			) : null}
+		</section>
+	);
+}
+
+function StatusBlock({
+	entryId,
+	provider,
+	size,
+	status,
+}: {
+	entryId: string;
+	provider: EngineModelProvider;
+	size: number;
+	status: ModelStatus;
+}) {
+	switch (status.kind) {
+		case "absent":
+		case "paused":
+			return (
+				<div className="space-y-1">
+					<button
+						className={buttonClass}
+						onClick={() => void provider.download(entryId)}
+						type="button"
+					>
+						{status.kind === "paused"
+							? "Resume download"
+							: `Download (${gb(size)})`}
+					</button>
+					<p className="text-muted-foreground text-xs">
+						Stored in this browser on this device. Nothing downloads until you
+						tap.
+					</p>
+				</div>
+			);
+		case "downloading":
+		case "verifying":
+		case "loading": {
+			const pct =
+				status.kind === "loading"
+					? Math.round(status.progress * 100)
+					: percent(status.loaded, status.total);
+			const label =
+				status.kind === "downloading"
+					? "Downloading"
+					: status.kind === "verifying"
+						? "Checking the file"
+						: "Loading into memory";
+			return (
+				<div className="space-y-2">
+					<p>
+						{label}: {pct}%
+						{status.kind !== "loading"
+							? ` (${gb(status.loaded)} of ${gb(status.total)})`
+							: ""}
+					</p>
+					<progress
+						aria-label={label}
+						className="w-full"
+						max={100}
+						value={pct}
+					/>
+					<button
+						className={buttonClass}
+						onClick={() => provider.cancel()}
+						type="button"
+					>
+						Cancel
+					</button>
+				</div>
+			);
+		}
+		case "on-device":
+		case "ready":
+			return (
+				<div className="flex flex-wrap items-center gap-2">
+					<span>
+						{status.kind === "ready" ? "Ready." : "On this device."}{" "}
+						{status.verified
+							? "Checksum matched."
+							: "Not checked against a published checksum."}
+					</span>
+					{status.kind === "on-device" ? (
+						<button
+							className={buttonClass}
+							onClick={() => void provider.load()}
+							type="button"
+						>
+							Load
+						</button>
+					) : (
+						<button
+							className={buttonClass}
+							onClick={() => void provider.release()}
+							type="button"
+						>
+							Free memory
+						</button>
+					)}
+					<button
+						className={buttonClass}
+						onClick={() => void provider.remove(entryId)}
+						type="button"
+					>
+						Remove from this device
+					</button>
+				</div>
+			);
+		case "error":
+			return (
+				<div className="space-y-2">
+					<p role="alert">{status.message}</p>
+					<button
+						className={buttonClass}
+						onClick={() => void provider.download(entryId)}
+						type="button"
+					>
+						Try again
+					</button>
+				</div>
+			);
+	}
+}
+
+function NumberField({
+	label,
+	min,
+	onChange,
+	step,
+	value,
+}: {
+	label: string;
+	min: number;
+	onChange: (n: number) => void;
+	step: number;
+	value: number;
+}) {
+	return (
+		<label className="space-y-1">
+			<span className="block text-xs">{label}</span>
+			<input
+				className="min-h-11 w-full rounded-md border border-border bg-background px-2"
+				min={min}
+				onChange={(e) => {
+					const n = e.target.valueAsNumber;
+					if (Number.isFinite(n)) onChange(n);
+				}}
+				step={step}
+				type="number"
+				value={value}
+			/>
+		</label>
+	);
+}
+
+function CustomModelForm({ provider }: { provider: EngineModelProvider }) {
+	const [url, setUrl] = useState("");
+	const [sha, setSha] = useState("");
+	const [error, setError] = useState<string | undefined>();
+	return (
+		<details>
+			<summary className="flex min-h-11 cursor-pointer items-center">
+				Add a model by address
+			</summary>
+			<form
+				className="space-y-2 pb-2"
+				onSubmit={(e) => {
+					e.preventDefault();
+					setError(undefined);
+					provider
+						.addCustom(url.trim(), sha.trim() || undefined)
+						.then(() => {
+							setUrl("");
+							setSha("");
+						})
+						.catch((err: unknown) =>
+							setError(err instanceof Error ? err.message : String(err)),
+						);
+				}}
+			>
+				<label className="block space-y-1">
+					<span className="block text-xs">
+						Address of a .gguf file (https only)
+					</span>
+					<input
+						className="min-h-11 w-full rounded-md border border-border bg-background px-2"
+						inputMode="url"
+						onChange={(e) => setUrl(e.target.value)}
+						placeholder="https://example.com/model.gguf"
+						value={url}
+					/>
+				</label>
+				<label className="block space-y-1">
+					<span className="block text-xs">
+						SHA-256 checksum (optional; without it the model is shown as
+						unverified)
+					</span>
+					<input
+						className="min-h-11 w-full rounded-md border border-border bg-background px-2 font-mono"
+						onChange={(e) => setSha(e.target.value)}
+						value={sha}
+					/>
+				</label>
+				{error ? <p role="alert">{error}</p> : null}
+				<button className={buttonClass} disabled={!url.trim()} type="submit">
+					Add
+				</button>
+			</form>
+		</details>
+	);
+}

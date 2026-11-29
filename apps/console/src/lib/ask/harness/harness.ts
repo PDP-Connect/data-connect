@@ -3,9 +3,19 @@
 
 import { runAgent } from "./agent-loop.ts";
 import type { Exchange } from "./exchange.ts";
-import { createMcpClient, type McpClient } from "./mcp-client.ts";
+import {
+	createMcpClient,
+	McpAccessEndedError,
+	type McpClient,
+} from "./mcp-client.ts";
+import {
+	clipResult,
+	parseToolArguments,
+	selectReadOnlyTools,
+} from "./tool-set.ts";
 import type {
 	HarnessLimits,
+	JsonObject,
 	McpFetch,
 	Model,
 	ModelMessage,
@@ -39,6 +49,26 @@ export interface HarnessOptions {
 	transport?: { fetch: McpFetch; url: string };
 }
 
+/**
+ * One read made for the host's own view (not by the model), through the same
+ * guards as a model's call: only tools the server marks read-only, arguments
+ * checked against the full schema, the result capped, a refused session
+ * reported as ended, and nothing delivered after a reset.
+ */
+export type ReadToolResult =
+	| {
+			status: "ok";
+			/** The result's text, capped; the cap is said in it. */
+			text: string;
+			structured: unknown;
+			shownChars: number;
+			totalChars: number;
+	  }
+	| { status: "error"; message: string }
+	| { status: "access-ended" }
+	/** The host reset, or the caller aborted: the result is dropped. */
+	| { status: "discarded" };
+
 export interface AskHarness {
 	/** One question. Yields the exchange after each change; ends when the run ends. Rejects if one is already running. */
 	ask(question: string, signal?: AbortSignal): AsyncGenerator<Exchange>;
@@ -49,6 +79,16 @@ export interface AskHarness {
 	mark(exchangeId: string, marked: boolean): void;
 	/** Stop and discard everything: generation, requests, thread, cached results. For sign-out, a different person, removal of Ask, expiry. */
 	reset(): void;
+	/** Identifies the system prompt + tool list that start every model turn; "" before the first question. Same value, same bytes, same cache. */
+	prefixKey(): string;
+	/** Characters of one tool result kept, whoever asked; hosts that show a result apply the same cap. */
+	readonly limits: HarnessLimits;
+	/** A guarded read for the host's own view; see ReadToolResult. */
+	readTool(
+		name: string,
+		args: JsonObject,
+		signal?: AbortSignal,
+	): Promise<ReadToolResult>;
 	/** Aborts the current question and keeps what was shown. */
 	stop(): void;
 	subscribe(listener: () => void): () => void;
@@ -80,6 +120,8 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 	let epoch = 0;
 	let current: AbortController | null = null;
 	let counter = 0;
+	let prefix = "";
+	const reads = new Set<AbortController>();
 
 	const notify = () => {
 		for (const listener of [...listeners]) {
@@ -120,6 +162,11 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 					mcp,
 					model: options.model,
 					now,
+					onPrefix: (key) => {
+						if (isCurrent()) {
+							prefix = key;
+						}
+					},
 					question,
 					settings: options.settings(),
 					signal: controller.signal,
@@ -156,9 +203,85 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 			notify();
 		},
 
+		limits,
+
+		async readTool(name, args, externalSignal) {
+			const myEpoch = epoch;
+			const controller = new AbortController();
+			reads.add(controller);
+			const forward = () => controller.abort(externalSignal?.reason);
+			externalSignal?.addEventListener("abort", forward, { once: true });
+			if (externalSignal?.aborted) {
+				forward();
+			}
+			const dropped = () => epoch !== myEpoch || controller.signal.aborted;
+			try {
+				const discovered = await mcp.listTools(controller.signal);
+				const tool = selectReadOnlyTools(
+					discovered,
+					options.fallbackReadToolNames ?? [],
+				).find((candidate) => candidate.name === name);
+				if (dropped()) {
+					return { status: "discarded" };
+				}
+				if (!tool) {
+					return {
+						message: `The server does not offer a read-only tool named ${name}.`,
+						status: "error",
+					};
+				}
+				const parsed = parseToolArguments(tool, args);
+				if (!parsed.ok) {
+					return { message: parsed.error, status: "error" };
+				}
+				const outcome = await mcp.callTool(
+					tool.name,
+					parsed.value,
+					controller.signal,
+				);
+				if (dropped()) {
+					return { status: "discarded" };
+				}
+				if (outcome.isError) {
+					return { message: outcome.text, status: "error" };
+				}
+				const clipped = clipResult(outcome.text, limits.maxResultChars);
+				return {
+					shownChars: clipped.shownChars,
+					status: "ok",
+					structured: outcome.structured,
+					text: clipped.text,
+					totalChars: clipped.totalChars,
+				};
+			} catch (error) {
+				if (dropped()) {
+					return { status: "discarded" };
+				}
+				if (error instanceof McpAccessEndedError) {
+					return { status: "access-ended" };
+				}
+				return {
+					message:
+						error instanceof Error ? error.message : "Something went wrong.",
+					status: "error",
+				};
+			} finally {
+				externalSignal?.removeEventListener("abort", forward);
+				reads.delete(controller);
+			}
+		},
+
+		prefixKey() {
+			return prefix;
+		},
+
 		reset() {
 			epoch += 1;
+			prefix = "";
 			current?.abort(new DOMException("Reset", "AbortError"));
+			for (const read of reads) {
+				read.abort(new DOMException("Reset", "AbortError"));
+			}
 			current = null;
 			exchanges = [];
 			history = [];

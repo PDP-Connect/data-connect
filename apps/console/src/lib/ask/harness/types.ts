@@ -38,6 +38,8 @@ export interface ModelSettings {
 	maxTokens?: number;
 	repeatPenalty?: number;
 	temperature?: number;
+	/** What the model reads about each tool; "full" when unset. The harness checks calls against the full schema either way. */
+	toolDescriptionMode?: "full" | "short";
 	/** Thinking on or off, where the model supports it. */
 	thinking: boolean;
 	topK?: number;
