@@ -124,6 +124,8 @@ const KNOWN_RED_BASELINE = [
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",
 	"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections",
+	"P11-schedule-list-shows-only-the-signed-in-persons-schedules",
+	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 ];
 const GREEN_GUARD_BASELINE = [
 	"P10-collector-queues-and-browser-profiles-do-not-cross-people",

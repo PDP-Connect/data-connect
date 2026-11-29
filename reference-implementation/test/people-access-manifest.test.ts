@@ -61,6 +61,14 @@ type Entry = {
 	| {
 			kind?: string;
 			evidence?: string;
+			/** Why the route acts only on the caller's own rows. */
+			reason: string;
+			result: "green_guard";
+			status?: number;
+	  }
+	| {
+			kind?: string;
+			evidence?: string;
 			question: string;
 			result: "needs_decision";
 	  }
@@ -90,7 +98,13 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 251, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 258, needs_decision: 0 };
+
+/**
+ * Entries that hold today. A route moves between these and the red budget only
+ * with a reviewer's change to both numbers.
+ */
+const SETTLED_BUDGET = { green_guard: 41, not_applicable: 119, refused: 91 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -156,6 +170,17 @@ test("every entry states its result with the field that result requires", () => 
 					entry.slice,
 					/^S[0-6]$/,
 					`${key}: known_red needs the slice that fixes it`,
+				);
+				break;
+			case "green_guard":
+				assert.equal(
+					entry.class,
+					"person",
+					`${key}: a green guard is a person route`,
+				);
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
 				);
 				break;
 			case "needs_decision":
@@ -234,6 +259,21 @@ test("the reviewed red budget holds", () => {
 	);
 });
 
+test("the reviewed settled counts hold", () => {
+	const count = (result: string) =>
+		Object.values(manifest.entries).filter((entry) => entry.result === result)
+			.length;
+	assert.deepEqual(
+		{
+			green_guard: count("green_guard"),
+			not_applicable: count("not_applicable"),
+			refused: count("refused"),
+		},
+		SETTLED_BUDGET,
+		"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
+	);
+});
+
 test("each of the six background job kinds has an entry, and every job names its kind", () => {
 	assert.deepEqual(manifest.jobKinds, [
 		"sync",
@@ -279,6 +319,22 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 			typeof seen.status === "number" &&
 			seen.status >= 200 &&
 			seen.status < 300;
+		// A GET that A's own call finds nothing for proves nothing about B.
+		if (
+			entry.evidence === "replayed" &&
+			(entry.result === "green_guard" || entry.result === "refused") &&
+			seen.ownStatus !== undefined
+		) {
+			if (seen.ownStatus < 200 || seen.ownStatus >= 300) {
+				problems.push(
+					`${key}: vacuous, A's own request answers ${seen.ownStatus}; use evidence "read" with the code that scopes it`,
+				);
+			} else if (entry.result === "green_guard" && seen.ownSaw.length === 0) {
+				problems.push(
+					`${key}: vacuous, A's own answer holds none of A's names, so B finding none proves nothing; seed A's row or use evidence "read"`,
+				);
+			}
+		}
 		switch (entry.result) {
 			case "known_red":
 				if (!((ok2xx && seen.leaked.length > 0) || seen.changedA)) {
@@ -298,6 +354,7 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 					);
 				}
 				break;
+			case "green_guard":
 			case "not_applicable":
 				// A request error or a server error proves nothing, so it is not accepted.
 				if (

@@ -335,6 +335,72 @@ peopleTest(
 	},
 );
 
+// P11. The schedule list reads every connection's schedule, not the signed-in
+// person's. Each person lists schedules to manage their own sources.
+peopleTest(
+	"P11-schedule-list-shows-only-the-signed-in-persons-schedules",
+	async () => {
+		const asA = actAs(world, personActor(world, "A"));
+		const ownList = await asA.as("/_ref/schedules");
+		assert.equal(ownList.status, 200, "control: A must list her schedules");
+		assert.ok(
+			ownList.text.includes(A().connectionId),
+			"control: A's list must show A's schedule",
+		);
+		const response = await asB().as("/_ref/schedules");
+		assert.equal(response.status, 200);
+		assert.ok(
+			response.text.includes(B().connectionId),
+			"control: B's list must show B's own schedule",
+		);
+		const seen = leakedFromA(response.text);
+		assert.equal(
+			seen.length,
+			0,
+			`B's schedule list shows A's schedules: ${seen.join(", ")}`,
+		);
+	},
+);
+
+// P12. The resource server's webhook routes act for one trusted owner agent,
+// the same for every person's owner token, so subscriptions are not per person.
+peopleTest(
+	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+	async () => {
+		const aToken = actAs(
+			world,
+			credentialActor("A", A().subject, "owner_token"),
+		);
+		const bToken = actAs(
+			world,
+			credentialActor("B", B().subject, "owner_token"),
+		);
+		const created = await aToken.rs("/v1/event-subscriptions", {
+			body: { callback_url: "https://hook.example.invalid/p12-a" },
+			method: "POST",
+		});
+		assert.equal(created.status, 201, "control: A must create her webhook");
+		const id = (created.body as { subscription_id: string }).subscription_id;
+		const own = await aToken.rs("/v1/event-subscriptions");
+		assert.ok(own.text.includes(id), "control: A's list must show her webhook");
+		const list = await bToken.rs("/v1/event-subscriptions");
+		assert.equal(list.status, 200);
+		assert.ok(!list.text.includes(id), "B's webhook list shows A's webhook");
+		const detail = await bToken.rs(`/v1/event-subscriptions/${id}`);
+		assert.ok(
+			[403, 404].includes(detail.status),
+			`B reads A's webhook (status ${detail.status})`,
+		);
+		const removed = await bToken.rs(`/v1/event-subscriptions/${id}`, {
+			method: "DELETE",
+		});
+		assert.ok(
+			[403, 404].includes(removed.status),
+			`B deleted A's webhook (status ${removed.status})`,
+		);
+	},
+);
+
 // P9. Records, blobs and search sit behind connection ownership, not row
 // owner filters. The session-side explorer skips that check.
 peopleTest(
