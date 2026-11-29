@@ -317,6 +317,14 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
   },
+  people: {
+    classification: "backup_required",
+    reason: "People hold each person's sign-in name, password verifier and recovery code hash; losing them locks everyone out.",
+  },
+  people_install_state: {
+    classification: "backup_required",
+    reason: "Records that the ownership check passed before inviting was allowed.",
+  },
   pending_consents: {
     classification: "backup_required",
     reason: "Pending consent transactions must not be silently dropped by a coherent restore.",

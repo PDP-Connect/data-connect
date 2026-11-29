@@ -2653,6 +2653,23 @@ async function bootstrapPostgresSchemaOnce({
         updated_at BIGINT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS people (
+        person_id TEXT PRIMARY KEY,
+        subject_id TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        sign_in_name TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
+        verifier_json TEXT,
+        recovery_code_hash TEXT,
+        is_admin SMALLINT NOT NULL DEFAULT 0,
+        created_at BIGINT NOT NULL,
+        last_signed_in_at BIGINT
+      );
+
+      CREATE TABLE IF NOT EXISTS people_install_state (
+        singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
+        inviting_allowed_at BIGINT
+      );
+
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,

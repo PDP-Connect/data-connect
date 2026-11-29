@@ -2854,7 +2854,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         await lockOwnerPasswordVerifierRevision(client);
         const verifier = (
           await client.query<{ verifier_json: string }>(
-            "SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE"
+            "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL FOR UPDATE",
+            [input.subjectId]
           )
         ).rows[0];
         const hasRevisionFence = Object.hasOwn(input.authorizationFence, "credentialRevision");
@@ -3065,8 +3066,8 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     writeTransaction(() => {
       if (input.authorizationFence) {
         const verifier = getDb()
-          .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
-          .get<{ verifier_json: string }>();
+          .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
+          .get<{ verifier_json: string }>(input.subjectId);
         const hasRevisionFence = Object.hasOwn(input.authorizationFence, "credentialRevision");
         const currentRevision = verifier ? ownerPasswordVerifierRevision(verifier.verifier_json) : null;
         if (hasRevisionFence && currentRevision !== input.authorizationFence.credentialRevision) {

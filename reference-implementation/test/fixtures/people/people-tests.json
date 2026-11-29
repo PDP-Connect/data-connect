@@ -29,11 +29,10 @@
 			"status": "known_red"
 		},
 		"P5-changing-my-password-does-not-change-another-persons": {
-			"failsWith": "A's own password stopped working",
 			"file": "people-risk-password.test.ts",
-			"reason": "One install-wide password verifier. A change made from B's session replaces the password A signs in with.",
+			"reason": "Each person has their own password verifier and signs in as themselves. A change from B's session changes only B's password.",
 			"slice": "S1",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P6-silent-collector-alert-goes-to-its-owner": {
 			"failsWith": "(sent no alert to B's own push subscription|sent an alert to A's push subscription)",

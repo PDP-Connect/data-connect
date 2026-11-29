@@ -452,8 +452,19 @@
 			"result": "not_applicable"
 		},
 		"AS GET /owner/password": {
-			"question": "Reports whether the install password comes from the environment: shown to every person, or admin only?",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
+		},
+		"AS GET /owner/people/first-invite": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /owner/recover": {
+			"evidence": "read",
+			"reason": "Public form: the recovery page holds nothing of anyone's.",
+			"result": "not_applicable"
 		},
 		"AS GET /owner/session": {
 			"evidence": "replayed",
@@ -462,8 +473,9 @@
 			"status": 204
 		},
 		"AS GET /owner/sessions": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS OPTIONS /neko": {
 			"evidence": "read",
@@ -867,8 +879,9 @@
 			"result": "not_applicable"
 		},
 		"AS POST /owner/bearers/:publicId/revoke": {
-			"question": "Owner bearers: confirm list and revoke only touch the signed-in person's bearers.",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/desktop-pairings": {
 			"question": "A desktop pairing code gives the desktop app owner authority on this install: per person, or admin only?",
@@ -881,35 +894,53 @@
 		},
 		"AS POST /owner/desktop-pairings/redeem": {
 			"evidence": "read",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"reason": "Public: the pairing code proves itself, and the desktop session it opens belongs to the person who made the code.",
 			"result": "not_applicable"
 		},
 		"AS POST /owner/login": {
 			"evidence": "read",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"reason": "Public: the caller proves itself with a sign-in name and password, and the session issued is for that person.",
 			"result": "not_applicable"
 		},
 		"AS POST /owner/logout": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/password/change": {
 			"evidence": "test",
-			"note": "One install-wide verifier (P5 test).",
-			"result": "known_red",
-			"slice": "S1"
+			"reason": "Changes only the signed-in person's own password; each person has their own verifier (P5 test).",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/people/first-invite": {
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /owner/recover": {
+			"evidence": "test",
+			"reason": "Public: the caller proves itself with a person's sign-in name and recovery code, and it changes only that person's password and sessions (people-sign-in.test.ts).",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/recovery-code": {
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/sessions/revoke-all": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS POST /owner/sessions/revoke-others": {
-			"question": "Sign-in sessions: confirm list, revoke and sign-out only touch the signed-in person's sessions (S1 adds Sign out everywhere).",
-			"result": "needs_decision"
+			"evidence": "replayed",
+			"reason": "Acts only on the signed-in person's own sign-in: their devices, password or recovery code, found by the subject on their session (people-sign-in.test.ts).",
+			"result": "not_applicable"
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",

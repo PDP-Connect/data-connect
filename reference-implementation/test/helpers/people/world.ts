@@ -6,11 +6,11 @@
  *
  * Person A is the install's configured owner (`owner_local`, the one human the
  * product knows today) and is the admin in this model. Person B is a second
- * subject seeded below the product: no feature for creating people exists
- * yet. B's session is minted through the real owner-session store, and every
- * seeded object is made through the real routes or the backend-aware stores
- * the routes use, so a request as B reaches the same code a real second
- * person would.
+ * person row seeded below the product: no feature for creating people exists
+ * yet. Both people sign in through the real sign-in route with their own
+ * sign-in name and password, and every seeded object is made through the real
+ * routes or the backend-aware stores the routes use, so a request as B reaches
+ * the same code a real second person would.
  *
  * Each person owns: a connection with records and a blob, an approved app with
  * a grant and token, an owner token, a collector registration with state, a
@@ -38,10 +38,8 @@ import { COLLECTOR_PROTOCOL_VERSION } from "../../../server/collector-protocol.t
 import { canonicalConnectorKey } from "../../../server/connector-key.ts";
 import { closeDb, initDb } from "../../../server/db.ts";
 import { startServer } from "../../../server/index.ts";
-import {
-	createOwnerSessionController,
-	OWNER_SESSION_COOKIE_NAME,
-} from "../../../server/owner-session.ts";
+import { createOwnerPasswordVerifier } from "../../../server/owner-password-verifier.ts";
+import { OWNER_SESSION_COOKIE_NAME } from "../../../server/owner-session.ts";
 import {
 	closePostgresStorage,
 	initPostgresStorage,
@@ -53,7 +51,7 @@ import {
 	createOwnerPasswordVerifierStore,
 	setOwnerPassword,
 } from "../../../server/stores/owner-password-verifier-store.ts";
-import { getOwnerSessionStore } from "../../../server/stores/owner-session-store.ts";
+import { createPeopleStore } from "../../../server/stores/people-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "../../fixtures/demo-clients.ts";
 import { closeTestServer, type TestServer } from "../close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
@@ -62,6 +60,8 @@ import { readShippedManifests } from "../shipped-manifests.ts";
 export type PersonId = "A" | "B";
 
 export const OWNER_PASSWORD = "people-world-password";
+export const B_PASSWORD = "people-world-password-for-b";
+export const SIGN_IN_NAMES: Record<PersonId, string> = { A: "ada", B: "bea" };
 const VAPID_PUBLIC =
 	"BAabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd";
 const VAPID_PRIVATE = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
@@ -156,10 +156,15 @@ function gmailManifest(): {
 	} & Record<string, unknown>;
 }
 
-async function loginAsConfiguredOwner(asUrl: string): Promise<string> {
+/** Sign in through the real route; the cookie is whatever the server issued. */
+export async function signInAs(
+	asUrl: string,
+	signInName: string,
+	password: string,
+): Promise<string> {
 	const login = await fetch(`${asUrl}/owner/login`, {
-		body: JSON.stringify({ password: OWNER_PASSWORD }),
-		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ password, signInName }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
 		method: "POST",
 		redirect: "manual",
 	});
@@ -167,25 +172,26 @@ async function loginAsConfiguredOwner(asUrl: string): Promise<string> {
 		.getSetCookie()
 		.find((entry) => entry.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`))
 		?.split(";")[0];
-	assert.ok(cookie, "configured owner sign-in issues a real session");
+	assert.ok(cookie, `sign-in as ${signInName} issues a real session`);
 	return cookie;
 }
 
-/** A session for a subject the product cannot sign in yet, made in the real session store. */
-async function sessionForSecondSubject(subject: string): Promise<string> {
-	const controller = createOwnerSessionController({
-		enabled: true,
-		sessionStore: getOwnerSessionStore(),
-		subjectId: subject,
+/**
+ * Make B a person below the product (no feature creates people yet) and give
+ * both people sign-in names, so each can sign in through the real route. A
+ * keeps the install's configured password; B has a password of their own.
+ */
+async function seedSignInNames(): Promise<void> {
+	const people = createPeopleStore();
+	await people.adoptInstallOwner(SUBJECTS.A);
+	assert.equal(await people.setSignInName(SUBJECTS.A, SIGN_IN_NAMES.A), true);
+	await people.createPerson({
+		isAdmin: false,
+		name: "B",
+		signInName: SIGN_IN_NAMES.B,
+		subjectId: SUBJECTS.B,
+		verifier: await createOwnerPasswordVerifier(B_PASSWORD),
 	});
-	const header = await controller.issueSessionCookieHeader(
-		{},
-		{ label: "people world" },
-	);
-	assert.ok(header, "session store issues a session for the second subject");
-	const cookie = header.split(";")[0];
-	assert.ok(cookie);
-	return cookie;
 }
 
 async function connectionFor(
@@ -543,11 +549,26 @@ export interface PeopleWorldOptions {
 	 * the only mode where the server lets a signed-in person change it.
 	 */
 	readonly appManagedPassword?: boolean;
+	/**
+	 * An install as it was before several people: one owner, every object
+	 * theirs, no sign-in name. The first-invite check runs against this.
+	 */
+	readonly soloOwner?: boolean;
+}
+
+export interface SoloOwnerWorld extends Omit<PeopleWorld, "people"> {
+	readonly people: { readonly A: Person };
 }
 
 export async function startPeopleWorld(
+	options: PeopleWorldOptions & { soloOwner: true },
+): Promise<SoloOwnerWorld>;
+export async function startPeopleWorld(
+	options?: PeopleWorldOptions,
+): Promise<PeopleWorld>;
+export async function startPeopleWorld(
 	options: PeopleWorldOptions = {},
-): Promise<PeopleWorld> {
+): Promise<PeopleWorld | SoloOwnerWorld> {
 	const postgresUrl = dedicatedPostgresTestUrl(
 		process.env.PDPP_TEST_POSTGRES_URL,
 	);
@@ -608,9 +629,22 @@ export async function startPeopleWorld(
 		);
 		const manifest = gmailManifest();
 		await registerConnector(manifest);
-		const sessionA = await loginAsConfiguredOwner(asUrl);
-		const sessionB = await sessionForSecondSubject(SUBJECTS.B);
 		const urls = { asUrl, rsUrl };
+		if (options.soloOwner) {
+			const sessionA = await signInAs(asUrl, "", OWNER_PASSWORD);
+			const A = await seedPerson(urls, "A", sessionA, manifest);
+			return {
+				asUrl,
+				backend: postgresUrl ? "postgres" : "sqlite",
+				close,
+				people: { A },
+				rsUrl,
+				server,
+			};
+		}
+		await seedSignInNames();
+		const sessionA = await signInAs(asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+		const sessionB = await signInAs(asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 		const A = await seedPerson(urls, "A", sessionA, manifest);
 		const B = await seedPerson(urls, "B", sessionB, manifest);
 		return {

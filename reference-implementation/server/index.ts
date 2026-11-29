@@ -280,6 +280,7 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { createPeopleStore } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -8327,7 +8328,11 @@ export async function startServer(opts: ServerOpts = {}) {
   await reconcileConnectorUninstalls(uninstallDataDir, uninstallRecoveryStore, removeConnectorActivation);
   const configuredOwnerPassword =
     typeof earlyOwnerAuthConfig.password === "string" && earlyOwnerAuthConfig.password.length > 0;
-  const ownerPasswordStore = createOwnerPasswordVerifierStore();
+  // The install's existing owner becomes person #1 and admin, keeping their
+  // subject, before anything reads a password verifier.
+  const installOwnerSubjectId = earlyOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+  await createPeopleStore().adoptInstallOwner(installOwnerSubjectId);
+  const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;
   const suppliedOwnerPasswordVerifier = opts.ownerAuthPasswordVerifier
     ? parseOwnerPasswordVerifier(opts.ownerAuthPasswordVerifier)

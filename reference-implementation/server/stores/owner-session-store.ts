@@ -97,7 +97,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             await lockOwnerPasswordVerifierRevision(client);
             const row = (
               await client.query<VerifierFenceRow>(
-                "SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE"
+                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL FOR UPDATE",
+                [record.sub]
               )
             ).rows[0];
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
@@ -118,8 +119,8 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         .transaction(() => {
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
-              .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
-              .get<VerifierFenceRow>();
+              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
+              .get<VerifierFenceRow>(record.sub);
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
           }
           getDb()
@@ -154,11 +155,29 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL").run(nowSeconds, idHash);
       }
     },
-    async touchSession(idHash, nowSeconds): Promise<void> {
+    async touchSession(idHash, nowSeconds, rolling): Promise<void> {
+      const staleBefore = nowSeconds - 30;
       if (isPostgresStorageBackend()) {
-        await postgresQuery("UPDATE owner_sessions SET last_seen_at = $1 WHERE id_hash = $2 AND last_seen_at <= $3", [nowSeconds, idHash, nowSeconds - 30]);
+        await postgresQuery(
+          rolling
+            ? `UPDATE owner_sessions SET last_seen_at = $1,
+                 expires_at = GREATEST(expires_at, LEAST($1 + $4::bigint, created_at + $5::bigint))
+               WHERE id_hash = $2 AND last_seen_at <= $3`
+            : "UPDATE owner_sessions SET last_seen_at = $1 WHERE id_hash = $2 AND last_seen_at <= $3",
+          rolling
+            ? [nowSeconds, idHash, staleBefore, rolling.idleSeconds, rolling.absoluteMaxSeconds]
+            : [nowSeconds, idHash, staleBefore]
+        );
+      } else if (rolling) {
+        getDb()
+          .prepare(
+            `UPDATE owner_sessions SET last_seen_at = ?,
+               expires_at = MAX(expires_at, MIN(? + ?, created_at + ?))
+             WHERE id_hash = ? AND last_seen_at <= ?`
+          )
+          .run(nowSeconds, nowSeconds, rolling.idleSeconds, rolling.absoluteMaxSeconds, idHash, staleBefore);
       } else {
-        getDb().prepare("UPDATE owner_sessions SET last_seen_at = ? WHERE id_hash = ? AND last_seen_at <= ?").run(nowSeconds, idHash, nowSeconds - 30);
+        getDb().prepare("UPDATE owner_sessions SET last_seen_at = ? WHERE id_hash = ? AND last_seen_at <= ?").run(nowSeconds, idHash, staleBefore);
       }
     },
     async listSessions(subjectId, nowSeconds): Promise<readonly OwnerSessionRecord[]> {

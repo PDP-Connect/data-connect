@@ -193,7 +193,7 @@ test("owner-device approval retry after rollback mints exactly one introspectabl
 test("trusted runtime approval with a captured null verifier cannot cross a password reset", async () => {
   await setupSqliteAuth();
   const subjectId = "runtime-owner-token-reset-race";
-  const passwordStore = createOwnerPasswordVerifierStore();
+  const passwordStore = createOwnerPasswordVerifierStore(subjectId);
 
   // Runtime approval has no browser session, but still fences issuance to the
   // verifier state observed immediately before the approval transaction.
@@ -229,7 +229,7 @@ test("trusted runtime approval with a captured null verifier cannot cross a pass
 test("trusted runtime approval with a captured verifier cannot cross a password reset", async () => {
   await setupSqliteAuth();
   const subjectId = "runtime-owner-token-reset-ordering";
-  const passwordStore = createOwnerPasswordVerifierStore();
+  const passwordStore = createOwnerPasswordVerifierStore(subjectId);
   const initialVerifier = await createOwnerPasswordVerifier("initial runtime owner password");
   await passwordStore.write(initialVerifier);
   const capturedVerifier = await passwordStore.readVersioned();
@@ -479,7 +479,7 @@ test(
         ]);
 
         const subjectId = "owner_device_rotation_test";
-        const passwordStore = createOwnerPasswordVerifierStore();
+        const passwordStore = createOwnerPasswordVerifierStore(subjectId);
         await passwordStore.write(await createOwnerPasswordVerifier("initial PostgreSQL owner password"));
         const initialVerifier = await passwordStore.readVersioned();
         assert.ok(initialVerifier);
