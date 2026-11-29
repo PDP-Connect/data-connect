@@ -119,7 +119,9 @@ export function groupGrantAccessByApp(
 ): AppAccess[] {
   const groups = new Map<string, AppAccess>();
   for (const registration of registrations) {
-    const name = registration.client_name.trim();
+    const suppliedName = registration.client_name.trim();
+    const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
+      ? "" : suppliedName;
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host || "no address given";
