@@ -213,7 +213,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /concert-recommendation profile/, "shows purpose");
     assert.match(html, /data-surface="human"/, "frames consent as a human surface");
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
-    assert.match(html, /<h1[^>]*>Longview wants to read your data<\/h1>/);
+    assert.match(html, /<h1[^>]*><bdi>Longview<\/bdi> wants to read your data<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
     assert.match(html, /Types of data[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
