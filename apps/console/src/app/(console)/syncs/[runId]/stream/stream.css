@@ -194,8 +194,11 @@ html:has(.pdpp-stream-dialog) {
   line-height: 1;
 }
 
+@media (hover: hover) and (pointer: fine){
+
 .pdpp-stream-control-button:hover {
   background: var(--background);
+}
 }
 
 .pdpp-stream-control-button:focus-visible {

@@ -68,10 +68,13 @@
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .explore-page .rr-x-toolbar-button:hover,
 .explore-page .rr-x-datechip__chip:hover,
 .explore-page .rr-x-options__summary:hover {
   background: var(--muted);
+}
 }
 
 .explore-page .rr-x-toolbar-button:focus-visible,
@@ -249,8 +252,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .explore-page .rr-x-row:hover {
   background: var(--muted);
+}
 }
 
 .explore-page .rr-x-day__head {

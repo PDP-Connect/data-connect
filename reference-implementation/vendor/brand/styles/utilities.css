@@ -54,34 +54,43 @@
     0 0 0 1px var(--border-shadow-ring),
     var(--border-shadow-lift);
 
+  @media (hover: hover) and (pointer: fine) {
+
   &:hover {
     box-shadow:
       0 0 0 1px var(--border-shadow-ring-hover),
       var(--border-shadow-lift-hover);
   }
+  }
 }
 
 @utility border-shadow-brand {
+  @media (hover: hover) and (pointer: fine) {
   &:hover {
     --border-shadow-ring-hover: var(--brand);
+  }
   }
 }
 
 @utility border-shadow-raised {
+  @media (hover: hover) and (pointer: fine) {
   &:hover {
     box-shadow:
       0 0 0 1px var(--border-shadow-ring-hover),
       var(--border-shadow-lift-hover),
       var(--raised-shadow);
   }
+  }
 }
 
 @utility border-shadow-overlay {
+  @media (hover: hover) and (pointer: fine) {
   &:hover {
     box-shadow:
       0 0 0 1px var(--border-shadow-ring-hover),
       var(--border-shadow-lift-hover),
       var(--overlay-shadow);
+  }
   }
 }
 
@@ -133,7 +142,14 @@
     color 120ms ease,
     border-color 120ms ease;
 
-  &:hover,
+  @media (hover: hover) and (pointer: fine) {
+
+  &:hover {
+    color: color-mix(in oklch, var(--primary) 72%, var(--foreground));
+    border-bottom-color: var(--primary);
+  }
+  }
+
   &:focus-visible {
     color: color-mix(in oklch, var(--primary) 72%, var(--foreground));
     border-bottom-color: var(--primary);

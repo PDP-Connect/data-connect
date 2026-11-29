@@ -18,3 +18,16 @@ test("motion declarations and utilities use shared tokens", () => {
  }
  assert.deepEqual(violations, []);
 });
+function cssSources() {
+ return files.filter(file => file.endsWith(".css")).map(file => [file, readFileSync(file,"utf8")] as const).concat([[resolve(root,"reference-implementation/server/hosted-ui.ts"), readFileSync(resolve(root,"reference-implementation/server/hosted-ui.ts"),"utf8").match(/export const HOSTED_UI_CSS = `([\s\S]*?)`;/)?.[1] ?? ""]]);
+}
+test("raw hover rules require a fine hover pointer", () => {
+ const violations: string[] = [];
+ for (const [file, css] of cssSources()) postcss.parse(css).walkRules(rule => {
+  if (!rule.selector.includes(":hover")) return;
+  let parent = rule.parent;
+  while (parent && !(parent.type === "atrule" && parent.name === "media" && parent.params.includes("hover: hover") && parent.params.includes("pointer: fine"))) parent = parent.parent;
+  if (!parent) violations.push(`${file}: ${rule.selector}`);
+ });
+ assert.deepEqual(violations, []);
+});

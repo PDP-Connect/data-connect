@@ -61,8 +61,10 @@
     background: var(--scrollbar-thumb);
     border-radius: 9999px;
   }
+  @media (hover: hover) and (pointer: fine) {
   ::-webkit-scrollbar-thumb:hover {
     background: var(--scrollbar-thumb-hover);
+  }
   }
 
   /* Hard stop for non-token animations/transitions. Duration tokens are already
@@ -103,5 +105,12 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  :is(button, [role="button"], .pdpp-btn, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
+    transform: scale(0.97);
+    transition: transform var(--duration-press) var(--ease-enter);
   }
 }

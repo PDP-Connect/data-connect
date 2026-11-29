@@ -162,7 +162,15 @@ export function renderDataConnectMark({ size = 28, title = DATACONNECT_PRODUCT_I
 // hosted UI is a security-sensitive first-party surface and does not load
 // third-party font CDNs; it falls back to the closest installed system
 // faces until (if ever) fonts are self-hosted.
-export const HOSTED_UI_CSS = `:root {
+export const HOSTED_UI_CSS = `:root { --duration-press: 120ms; --ease-enter: cubic-bezier(0.23, 1, 0.32, 1); }
+
+@media (prefers-reduced-motion: no-preference) and (pointer: fine) {
+  :is(button, [role="button"], .pdpp-btn, .hosted-ui-button):not(:disabled):not([aria-disabled="true"]):active:not(:focus-visible) {
+    transform: scale(0.97);
+    transition: transform var(--duration-press) var(--ease-enter);
+  }
+}
+:root {
   /* Named faces only where they resolve without a fetch. The stack used to
    * lead with "Inter" and "JetBrains Mono" while importing neither, so every
    * hosted page rendered in system UI under a stylesheet that claimed
@@ -439,8 +447,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-footer-attribution-link:hover .hosted-ui-footer-attribution {
   text-decoration: underline;
+}
 }
 .hosted-ui-footer-attribution {
   font-size: 0.75rem;
@@ -544,8 +554,11 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .hosted-ui-option:hover {
   background: var(--muted);
+}
 }
 
 .hosted-ui-option:has(input:checked) {
@@ -637,8 +650,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   padding: 0.75rem 0;
   margin: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-option-source-legend .hosted-ui-option:hover {
   background: transparent;
+}
 }
 .hosted-ui-option-source-legend .hosted-ui-option:has(input:checked) {
   border: none;
@@ -788,7 +803,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--foreground);
   transition: background-color var(--duration-small), border-color var(--duration-small);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button:hover { background: var(--muted); }
+}
 .hosted-ui-button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
@@ -798,8 +815,10 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--human-foreground);
   border-color: transparent;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="primary"]:hover {
   filter: brightness(0.94);
+}
 }
 /* The refusal. Declining is not an error and is not dressed as one — but it
  * must not read as a second primary either. Copper (--human) is reserved for
@@ -809,16 +828,20 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   color: var(--muted-foreground);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="ghost"]:hover {
   background: var(--muted);
   color: var(--foreground);
+}
 }
 .hosted-ui-button[data-variant="danger"] {
   color: var(--destructive);
   border-color: var(--border);
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-button[data-variant="danger"]:hover {
   background: color-mix(in oklch, var(--destructive) 8%, transparent);
+}
 }
 
 .hosted-ui-form { display: contents; }
@@ -953,7 +976,9 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   cursor: pointer;
   flex-shrink: 0;
 }
+@media (hover: hover) and (pointer: fine) {
 .hosted-ui-disclosure:hover { color: var(--foreground); }
+}
 .hosted-ui-disclosure:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;

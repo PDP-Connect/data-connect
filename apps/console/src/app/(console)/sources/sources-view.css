@@ -119,10 +119,13 @@
   text-decoration: none;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rr-s-row__link:hover .rr-s-row__name {
   text-decoration: underline;
   text-decoration-color: var(--foreground-faint);
   text-underline-offset: 3px;
+}
 }
 
 .rr-s-row__source {
@@ -257,9 +260,12 @@
   line-height: 1;
 }
 
+@media (hover: hover) and (pointer: fine) {
+
 .rr-s-menu-trigger:hover {
   background: var(--muted);
   border-color: var(--border);
+}
 }
 
 .rr-s-menu-positioner {
@@ -293,7 +299,13 @@
   font-size: 13px;
 }
 
-.rr-s-menu__item:hover,
+@media (hover: hover) and (pointer: fine) {
+
+.rr-s-menu__item:hover {
+  background: var(--muted);
+}
+}
+
 .rr-s-menu__item[data-highlighted] {
   background: var(--muted);
 }

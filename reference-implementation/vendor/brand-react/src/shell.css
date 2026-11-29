@@ -159,9 +159,11 @@ html:has(.rr-app) {
     box-shadow var(--duration-state) var(--ease-standard);
 }
 /* Hover and selection use the shared quiet neutral fill. */
+@media (hover: hover) and (pointer: fine) {
 .rr-nav-item:hover {
   color: var(--foreground);
   background: var(--muted);
+}
 }
 /* Active state stays clear through the neutral fill and stronger text weight. */
 .rr-nav-item.is-active {
@@ -171,8 +173,10 @@ html:has(.rr-app) {
   box-shadow: none;
 }
 /* Keep the selected item fill steady on hover. */
+@media (hover: hover) and (pointer: fine) {
 .rr-nav-item.is-active:hover {
   background: var(--muted);
+}
 }
 .rr-nav-item__icon {
   color: var(--muted-foreground);
@@ -219,10 +223,12 @@ html:has(.rr-app) {
   border: 1px solid var(--control-border, var(--border));
   border-radius: var(--radius-control);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-search-button:hover {
   color: var(--foreground);
   background: var(--muted);
   border-color: var(--foreground);
+}
 }
 
 /* ─── Main column ─────────────────────────────────────────────────── */
@@ -285,10 +291,12 @@ html:has(.rr-app) {
     border-color var(--duration-state) var(--ease-standard),
     background var(--duration-state) var(--ease-standard);
 }
+@media (hover: hover) and (pointer: fine) {
 .rr-chrome-btn:hover {
   color: var(--foreground);
   background: var(--muted);
   border-color: var(--border-strong);
+}
 }
 .rr-kbd {
   padding: 1px 4px;
