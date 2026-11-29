@@ -55,7 +55,7 @@ type TestServer = Awaited<ReturnType<typeof startServer>> & {
 
 interface SpotifyManifest {
   connector_id: string;
-  streams: { name: string }[];
+  streams: { name: string; description?: string }[];
 }
 
 interface ParResponse {
@@ -185,19 +185,19 @@ test("security: consent-risk disclosure invariants", async (t) => {
         assert.ok(kinds);
         assert.match(kinds, /class="hosted-ui-warning"/);
         assert.match(kinds, /<span aria-hidden="true">!<\/span>/);
-        assert.equal((html.match(/All kinds of records/g) ?? []).length, 1, "say the all-kinds warning once");
+        assert.equal((html.match(/Kinds it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
         const lower = kinds.toLowerCase();
-        assert.ok(lower.includes("all kinds of records"), 'consent HTML SHALL include an explicit "all streams" disclosure');
+        assert.ok(lower.includes(`all ${spotifyManifest.streams.length} kinds of records this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
 
         // The resolved stream count and resolved stream names SHALL appear when
         // the source manifest is known.
         assert.ok(
-          kinds.includes(`(${spotifyManifest.streams.length})`),
+          kinds.includes(`All ${spotifyManifest.streams.length} kinds`),
           `consent HTML SHALL include the resolved stream count (${spotifyManifest.streams.length})`
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            kinds.includes(`<span>${stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</span>`),
+            kinds.includes(`<span>${stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</span>`),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }

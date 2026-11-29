@@ -212,7 +212,7 @@ test("GET consent passes resolved source names to the consent renderer", async (
 	assert.equal(response.statusCode, 200);
 	assert.match(String(response.body), /Spotify · Personal listening/);
 	assert.deepEqual(seen, [
-		{ connectorId: "spotify", connectionId: "cin_spotify_1" },
+		{ connectorId: "spotify", connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: "connector" },
 	]);
 });
 

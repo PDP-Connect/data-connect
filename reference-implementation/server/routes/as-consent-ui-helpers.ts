@@ -1152,7 +1152,8 @@ export function createConsentSourceNameLookup(
   caps: ConsentPickerCapabilities,
   ownerSubjectId: string
 ): ConsentSourceNameLookup {
-  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind }) => {
+  return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }) => {
+    if (consentSourceName && !connectionId) return consentSourceName;
     const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
       const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
       return declared?.id === connectorId && (!sourceKind || declared.kind === sourceKind);
@@ -1183,7 +1184,7 @@ export function createConsentSourceNameLookup(
     if (!manifest) return connectionId ? { name: null, showAccountId: true } : null;
 
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
-    const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
+    const connectorLabel = consentSourceName ?? ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorKey);
     if (connectionId) {
       let showAccountId = true;
       try {
@@ -1484,8 +1485,16 @@ function renderContinuousAccessWarning(expiresAt: string | null | undefined, ui:
   return `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">Ongoing access</span><span class="hosted-ui-warning-body">This app can keep reading your records. ${ui.escapeHtml(duration)}</span></div>`;
 }
 
-function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = "", sourceEvidence = "", accountId?: string | null): string {
-  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}>${accountId ? `<div><span>${ui.escapeHtml(sourceName)}</span><p class="pdpp-caption">Account ${ui.escapeHtml(accountId)}</p></div>` : `<span>${ui.escapeHtml(sourceName)}</span>`}</div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(humanizeStreamLabel(name))}</span></div>`).join("") + limits, ui)}</section>`;
+function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
+  return display?.streamLabels[name] || humanizeStreamLabel(name);
+}
+
+function renderConsentBreadth(display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer): string {
+  return display?.allStreamsCount ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-body">${ui.escapeHtml(`All ${display.allStreamsCount} kinds of records this source offers today. Kinds it adds later are not included.`)}</span></div>` : "";
+}
+
+function renderConsentKinds(names: string[], ui: ConsentUiRenderer, sourceName?: string | null, warning = "", limits = "", sourceEvidence = "", accountId?: string | null, display?: ConsentDeclarationDisplay): string {
+  return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">Kinds of records</h2>${sourceName ? renderAuthorshipBlock("protocol", "Data source", `<div class="hosted-ui-consent-source"${sourceEvidence}>${accountId ? `<div><span>${ui.escapeHtml(sourceName)}</span><p class="pdpp-caption">Account ${ui.escapeHtml(accountId)}</p></div>` : `<span>${ui.escapeHtml(sourceName)}</span>`}</div>`, ui) : ""}${renderAuthorshipBlock("manifest", "Requested kinds of records", warning + names.map(name => `<div class="hosted-ui-consent-source"><span aria-hidden="true">✓</span><span>${ui.escapeHtml(consentStreamLabel(name, display))}</span></div>`).join("") + limits, ui)}</section>`;
 }
 
 function renderSingleConsentTechnical(children: string, requestUri: string, ui: ConsentUiRenderer, technical: boolean): string {
@@ -1628,7 +1637,14 @@ interface BatchApprovalReviewArtifact {
 
 type ApprovalReviewArtifact = SingleApprovalReviewArtifact | BatchApprovalReviewArtifact;
 
+interface ConsentDeclarationDisplay {
+  sourceName: string | null;
+  streamLabels: Record<string, string | null>;
+  allStreamsCount: number | null;
+}
+
 export interface PendingGrant {
+  consentDisplay?: ConsentDeclarationDisplay | undefined;
   approveAllGate?: { approve_all_suppressed: boolean; suppression_reasons: string[] } | null;
   batch?: boolean;
   cards?: PendingConsentCard[];
@@ -1649,6 +1665,7 @@ export interface PendingGrant {
 export type ConsentSourceName = string | { name: string | null; showAccountId: boolean } | null;
 
 export type ConsentSourceNameLookup = (source: {
+  consentSourceName?: string;
   matchSourceDeclaration?: boolean;
   sourceKind?: string | null;
   connectorId: string;
@@ -1664,7 +1681,8 @@ export async function resolvePendingSourceNames(
     source: { id?: string | null; kind?: string | null } | null | undefined,
     streams: Array<{ instance_ids?: string[] | null }> | null | undefined,
     matchSourceDeclaration = false,
-    matchSourceKind = false
+    matchSourceKind = false,
+    display?: ConsentDeclarationDisplay
   ): Promise<ConsentSourceName> => {
     const connectorId = typeof source?.id === "string" ? source.id : "";
     if (!connectorId) return null;
@@ -1674,33 +1692,38 @@ export async function resolvePendingSourceNames(
         : []
     ))];
     try {
-      return await resolve({ connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
+      const fallbackName = display ? display.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId)) : null;
+      const resolved = await resolve({ ...(fallbackName ? { consentSourceName: fallbackName } : {}), connectorId, connectionId: connectionIds.length === 1 ? connectionIds[0] as string : null, ...(matchSourceDeclaration ? { matchSourceDeclaration: true } : {}), ...(matchSourceDeclaration || matchSourceKind ? { sourceKind: source?.kind ?? null } : {}) });
+      return fallbackName && (!resolved || (typeof resolved === "object" && !resolved.name))
+        ? { name: fallbackName, showAccountId: typeof resolved === "object" && resolved !== null ? resolved.showAccountId : connectionIds.length > 0 }
+        : resolved;
     } catch {
-      return connectionIds.length ? { name: null, showAccountId: true } : null;
+      return { name: display?.sourceName || (URL.canParse(connectorId) ? connectorId : humanizeStreamLabel(connectorId)), showAccountId: connectionIds.length > 0 };
     }
   };
 
   if (pending.review?.version === "reference.batch-approval-review.v1") {
-    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, false, true)));
+    return Promise.all(pending.review.sources.map((entry) => resolveSource(entry.source, entry.resolved_streams, false, true, pending.cards?.find(card => card.index === entry.index)?.consentDisplay)));
   }
   if (pending.review?.version === "reference.approval-review.v1") {
     // Resolve display text only for the frozen identity; grant rights stay in the artifact.
     const review = pending.review;
     const ids = [...new Set(review.resolved_streams.flatMap(stream => stream.instance_ids))];
     if (ids.length > 1) {
-      return Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true)));
+      return Promise.all(ids.map(id => resolveSource(review.source, [{ instance_ids: [id] }], true, false, pending.consentDisplay)));
     }
-    return [await resolveSource(review.source, review.resolved_streams, true)];
+    return [await resolveSource(review.source, review.resolved_streams, true, false, pending.consentDisplay)];
   }
   if (pending.batch) {
-    return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams)));
+    return Promise.all((pending.cards ?? []).map((card) => resolveSource(card.source, card.resolvedStreams, true, true, card.consentDisplay)));
   }
-  return [await resolveSource(pending.request.source_binding, pending.request.selection?.streams)];
+  return [await resolveSource(pending.request.source_binding, pending.request.selection?.streams, true, true, pending.consentDisplay)];
 }
 
 type StreamItem = NonNullable<NonNullable<PendingGrantRequest["selection"]>["streams"]>[number];
 
 interface PendingConsentCard {
+  consentDisplay?: ConsentDeclarationDisplay | undefined;
   access_mode?: string | null;
   client_claims?: PendingClientClaims | null;
   index: number;
@@ -1985,7 +2008,7 @@ function buildReviewedClientFacts(client: ApprovalReviewClient): Array<{ label: 
   ];
 }
 
-function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRenderer): string {
+function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRenderer, display?: ConsentDeclarationDisplay): string {
   return streams
     .map((stream) => {
       const timeFacts = stream.time_constraint
@@ -1997,7 +2020,7 @@ function renderReviewedStreams(streams: ApprovalReviewStream[], ui: ConsentUiRen
         : [{ label: "Time constraint", value: "None" }];
       return ui.renderSurface({
         ariaLabel: `Reviewed stream ${stream.name}`,
-        children: `<h4 class="pdpp-title">${ui.escapeHtml(stream.name)}</h4>${ui.renderKeyValueList([
+        children: `<h4 class="pdpp-title">${ui.escapeHtml(consentStreamLabel(stream.name, display))}</h4>${ui.renderKeyValueList([
           { label: "Instance IDs", value: displayList(stream.instance_ids) },
           { label: "Fields", value: displayList(stream.fields) },
           { label: "Resources", value: displayList(stream.resources) },
@@ -2084,7 +2107,7 @@ function renderReviewedNarrowing(
   ]);
 }
 
-function renderRequestedStreamItem(stream: StreamItem, ui: ConsentUiRenderer): string {
+function renderRequestedStreamItem(stream: StreamItem, ui: ConsentUiRenderer, display?: ConsentDeclarationDisplay): string {
   const since = stream.time_constraint?.since ?? stream.time_range?.since;
   const fragments = [
     since ? `since ${since}` : null,
@@ -2095,14 +2118,15 @@ function renderRequestedStreamItem(stream: StreamItem, ui: ConsentUiRenderer): s
   const meta = fragments.length
     ? ` <span class="hosted-ui-stream-meta">${ui.escapeHtml(fragments.join(" · "))}</span>`
     : "";
-  return `<li><span class="hosted-ui-stream-name">${ui.escapeHtml(stream.name)}</span>${meta}</li>`;
+  return `<li><span class="hosted-ui-stream-name">${ui.escapeHtml(consentStreamLabel(stream.name, display))}</span>${meta}</li>`;
 }
 
 function buildStreamsBlock(
   requestedStreams: StreamItem[],
   sourceLabel: string,
   manifestStreamNames: string[] | null,
-  ui: ConsentUiRenderer
+  ui: ConsentUiRenderer,
+  display?: ConsentDeclarationDisplay
 ): string {
   const isWildcard = requestedStreams.length === 1 && requestedStreams[0]?.name === "*";
   if (isWildcard) {
@@ -2125,7 +2149,7 @@ function buildStreamsBlock(
         ${resolvedList}
       </div>`;
   }
-  const streamItems = requestedStreams.map((s) => renderRequestedStreamItem(s, ui)).join("");
+  const streamItems = requestedStreams.map((s) => renderRequestedStreamItem(s, ui, display)).join("");
   return `
       <div>
         <span class="pdpp-title">Streams requested</span>
@@ -2180,7 +2204,7 @@ function buildBatchSourceCards(
       const manifestBlock = renderAuthorshipBlock(
         "manifest",
         `Requested streams for ${sourceLabel}`,
-        buildStreamsBlock(streams, sourceLabel, card.manifestStreamNames ?? null, ui),
+        buildStreamsBlock(streams, sourceLabel, card.manifestStreamNames ?? null, ui, card.consentDisplay) + renderConsentBreadth(card.consentDisplay, ui),
         ui
       );
       // PROTOCOL: source binding, access mode, and sensitivity — server-derived.
@@ -2249,7 +2273,7 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
       const encoded = encodeStreamKey(stream.name);
       const streamToggle = `<label class="hosted-ui-narrow-stream"><input type="checkbox" name="narrow_streams_${index}" value="${ui.escapeHtml(
         stream.name
-      )}" checked${formAttribute} /> <span class="hosted-ui-stream-name">${ui.escapeHtml(stream.name)}</span></label>`;
+      )}" checked${formAttribute} /> <span class="hosted-ui-stream-name">${ui.escapeHtml(consentStreamLabel(stream.name, card.consentDisplay))}</span></label>`;
 
       const fields = Array.isArray(stream.fields) ? stream.fields : null;
       const fieldControls = fields
@@ -2390,6 +2414,7 @@ function renderReviewedBatchConsentHtml(
     access_mode: source.access_mode,
     client_claims: source.client_claims,
     index: source.index,
+    consentDisplay: pending.cards?.find(card => card.index === source.index)?.consentDisplay,
     purpose_code: source.purpose_code,
     resolvedStreams: source.resolved_streams,
     retention: source.retention,
@@ -2419,7 +2444,7 @@ function renderReviewedBatchConsentHtml(
           ]),
           buildClientClaimsBlock(source.client_claims, ui),
           renderReviewedNarrowing(review.source_narrowing[String(source.index)], ui),
-          `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(source.resolved_streams, ui)}`,
+          `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(source.resolved_streams, ui, cards[order]?.consentDisplay)}${renderConsentBreadth(cards[order]?.consentDisplay, ui)}`,
         ].join("\n"),
         surface: "human",
       })
@@ -2677,7 +2702,7 @@ function renderRetentionPromise(retention: { max_duration?: string | null; on_ex
   return renderAuthorshipBlock("client", "Retention promise", `<p>${ui.escapeHtml(`App promises to ${action} its copy after ${duration}.`)} This promise is not enforced by your server.</p>`, ui);
 }
 
-function renderReviewedScopeLimits(streams: ApprovalReviewStream[], ui: ConsentUiRenderer): string {
+function renderReviewedScopeLimits(streams: ApprovalReviewStream[], ui: ConsentUiRenderer, display?: ConsentDeclarationDisplay): string {
   return streams.map(stream => {
     const limits: string[] = [];
     if (stream.fields.length) limits.push(`Fields: ${stream.fields.map(humanizeStreamLabel).join(", ")}.`);
@@ -2691,7 +2716,7 @@ function renderReviewedScopeLimits(streams: ApprovalReviewStream[], ui: ConsentU
         ? `Only these: ${stream.resources.join(", ")}.`
         : `Limited to ${stream.resources.length} specific resources. See Technical details for their identifiers.`);
     }
-    return limits.length ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(`${humanizeStreamLabel(stream.name)} — ${limits.join(" ")}`)}</span></div>` : "";
+    return limits.length ? `<div class="hosted-ui-consent-source"><span>${ui.escapeHtml(`${consentStreamLabel(stream.name, display)} — ${limits.join(" ")}`)}</span></div>` : "";
   }).join("");
 }
 
@@ -2744,7 +2769,7 @@ function renderReviewedSingleConsentHtml(
     renderSingleConsentIdentity(clientDisplay, ui, (review.purpose_description ? `<p>${ui.escapeHtml(review.purpose_description)}</p>` : "") + buildClientClaimsBlock(review.client_claims, ui)),
     review.purpose_code === "https://pdpp.dev/purpose/ai_training" ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">AI training</span><span class="hosted-ui-warning-body">This app will use your data for AI training. ${review.ai_training_consented === true ? "You agreed to this use at the earlier step." : "Your agreement to this use was not recorded."}</span></div>` : "",
     renderReviewedSourceProvenance(review, ui),
-    ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, "", renderReviewedScopeLimits(group.streams, ui), group.evidence, group.accountId)),
+    ...groups.map(group => renderConsentKinds(group.streams.map(stream => stream.name), ui, group.name, renderConsentBreadth(pending.consentDisplay, ui), renderReviewedScopeLimits(group.streams, ui, pending.consentDisplay), group.evidence, group.accountId, pending.consentDisplay)),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", review.access_mode === "continuous" ? renderContinuousAccessWarning(review.expires_at, ui) : `<p>${ui.escapeHtml(consentAccessWords(review.access_mode, review.expires_at))}</p>`, ui)}${renderRetentionPromise(review.retention, ui)}</section>`,
     pending.userCode ? `<div><span class="pdpp-eyebrow">Verification code</span><div class="hosted-ui-code">${ui.escapeHtml(pending.userCode)}</div></div>` : "",
     actions,
@@ -2781,7 +2806,7 @@ function renderReviewedSingleConsentHtml(
           ]),
           ui
         ),
-        `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(review.resolved_streams, ui)}`,
+        `<span class="pdpp-title">Exact reviewed streams</span>${renderReviewedStreams(review.resolved_streams, ui, pending.consentDisplay)}`,
       ].join("\n"),
       surface: "human",
     }), requestUri, ui, technical),
@@ -2848,7 +2873,8 @@ export function renderPendingGrantConsentHtml(
     requestedStreams.flatMap(stream => stream.name === "*" ? (manifestStreamNames ?? []).map(name => ({ name })) : [stream]),
     sourceLabel,
     manifestStreamNames,
-    ui
+    ui,
+    pending.consentDisplay
   );
 
   const isContinuous = selection.access_mode === "continuous";
@@ -2911,7 +2937,7 @@ export function renderPendingGrantConsentHtml(
     }),
     renderSingleConsentIdentity(clientDisplay, ui, (clientPurpose ? `<p>${ui.escapeHtml(clientPurpose)}</p>` : "") + clientClaimsBlock),
     codeBlock,
-    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? ["All records"] : [stream.name]), ui, sourceName, requestedStreams.some(stream => stream.name === "*") ? `<div class="hosted-ui-warning" role="note"><span aria-hidden="true">!</span><span class="hosted-ui-warning-title">All kinds of records</span><span class="hosted-ui-warning-body">This app can read every kind of record from this source (${manifestStreamNames?.length ?? "unknown count"}).</span></div>` : "", "", "", accountId),
+    renderConsentKinds(requestedStreams.flatMap(stream => stream.name === "*" ? manifestStreamNames ?? [] : [stream.name]), ui, sourceName, renderConsentBreadth(pending.consentDisplay, ui), "", "", accountId, pending.consentDisplay),
     `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">For how long</h2>${renderAuthorshipBlock("protocol", "Access duration", isContinuous ? renderContinuousAccessWarning(null, ui) : `<p>${ui.escapeHtml(consentAccessWords(selection.access_mode))}</p>`, ui)}${renderRetentionPromise(selection.retention, ui)}</section>`,
     actions,
     renderSingleConsentTechnical(ui.renderSurface({

@@ -1200,9 +1200,9 @@ test("consent source names resolve from their single connection id and fall back
     return source.connectorId === SPOTIFY_ID && source.connectionId === "cin_spotify_1" ? "Spotify · Personal listening" : "GitHub";
   });
   assert.deepEqual(seen, [
-    { connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1" },
-    { connectorId: GITHUB_ID, connectionId: null },
-    { connectorId: GITHUB_ID, connectionId: null },
+    { connectorId: SPOTIFY_ID, connectionId: "cin_spotify_1", matchSourceDeclaration: true, sourceKind: null },
+    { connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
+    { connectorId: GITHUB_ID, connectionId: null, matchSourceDeclaration: true, sourceKind: null },
   ]);
   assert.deepEqual(names, ["Spotify · Personal listening", "GitHub", "GitHub"]);
 

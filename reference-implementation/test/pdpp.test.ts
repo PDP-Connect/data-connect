@@ -57,7 +57,7 @@ function fakeAdmitRunConnection(
 
 const REGEXP_1 = /Longview/;
 const REGEXP_2 = /concert-recommendation profile/;
-const REGEXP_3 = /Top artists/;
+const REGEXP_3 = /Your most-listened artists/;
 const REGEXP_4 = /Grant is malformed or no longer valid/;
 const REGEXP_5 = /Grant is malformed or no longer valid/;
 const REGEXP_6 = /Client identity/;

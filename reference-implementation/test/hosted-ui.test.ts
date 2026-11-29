@@ -215,7 +215,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     // server-consent.md #1 and #2: first-look copy follows the shared title and plain summary.
     assert.match(html, /<h1[^>]*>Longview wants to read Spotify<\/h1>/);
     // server-consent-r4 P1: a known connection is named on the consent screen.
-    assert.match(html, /Kinds of records[\s\S]*?Spotify[\s\S]*?Top artists/);
+    assert.match(html, /Kinds of records[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
     // RAISE-RULES 7: Allow and Don't allow are the two equal cells of one pair, not one cell of a nested pair.
     assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
