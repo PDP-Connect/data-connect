@@ -4801,7 +4801,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
               purpose_description: "Delegate scoped personal data access to a local PDPP CLI client.",
               source: configuredSource,
               streams: [{ name: "*" }],
-              grant_version: "0.2.0",
               type: "https://pdpp.dev/data-access",
             },
           ],
