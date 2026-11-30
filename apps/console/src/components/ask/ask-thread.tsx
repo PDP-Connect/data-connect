@@ -183,8 +183,14 @@ function ThreadBody({
 			>
 				<ThreadPrimitive.Viewport
 					autoScroll={false}
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere]"
+					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere] data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
 					data-ask-viewport=""
+					onScroll={(event) =>
+						event.currentTarget.toggleAttribute(
+							"data-scrolled",
+							event.currentTarget.scrollTop > 0,
+						)
+					}
 				>
 					<p
 						className="mb-4 text-muted-foreground text-sm"
@@ -234,7 +240,12 @@ function UserMessage() {
 		ref.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
 	}, []);
 	return (
-		<MessagePrimitive.Root className="mb-5 flex justify-end" ref={ref}>
+		<MessagePrimitive.Root
+			className="mb-5 flex justify-end"
+			data-ask-question=""
+			ref={ref}
+			style={{ scrollMarginTop: "1.25rem" }}
+		>
 			<div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3 text-[15px]">
 				<MessagePrimitive.Parts />
 			</div>

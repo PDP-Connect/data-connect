@@ -246,6 +246,13 @@ test("sending scrolls the new question to the top of the view, and long words ma
 	assert.ok(scrolled.some((entry) => entry === "second question|start"));
 	const viewport = ui.container.querySelector("[data-ask-viewport]");
 	assert.match(viewport?.className ?? "", /\[overflow-wrap:anywhere\]/);
+	// What the earlier turn leaves above the new question fades out once the thread has scrolled, never a sliced line.
+	assert.match(viewport?.className ?? "", /data-\[scrolled\]:\[mask-image:/);
+	assert.equal(
+		(ui.container.querySelector("[data-ask-question]") as HTMLElement | null)
+			?.style.scrollMarginTop,
+		"1.25rem",
+	);
 	await ui.unmount();
 });
 
