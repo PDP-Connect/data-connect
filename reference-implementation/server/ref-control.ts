@@ -9701,13 +9701,25 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   };
 }
 
-export async function listPendingApprovals(): Promise<Approval[]> {
+/** A client whose identity cannot be read is shown nameless; it must not hide the other pending approvals. `lookup` is a test seam. */
+export async function listPendingApprovals(
+  lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient
+): Promise<Approval[]> {
   const approvals = await readPendingApprovals();
-  const clients = new Map<string, RefApprovalClient | null>();
-  for (const clientId of new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))) {
-    const registered = await getRegisteredClient(clientId);
-    clients.set(clientId, registered ? projectRefApprovalClient(registered) : null);
-  }
+  const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
+  const clients = new Map<string, RefApprovalClient | null>(
+    await Promise.all(
+      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+        try {
+          const registered = await lookup(clientId);
+          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+        } catch (error) {
+          console.warn(`[approvals] client identity lookup failed: ${error instanceof Error ? error.name : "unknown error"}`);
+          return [clientId, null];
+        }
+      })
+    )
+  );
   return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
 }
 
