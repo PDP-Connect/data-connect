@@ -79,7 +79,15 @@ export type SemanticIndexState = "built" | "building" | "stale";
 export interface SemanticIndexHealthReport {
   readonly behind_sources: readonly string[];
   readonly cause: "no_backend" | "profile_mismatch" | null;
+  /** For a profile mismatch, what differs (model names shortened); else null. */
+  readonly cause_detail: string | null;
+  /** Groups of records that failed to index repeatedly. */
+  readonly failed_groups: number;
   readonly kind: SearchIndexHealth["kind"];
+  /** Shortened, owner-safe reason for the most recent failure; null when none is stored. */
+  readonly last_reason: string | null;
+  /** Groups the operator parked. */
+  readonly parked_groups: number;
 }
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
@@ -1183,7 +1191,15 @@ function indexHealthReport(
           ),
         ]
       : [];
-  return { behind_sources: behindSources, cause: health.kind === "broken" ? health.cause : null, kind: health.kind };
+  return {
+    behind_sources: behindSources,
+    cause: health.kind === "broken" ? health.cause : null,
+    cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
+    failed_groups: health.kind === "behind" ? health.failed_groups : 0,
+    kind: health.kind,
+    last_reason: health.kind === "behind" ? health.last_reason : null,
+    parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+  };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {

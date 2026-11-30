@@ -1271,13 +1271,24 @@ test("index health names the stuck sources by display name and never by id", () 
     env: {},
     indexHealth: {
       connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/unknown"],
+      failed_groups: 3,
       kind: "behind",
+      last_reason: "embedding service returned 503",
+      parked_groups: 1,
     },
     indexState: "stale",
     manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
   });
   // A source with no display name is still named, by its connector's name, never by the stored id.
-  assert.deepEqual(report.semantic.index.health, { behind_sources: ["A", "unknown"], cause: null, kind: "behind" });
+  assert.deepEqual(report.semantic.index.health, {
+    behind_sources: ["A", "unknown"],
+    cause: null,
+    cause_detail: null,
+    failed_groups: 3,
+    kind: "behind",
+    last_reason: "embedding service returned 503",
+    parked_groups: 1,
+  });
 });
 
 test("index health lists each stuck source once and always names a blocked source", () => {
@@ -1292,7 +1303,10 @@ test("index health lists each stuck source once and always names a blocked sourc
     ...base,
     indexHealth: {
       connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/a2"],
+      failed_groups: 2,
       kind: "behind",
+      last_reason: null,
+      parked_groups: 0,
     },
     manifests: [
       { manifest: manifestWithSemantic(), provenance: "polyfill-registered" },
@@ -1302,7 +1316,13 @@ test("index health lists each stuck source once and always names a blocked sourc
   assert.deepEqual(twice.semantic.index.health?.behind_sources, ["A"]);
   const noManifest = buildDeploymentDiagnostics({
     ...base,
-    indexHealth: { connector_ids: ["https://test.pdpp.dev/connectors/slack"], kind: "behind" },
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/slack"],
+      failed_groups: 1,
+      kind: "behind",
+      last_reason: null,
+      parked_groups: 0,
+    },
     manifests: [],
   });
   assert.deepEqual(noManifest.semantic.index.health?.behind_sources, ["slack"]);
@@ -1318,8 +1338,8 @@ test("index health carries the cause when the setup is broken, and is absent whe
     manifests: [],
   };
   assert.deepEqual(
-    buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", kind: "broken" } }).semantic.index.health,
-    { behind_sources: [], cause: "profile_mismatch", kind: "broken" }
+    buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", detail: "built with a, now using b", kind: "broken" } }).semantic.index.health,
+    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, parked_groups: 0 }
   );
   assert.equal(buildDeploymentDiagnostics(base).semantic.index.health, null);
 });

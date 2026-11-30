@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Which connectors have search work the sweep will not pick up soon: parked
- * or failing repeatedly. A scope
- * that failed once and is about to retry is not blocked.
+ * Per connector, the dirty search scopes ("groups") that wait their turn, fail
+ * repeatedly or are parked. A scope that failed once and is about to retry is
+ * waiting, not failed. The reason shown is the most recently retried blocked one.
  */
 
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import test from "node:test";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
-  listBlockedSearchIndexConnectorIds,
+  listSearchIndexBacklog,
   markSearchIndexDirtyPostgres,
   markSearchIndexDirtySqlite,
   parkSearchIndexDirtyScope,
@@ -39,10 +39,15 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
   await mark("parked", "cin_parked");
   await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_parked", stream: "items" });
 
-  assert.deepEqual(await listBlockedSearchIndexConnectorIds(), ["failing", "parked"]);
+  assert.deepEqual(await listSearchIndexBacklog(), [
+    { connectorId: "failed_once", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
+    { connectorId: "failing", dirtyGroups: 1, failedGroups: 1, lastError: "boom", parkedGroups: 0 },
+    { connectorId: "healthy", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
+    { connectorId: "parked", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 1 },
+  ]);
 }
 
-test("blocked connectors: failing repeatedly and parked (SQLite)", async () => {
+test("search backlog: waiting, failing repeatedly and parked (SQLite)", async () => {
   initDb(":memory:");
   try {
     await assertBlockedConnectors((connectorId, connectorInstanceId) => {
@@ -54,7 +59,7 @@ test("blocked connectors: failing repeatedly and parked (SQLite)", async () => {
   }
 });
 
-test("blocked connectors: failing repeatedly and parked (PostgreSQL)", { skip: POSTGRES_SKIP }, async () => {
+test("search backlog: waiting, failing repeatedly and parked (PostgreSQL)", { skip: POSTGRES_SKIP }, async () => {
   assert.ok(TEST_POSTGRES_URL);
   const databaseName = `pdpp_test_blocked_connectors_${randomBytes(4).toString("hex")}_1`;
   await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {

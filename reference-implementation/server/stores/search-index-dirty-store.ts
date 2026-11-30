@@ -346,27 +346,64 @@ export async function listDirtySearchIndexScopes(
  */
 export const SEARCH_INDEX_BLOCKED_AFTER_FAILURES = 3;
 
+/** One connector's dirty scopes ("groups"): how many wait, fail repeatedly, or are parked. */
+export interface SearchIndexBacklogRow {
+  readonly connectorId: string;
+  readonly dirtyGroups: number;
+  readonly failedGroups: number;
+  /** Raw stored reason of the most recently retried blocked group; shorten before showing. */
+  readonly lastError: string | null;
+  readonly parkedGroups: number;
+}
+
 /**
- * Connectors with at least one dirty scope the sweep will not pick up soon:
- * parked or failing repeatedly.
- * Ordered by connector id. Read-only; feeds the search status on the
- * deployment page.
+ * Per connector with dirty scopes: waiting, failed (this many failures in a
+ * row, not parked) and parked groups, plus the reason of the most recently
+ * retried blocked one. Ordered by connector id. Read-only; feeds the search
+ * status on the deployment page.
  */
-export async function listBlockedSearchIndexConnectorIds(): Promise<string[]> {
+export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]> {
+  type Row = {
+    connector_id: string;
+    dirty_groups: string | number;
+    failed_groups: string | number | null;
+    last_error: string | null;
+    parked_groups: string | number | null;
+  };
+  let rows: readonly Row[];
   if (isPostgresStorageBackend()) {
-    const result = await postgresQuery<{ connector_id: string }>(
-      `SELECT DISTINCT connector_id FROM search_index_dirty
-       WHERE dirty <> 0 AND (operator_parked <> 0 OR attempts >= $1)
-       ORDER BY connector_id ASC
+    // Same statement as queries/search/index-dirty/backlog-by-connector.sql, with $1 for the threshold.
+    const result = await postgresQuery<Row>(
+      `SELECT d.connector_id AS connector_id,
+              COUNT(*) AS dirty_groups,
+              SUM(CASE WHEN d.operator_parked <> 0 THEN 1 ELSE 0 END) AS parked_groups,
+              SUM(CASE WHEN d.operator_parked = 0 AND d.attempts >= $1 THEN 1 ELSE 0 END) AS failed_groups,
+              (SELECT e.last_error FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND (e.operator_parked <> 0 OR e.attempts >= $1) AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error
+       FROM search_index_dirty d
+       WHERE d.dirty <> 0
+       GROUP BY d.connector_id
+       ORDER BY d.connector_id ASC
        LIMIT 1024`,
       [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
     );
-    return result.rows.map((row) => row.connector_id);
+    rows = result.rows;
+  } else {
+    // REVIEWED-BOUNDED: small_enumeration_table — one row per connector.
+    rows = allowUnboundedReadAcknowledged<Row>(referenceQueries.searchIndexDirtyBacklogByConnector, [
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+    ]);
   }
-  // REVIEWED-BOUNDED: small_enumeration_table — distinct connector ids.
-  return allowUnboundedReadAcknowledged<{ connector_id: string }>(referenceQueries.searchIndexDirtyListBlockedConnectors, [
-    SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
-  ]).map((row) => row.connector_id);
+  return rows.map((row) => ({
+    connectorId: row.connector_id,
+    dirtyGroups: Number(row.dirty_groups),
+    failedGroups: Number(row.failed_groups ?? 0),
+    lastError: row.last_error,
+    parkedGroups: Number(row.parked_groups ?? 0),
+  }));
 }
 
 export async function countDirtySearchIndexScopes(): Promise<number> {
