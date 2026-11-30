@@ -2,14 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Every live reference to the old owner resolvers in server code, as
- * `file -> "<containing handler> | <trimmed source line>" -> times`. Comments
- * are removed first, so a comment or a doc line is not a reference. The
- * containing handler is the chain of enclosing functions and route-style calls
- * with a string first argument (`get("/_ref/x")`), outermost first. A call
- * site is therefore identified by where it sits as well as what it says:
- * moving an unchanged line into another handler of the same file, editing it,
- * or moving it to another file each show up as a diff.
+ * Every live reference to the old owner resolvers in server code, read from
+ * the syntax tree, as `file -> "<containing handler> | <statement>" -> times`.
+ *
+ * - A reference is an identifier (or the `ownerAuth.subjectId` property
+ *   access) in the tree, so comments and strings never count, and two
+ *   references on one line count twice.
+ * - The containing handler is the chain, outermost first, of enclosing named
+ *   functions, route-style calls with a string first argument (`app.get("/x")`
+ *   is `app.get("/x")`), and anonymous callbacks named by callee and argument
+ *   position (`fn <arg 1 of app.get>`; same-position siblings get `#n`).
+ * - The statement is the tokens of the nearest enclosing statement,
+ *   declaration, property or arrow body, joined by single spaces, with nested
+ *   blocks shown as `{…}`; a bare property or parameter adds the first eight
+ *   tokens of what holds it. Tokens carry no layout, so reformatting changes
+ *   nothing, while editing the call, moving it to another handler or file, or
+ *   splitting two references apart changes a key.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -17,24 +25,26 @@ import { join } from "node:path";
 import ts from "typescript";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;
-const LEGACY = [
+const LEGACY_NAMES = new Set([
 	"getOwnerSubjectId",
 	"getOwnerTokenSubjectId",
 	"ownerSubjectIdForBindings",
-	"ownerAuth.subjectId",
 	"OWNER_AUTH_DEFAULT_SUBJECT_ID",
 	"REFERENCE_OWNER_SUBJECT_ID",
-];
+]);
 
-/** Same length as the input, so offsets match the original source. */
-function blankComments(source: string): string {
-	const blank = (text: string) => text.replace(/[^\n]/gu, " ");
-	return source
-		.replace(/\/\*[\s\S]*?\*\//gu, blank)
-		.replace(
-			/(^|[^:"'`])(\/\/.*)$/gmu,
-			(_all, before: string, comment: string) => before + blank(comment),
+function isLegacyReference(node: ts.Node): boolean {
+	if (ts.isIdentifier(node)) return LEGACY_NAMES.has(node.text);
+	// `ownerAuth.subjectId` and `<anything>.ownerAuth.subjectId`
+	if (ts.isPropertyAccessExpression(node) && node.name.text === "subjectId") {
+		const target = node.expression;
+		return (
+			(ts.isIdentifier(target) && target.text === "ownerAuth") ||
+			(ts.isPropertyAccessExpression(target) &&
+				target.name.text === "ownerAuth")
 		);
+	}
+	return false;
 }
 
 function serverFiles(dir = "server"): string[] {
@@ -47,38 +57,107 @@ function serverFiles(dir = "server"): string[] {
 	);
 }
 
-function label(node: ts.Node, source: ts.SourceFile): string | null {
+function rawTokens(node: ts.Node, source: ts.SourceFile): string[] {
+	if (ts.isBlock(node)) return ["{…}"];
+	const children = node.getChildren(source);
+	if (children.length === 0) return [node.getText(source)];
+	return children.flatMap((child) => rawTokens(child, source));
+}
+
+/**
+ * The tokens of a node with no layout; a nested block is shown as `{…}`. A
+ * trailing comma and a closing semicolon are optional style, so they are dropped.
+ */
+function tokens(node: ts.Node, source: ts.SourceFile): string[] {
+	const all = rawTokens(node, source).filter(
+		(token, index, list) =>
+			!(token === "," && [")", "]", "}"].includes(list[index + 1] ?? "")),
+	);
+	return all.at(-1) === ";" ? all.slice(0, -1) : all;
+}
+
+function isFunctionLike(
+	node: ts.Node,
+): node is ts.ArrowFunction | ts.FunctionExpression {
+	return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+}
+
+/** A name for a function or route call that a layout change cannot alter. */
+function baseLabel(node: ts.Node, source: ts.SourceFile): string | null {
 	if (
 		(ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
 		node.name
 	)
 		return `fn ${node.name.getText(source)}`;
-	if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+	if (isFunctionLike(node)) {
 		const parent = node.parent;
-		if (ts.isVariableDeclaration(parent))
+		if (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent))
 			return `fn ${parent.name.getText(source)}`;
-		if (ts.isPropertyAssignment(parent))
-			return `fn ${parent.name.getText(source)}`;
+		if (ts.isCallExpression(parent)) {
+			const position = parent.arguments.indexOf(node as ts.Expression);
+			const callee = tokens(parent.expression, source).join("");
+			return `fn <arg ${position} of ${callee}>`;
+		}
 		return "fn <anonymous>";
 	}
 	if (ts.isCallExpression(node)) {
 		const first = node.arguments[0];
 		if (first && ts.isStringLiteralLike(first))
-			return `${node.expression.getText(source)}(${JSON.stringify(first.text)})`;
+			return `${tokens(node.expression, source).join("")}(${JSON.stringify(first.text)})`;
 	}
 	return null;
 }
 
-function container(source: ts.SourceFile, position: number): string {
-	const chain: string[] = [];
+/** Labels for every handler-like node, with `#n` where siblings would collide. */
+function handlerLabels(source: ts.SourceFile): Map<ts.Node, string> {
+	const labels = new Map<ts.Node, string>();
+	const groups = new Map<string, ts.Node[]>();
 	const visit = (node: ts.Node): void => {
-		if (position < node.getStart(source) || position >= node.getEnd()) return;
-		const name = label(node, source);
-		if (name) chain.push(name);
+		const label = baseLabel(node, source);
+		if (label !== null) {
+			labels.set(node, label);
+			const group = `${node.parent ? node.parent.pos : 0}:${label}`;
+			groups.set(group, [...(groups.get(group) ?? []), node]);
+		}
 		ts.forEachChild(node, visit);
 	};
 	visit(source);
+	for (const nodes of groups.values()) {
+		if (nodes.length < 2) continue;
+		nodes.forEach((node, index) => {
+			labels.set(node, `${labels.get(node)}#${index + 1}`);
+		});
+	}
+	return labels;
+}
+
+function container(node: ts.Node, labels: Map<ts.Node, string>): string {
+	const chain: string[] = [];
+	for (let at: ts.Node | undefined = node; at; at = at.parent) {
+		const label = labels.get(at);
+		if (label) chain.unshift(label);
+	}
 	return chain.join(" > ") || "<top level>";
+}
+
+function anchorOf(node: ts.Node): ts.Node {
+	for (let at: ts.Node = node; at.parent; at = at.parent) {
+		const parent = at.parent;
+		if (
+			(at.kind >= ts.SyntaxKind.FirstStatement &&
+				at.kind <= ts.SyntaxKind.LastStatement) ||
+			ts.isImportDeclaration(at) ||
+			ts.isFunctionDeclaration(at) ||
+			ts.isMethodDeclaration(at) ||
+			ts.isVariableDeclaration(at) ||
+			ts.isPropertyAssignment(at) ||
+			ts.isShorthandPropertyAssignment(at) ||
+			ts.isParameter(at) ||
+			(ts.isArrowFunction(parent) && parent.body === at)
+		)
+			return at;
+	}
+	return node;
 }
 
 /** Reference keys for one file's source text. */
@@ -86,22 +165,31 @@ export function referencesInSource(
 	file: string,
 	original: string,
 ): Record<string, number> {
+	const source = ts.createSourceFile(
+		file,
+		original,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const labels = handlerLabels(source);
 	const found: Record<string, number> = {};
-	const stripped = blankComments(original);
-	let parsed: ts.SourceFile | undefined;
-	let offset = 0;
-	for (const line of stripped.split("\n")) {
-		const lineStart = offset;
-		offset += line.length + 1;
-		const hit = LEGACY.map((name) => line.indexOf(name)).find(
-			(index) => index >= 0,
-		);
-		if (hit === undefined) continue;
-		parsed ??= ts.createSourceFile(file, original, ts.ScriptTarget.Latest, true);
-		const text = line.trim().replace(/\s+/gu, " ");
-		const key = `${container(parsed, lineStart + hit)} | ${text}`;
-		found[key] = (found[key] ?? 0) + 1;
-	}
+	const visit = (node: ts.Node): void => {
+		if (isLegacyReference(node)) {
+			const anchor = anchorOf(node);
+			const text = tokens(anchor, source).join(" ");
+			// A bare property or parameter says little: add where it sits.
+			const outer =
+				ts.isPropertyAssignment(anchor) ||
+				ts.isShorthandPropertyAssignment(anchor) ||
+				ts.isParameter(anchor)
+					? ` @ ${tokens(anchorOf(anchor.parent), source).slice(0, 8).join(" ")}`
+					: "";
+			const key = `${container(node, labels)} | ${text}${outer}`;
+			found[key] = (found[key] ?? 0) + 1;
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
 	return found;
 }
 
@@ -118,4 +206,51 @@ export function legacyResolverReferences(): Record<
 		if (Object.keys(forFile).length > 0) found[file] = forFile;
 	}
 	return found;
+}
+
+const AUTHORITY_TYPES = new Set([
+	"ReadAuthority",
+	"OwnDataAuthority",
+	"ServerPagesAuthority",
+]);
+
+/**
+ * Where a source file asserts a value to a read authority type: `x as T`,
+ * `<T>x`, `x satisfies T` is not an assertion and is ignored, and a type
+ * alias of one of the types (same file) counts as the type. A cast through
+ * `never` or `unknown` to some other type is not visible here; the runtime
+ * check in `server/read-authority.ts` is what stops those.
+ */
+export function readAuthorityCasts(file: string, original: string): string[] {
+	const source = ts.createSourceFile(
+		file,
+		original,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const names = new Set(AUTHORITY_TYPES);
+	const collectAliases = (node: ts.Node): void => {
+		if (
+			ts.isTypeAliasDeclaration(node) &&
+			ts.isTypeReferenceNode(node.type) &&
+			names.has(node.type.typeName.getText(source))
+		)
+			names.add(node.name.text);
+		ts.forEachChild(node, collectAliases);
+	};
+	collectAliases(source);
+	const offenders: string[] = [];
+	const visit = (node: ts.Node): void => {
+		if (
+			(ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+			ts.isTypeReferenceNode(node.type) &&
+			names.has(node.type.typeName.getText(source))
+		) {
+			const line = source.getLineAndCharacterOfPosition(node.getStart(source));
+			offenders.push(`${file}:${line.line + 1}`);
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(source);
+	return offenders;
 }

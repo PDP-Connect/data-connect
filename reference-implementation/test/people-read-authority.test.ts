@@ -438,6 +438,31 @@ test("a forged authority is refused at run time, not just by the type", async ()
 	);
 });
 
+test("a minted authority cannot be changed afterwards, so a genuine record cannot be turned into another person's", async () => {
+	const real = await answer(
+		"person_data",
+		asPerson({ headers: { cookie: A().sessionCookie } }),
+	);
+	assert.ok(real.ok);
+	const authority = real.authority as unknown as {
+		dataOwner: string;
+		reader: { subjectId: string };
+	};
+	assert.ok(Object.isFrozen(authority), "the authority is frozen");
+	assert.ok(Object.isFrozen(authority.reader), "its reader is frozen");
+	assert.throws(() => {
+		authority.dataOwner = B().subject;
+	}, TypeError);
+	assert.throws(() => {
+		authority.reader.subjectId = B().subject;
+	}, TypeError);
+	assert.equal(ownDataOwner({ readAuthority: real.authority }), A().subject);
+	assert.equal(
+		readAuthorityCacheKey(real.authority),
+		`reader:person_session:${A().subject}:owner:${A().subject}`,
+	);
+});
+
 test("a run blob upload token reads nothing: no read route takes it", async () => {
 	const result = await answer(
 		"person_data",

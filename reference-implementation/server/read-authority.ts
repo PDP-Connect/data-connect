@@ -85,9 +85,18 @@ export type ReadAuthority = (OwnDataAuthority | ServerPagesAuthority) & {
  */
 const minted = new WeakSet<object>();
 
+/**
+ * Makes the authority from a frozen copy of the parts, so nothing the caller
+ * still holds (the input object or its reader) can change what the minted
+ * authority says after it was recorded as genuine.
+ */
 function mint(value: OwnDataAuthority | ServerPagesAuthority): ReadAuthority {
-	minted.add(value);
-	return value as ReadAuthority;
+	const authority = Object.freeze({
+		...value,
+		reader: Object.freeze({ ...value.reader }),
+	});
+	minted.add(authority);
+	return authority as ReadAuthority;
 }
 
 export function isMintedReadAuthority(value: unknown): value is ReadAuthority {
