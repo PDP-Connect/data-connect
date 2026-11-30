@@ -158,10 +158,12 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
     publishQueue = published.catch(() => undefined)
     await published
 
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await sleep(pollIntervalMs)
+    const deadline = performance.now() + timeoutMs
+    for (let remaining = deadline - performance.now(); remaining > 0; remaining = deadline - performance.now()) {
+      await sleep(Math.min(pollIntervalMs, remaining))
+      if (performance.now() >= deadline) break
       const result = parseAutostartResult(await readJson(resultPath), commandId, desiredEnabled)
+      if (performance.now() >= deadline) break
       if (!result) continue
       if (result.status === "failed" || result.enabled !== desiredEnabled || result.error) {
         throw new Error(result.error || "Desktop autostart did not reach the requested state")
