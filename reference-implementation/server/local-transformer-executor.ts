@@ -51,11 +51,23 @@ interface ChildReply {
   readonly attempt?: number;
   readonly backendIdentity?: string;
   readonly error?: string;
-  readonly generation?: number;
-  readonly jobId?: string;
+  readonly generation: number;
+  readonly jobId: string;
   readonly started?: boolean;
   readonly telemetry?: ChildTelemetry;
   readonly vector?: unknown;
+}
+
+function isChildReply(value: unknown): value is ChildReply {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    return false;
+  }
+  const reply = value as Record<string, unknown>;
+  return typeof reply.jobId === "string" && Number.isInteger(reply.generation);
 }
 
 interface ChildStdin {
@@ -503,24 +515,29 @@ export class LocalTransformerExecutor {
   }
 
   #handleReply(session: ChildSession, line: string) {
-    let reply: ChildReply;
+    let value: unknown;
     try {
-      reply = JSON.parse(line) as ChildReply;
+      value = JSON.parse(line) as unknown;
     } catch {
       this.#endOnUnmatchedReply(session, "unparseable_line");
       return;
     }
-    this.#recordChildTelemetry(session, reply.telemetry);
+    if (!isChildReply(value)) {
+      this.#endOnUnmatchedReply(session, "invalid_shape");
+      return;
+    }
+    const reply = value;
     if (this.#session !== session || session.fenced) {
       return;
     }
-    if (typeof reply.jobId !== "string" || reply.jobId === "") {
+    if (reply.jobId === "") {
       this.#endOnUnmatchedReply(session, "no_job_id");
       return;
     }
     if (reply.generation !== session.generation) {
       return;
     }
+    this.#recordChildTelemetry(session, reply.telemetry);
     const pending = this.#pending.get(reply.jobId);
     if (
       !pending ||

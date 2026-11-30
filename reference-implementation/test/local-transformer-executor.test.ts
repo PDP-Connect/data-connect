@@ -271,6 +271,33 @@ test("a child reply with no job id ends that child at once with the same named r
   assert.equal(await outcome, "transformer_unmatched_reply");
 });
 
+for (const [name, line] of [
+  ["null", "null"],
+  ["a number", "7"],
+  ["a string", '"reply"'],
+  ["an array", "[]"],
+  ["an object with a non-string job id", '{"jobId":7,"generation":0}'],
+  ["an object with a non-integer generation", '{"jobId":"job","generation":0.5}'],
+] as const) {
+  test(`a child reply containing ${name} ends that child at once with the same named reason`, async () => {
+    const children: FakeChild[] = [];
+    const executor = executorFor(children, { deadlineMs: 400, termGraceMs: 10 });
+    const work = executor.embed("input", "backend-a", {});
+    const outcome = work.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+    );
+    const child = children[0];
+    assert.ok(child);
+    child.onKill = () => child.exit(0, "SIGTERM");
+    child.stdout.write(`${line}\n`);
+    await afterIo();
+    assert.deepEqual(child.signals, ["SIGTERM"], "the child is ended on an invalid reply, not after the deadline");
+    child.exit(0, "SIGTERM");
+    assert.equal(await outcome, "transformer_unmatched_reply");
+  });
+}
+
 test("local transformer executor bounds parent admission before writing and recovers after a reply", async () => {
   const children: FakeChild[] = [];
   const executor = executorFor(children, { queueLimit: 1, workLimit: 1 });
