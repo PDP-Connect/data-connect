@@ -212,10 +212,17 @@ test("a call with no tool name is an error event, not a thrown error", async () 
 	assert.equal(events[0]?.type, "error");
 });
 
-test("running out of tokens without a call is an error that says what to do", async () => {
+test("running out of tokens without a call ends the turn marked as cut off, not as an error", async () => {
 	const events = await run(replay([delta({ content: "The answ" }, "length")]));
 	const last = events.at(-1);
-	assert.ok(last?.type === "error" && /token limit/.test(last.message));
+	assert.ok(last?.type === "done" && last.cutOff === true);
+	assert.ok(!events.some((e) => e.type === "error"));
+});
+
+test("a turn that ends normally is not marked as cut off", async () => {
+	const events = await run(replay([delta({ content: "Done." }, "stop")]));
+	const last = events.at(-1);
+	assert.ok(last?.type === "done" && last.cutOff === undefined);
 });
 
 test("a failure from the engine, before or during the stream, is an error event in plain words", async () => {
@@ -290,7 +297,7 @@ test("the request carries the model, sampling, tools and the thinking switch", (
 	assert.equal(on.reasoning, undefined, "thinking on is the engine's default");
 	assert.deepEqual(
 		[on.temperature, on.top_k, on.repetition_penalty, on.max_tokens, on.top_p],
-		[0.1, 50, 1.1, 2048, undefined],
+		[0.1, 50, 1.1, 6144, undefined],
 	);
 	assert.deepEqual(on.tools?.[0], {
 		function: {

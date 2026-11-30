@@ -205,6 +205,34 @@ export function AskModelSettings({
 							value={settings.maxTokens}
 						/>
 					</div>
+					<fieldset className="space-y-1 pb-2">
+						<legend className="font-medium">Conversation memory</legend>
+						{MEMORY_CHOICES.map(([choice, label]) => (
+							<label className="flex min-h-11 items-center gap-3" key={choice}>
+								<input
+									checked={provider.conversationMemory(entry.id) === choice}
+									className="size-4"
+									name="ask-conversation-memory"
+									onChange={() =>
+										provider.setSettings(entry.id, {
+											conversationMemory: choice,
+										})
+									}
+									type="radio"
+								/>
+								<span>{label}</span>
+							</label>
+						))}
+						<p className="text-muted-foreground text-xs">
+							Longer memory keeps more of the conversation but long chats take
+							longer to start answering.
+						</p>
+						{snap.statuses[entry.id]?.kind === "loading" ? (
+							<p className="text-xs" role="status">
+								Loading the model again with the new memory.
+							</p>
+						) : null}
+					</fieldset>
 				</details>
 			</div>
 
@@ -230,6 +258,12 @@ export function AskModelSettings({
 		</section>
 	);
 }
+
+const MEMORY_CHOICES = [
+	["standard", "Standard"],
+	["long", "Long"],
+	["longest", "Longest"],
+] as const;
 
 /** A model's name and size, what it is, and where its file comes from. */
 function ModelFacts({ entry }: { entry: ModelEntry }) {

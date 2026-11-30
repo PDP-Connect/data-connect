@@ -10,7 +10,15 @@ import { createEngineModel } from "./engine-model.ts";
 import type { TurnStats } from "./engine-types.ts";
 import type { ModelEntry } from "./models.ts";
 import { customModelEntry, MODELS, modelById } from "./models.ts";
-import type { EngineSettings, SettingsStore } from "./settings.ts";
+import type {
+	ConversationMemory,
+	EngineSettings,
+	SettingsStore,
+} from "./settings.ts";
+import {
+	CONVERSATION_MEMORY_TOKENS,
+	defaultConversationMemory,
+} from "./settings.ts";
 import { weightsDiskNames } from "./storage-names.ts";
 
 export type ModelStatus =
@@ -47,6 +55,10 @@ export interface EngineModelProvider {
 	download(id: string): Promise<void>;
 	getModel(): AskModelState;
 	getSnapshot(): ManagerSnapshot;
+	/** Tokens the model holds at once for this model: the person's choice, else the device's default. */
+	contextTokens(id: string): number;
+	/** The person's choice, else what suits this device. */
+	conversationMemory(id: string): ConversationMemory;
 	getSettings(id: string): EngineSettings;
 	/** Loads the selected model if it is on this device and not yet loaded. */
 	load(): Promise<void>;
@@ -98,6 +110,25 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	let lastTurn: TurnStats | undefined;
 	let busy: AbortController | undefined;
 	let loaded: string | undefined;
+	/** The memory the loaded model was loaded with. */
+	let loadedContext = 0;
+
+	const memoryOf = (entry: ModelEntry): ConversationMemory =>
+		store.get(entry).conversationMemory ??
+		defaultConversationMemory(deviceInfo?.facts ?? {});
+	const contextTokensOf = (entry: ModelEntry) =>
+		CONVERSATION_MEMORY_TOKENS[memoryOf(entry)];
+
+	/** Loads the model again with a new memory length. The conversation in the engine is not kept. */
+	async function reload(entry: ModelEntry) {
+		if (busy || loaded !== entry.id || contextTokensOf(entry) === loadedContext) {
+			return;
+		}
+		await host.unload();
+		loaded = undefined;
+		setStatus(entry.id, { kind: "on-device", verified: !!entry.sha256 });
+		await load();
+	}
 	let snapshot: ManagerSnapshot | undefined;
 
 	const entries = (): ModelEntry[] => [...MODELS, ...customEntries];
@@ -253,7 +284,9 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			}
 			setStatus(entry.id, { kind: "loading", progress: 0 });
 			if (loaded && loaded !== entry.id) await host.unload();
+			const contextLength = contextTokensOf(entry);
 			await host.load(entry.engineModel, {
+				contextLength,
 				onProgress: (progress) => {
 					statuses.set(entry.id, { kind: "loading", progress });
 					if (progressMoved(`l:${entry.id}`, progress)) emit();
@@ -261,6 +294,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				signal: run.signal,
 			});
 			loaded = entry.id;
+			loadedContext = contextLength;
 			setStatus(entry.id, { kind: "ready", verified: !!entry.sha256 });
 		} catch (error) {
 			setStatus(
@@ -318,6 +352,16 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				settings,
 				status: "ready",
 			};
+		},
+		conversationMemory(id) {
+			const entry = entryById(id) ?? MODELS[0];
+			if (!entry) throw new Error("No models are listed.");
+			return memoryOf(entry);
+		},
+		contextTokens(id) {
+			const entry = entryById(id) ?? MODELS[0];
+			if (!entry) throw new Error("No models are listed.");
+			return loaded === entry.id ? loadedContext : contextTokensOf(entry);
 		},
 		getSettings(id) {
 			const entry = entryById(id) ?? MODELS[0];
@@ -395,6 +439,9 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			if (!entry) return;
 			store.set(entry, patch);
 			emit();
+			if ("conversationMemory" in patch) {
+				void reload(entry);
+			}
 		},
 		subscribe(listener) {
 			listeners.add(listener);

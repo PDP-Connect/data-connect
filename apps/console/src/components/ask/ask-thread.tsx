@@ -303,6 +303,7 @@ function AssistantMessage({
 								}
 							: undefined
 					}
+					onContinue={() => resend("Continue")}
 					onMark={(marked) => harness.mark(exchange.id, marked)}
 					onRetry={() => resend(exchange.question)}
 				/>
@@ -316,12 +317,14 @@ function ExchangeView({
 	exchange,
 	loadProgress,
 	onDownload,
+	onContinue,
 	onMark,
 	onRetry,
 }: {
 	awaitingDownload: boolean;
 	exchange: Exchange;
 	loadProgress: number | null;
+	onContinue: () => void;
 	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
 	onRetry: () => void;
@@ -343,6 +346,15 @@ function ExchangeView({
 			: notice(exchange, records.length > 0);
 	return (
 		<>
+			{exchange.droppedEarlier ? (
+				<p
+					className="mb-3 text-muted-foreground text-xs"
+					data-ask-memory-note=""
+					role="status"
+				>
+					Earlier messages are no longer in the model's memory.
+				</p>
+			) : null}
 			{steps.length > 0 ? <StepsView
 					answering={answer.some(
 						(part) => part.type === "text" && part.text.trim().length > 0,
@@ -366,6 +378,15 @@ function ExchangeView({
 				<p className="mb-3 text-sm" role="status">
 					{words}
 				</p>
+			) : null}
+			{exchange.status === "cut-off" ? (
+				<button
+					className="min-h-11 text-primary text-sm"
+					onClick={onContinue}
+					type="button"
+				>
+					Continue
+				</button>
 			) : null}
 			{exchange.status === "step-cap" || (emptyAnswer && steps.length > 0) ? (
 				<>
@@ -407,6 +428,8 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 				: (exchange.message ?? null);
 		case "error":
 			return exchange.message ?? null;
+		case "cut-off":
+			return "The answer was cut off.";
 		case "stopped":
 			return "Stopped.";
 		default:

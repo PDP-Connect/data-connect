@@ -13,6 +13,13 @@ import {
 	parseToolArguments,
 	selectReadOnlyTools,
 } from "./tool-set.ts";
+import {
+	estimateTokens,
+	fitToMemory,
+	lookupSummary,
+	MEMORY_FULL_MESSAGE,
+	messageTokens,
+} from "./memory.ts";
 import { prefixKeyOf, toolsForModel } from "./tool-prompt.ts";
 import type {
 	HarnessLimits,
@@ -31,7 +38,15 @@ export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
 export const FINAL_TURN_NUDGE =
 	"You have no steps left, and no tools. Answer now from what you found above. Say plainly what you could not find.";
 
+/** Said to the model when its answer was cut at the length limit; for that turn only. */
+export const CONTINUE_NUDGE = "Go on from exactly where you stopped.";
+
+/** Tokens kept free for the chat template around the messages. */
+const TEMPLATE_TOKENS = 256;
+
 export interface AgentRun {
+	/** How many records a tool's own result holds, for the line that replaces a set-aside result; the caller knows the result shapes. */
+	countRecords?: (structured: unknown) => number;
 	exchangeId: string;
 	fallbackReadToolNames: readonly string[];
 	history: readonly ModelMessage[];
@@ -51,6 +66,7 @@ export interface AgentRun {
 
 interface TurnResult {
 	calls: ToolCall[];
+	cutOff?: boolean;
 	failure?: string;
 	text: string;
 }
@@ -122,9 +138,32 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		toolsShown = toolsForModel(tools, run.settings.toolDescriptionMode);
 		run.onPrefix(prefixKeyOf(run.systemPrompt, toolsShown));
+		const fixedTokens =
+			estimateTokens(run.systemPrompt) +
+			estimateTokens(JSON.stringify(toolsShown)) +
+			TEMPLATE_TOKENS;
+		/** Makes room for the next turn: `extra` tokens more than the messages. False if this question alone does not fit. */
+		const makeRoom = (extra: number): boolean => {
+			const context = run.settings.contextTokens;
+			if (context === undefined) {
+				return true;
+			}
+			const room =
+				context - (run.settings.maxTokens ?? 0) - fixedTokens - extra;
+			const fit = fitToMemory(messages, room);
+			messages.splice(0, messages.length, ...fit.messages);
+			if (fit.dropped) {
+				exchange.droppedEarlier = true;
+			}
+			return fit.fits;
+		};
 
 		for (let step = 1; step <= limits.maxSteps; step++) {
 			exchange.details.steps = step;
+			if (!makeRoom(0)) {
+				yield finish("error", MEMORY_FULL_MESSAGE);
+				return;
+			}
 			const turn = yield* takeTurn(step);
 			if (!run.isCurrent()) {
 				return;
@@ -139,10 +178,28 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.calls.length === 0) {
-				messages.push({ content: turn.text, role: "assistant" });
-				yield turn.text.trim().length > 0
-					? finish("answered")
-					: finish("error", EMPTY_ANSWER_MESSAGE);
+				let text = turn.text;
+				let cutOff = turn.cutOff === true;
+				if (cutOff && text.trim().length > 0 && makeRoom(estimateTokens(text))) {
+					// Cut at the length limit: go on once, in the same answer.
+					const more = yield* takeTurn(step, { partial: text });
+					if (!run.isCurrent()) {
+						return;
+					}
+					if (signal.aborted) {
+						messages.push({ content: text + more.text, role: "assistant" });
+						yield finish("stopped");
+						return;
+					}
+					if (!more.failure) {
+						text += more.text;
+						cutOff = more.cutOff === true;
+					}
+				}
+				messages.push({ content: text, role: "assistant" });
+				yield text.trim().length === 0
+					? finish("error", EMPTY_ANSWER_MESSAGE)
+					: finish(cutOff ? "cut-off" : "answered");
 				return;
 			}
 			messages.push({
@@ -167,7 +224,10 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		// The steps are spent. Rather than hand back a list, ask once more with
 		// the tools off, so what was found becomes an answer.
-		const last = yield* takeTurn(limits.maxSteps + 1, FINAL_TURN_NUDGE);
+		const nudgeTokens = messageTokens({ content: FINAL_TURN_NUDGE, role: "user" });
+		const last = makeRoom(nudgeTokens)
+			? yield* takeTurn(limits.maxSteps + 1, { nudge: FINAL_TURN_NUDGE })
+			: ({ calls: [], failure: MEMORY_FULL_MESSAGE, text: "" } satisfies TurnResult);
 		if (!run.isCurrent()) {
 			return;
 		}
@@ -201,16 +261,26 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	/** One model generation. Text and proposed calls appear in the exchange as they stream. */
 	async function* takeTurn(
 		step: number,
-		/** A last instruction the model sees for this turn only, with the tools off. */
-		nudge?: string,
+		/** For one turn with the tools off: a last instruction the model sees, or the answer it is going on with. */
+		special?: { nudge?: string; partial?: string },
 	): AsyncGenerator<Snapshot, TurnResult> {
+		const nudge =
+			special?.partial === undefined ? special?.nudge : CONTINUE_NUDGE;
 		const calls: ToolCall[] = [];
 		let text = "";
-		let textPart: (ExchangePart & { type: "text" }) | null = null;
+		const lastPart = exchange.parts.at(-1);
+		let textPart: (ExchangePart & { type: "text" }) | null =
+			special?.partial !== undefined && lastPart?.type === "text"
+				? lastPart
+				: null;
+		let cutOff = false;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
 			: [...messages];
+		if (special?.partial !== undefined) {
+			messagesForModel.push({ content: special.partial, role: "assistant" });
+		}
 		if (nudge) {
 			messagesForModel.push({ content: nudge, role: "user" });
 		}
@@ -253,6 +323,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					return { calls, failure: event.message, text };
 				} else {
 					Object.assign(usage, event.usage);
+					cutOff = event.cutOff === true;
 				}
 			}
 		} catch (error) {
@@ -273,7 +344,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (step === 1 && usage.timeToFirstTokenMs !== undefined) {
 			exchange.details.timeToFirstTokenMs = usage.timeToFirstTokenMs;
 		}
-		return { calls, text };
+		return { calls, cutOff, text };
 	}
 
 	async function execute(
@@ -314,11 +385,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		const clipped = clipResult(outcome.text, limits.maxResultChars);
 		settle(part, began, { ...outcome, ...clipped });
+		const recordCount =
+			outcome.structured === undefined
+				? undefined
+				: run.countRecords?.(outcome.structured);
 		return {
 			content: clipped.text,
 			isError: outcome.isError,
 			name: call.name,
 			role: "tool",
+			summary: lookupSummary(call, {
+				isError: outcome.isError,
+				...(recordCount === undefined ? {} : { recordCount }),
+			}),
 			toolCallId: call.id,
 		};
 	}

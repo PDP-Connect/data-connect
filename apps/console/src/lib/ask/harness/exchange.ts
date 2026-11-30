@@ -28,6 +28,8 @@ export type ExchangePart =
 export type ExchangeStatus =
 	| "access-ended"
 	| "answered"
+	/** Stopped for answer length, twice: the person can ask it to go on. */
+	| "cut-off"
 	| "error"
 	| "running"
 	| "step-cap"
@@ -47,6 +49,8 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
+	/** The oldest questions and answers no longer fit and were left out of what the model sees (the person still sees them). */
+	droppedEarlier?: boolean;
 	id: string;
 	/** Set when the run ended without an answer: what the person should read. */
 	message?: string;

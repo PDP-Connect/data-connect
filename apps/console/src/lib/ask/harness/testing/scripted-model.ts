@@ -12,6 +12,8 @@ import type {
 
 /** One scripted model turn. */
 export interface ScriptedTurn {
+	/** End the turn marked as cut off at the answer length limit. */
+	cutOff?: boolean;
 	calls?: { arguments: unknown; id?: string; name: string }[];
 	/** Wait this long before the first event. */
 	delayMs?: number;
@@ -71,6 +73,7 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 				yield { ...call, type: "tool_call" } satisfies ModelEvent;
 			}
 			yield {
+				...(turn.cutOff ? { cutOff: true } : {}),
 				type: "done",
 				usage: turn.usage ?? { completionTokens: 5, promptTokens: 20 },
 			} satisfies ModelEvent;

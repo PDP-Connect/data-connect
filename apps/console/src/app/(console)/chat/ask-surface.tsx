@@ -25,6 +25,7 @@ import { estimateToolPromptTokens } from "@/lib/ask/harness/tool-prompt.ts";
 import type { McpFetch } from "@/lib/ask/harness/types.ts";
 import { ASK_MCP_ENDPOINT } from "@/lib/ask/mcp/transport.ts";
 import { DATACONNECT_READ_TOOL_NAMES } from "@/lib/ask/records/read-tool-names.ts";
+import { extractRecordRefs } from "@/lib/ask/records/record-refs.ts";
 
 // On its own line so the tap target is 44px tall on a phone.
 const LINK_CLASS = "block min-h-11 py-2.5 underline";
@@ -39,9 +40,16 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 	const harness = useMemo(
 		() =>
 			createAskHarness({
+				countRecords: (structured) => extractRecordRefs(structured).length,
 				fallbackReadToolNames: DATACONNECT_READ_TOOL_NAMES,
 				model: gate.model,
-				settings: () => provider.getSettings(provider.getSnapshot().selectedId),
+				settings: () => {
+					const id = provider.getSnapshot().selectedId;
+					return {
+						...provider.getSettings(id),
+						contextTokens: provider.contextTokens(id),
+					};
+				},
 				transport: { fetch: mcpFetch, url: ASK_MCP_ENDPOINT },
 			}),
 		[gate, provider],

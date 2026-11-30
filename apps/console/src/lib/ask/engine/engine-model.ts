@@ -8,6 +8,7 @@ import type {
 	ModelMessage,
 	Usage,
 } from "../harness/types.ts";
+import { MEMORY_FULL_MESSAGE } from "../harness/memory.ts";
 import type {
 	ChatChunk,
 	ChatClient,
@@ -104,8 +105,7 @@ export function parseArguments(text: string): unknown {
 }
 
 const ERROR_TEXT: Record<string, string> = {
-	"context-length-exceeded":
-		"The conversation no longer fits in the model's memory. Clear the thread and ask again.",
+	"context-length-exceeded": MEMORY_FULL_MESSAGE,
 	"download-failed": "The model could not be downloaded.",
 	"gpu-context-lost":
 		"The graphics card stopped the model (the page lost its GPU). Reload the page and try again.",
@@ -198,14 +198,6 @@ export function createEngineModel(options: EngineModelOptions): Model {
 					type: "tool_call",
 				};
 			}
-			if (finish === "length" && ordered.length === 0) {
-				yield {
-					message:
-						"The answer was cut off at the token limit. Raise the limit in the model settings.",
-					type: "error",
-				};
-				return;
-			}
 			const usage: Usage = {
 				...(usageSeen?.completion_tokens === undefined
 					? {}
@@ -232,7 +224,13 @@ export function createEngineModel(options: EngineModelOptions): Model {
 					? {}
 					: { promptTokensPerSecond: timings.prompt_tokens_per_second }),
 			});
-			yield { type: "done", usage };
+			yield {
+				...(finish === "length" && ordered.length === 0
+					? { cutOff: true }
+					: {}),
+				type: "done",
+				usage,
+			};
 		},
 	};
 }

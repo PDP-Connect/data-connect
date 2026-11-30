@@ -10,6 +10,7 @@ import {
 	DEFAULT_SYSTEM_PROMPT,
 	type HarnessOptions,
 } from "./harness.ts";
+import { estimateTokens, messageTokens } from "./memory.ts";
 import { createFakeMcp } from "./testing/fake-mcp.ts";
 import { realServerTransport } from "./testing/real-server.ts";
 import {
@@ -739,25 +740,149 @@ test("the instructions say the records are the person's own and a question about
 	assert.match(DEFAULT_SYSTEM_PROMPT, /never refuse/);
 });
 
-test("at the step limit, a last turn that fails for lack of model memory shows the step-limit message, not a crash", async () => {
-	const fake = createFakeMcp({
+const bigLookup = () =>
+	createFakeMcp({
+		call: () => ({
+			content: [{ text: "x".repeat(8000), type: "text" }],
+			structuredContent: { hits: [{ a: 1 }, { a: 2 }, { a: 3 }] },
+		}),
 		tools: [lookupTool("lookup", { readOnlyHint: true })],
 	});
+
+const withMemory = (contextTokens: number, maxTokens = 6144) => () => ({
+	contextTokens,
+	maxTokens,
+	thinking: false,
+});
+
+test("twenty questions that each look something up stay inside 16k, and nothing is told to clear the thread", async () => {
+	const fake = bigLookup();
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index % 2 === 0
+				? { calls: [{ arguments: { q: "a" }, name: "lookup" }] }
+				: { text: ["Here is what I found."] },
+		fake.fetch,
+		{ countRecords: (s) => (s as { hits: unknown[] }).hits.length, settings: withMemory(16_384) },
+	);
+	for (let n = 1; n <= 20; n++) {
+		const exchange = await ask(harness, `question ${n}`);
+		assert.equal(exchange.status, "answered", `question ${n}`);
+		assert.equal(exchange.message, undefined);
+	}
+	assert.equal(received.length, 40);
+	for (const request of received) {
+		const fixed =
+			estimateTokens(DEFAULT_SYSTEM_PROMPT) +
+			estimateTokens(JSON.stringify(request.tools));
+		const used = request.messages
+			.filter((m) => m.role !== "system")
+			.reduce((sum, m) => sum + messageTokens(m), 0);
+		assert.ok(fixed + used + 6144 <= 16_384, `${fixed + used} tokens`);
+	}
+	// What the person sees is untouched, and the model was told what it had looked up.
+	assert.equal(harness.exchanges.length, 20);
+	const lastRequest = received.at(-1)?.messages ?? [];
+	assert.ok(
+		lastRequest.some(
+			(m) => m.role === "tool" && /3 records found/.test(m.content),
+		),
+	);
+	assert.ok(
+		lastRequest.some((m) => m.role === "assistant" && m.content === "Here is what I found."),
+	);
+});
+
+test("when even the set-aside conversation is too long, the oldest questions leave the model's view and the exchange says so", async () => {
+	const fake = bigLookup();
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index % 2 === 0
+				? { calls: [{ arguments: { q: "a" }, name: "lookup" }] }
+				: { text: ["ok ".repeat(300)] },
+		fake.fetch,
+		{ settings: withMemory(6000, 1000) },
+	);
+	let said = false;
+	for (let n = 1; n <= 12; n++) {
+		const exchange = await ask(harness, `question number ${n}`);
+		assert.equal(exchange.status, "answered");
+		said = said || exchange.droppedEarlier === true;
+	}
+	assert.equal(said, true);
+	const last = received.at(-1)?.messages ?? [];
+	assert.ok(!last.some((m) => m.content === "question number 1"));
+	assert.ok(last.some((m) => m.content === "question number 12"));
+	assert.equal(harness.exchanges.length, 12);
+});
+
+test("one question that cannot fit by itself ends with a plain message that does not say to clear the thread", async () => {
+	const fake = bigLookup();
+	const { harness } = harnessFor(
+		[{ calls: [{ arguments: { q: "a" }, name: "lookup" }] }, { text: ["no"] }],
+		fake.fetch,
+		{ settings: withMemory(1500, 1000) },
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "error");
+	assert.match(exchange.message ?? "", /needs more memory than the model has/);
+	assert.doesNotMatch(exchange.message ?? "", /[Cc]lear the thread/);
+});
+
+test("at the step limit, a last turn that fails for memory shows the step-limit message, not a crash", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
 	const { harness, received } = harnessFor(
 		(_input, index) =>
 			index < 12
 				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
-				: {
-						error:
-							"This session is too long for the model: 33027 tokens, and it can read 32768 at most.",
-					},
+				: { error: "This session is too long for the model: 33027 tokens, and it can read 32768 at most." },
 		fake.fetch,
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(received.length, 13);
 	assert.equal(exchange.status, "step-cap");
-	assert.match(
-		exchange.message ?? "",
-		/I ran out of steps before I could answer/,
+	assert.match(exchange.message ?? "", /I ran out of steps before I could answer/);
+});
+
+test("an answer cut at the length limit goes on once by itself, in the same answer", async () => {
+	const { harness, received } = harnessFor(
+		[
+			{ cutOff: true, text: ["The first half, "] },
+			{ text: ["and the second half."] },
+		],
+		createFakeMcp({ tools: [] }).fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	const texts = exchange.parts.filter((p) => p.type === "text");
+	assert.equal(texts.length, 1);
+	assert.equal(texts[0]?.type === "text" && texts[0].text, "The first half, and the second half.");
+	assert.equal(received.length, 2);
+	assert.deepEqual(received[1]?.toolNames, []);
+	const second = received[1]?.messages ?? [];
+	assert.equal(second.at(-2)?.content, "The first half, ");
+	assert.equal(second.at(-1)?.role, "user");
+	// The next question starts from the joined answer, without the instruction.
+	await ask(harness, "next");
+	const next = received.at(-1)?.messages ?? [];
+	assert.ok(next.some((m) => m.role === "assistant" && m.content === "The first half, and the second half."));
+	assert.equal(next.filter((m) => m.role === "user").length, 2);
+});
+
+test("an answer cut twice is left cut with the text so far, for the person to continue", async () => {
+	const { harness, received } = harnessFor(
+		[
+			{ cutOff: true, text: ["One, "] },
+			{ cutOff: true, text: ["two, "] },
+		],
+		createFakeMcp({ tools: [] }).fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(received.length, 2);
+	assert.equal(exchange.status, "cut-off");
+	assert.equal(exchange.message, undefined);
+	assert.equal(
+		exchange.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
+		"One, two, ",
 	);
 });

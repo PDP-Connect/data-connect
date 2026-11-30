@@ -31,10 +31,14 @@ export type ModelMessage =
 			isError?: boolean;
 			name: string;
 			role: "tool";
+			/** One line standing in for `content` once the conversation is short of room (see memory.ts). */
+			summary?: string;
 			toolCallId: string;
 	  };
 
 export interface ModelSettings {
+	/** Tokens the model can hold at once, reply included. Left out where nothing is known: then nothing is set aside. */
+	contextTokens?: number;
 	maxTokens?: number;
 	repeatPenalty?: number;
 	temperature?: number;
@@ -57,7 +61,8 @@ export type ModelEvent =
 	| { delta: string; type: "text" }
 	/** `id` is optional: families whose native format has no call ids leave it out and the harness assigns one. */
 	| { arguments: unknown; id?: string; name: string; type: "tool_call" }
-	| { type: "done"; usage: Usage }
+	/** `cutOff`: the model stopped because it ran out of answer length, not because it was done. */
+	| { cutOff?: boolean; type: "done"; usage: Usage }
 	| { message: string; type: "error" };
 
 export interface GenerateInput {

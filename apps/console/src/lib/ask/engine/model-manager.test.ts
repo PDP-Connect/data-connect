@@ -66,7 +66,7 @@ function rig(withOther = false): Rig {
 		},
 		isDownloaded: async (ref) => r.present.has(ref),
 		load: async (ref, o) => {
-			r.calls.push(`load ${ref}`);
+			r.calls.push(`load ${ref} ${o.contextLength}`);
 			o.onProgress(0.5);
 		},
 		remove: async (ref) => {
@@ -291,4 +291,51 @@ test("subscribers hear every change and the snapshot is stable until one", async
 	m.select(stock.id);
 	assert.equal(heard, 1);
 	assert.equal(createSettingsStore(fakeStorage()).selected(), stock.id);
+});
+
+async function loadedRig() {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	r.deps.settings.markVerified(stock.id, {
+		bytes: stock.sizeBytes,
+		sha256: stock.sha256 ?? "",
+	});
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	return { m, r };
+}
+
+test("the model loads with the memory the device suits when the person has not chosen", async () => {
+	const { m, r } = await loadedRig();
+	// The probe in this rig reports no phone or desktop facts, so the device is not known: Standard.
+	await m.load();
+	assert.ok(r.calls.includes(`load ${stock.engineModel} 16384`));
+	assert.equal(m.conversationMemory(stock.id), "standard");
+	assert.equal(m.contextTokens(stock.id), 16_384);
+});
+
+test("choosing a longer memory loads the model again once, with the new length", async () => {
+	const { m, r } = await loadedRig();
+	await m.load();
+	m.setSettings(stock.id, { conversationMemory: "long" });
+	await tick();
+	await tick();
+	assert.deepEqual(
+		r.calls.filter((c) => c === "unload" || c.startsWith("load ")),
+		[`load ${stock.engineModel} 16384`, "unload", `load ${stock.engineModel} 32768`],
+	);
+	assert.equal(m.contextTokens(stock.id), 32_768);
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "ready");
+	// The same choice again, or an unrelated setting, loads nothing.
+	m.setSettings(stock.id, { conversationMemory: "long" });
+	m.setSettings(stock.id, { thinking: false });
+	await tick();
+	assert.equal(r.calls.filter((c) => c.startsWith("load ")).length, 2);
+});
+
+test("a memory chosen while the model is not loaded is used by the next load", async () => {
+	const { m, r } = await loadedRig();
+	m.setSettings(stock.id, { conversationMemory: "longest" });
+	await m.load();
+	assert.deepEqual(r.calls.filter((c) => c.startsWith("load ")), [`load ${stock.engineModel} 65536`]);
 });
