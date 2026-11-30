@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Exchange } from "./exchange.ts";
+import { buildReport } from "./report.ts";
 import {
 	createAskHarness,
 	DEFAULT_SYSTEM_PROMPT,
@@ -318,6 +319,41 @@ test("if the last turn also writes nothing, the person still gets the step-cap m
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
 	assert.equal(received.length, 4);
+});
+
+test("a failed or invalid final turn leaves no partial answer or unrun call in the result", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
+	for (const final of [
+		{ text: ["unsupported"], error: "model failed" },
+		{ text: ["unsupported"], calls: [{ name: "lookup", arguments: { q: "unrun" } }] },
+	]) {
+		const { harness } = harnessFor((_input, index) => index === 0
+			? { calls: [{ name: "lookup", arguments: { q: "found" } }] }
+			: final, fake.fetch, { limits: { maxSteps: 1 } });
+		const exchange = await ask(harness, "q");
+		assert.equal(exchange.status, "step-cap");
+		assert.ok(!JSON.stringify(exchange.parts).includes("unsupported"));
+		assert.ok(!JSON.stringify(exchange.parts).includes("unrun"));
+		assert.match(buildReport(exchange), /Diagnostic: Final answer/);
+	}
+});
+
+test("a synchronous failure starting the final turn reaches the step-cap fallback", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
+	const scripted = createScriptedModel([{ calls: [{ name: "lookup", arguments: { q: "found" } }] }]);
+	const { harness } = harnessFor([], fake.fetch, {
+		limits: { maxSteps: 1 },
+		model: {
+			name: "throws",
+			generate(input) {
+				if (input.tools.length === 0) throw new Error("provider failed to start");
+				return scripted.model.generate(input);
+			},
+		},
+	});
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.match(buildReport(exchange), /provider failed to start/);
 });
 
 test("an invalid call counts against the step cap", async () => {
@@ -735,8 +771,8 @@ test("the instructions say to write dates in words and never print internal ids"
 
 test("the instructions say the records are the person's own and a question about their life is answered by looking", () => {
 	assert.match(DEFAULT_SYSTEM_PROMPT, /person's own records/);
-	assert.match(DEFAULT_SYSTEM_PROMPT, /answer it by looking/);
-	assert.match(DEFAULT_SYSTEM_PROMPT, /never refuse/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /answered by looking in their records first/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /do not infer or disclose unneeded third-party information/i);
 });
 
 test("at the step limit, a last turn that fails for lack of model memory shows the step-limit message, not a crash", async () => {

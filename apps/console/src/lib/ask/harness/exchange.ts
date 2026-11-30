@@ -47,6 +47,7 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
+	diagnostic?: string;
 	id: string;
 	/** Set when the run ended without an answer: what the person should read. */
 	message?: string;
