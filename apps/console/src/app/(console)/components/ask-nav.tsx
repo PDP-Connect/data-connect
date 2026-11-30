@@ -4,12 +4,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { NavItem } from "@pdpp/brand-react";
-import { MessageSquare } from "lucide-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 const ASK_NAV_ITEM: NavItem = {
 	href: "/chat",
-	icon: MessageSquare,
+	icon: "chat",
 	label: "Chat",
 };
 const ASK_NAV_ITEMS: NavItem[] = [ASK_NAV_ITEM];

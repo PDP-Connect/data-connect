@@ -26,7 +26,7 @@
  */
 "use client";
 
-import { AppWindow, Compass, Database, Home, Menu, Settings2 } from "lucide-react";
+import { AppWindow, Compass, Database, Home, Menu, MessageSquare, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -49,7 +49,7 @@ export type { NavGroup, NavItem, NavSection } from "./navigation.ts";
 export { NAV_GROUPS, NAV_ITEMS } from "./navigation.ts";
 import { NAV_GROUPS, type NavItem, type NavSection } from "./navigation.ts";
 
-const NAV_ICONS = { home: Home, database: Database, compass: Compass, apps: AppWindow, settings: Settings2 };
+const NAV_ICONS = { home: Home, database: Database, compass: Compass, apps: AppWindow, settings: Settings2, chat: MessageSquare };
 
 // ─── Active-route matching ────────────────────────────────────────
 //
