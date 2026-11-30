@@ -23,6 +23,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+	approveGrant,
 	consumeConsentExchangeCode,
 	createConsentExchangeCode,
 	exchangeOAuthAuthorizationCode,
@@ -32,6 +33,7 @@ import {
 	issueOAuthAuthorizationCodeForDeviceCode,
 	issueToken,
 } from "../server/auth.ts";
+import { executeAsConsentExchange } from "../operations/as-consent-exchange/index.ts";
 import { hasLivePackageMember } from "../server/grant-lifecycle.ts";
 import { getDb } from "../server/db.ts";
 import {
@@ -225,6 +227,25 @@ for (const backend of ["sqlite", "postgres"] as const) {
 
 const pastDate = () => new Date(Date.now() - 1000).toISOString();
 
+async function packageWithRevokedMember(spec: StorageSpec) {
+	const pkg = await createPackage(spec, 2);
+	const [revokedGrantId] = pkg.childGrantIds;
+	assert.ok(revokedGrantId);
+	if (spec.backend === "postgres") {
+		await postgresQuery(
+			"UPDATE grant_package_members SET status = 'revoked' WHERE package_id = $1 AND grant_id = $2",
+			[pkg.packageId, revokedGrantId],
+		);
+	} else {
+		getDb()
+			.prepare("UPDATE grant_package_members SET status = 'revoked' WHERE package_id = ? AND grant_id = ?")
+			.run(pkg.packageId, revokedGrantId);
+	}
+	const liveGrantId = pkg.childGrantIds.find((grantId) => grantId !== revokedGrantId);
+	assert.ok(liveGrantId);
+	return { liveGrantId, pkg };
+}
+
 for (const backend of ["sqlite", "postgres"] as const) {
 	const skip =
 		backend === "postgres" && !POSTGRES_URL
@@ -260,6 +281,97 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				});
 				await setGrantEndDate(spec, approved.grantId, pastDate());
 				assert.equal((await consumeConsentExchangeCode(code)).ok, false);
+			}),
+	);
+
+	test(
+		`consent redemption refuses an ended grant and accepts a live grant [${backend}]`,
+		{ skip },
+		(t) => {
+			t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-01-01T00:00:00Z") });
+			return withStorage(backend, async (spec) => {
+				const ended = await approveReviewedConsent(spec);
+				const endedCode = await createConsentExchangeCode({
+					grant: ended.grant,
+					grantId: ended.grantId,
+					token: ended.token,
+				});
+				await setGrantEndDate(spec, ended.grantId, pastDate());
+				const endedResult = await consumeConsentExchangeCode(endedCode);
+				assert.deepEqual(endedResult, { ok: false, reason: "expired" });
+				assert.deepEqual(
+					await executeAsConsentExchange(
+						{ code: endedCode },
+						{
+							consumeConsentExchangeCode: () => ({
+								ok: false,
+								reason: endedResult.reason ?? "unknown",
+							}),
+						}
+					),
+					{
+						errorCode: "invalid_grant",
+						errorMessage: "Consent exchange code has expired",
+						outcome: "failure",
+						status: 410,
+					}
+				);
+
+				const live = await approveReviewedConsent(spec);
+				const liveCode = await createConsentExchangeCode({
+					grant: live.grant,
+					grantId: live.grantId,
+					token: live.token,
+				});
+				assert.equal((await consumeConsentExchangeCode(liveCode)).ok, true);
+			}).finally(() => t.mock.timers.reset());
+		},
+	);
+
+	test(
+		`consent package documents omit revoked members [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const { liveGrantId, pkg } = await packageWithRevokedMember(spec);
+				const code = await createConsentExchangeCode({
+					grant: { package_id: pkg.packageId },
+					grantId: pkg.packageId,
+					token: pkg.packageToken,
+				});
+				const consent = await consumeConsentExchangeCode(code);
+				assert.equal(consent.ok, true);
+				const consentGrantIds =
+					(consent.grant?.child_grants as { grant_id: string }[] | undefined)?.map((member) => member.grant_id) ?? [];
+				assert.deepEqual(
+					consentGrantIds,
+					[liveGrantId],
+				);
+			}),
+	);
+
+	test(
+		`resumed package documents omit revoked members [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const { liveGrantId, pkg } = await packageWithRevokedMember(spec);
+				const approved = await approveReviewedConsent(spec);
+				if (spec.backend === "postgres") {
+					await postgresQuery(
+						"UPDATE pending_consents SET grant_id = $1, token_id = $2 WHERE device_code = $3",
+						[pkg.packageId, pkg.packageToken, approved.deviceCode],
+					);
+				} else {
+					getDb()
+						.prepare("UPDATE pending_consents SET grant_id = ?, token_id = ? WHERE device_code = ?")
+						.run(pkg.packageId, pkg.packageToken, approved.deviceCode);
+				}
+				const resumed = await approveGrant(approved.deviceCode);
+				assert.deepEqual(
+					(resumed.grant.child_grants as { grant_id: string }[]).map((member) => member.grant_id),
+					[liveGrantId],
+				);
 			}),
 	);
 

@@ -8541,7 +8541,10 @@ async function resumeApprovedGrant(
       err.code = "not_found";
       throw err;
     }
-    const members = await getGrantPackageStore().listAllMembers(pending.grant_id);
+    const members = liveAuthorizationPackageMembers(
+      await getGrantPackageStore().listActiveMembers(pending.grant_id),
+      Date.now()
+    );
     return {
       grant: buildConsentPackageGrant(pending.grant_id, members),
       package: true,
@@ -11326,18 +11329,33 @@ async function issuePostgresRefreshGrantAccessToken(
   return tokenId;
 }
 
-function hasLiveAuthorizationPackageMember(rows: readonly GrantPackageMemberRow[], nowMs: number): boolean {
-  return hasLivePackageMember(rows.filter((row) =>
+function liveAuthorizationPackageMembers(
+  rows: readonly GrantPackageMemberRow[],
+  nowMs: number
+): readonly GrantPackageMemberRow[] {
+  const boundRows = rows.filter((row) =>
     typeof row.grant_subject_id === "string" && typeof row.grant_client_id === "string" &&
     row.token_grant_id === row.grant_id && row.token_subject_id === row.grant_subject_id &&
     row.token_client_id === row.grant_client_id
-  ).map((row) => ({
-    expiresAt: row.grant_expires_at,
-    grantStatus: row.grant_status,
-    memberStatus: row.member_status ?? (typeof row.status === "string" ? row.status : ""),
-    tokenRevoked: row.token_revoked !== false && row.token_revoked !== 0,
-    tokenExpiresAt: row.token_expires_at,
-  })), nowMs);
+  );
+  return boundRows.filter((row) =>
+    hasLivePackageMember(
+      [
+        {
+          expiresAt: row.grant_expires_at,
+          grantStatus: row.grant_status,
+          memberStatus: row.member_status ?? (typeof row.status === "string" ? row.status : ""),
+          tokenRevoked: row.token_revoked !== false && row.token_revoked !== 0,
+          tokenExpiresAt: row.token_expires_at,
+        },
+      ],
+      nowMs
+    )
+  );
+}
+
+function hasLiveAuthorizationPackageMember(rows: readonly GrantPackageMemberRow[], nowMs: number): boolean {
+  return liveAuthorizationPackageMembers(rows, nowMs).length > 0;
 }
 
 async function readPostgresPackageAuthorizationMembers(
@@ -11819,6 +11837,15 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   }
 }
 
+function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+  const status = typeof grantRow.status === "string" ? grantRow.status : "";
+  const expiresAt =
+    typeof grantRow.grant_expires_at === "string" || grantRow.grant_expires_at === null
+      ? grantRow.grant_expires_at
+      : "";
+  return isGrantLive(status, expiresAt, Date.now());
+}
+
 function consentExchangePackageBindingMatches(row: BoundConsentExchangeRow, packageRow: DbRow): boolean {
   return Boolean(
     requireCurrentPackageEnvelope(packageRow) &&
@@ -11918,14 +11945,14 @@ async function loadPostgresConsentExchangeGrant(
   client: PostgresTransactionClient,
   row: BoundConsentExchangeRow
 ): Promise<
-  | { ok: false; reason: "revoked" | "unknown" }
+  | { ok: false; reason: "expired" | "revoked" | "unknown" }
   | { grant: Record<string, unknown>; grantId?: string; ok: true; packageId?: string }
 > {
   if (row.grant_id) {
     const grantResult = await client.query<DbRow>(
       `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
               client_id AS grant_client_id, access_mode AS grant_access_mode,
-              expires_at AS grant_expires_at, grant_json::text AS grant_json,
+              expires_at AS grant_expires_at, status, grant_json::text AS grant_json,
               storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
@@ -11935,6 +11962,9 @@ async function loadPostgresConsentExchangeGrant(
     const grantRow = grantResult.rows[0] || null;
     if (!(grantRow && isNonEmptyString(grantRow.grant_json))) {
       return { ok: false, reason: "revoked" };
+    }
+    if (!consentExchangeGrantIsLive(grantRow)) {
+      return { ok: false, reason: "expired" };
     }
     const parsed = loadConsentExchangeBoundGrant(row, grantRow);
     if (!parsed) {
@@ -11956,11 +11986,12 @@ async function loadPostgresConsentExchangeGrant(
     return { ok: false, reason: "unknown" };
   }
   const members = await readPostgresPackageAuthorizationMembers(client, row.package_id);
-  if (!hasLiveAuthorizationPackageMember(members, Date.now())) {
+  const liveMembers = liveAuthorizationPackageMembers(members, Date.now());
+  if (liveMembers.length === 0) {
     return { ok: false, reason: "revoked" };
   }
   return {
-    grant: buildConsentPackageGrant(row.package_id, members),
+    grant: buildConsentPackageGrant(row.package_id, liveMembers),
     ok: true,
     packageId: row.package_id,
   };
@@ -12069,6 +12100,9 @@ export async function consumeConsentExchangeCode(
             if (!(grantRow && grantRow.status === "active" && isNonEmptyString(grantRow.grant_json))) {
               return { ok: false as const, reason: "revoked" };
             }
+            if (!consentExchangeGrantIsLive(grantRow)) {
+              return { ok: false as const, reason: "expired" };
+            }
             const parsed = loadConsentExchangeBoundGrant(row, grantRow);
             if (!parsed) {
               return { ok: false as const, reason: "unknown" };
@@ -12087,13 +12121,16 @@ export async function consumeConsentExchangeCode(
             ) {
               return { ok: false as const, reason: "revoked" };
             }
-            const members = sqliteGrantPackageStore.listAllMembers(row.package_id) as readonly GrantPackageMemberRow[];
-            const activeMembers = readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, row.package_id);
-            if (!hasLiveAuthorizationPackageMember(activeMembers, Date.now())) {
+            const activeMembers = readAllMemberPages(
+              referenceQueries.authGrantPackageMembersListActiveByPackage,
+              row.package_id
+            );
+            const liveMembers = liveAuthorizationPackageMembers(activeMembers, Date.now());
+            if (liveMembers.length === 0) {
               return { ok: false as const, reason: "revoked" };
             }
             packageId = row.package_id;
-            grant = buildConsentPackageGrant(packageId, members);
+            grant = buildConsentPackageGrant(packageId, liveMembers);
           }
           if (!row.redeemed_at) {
             exec(referenceQueries.authConsentExchangeCodesMarkRedeemed, [redeemedAt, codeHash]);
