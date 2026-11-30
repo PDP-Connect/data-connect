@@ -1,3 +1,4 @@
+import { navTrail } from "../../components/navigation-trail.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -145,7 +146,7 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <TechnicalPage title="Technical details" trail={[{ href: "/settings", label: "Settings" }, { href: "/deployment", label: "Server checks" }, { label: "Technical details" }]}>
+      <TechnicalPage title="Technical details" trail={navTrail("/deployment", { label: "Technical details" })}>
         <NotificationDiagnostics />
         <nav aria-label="Server settings">
           <RowGroup>
@@ -165,7 +166,7 @@ export default async function DeploymentPage({
             Details
           </summary>
           <DeploymentDiagnosticsView
-            breadcrumbs={[{ href: "/", label: "Home" }, { label: "Server checks" }]}
+            breadcrumbs={navTrail("/deployment", { label: "Technical details" })}
             description="Full server checks and storage details."
             projection={projection}
             projectionActionError={params.error ?? null}

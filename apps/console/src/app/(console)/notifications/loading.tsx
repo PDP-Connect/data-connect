@@ -8,7 +8,7 @@ import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
 export default function NotificationsLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Notifications" }]} framed label="notifications" shape="text" title="Notifications" />
+      <NamedPageLoadingSkeleton framed label="notifications" shape="text" title="Notifications" />
     </RecordroomShellWithPalette>
   );
 }

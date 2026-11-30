@@ -67,6 +67,16 @@ const MAX_DATED_EXPIRY_DAYS = 5 * 365;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Calendar bounds whose end-of-day expiry the server accepts. Dependency-free for approval UIs. */
+export function grantExpiryDateBounds(nowMs = Date.now()): { min: string; max: string } {
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  const tomorrow = Date.parse(`${day}T00:00:00.000Z`) + DAY_MS;
+  return {
+    min: new Date(tomorrow).toISOString().slice(0, 10),
+    max: new Date(nowMs + MAX_DATED_EXPIRY_DAYS * DAY_MS - DAY_MS).toISOString().slice(0, 10),
+  };
+}
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**

@@ -13,7 +13,8 @@ function run(
   model: ReturnType<typeof buildConsentDemoModel>,
   selection: Record<string, Record<string, boolean>>,
   expiry: string,
-  noEndDate: boolean
+  noEndDate: boolean,
+  durationChoice = noEndDate ? "never" : "90d"
 ) {
   const fields = Object.fromEntries(
     model.sources.flatMap((item) =>
@@ -28,12 +29,14 @@ function run(
     "fieldSelection",
     "expiry",
     "noEndDate",
+    "durationChoice",
+    "accessMode",
     `${js}; return buildDecision();`
-  )(model, selection, {}, fields, expiry, noEndDate);
+  )(model, selection, {}, fields, expiry, noEndDate, durationChoice, "continuous");
 }
 for (const duration of ["90d", "1y", "never"])
   for (const choice of ["two-all", "one-narrowed"])
-    test(`${choice}, ${duration}: posted decision matches the old builder`, () => {
+    test(`${choice}, ${duration}: posted scope matches the old builder and uses the chosen duration`, () => {
       const model = buildConsentDemoModel("normal");
       const selection = Object.fromEntries(
         model.sources.map((item, index) => [
@@ -48,10 +51,15 @@ for (const duration of ["90d", "1y", "never"])
       );
       const expiry = duration === "1y" ? "2027-11-25" : "2027-02-23";
       const expected = run(before, model, selection, expiry, duration === "never");
-      assert.deepEqual(run(after, model, selection, expiry, duration === "never"), expected);
+      expected.accessMode = "continuous";
+      expected.grantExpiry = duration;
+      assert.deepEqual(run(after, model, selection, expiry, duration === "never", duration), expected);
       assert.equal(expected.sources.length, choice === "two-all" ? 2 : 1);
       assert.equal(expected.sources[0].streamNames.length, choice === "two-all" ? 2 : 1);
     });
-test("the decision builder is byte identical", () => {
-  assert.equal(after, before);
+test("only access mode and duration terms change in the decision builder", () => {
+  const scopeBuilder = after
+    .replace("accessMode,", "accessMode: model.accessMode.value,")
+    .replace('grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,', 'grantExpiry: noEndDate ? "never" : expiry,');
+  assert.equal(scopeBuilder, before);
 });

@@ -8,7 +8,7 @@ import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
 export default function EventSubscriptionsLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Webhooks" }]} framed label="webhooks" shape="list" title="Webhooks" />
+      <NamedPageLoadingSkeleton framed label="webhooks" shape="list" title="Webhooks" />
     </RecordroomShellWithPalette>
   );
 }
