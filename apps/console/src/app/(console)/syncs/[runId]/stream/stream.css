@@ -159,7 +159,14 @@ html:has(.pdpp-stream-dialog) {
     );
     inset-inline-end: 50%;
     align-items: center;
+    max-inline-size: 100vw;
     translate: 50% 0;
+  }
+
+  /* With More open the row is wider than a phone: it wraps instead of clipping the Live dot. */
+  .pdpp-stream-control-row {
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }
 

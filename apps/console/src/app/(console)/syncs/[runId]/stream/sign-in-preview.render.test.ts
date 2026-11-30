@@ -66,7 +66,7 @@ test("practice draws the real full-screen dialog, controls and panel without a b
 test("Page A, Page B and Page C put the step below the heading in the same header", async () => {
   const views = [
     React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }),
-    ...["card", "opening", "signed-in", "needs-details", "approve"].map(state => React.createElement(SignInPreview, { key: state, state })),
+    ...["card", "opening", "needs-details", "approve"].map(state => React.createElement(SignInPreview, { key: state, state })),
     React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction() {} }),
   ];
   for (const view of views) {
@@ -76,6 +76,9 @@ test("Page A, Page B and Page C put the step below the heading in the same heade
     assert.ok(header.querySelector("h1"));
     assert.match(header.innerHTML, /<\/h1>[\s\S]*Step [12] of 2/);
   }
+  // Once sign-in has succeeded there is no step to count: the page must not say "Step 1 of 2".
+  await render(React.createElement(SignInPreview, { state: "signed-in" }));
+  assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Step [12] of 2/);
   await render(React.createElement(SignInPreview, { state: "needs-details" }));
   assert.ok(dom.window.document.querySelector('[data-testid="normal-frame"] form input[type="password"]'));
   assert.equal(dom.window.document.querySelectorAll("h1,h2").length, 1);

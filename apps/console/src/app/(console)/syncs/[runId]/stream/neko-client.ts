@@ -2085,6 +2085,12 @@ function coverSize({
   };
 }
 
+/** A number that rises while the remote picture plays; null when there is no video element to read. */
+export function readNekoVideoPulse(): number | null {
+  const media = getPrimaryNekoMediaElement();
+  return media instanceof HTMLVideoElement ? media.currentTime : null;
+}
+
 export function readNekoMediaSettleSample(requested: NekoMediaSettleSample["requested"]): NekoMediaSettleSample | null {
   if (!nekoInstance) {
     return null;

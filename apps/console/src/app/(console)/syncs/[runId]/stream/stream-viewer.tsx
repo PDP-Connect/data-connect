@@ -97,6 +97,7 @@ import {
   NEKO_MEDIA_LAYOUT_EVENT,
   type NekoClientConfig,
   readNekoMediaSettleSample,
+  readNekoVideoPulse,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
   setNekoViewportLayout,
@@ -141,6 +142,7 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
+import { createLiveness, observeLiveness } from "./stream-liveness.ts";
 import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
@@ -5278,7 +5280,7 @@ function ClipboardSheet({
         <IcDialogBackdrop className="bg-black/30" data-pdpp-stream-ui />
         <IcDialogPopup
           aria-label={`${connectorName} browser clipboard`}
-          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(82vh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:w-[28rem]"
+          className="pdpp-stream-clipboard-sheet fixed inset-x-3 top-auto bottom-3 m-0 flex max-h-[min(55dvh,42rem)] max-w-none translate-x-0 translate-y-0 flex-col gap-4 overflow-hidden rounded-2xl border border-border/80 bg-background p-0 shadow-2xl data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full data-[ending-style]:scale-100 data-[starting-style]:scale-100 sm:right-5 sm:left-auto sm:max-h-[min(82vh,42rem)] sm:w-[28rem]"
           data-pdpp-stream-ui
         >
           <div className="flex items-start justify-between gap-3 border-border/70 border-b px-4 py-3">
@@ -5672,7 +5674,10 @@ function LocationLabel({ location }: { location: LocationInfo }) {
   );
 }
 
-function statusTone(state: DisplayState): string {
+/** What the dot shows: the connection state, or "stalled" when the stream says live but the picture has stopped. */
+type ShownState = DisplayState | "stalled";
+
+function statusTone(state: ShownState): string {
   if (state === "live") {
     return "bg-[color:var(--success)]";
   }
@@ -5682,36 +5687,74 @@ function statusTone(state: DisplayState): string {
   return "bg-[color:var(--warning)]";
 }
 
-function statusLabel(state: DisplayState): string {
+function statusLabel(state: ShownState): string {
   if (state === "live") {
     return "Live";
   }
   if (state === "trouble") {
     return "Couldn't reach the browser";
   }
+  if (state === "stalled") {
+    return "Not live: reconnecting";
+  }
   return "Opening the browser";
 }
 
 /** The short word drawn beside the dot, so the state does not rest on colour alone. */
-function visibleStatusLabel(state: DisplayState): string {
+function visibleStatusLabel(state: ShownState): string {
   if (state === "live") {
     return "Live";
   }
   if (state === "trouble") {
     return "Not connected";
   }
+  if (state === "stalled") {
+    return "Reconnecting";
+  }
   return "Opening";
 }
 
+const LIVENESS_POLL_MS = 1000;
+
+/** Whether the picture is really moving; checked once a second while the stream says it is live. */
+function usePictureIsLive(streamSaysLive: boolean): boolean {
+  const [live, setLive] = useState(true);
+  useEffect(() => {
+    if (!streamSaysLive) {
+      setLive(true);
+      return;
+    }
+    let state = createLiveness();
+    const check = () => {
+      const step = observeLiveness(state, {
+        atMs: Date.now(),
+        online: navigator.onLine,
+        pulse: readNekoVideoPulse(),
+      });
+      state = step.state;
+      setLive(step.live);
+    };
+    const timer = setInterval(check, LIVENESS_POLL_MS);
+    window.addEventListener("offline", check);
+    window.addEventListener("online", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("offline", check);
+      window.removeEventListener("online", check);
+    };
+  }, [streamSaysLive]);
+  return live;
+}
+
 function StatusDot({ status }: { status: ConnectionStatus }) {
-  const tone = statusTone(status.display);
-  const label = statusLabel(status.display);
+  const pictureIsLive = usePictureIsLive(status.display === "live");
+  const shown: ShownState = status.display === "live" && !pictureIsLive ? "stalled" : status.display;
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
-      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${tone}`} />
-      <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(status.display)}</span>
+      <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
+      <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown)}</span>
       <span className="sr-only" role="status">
-        {label}
+        {statusLabel(shown)}
       </span>
     </span>
   );
@@ -5982,7 +6025,7 @@ export function ResolvedSurface({ connector, statusHref = "/sources", preview = 
     if (preview) return;
     return scheduleSignInContinuation(statusHref, (href) => router.replace(href));
   }, [preview, router, statusHref]);
-  return <SignInFrame connector={connector} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
+  return <SignInFrame connector={connector} step={false} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
 }
 
 // ─── Unsupported interaction kind (credentials / OTP) ────────────────────────
