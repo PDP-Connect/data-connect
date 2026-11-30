@@ -61,6 +61,18 @@ test("the running line counts seconds from the start of the step, starts over wi
 	time = 50_000;
 	await show([step("a"), step("b")], true);
 	assert.match(container.textContent ?? "", /2 steps · 0 s/);
+	await React.act(async () => {
+		root.render(
+			React.createElement(StepsView, {
+				answering: true,
+				clock,
+				parts: [step("a"), step("b")] as never,
+				running: true,
+			}),
+		);
+	});
+	assert.doesNotMatch(container.textContent ?? "", /Looking|· \d+ s\b/);
+	assert.match(container.textContent ?? "", /Looked in your records · 2 steps/);
 	await show([step("a"), step("b")], false);
 	assert.equal(active, 0);
 	assert.match(container.textContent ?? "", /Looked in your records/);

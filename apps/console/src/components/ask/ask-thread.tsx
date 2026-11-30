@@ -331,7 +331,13 @@ function ExchangeView({
 			: notice(exchange, records.length > 0);
 	return (
 		<>
-			{steps.length > 0 ? <StepsView parts={lead} running={running} /> : null}
+			{steps.length > 0 ? <StepsView
+					answering={answer.some(
+						(part) => part.type === "text" && part.text.trim().length > 0,
+					)}
+					parts={lead}
+					running={running}
+				/> : null}
 			{answer.map((part, index) =>
 				part.type === "text" ? (
 					<AnswerMarkdown

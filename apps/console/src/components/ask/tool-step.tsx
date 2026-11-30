@@ -42,10 +42,13 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
  * Tap to see each step, and what the model wrote between them.
  */
 export function StepsView({
+	answering = false,
 	clock = realClock,
 	parts,
 	running,
 }: {
+	/** The answer's own text has started to arrive after the last step. */
+	answering?: boolean;
 	clock?: StepClock;
 	parts: readonly ExchangePart[];
 	running: boolean;
@@ -59,8 +62,10 @@ export function StepsView({
 	return (
 		<details className="my-2 text-sm" data-ask-steps="">
 			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
-				{running
-					? `Looking in your records · ${count} · ${seconds} s`
+				{running && answering
+					? `Looked in your records · ${count}`
+					: running
+						? `Looking in your records · ${count} · ${seconds} s`
 					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>
