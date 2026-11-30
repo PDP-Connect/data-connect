@@ -25,6 +25,7 @@ import { test } from "node:test";
 import {
 	legacyResolverReferences,
 	readAuthorityCasts,
+	readAuthorityCastsAcross,
 	referencesInSource,
 } from "./helpers/people/read-seam.ts";
 
@@ -136,26 +137,65 @@ test("the authority cast scan finds casts, aliases and angle brackets, not comme
 	);
 });
 
+test("a chain of aliases is followed, in any order, through a rename, and across two files", () => {
+	// `a = authority; b = a; use b`, with the chain declared after its use.
+	assert.deepEqual(
+		readAuthorityCasts(
+			"x.ts",
+			"type A = ReadAuthority;\ntype B = A;\nconst c = x as B;",
+		),
+		["x.ts:3"],
+	);
+	assert.deepEqual(
+		readAuthorityCasts(
+			"x.ts",
+			"const c = x as B;\ntype B = A;\ntype A = ReadAuthority;",
+		),
+		["x.ts:1"],
+	);
+	// A renamed import.
+	assert.deepEqual(
+		readAuthorityCasts(
+			"x.ts",
+			'import type { ReadAuthority as RA } from "./read-authority.ts";\nconst c = x as RA;',
+		),
+		["x.ts:2"],
+	);
+	// Two files: the alias is exported from one and cast in the other, also renamed.
+	assert.deepEqual(
+		readAuthorityCastsAcross({
+			"a.ts": "export type Mine = ReadAuthority;",
+			"b.ts": 'import type { Mine as Yours } from "./a.ts";\ntype Again = Yours;\nconst c = x as Again;',
+		}),
+		["b.ts:3"],
+	);
+	// A type that merely shares a name with nothing is not flagged.
+	assert.deepEqual(
+		readAuthorityCastsAcross({
+			"a.ts": "export type Mine = Other;",
+			"b.ts": 'import type { Mine } from "./a.ts";\nconst c = x as Mine;',
+		}),
+		[],
+	);
+});
+
 test("no file outside read-authority.ts casts a value to a read authority", () => {
 	const root = new URL("..", import.meta.url).pathname;
-	const offenders: string[] = [];
+	const files: Record<string, string> = {};
 	const walk = (dir: string) => {
 		for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
 			const path = join(dir, entry.name);
 			if (entry.isDirectory()) {
 				if (!["node_modules", "dist", ".git"].includes(entry.name)) walk(path);
-			} else if (
-				/\.(ts|mts|cts|tsx)$/u.test(entry.name) &&
-				path !== join("server", "read-authority.ts")
-			)
-				offenders.push(
-					...readAuthorityCasts(path, readFileSync(join(root, path), "utf8")),
-				);
+			} else if (/\.(ts|mts|cts|tsx)$/u.test(entry.name))
+				files[path] = readFileSync(join(root, path), "utf8");
 		}
 	};
 	walk(".");
 	assert.deepEqual(
-		offenders,
+		readAuthorityCastsAcross(files).filter(
+			(offender) => !offender.startsWith(`${join("server", "read-authority.ts")}:`),
+		),
 		[],
 		"a cast forges a read authority; get one from resolveReadAuthority (tests: test/helpers/people/read-authority.ts)",
 	);

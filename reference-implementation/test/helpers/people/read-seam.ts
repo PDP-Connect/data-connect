@@ -216,41 +216,73 @@ const AUTHORITY_TYPES = new Set([
 
 /**
  * Where a source file asserts a value to a read authority type: `x as T`,
- * `<T>x`, `x satisfies T` is not an assertion and is ignored, and a type
- * alias of one of the types (same file) counts as the type. A cast through
+ * `<T>x`, `x satisfies T` is not an assertion and is ignored. A name counts as
+ * the type when it is one of them, an alias of a name that counts (`type A =
+ * ReadAuthority; type B = A`, in any order), a renamed import of one
+ * (`import { ReadAuthority as RA }`), or, across files, an exported alias or
+ * import of a name another file made one (matched by name, so an unrelated
+ * type with the same name is a false alarm, never a miss). A cast through
  * `never` or `unknown` to some other type is not visible here; the runtime
  * check in `server/read-authority.ts` is what stops those.
  */
-export function readAuthorityCasts(file: string, original: string): string[] {
-	const source = ts.createSourceFile(
-		file,
-		original,
-		ts.ScriptTarget.Latest,
-		true,
+export function readAuthorityCastsAcross(
+	files: Readonly<Record<string, string>>,
+): string[] {
+	const sources = Object.entries(files).map(
+		([file, text]) =>
+			[
+				file,
+				ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true),
+			] as const,
 	);
 	const names = new Set(AUTHORITY_TYPES);
-	const collectAliases = (node: ts.Node): void => {
-		if (
-			ts.isTypeAliasDeclaration(node) &&
-			ts.isTypeReferenceNode(node.type) &&
-			names.has(node.type.typeName.getText(source))
-		)
-			names.add(node.name.text);
-		ts.forEachChild(node, collectAliases);
-	};
-	collectAliases(source);
-	const offenders: string[] = [];
-	const visit = (node: ts.Node): void => {
-		if (
-			(ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
-			ts.isTypeReferenceNode(node.type) &&
-			names.has(node.type.typeName.getText(source))
-		) {
-			const line = source.getLineAndCharacterOfPosition(node.getStart(source));
-			offenders.push(`${file}:${line.line + 1}`);
+	// Grow the set until a whole pass over every file adds nothing.
+	for (let grew = true; grew; ) {
+		grew = false;
+		const add = (name: string) => {
+			if (!names.has(name)) {
+				names.add(name);
+				grew = true;
+			}
+		};
+		for (const [, source] of sources) {
+			const visit = (node: ts.Node): void => {
+				if (
+					ts.isTypeAliasDeclaration(node) &&
+					ts.isTypeReferenceNode(node.type) &&
+					names.has(node.type.typeName.getText(source))
+				)
+					add(node.name.text);
+				if (
+					ts.isImportSpecifier(node) &&
+					names.has((node.propertyName ?? node.name).text)
+				)
+					add(node.name.text);
+				ts.forEachChild(node, visit);
+			};
+			visit(source);
 		}
-		ts.forEachChild(node, visit);
-	};
-	visit(source);
+	}
+	const offenders: string[] = [];
+	for (const [file, source] of sources) {
+		const visit = (node: ts.Node): void => {
+			if (
+				(ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+				ts.isTypeReferenceNode(node.type) &&
+				names.has(node.type.typeName.getText(source))
+			) {
+				const line = source.getLineAndCharacterOfPosition(
+					node.getStart(source),
+				);
+				offenders.push(`${file}:${line.line + 1}`);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
+	}
 	return offenders;
+}
+
+export function readAuthorityCasts(file: string, original: string): string[] {
+	return readAuthorityCastsAcross({ [file]: original });
 }
