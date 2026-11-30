@@ -10,7 +10,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SOURCES = `${HERE}../../sources/`;
 const RECORDS_ADD_PAGE_FILE = `${SOURCES}add/page.tsx`;
 const ROUTES_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/operator-ui/src/components/views/routes.ts", import.meta.url));
-const SHELL_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/brand-react/src/shell-frame.tsx", import.meta.url));
+const NAV_FILE = fileURLToPath(new URL("../../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url));
 const CONNECT_PAGE_FILE = `${HERE}../../connect/connect-page.tsx`;
 const ADD_SUPPORT_FILE = `${HERE}../../lib/source-add-support.ts`;
 const SOURCE_SETUP_PRESENTATION_FILE = `${HERE}../../lib/source-setup-presentation.ts`;
@@ -238,7 +238,7 @@ test("Sources and source setup do not show developer-only strings", async () => 
 
 // DIRECTION.md, shared shell and Connect pages: data-source setup and app read access remain separate destinations.
 test("shared navigation distinguishes Data sources from app access", async () => {
-  const shell = await readFile(SHELL_FILE, "utf8");
+  const shell = await readFile(NAV_FILE, "utf8");
   // DIRECTION.md, “The frame and the menu”: the collection surface is Data sources and app access is under Apps.
   assert.match(shell, NAV_SOURCES_RE);
   assert.match(shell, NAV_APPS_RE);

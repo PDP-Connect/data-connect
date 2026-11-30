@@ -1397,6 +1397,40 @@ html:has(.hosted-ui-consent-pair) { scroll-padding-bottom: 148px; }
   font-weight: var(--approval-action-weight);
 }
 
+/* Match the console approval's task measure and outlined action, without changing other hosted pages. */
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+  --approval-control-border: oklch(0.62 0.005 75);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head {
+  align-self: center;
+  width: min(calc(100vw - 32px), 42rem);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head > .hosted-ui-intro {
+  min-width: 0;
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-pair .hosted-ui-button[data-variant="ghost"] {
+  border: 1.5px solid var(--approval-control-border);
+}
+html[data-theme="dark"] .hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+  --approval-control-border: oklch(0.54 0.005 80);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .hosted-ui-console-page:has(.hosted-ui-consent-pair) {
+    --approval-control-border: oklch(0.54 0.005 80);
+  }
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-head .hosted-ui-client-monogram {
+  color: oklch(0.55 0.12 var(--pdpp-monogram-hue));
+  background: oklch(0.55 0.12 var(--pdpp-monogram-hue) / 12%);
+  box-shadow: inset 0 0 0 1px oklch(0.55 0.12 var(--pdpp-monogram-hue) / 42%);
+}
+.hosted-ui-console-page:has(.hosted-ui-consent-pair) .hosted-ui-consent-account {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: var(--approval-meta-size);
+  line-height: var(--approval-meta-leading);
+}
+
 ` + motionTokens + interactionRules;
 
 // ─── Render helpers ──────────────────────────────────────────────────────────

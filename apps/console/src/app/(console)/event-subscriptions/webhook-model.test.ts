@@ -9,7 +9,7 @@ test("webhooks cover empty and each state without protocol words", () => {
   assert.deepEqual(rows.map(webhookState), [
     "Working",
     "Waiting for the app to confirm its address",
-    "The last message did not arrive",
+    "Messages stopped after repeated delivery failures",
     "Stopped",
   ])
 })
@@ -36,3 +36,9 @@ test("practice rows print a different notice when their scope is narrower", asyn
   assert.equal(notices[1], "Told when the selected records change")
   assert.ok(new Set(notices).size > 1)
 })
+
+
+test("a failed active attempt reports delivery failure rather than receipt", () => {
+  const row = buildWebhookPractice("states")![0]!;
+  assert.equal(webhookState({ ...row, last_attempt_ok: false }), "The last delivery failed");
+});

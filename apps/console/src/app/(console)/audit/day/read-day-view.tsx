@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { navTrail } from "../../components/navigation-trail.ts";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
@@ -11,7 +12,7 @@ import { ReadDayPager, type ReadPage } from "./read-day-pager.tsx";
 // biome-ignore lint/performance/noBarrelFile: Preserve the existing read-line grouping entry point for callers.
 export {groupReadLines} from "./read-day-rows.tsx";
 export function ReadDayView({app,day,offset,rows,sources,discovery=[],nextCursor,loadMore,pageKey,startsAtBeginning=true}:{startsAtBeginning?:boolean;app:AppAccess;day:string;offset:number;rows:AppReadEntry[];sources:HistorySource[];pageKey?:string;discovery?:AppReadEntry[];moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<ReadPage>}) {
-  return <ThingPage mark={<ConnectorMark connectorId={app.name} name={app.name} />} technical={`/audit/technical?client_id=${encodeURIComponent(app.clientIds[0] ?? "")}`} title={`${app.name}, ${sentenceDayLabel(day,offset)}`} trail={[{href:"/audit",label:"Activity"}]}>
+  return <ThingPage mark={<ConnectorMark connectorId={app.name} name={app.name} />} technical={`/audit/technical?client_id=${encodeURIComponent(app.clientIds[0] ?? "")}`} title={`${app.name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/audit", { label: `${app.name}, ${sentenceDayLabel(day,offset)}` })}>
     <ReadDayPager key={pageKey ?? `${day}:${app.hrefId}`} rows={rows} discovery={discovery} sources={sources} offset={offset} nextCursor={nextCursor} loadMore={loadMore} startsAtBeginning={startsAtBeginning} />
     <RowGroup><Row href={`/grants/${encodeURIComponent(app.hrefId)}`} name={`See ${app.name}`} /></RowGroup>
   </ThingPage>;

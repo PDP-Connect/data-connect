@@ -24,7 +24,6 @@ import { listConnectorManifests } from "../lib/rs-client.ts"
 import { CollectorSetup } from "./collector-setup.tsx"
 import { CollectorList } from "./collector-list.tsx"
 import { buildCollectorPractice } from "./collector-model.ts"
-import { settingsTrail } from "../settings/settings-trail.ts"
 
 export const metadata = {
   title: "Collectors on your devices",
@@ -72,19 +71,6 @@ export default async function DeviceExportersPage({
   // verdict the page shows no notice and keeps its diagnostics. The verdict is
   // read inside the try below so a failed read cannot reject the page.
 
-  // When the owner arrives here from the "Add source" picker (a validated
-  // `?connector=` deep-link), frame the page as finishing the connector they
-  // chose — a "Sources / Add <Connector>" breadcrumb — instead of the bare
-  // diagnostics-console header. The breadcrumb is only shown for a connector key
-  // already validated against the supported sets, so it never names an arbitrary
-  // value. The bare page (no deep-link) keeps its existing diagnostics framing.
-
-  const addConnectionBreadcrumbs = defaultConnectorId
-    ? [
-        { label: "Sources", href: "/sources" },
-        { label: `Add ${formatConnectorKeyForDisplay(defaultConnectorId)}` },
-      ]
-    : undefined
   let loaded
   try {
     loaded = await Promise.all([
@@ -123,7 +109,7 @@ export default async function DeviceExportersPage({
 
   return (
     <RecordroomShellWithPalette>
-      <CollectorPage breadcrumbs={addConnectionBreadcrumbs}>
+      <CollectorPage>
         {browserBoundRequest ? (
           <BrowserBoundEnrollmentNotice
             connectorIcon={connectorIcons[browserBoundRequest]}
@@ -188,10 +174,8 @@ function BrowserBoundEnrollmentNotice({
 }
 
 function CollectorPage({
-  breadcrumbs,
   children,
 }: {
-  breadcrumbs?: { label: string; href?: string }[] | undefined
   children: ReactNode
 }) {
   return (
@@ -203,7 +187,7 @@ function CollectorPage({
           Collectors on your devices
         </>
       }
-      trail={breadcrumbs ?? settingsTrail("Collectors on your devices")}
+
     >
       {children}
     </ListPage>

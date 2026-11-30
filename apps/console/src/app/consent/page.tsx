@@ -76,10 +76,12 @@ export default async function ConsentPage({
   }
   if (demo) {
     const { buildConsentDemoModel } = await import("@/components/consent-screen/consent-screen-demo.ts");
-    const demoModel = buildConsentDemoModel(demo);
+    const { buildHostedMcpHeldDataDisclosure } = await import("../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts");
+    const basicDemoModel = buildConsentDemoModel(demo);
+    const demoModel = { ...basicDemoModel, afterGrant: buildHostedMcpHeldDataDisclosure(basicDemoModel.client.name) };
     async function acceptDemoAction(_decision: ConsentDecision): Promise<ConsentActionResult> {
       "use server";
-      return { ok: true, redirectUrl: "" };
+      return demo === "picker-error" ? {ok:false,message:"This request has expired. Go back to the app and connect again."} : { ok: true, redirectUrl: "" };
     }
     async function rejectDemoAction(): Promise<ConsentActionResult> {
       "use server";
@@ -88,7 +90,7 @@ export default async function ConsentPage({
     return (
       <ConsentScreen
         acceptAction={acceptDemoAction}
-        demoOnly
+        demoOnly={demo !== "picker-error"}
         openKinds={demo === "kinds-open"}
         model={demoModel}
         rejectAction={rejectDemoAction}

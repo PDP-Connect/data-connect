@@ -147,7 +147,7 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
     <ListPage
       intro={`Search for a sync, an app, or an activity entry by ID. Search record text in Explore.${query && data ? ` ${results.toLocaleString()} found.` : ""}`}
       title="Search"
-      trail={[{ href: dashboardRoutes.section.explore, label: "Explore" }, { label: "Search" }]}
+
     >
 
       <form className="rr-g-form" method="get">
