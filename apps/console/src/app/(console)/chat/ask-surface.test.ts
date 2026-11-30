@@ -371,7 +371,7 @@ test("a model that is not on the device waits for the person: the first question
 	});
 	assert.equal(ui.input().disabled, false);
 	await ui.ask("Which coffee filters did I buy?", /Download for answers on this device/);
-	assert.match(ui.text(), /Download for answers on this device · 1\.0 GB/);
+	assert.match(ui.text(), /Download for answers on this device · 1\.05 GB/);
 	assert.match(ui.text(), /Searches go to your DataConnect/);
 	assert.deepEqual(rig?.calls, [], "nothing was downloaded or loaded");
 	assert.doesNotMatch(ui.text(), /Working/);
@@ -394,9 +394,9 @@ test("Download shows progress, then the waiting question is answered", async () 
 	await ui.m.React.act(async () => {
 		rig?.progress(500_000_000, rig.entry.sizeBytes);
 	});
-	assert.match(ui.text(), /500 MB of 1\.0 GB/);
+	assert.match(ui.text(), /500 MB of 1\.05 GB/);
 	assert.match(ui.text(), /Keep this page open/);
-	assert.ok(ui.container.querySelector("progress"));
+	assert.ok(ui.container.querySelector("[role=progressbar]"));
 	await ui.m.React.act(async () => {
 		rig?.finishDownload();
 	});

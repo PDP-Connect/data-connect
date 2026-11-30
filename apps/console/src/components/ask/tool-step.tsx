@@ -1,22 +1,56 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useState } from "react";
 import type {
 	ExchangePart,
 	ToolStep,
 } from "../../lib/ask/harness/exchange.ts";
+
+/** What the step timer needs from the page, so a test can stand in for it. */
+export interface StepClock {
+	clear(id: unknown): void;
+	every(tick: () => void): unknown;
+	now(): number;
+}
+
+const realClock: StepClock = {
+	clear: (id) => clearInterval(id as ReturnType<typeof setInterval>),
+	every: (tick) => setInterval(tick, 1000),
+	now: () => Date.now(),
+};
+
+/** Whole seconds since the step began; starts over when `step` changes, and stops with `running`. */
+function useStepSeconds(step: number, running: boolean, clock: StepClock) {
+	const [seconds, setSeconds] = useState(0);
+	useEffect(() => {
+		setSeconds(0);
+		if (!running) {
+			return;
+		}
+		const start = clock.now();
+		const id = clock.every(() =>
+			setSeconds(Math.floor((clock.now() - start) / 1000)),
+		);
+		return () => clock.clear(id);
+	}, [step, running, clock]);
+	return seconds;
+}
 
 /**
  * An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s".
  * Tap to see each step, and what the model wrote between them.
  */
 export function StepsView({
+	clock = realClock,
 	parts,
 	running,
 }: {
+	clock?: StepClock;
 	parts: readonly ExchangePart[];
 	running: boolean;
 }) {
+	const seconds = useStepSeconds(parts.length, running, clock);
 	const steps = parts.filter(
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
 	);
@@ -26,7 +60,7 @@ export function StepsView({
 		<details className="my-2 text-sm" data-ask-steps="">
 			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
 				{running
-					? `Looking in your records · ${count}`
+					? `Looking in your records · ${count} · ${seconds} s`
 					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>
