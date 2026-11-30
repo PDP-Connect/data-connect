@@ -31,7 +31,7 @@ test("the header no longer duplicates the source breadcrumb in its description",
   const headerEnd = src.indexOf("<CurrentAssistanceSection", headerStart);
   const header = src.slice(headerStart, headerEnd);
   // GRAMMAR.md 2: the page kind's head takes the trail and the intro.
-  assert.match(header, /trail=\{\[/);
+  assert.match(header, /trail=\{navTrail\("\/syncs"/);
   assert.match(header, /intro=\{/);
   assert.doesNotMatch(header, /href=\{sourceHref\}|connectorLabel/);
 });
@@ -39,8 +39,8 @@ test("the header no longer duplicates the source breadcrumb in its description",
 test("breadcrumbs include a source only when its connection route is known", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, “What must stay true” #4: the source breadcrumb remains conditional and singular.
-  assert.match(src, /trail=\{\[[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
-  assert.match(src, /label: "Sync history"/);
+  assert.match(src, /trail=\{navTrail\("\/syncs"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
+  assert.match(src, /navTrail\("\/syncs"/);
   assert.match(src, /label: `\$\{connectorName\} sync`/);
 });
 

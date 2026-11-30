@@ -474,6 +474,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexDirtyClear: MutationQuery;
   readonly searchIndexDirtyCountDirty: ReadOneQuery;
   readonly searchIndexDirtyGetByScope: ReadOneQuery;
+  readonly searchIndexDirtyListBlockedConnectors: SmallEnumerationQuery;
   readonly searchIndexDirtyListDirty: IterateQuery;
   readonly searchIndexDirtyMarkDirty: MutationQuery;
   readonly searchIndexDirtyMarkStartupFailure: MutationQuery;
@@ -518,6 +519,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchSemanticProgressDeleteAll: MutationQuery;
   readonly searchSemanticProgressDeleteByStream: MutationQuery;
   readonly searchSemanticProgressExistsAny: ReadOneQuery;
+  readonly searchSemanticProgressLatestUpdate: ReadOneQuery;
   readonly searchSemanticProgressGetByStream: ReadOneQuery;
   readonly searchSemanticProgressListStreamsForConnector: SmallEnumerationQuery;
   // Semantic retrieval — interrupted-rebuild progress tracking.
@@ -1053,6 +1055,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchSemanticProgressDeleteByStream",
     "searchSemanticProgressGetByStream",
     "searchSemanticProgressExistsAny",
+    "searchSemanticProgressLatestUpdate",
     "searchSemanticProgressDeleteAll",
     "searchSemanticProgressListStreamsForConnector",
     // Semantic retrieval — record paging for backfill scans + counts + lookups.

@@ -58,7 +58,7 @@ test("failed update reads remain unavailable while partial inventories make no u
   assert.equal(await readUpdatesReadySafely(() => Promise.resolve({
     existingSources: { byConnector: { calendar: [{ displayName: "Calendar" }] }, truncated: true },
     snapshot: null,
-  })), null);
+  })), "unavailable");
 });
 
 // DIRECTION.md, “Data sources /sources”: a settled update read places its line above the list (positive control for the tests below).

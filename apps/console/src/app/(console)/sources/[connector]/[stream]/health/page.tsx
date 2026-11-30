@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { Section } from "@pdpp/operator-ui/components/primitives";
@@ -271,12 +272,7 @@ function StreamHealthReport({
 
   return (
     <RecordroomShellWithPalette>
-      <CheckPage technicalFold={technical} verdict={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`} title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
-          { href: "/sources", label: "Data sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-          { href: streamPath, label: humanizeFieldLabel(streamName) },
-          { label: "What arrived" },
-        ]} intro={
+      <CheckPage technicalFold={technical} verdict={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`} title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { href: streamPath, label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>
@@ -324,12 +320,7 @@ function StreamHealthUnavailable({
 }) {
   return (
     <RecordroomShellWithPalette>
-      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={[
-          { href: "/sources", label: "Data sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-          { label: humanizeFieldLabel(streamName) },
-          { label: "What arrived" },
-        ]} intro={
+      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>{sourceLabel}</span>

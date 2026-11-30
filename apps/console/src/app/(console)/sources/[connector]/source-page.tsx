@@ -1,3 +1,4 @@
+import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 
@@ -916,7 +917,7 @@ export function ConnectorPageView({
         }
         technical={`/sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={displayName}
-        trail={[{ href: "/sources", label: "Data sources" }]}
+        trail={navTrail("/sources", { label: displayName })}
       >
       {!neverConnected ? otherAccounts : null}
 

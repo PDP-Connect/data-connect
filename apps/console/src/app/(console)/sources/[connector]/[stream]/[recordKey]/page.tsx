@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { optionalServerData } from "../../../../lib/server-read.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
@@ -261,7 +262,7 @@ export default async function RecordDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      {technical ? <TechnicalPage title="Technical details" trail={[{ href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }]}>
+      {technical ? <TechnicalPage title="Technical details" trail={navTrail("/sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
         fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}
@@ -279,7 +280,7 @@ export default async function RecordDetailPage({
       </TechnicalPage> : <ThingPage
         title={detailPreview.title}
         intro={textPartCount ? undefined : <>{exploreRecordSecond({stream: streamName, preview: detailPreview, recordLabel, connectionDisplayName: sourceLabel})} · {updatedAt}</>}
-        trail={[{ href: "/explore", label: "Explore" }]}
+        trail={navTrail("/sources", { label: detailPreview.title ?? "Record" })}
         technical={`${streamHref}/${encodeURIComponent(recordId)}?technical=1`}
       >
         {parts.filter(part => part.texts.length).map(part => <RowGroup key={part.relation ?? part.stream} label={textPartCount > 1 ? humanizeFieldLabel(part.stream) : undefined}>{part.texts.map(text => <p key={text} className="rr-g-record-text">{text}</p>)}</RowGroup>)}

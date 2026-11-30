@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { NamedPageLoadingSkeleton } from "../../components/named-page-loading.tsx";
 
@@ -8,7 +9,7 @@ import { NamedPageLoadingSkeleton } from "../../components/named-page-loading.ts
 export default function PackagesLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Data source updates" }]} framed label="data source updates" shape="list" title="Data source updates" />
+      <NamedPageLoadingSkeleton breadcrumbs={navTrail("/settings", { label: "Data source updates" })} framed label="data source updates" shape="list" title="Data source updates" />
     </RecordroomShellWithPalette>
   );
 }

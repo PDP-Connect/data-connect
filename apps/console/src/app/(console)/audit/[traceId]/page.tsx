@@ -15,6 +15,7 @@
  *   - No hardcoded hex/rgb; all color via CSS custom properties / data-surface.
  */
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
 import {
@@ -344,7 +345,7 @@ export default async function TraceDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <TechnicalPage intro={title} title="Technical details for this activity" trail={[{ href: "/audit", label: "Activity" }, { label: "Technical details" }]}>
+      <TechnicalPage intro={title} title="Technical details for this activity" trail={navTrail("/audit", { label: "Technical details" })}>
       <Sheet className="mb-6">
         <SheetBody>
           <KV>
