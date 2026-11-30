@@ -246,6 +246,7 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/connect/provider-auth/[connectorId]": {
     none: "No world reaches it: the setup plan ignores saved shared sign-in details (F4 in ~/.tmp/dc-design/world/B/FOUND.md), so every provider sign-in connector stays deployment-blocked and the page answers not found",
   },
+  "/chat": { none: "Experimental, served only with PDPP_ENABLE_CHAT, which no world sets; it answers with a model that runs in the browser" },
   "/event-subscriptions/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
   "/grants/packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
