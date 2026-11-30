@@ -12,11 +12,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { bootstrapPostgresSchema, closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
+import { markSearchIndexDirtyPostgres } from "../server/stores/search-index-dirty-store.ts";
 import {
   defineLexicalCatchUpCostTests,
   ingestOne,
@@ -65,7 +66,19 @@ async function withStorage(body: () => Promise<void>): Promise<void> {
 }
 
 if (POSTGRES_URL) {
+  test("PostgreSQL migration preserves pre-existing dirty debt", async () => {
+    await withStorage(async () => {
+      await ingestOne("old", "old");
+      await postgresQuery("ALTER TABLE search_index_dirty DROP COLUMN needs_full_check");
+      await bootstrapPostgresSchema();
+      const result = await postgresQuery<{ needs_full_check: number }>("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1", [INSTANCE_ID]);
+      assert.equal(result.rows[0]?.needs_full_check, 1);
+    });
+  });
   defineLexicalCatchUpCostTests({
+    markFullCheck: async () => {
+      await markSearchIndexDirtyPostgres(getPostgresPool(), { connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, stream: "items" }, new Date().toISOString(), true);
+    },
     hitsFor: async (recordKeys) =>
       Number(
         (

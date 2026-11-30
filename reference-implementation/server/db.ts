@@ -2659,6 +2659,7 @@ CREATE TABLE IF NOT EXISTS search_index_dirty (
   connector_id          TEXT NOT NULL,
   stream                TEXT NOT NULL,
   dirty                 INTEGER NOT NULL DEFAULT 1,
+  needs_full_check      INTEGER NOT NULL DEFAULT 0,
   marked_at             TEXT NOT NULL,
   revision              INTEGER NOT NULL DEFAULT 0,
   reconciled_at         TEXT,
@@ -6769,6 +6770,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  raw.transaction(() => {
+    if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
+      raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
+    }
+  })();
   // Before this flag existed nothing could park a scope on purpose, so every
   // delayed row from before it is an automatic failure backoff. A first boot
   // leaves such rows NULL and the reclassification below turns them into

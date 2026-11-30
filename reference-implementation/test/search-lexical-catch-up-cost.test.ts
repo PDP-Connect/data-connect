@@ -10,9 +10,13 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { CONNECTOR_ID, defineLexicalCatchUpCostTests, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
 
 defineLexicalCatchUpCostTests({
+  markFullCheck: async () => {
+    markSearchIndexDirtySqlite({ connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, stream: "items" }, new Date().toISOString(), true);
+  },
   hitsFor: async (recordKeys) =>
     Number(
       getDb()

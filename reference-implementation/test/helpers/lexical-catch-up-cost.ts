@@ -17,7 +17,8 @@ import { registerConnector } from "../../server/auth.ts";
 import { deleteAllRecords, ingestRecord } from "../../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
-import { listDirtySearchIndexScopes } from "../../server/stores/search-index-dirty-store.ts";
+import { listDirtySearchIndexScopes, markStartupSearchIndexFailure } from "../../server/stores/search-index-dirty-store.ts";
+import { currentStorageGeneration } from "../../server/storage-generation.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 
 const PAGE = 500;
@@ -143,6 +144,7 @@ export interface LexicalCatchUpBackend {
   /** Hits for the given record keys in the lexical index of the fixture instance. */
   hitsFor(recordKeys: readonly string[]): Promise<number>;
   indexedRows(): Promise<number>;
+  markFullCheck(): Promise<void>;
   /** Index text stored for one record key (all fields). */
   indexedText(recordKey: string): Promise<string[]>;
   /** Distinct indexed fields of the fixture instance with their row counts. */
@@ -160,7 +162,40 @@ export interface LexicalCatchUpBackend {
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, withStorage } = backend;
+  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, markFullCheck, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, withStorage } = backend;
+
+  test("a full check repairs old drift even when new records arrive", { concurrency: false, timeout: 120_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await removeRecordsWithoutTombstone(5);
+      await markFullCheck();
+      await ingest(10, 15);
+      assert.equal((await dirtyScope()).needsFullCheck, true);
+      let pieces = 0;
+      assert.equal((await reconcileCounting((_pages, phase) => {
+        if (phase === "orphan-sweep-piece") pieces += 1;
+      })).outcome, "converged");
+      assert.ok(pieces > 0);
+      assert.deepEqual(await indexedText("k0"), []);
+      assert.deepEqual(await indexedText("k12"), ["subject 12"]);
+      await ingest(15, 16);
+      assert.equal((await dirtyScope()).needsFullCheck, false);
+    });
+  });
+
+  test("manifest changes and startup failures each require a full check", { concurrency: false, timeout: 120_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 2);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await registerConnector(manifest(["id"]), { queueDerivedRepair: true, skipDerivedRepair: true });
+      assert.equal((await dirtyScope()).needsFullCheck, true);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await markStartupSearchIndexFailure({ connectorId: CONNECTOR_ID, connectorInstanceId: INSTANCE_ID, generation: currentStorageGeneration() });
+      assert.equal((await dirtyScope()).needsFullCheck, true);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+    });
+  });
 
   test("interrupted lexical catch-up resumes after the pages already written", {
     concurrency: false,
@@ -202,8 +237,13 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.equal(first.pages, 4);
 
       await ingest(existing, existing + added);
-      const catchUp = await reconcileCounting();
+      assert.equal((await dirtyScope()).needsFullCheck, false);
+      let sweeps = 0;
+      const catchUp = await reconcileCounting((_pages, phase) => {
+        if (phase === "orphan-sweep-piece") sweeps += 1;
+      });
       assert.equal(catchUp.outcome, "converged");
+      assert.equal(sweeps, 0);
       assert.equal(await indexedRows(), existing + added);
       assert.equal(catchUp.pages, 1, `catching up ${added} new records must read 1 page, read ${catchUp.pages}`);
     });

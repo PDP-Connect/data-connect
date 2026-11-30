@@ -373,11 +373,11 @@ interface LexicalBackfillOptions {
   orphanStreamCleanup?: boolean;
   signal?: AbortSignal | null;
   /**
-   * Explicit repair mode (search-index reconcile only): when no record changed
-   * after the stream's saved position, compare exact canonical and indexed
-   * content on both backends to find drift no catch-up can see. Default false.
+   * Repair mode compares canonical and indexed content when no records changed,
+   * or whenever needsFullCheck is set. Default false.
    */
   verifyContent?: boolean;
+  needsFullCheck?: boolean;
 }
 
 /** Test-only phase seam for deterministic registration/backfill ordering. */
@@ -1770,8 +1770,10 @@ async function backfillLexicalStream({
   log,
   signal,
   verifyContent,
+  needsFullCheck,
 }: {
   verifyContent: boolean;
+  needsFullCheck: boolean;
   connectorId: string;
   connectorInstanceId: string;
   generation: number;
@@ -1841,13 +1843,10 @@ async function backfillLexicalStream({
   const declaredUnique = Array.from(new Set(declaredFields));
   const newestVersion = await lexicalRecordsMaxVersion(connectorInstanceId, stream);
   let fullPass = fingerprintChanged || savedPosition === null || savedPosition > newestVersion;
-  // Repair mode checks the index against the records, but only when nothing new
-  // arrived: a scope that is dirty while no record changed after the saved
-  // position is suspect for drift that no catch-up can see. Rows lost or altered
-  // need a full pass. Rows left behind for records removed without a tombstone are
-  // removed by the sweep. A pass that reads pages needs no sweep: deletes arrive
-  // as tombstones through the saved position.
-  if (!fullPass && verifyContent && savedPosition === newestVersion) {
+  // Non-ingest dirtiness requires an exact check even if newer records exist.
+  // Ingest alone can use the cheaper position-based catch-up. With no newer
+  // records, retain the existing repair check for unaccounted drift.
+  if (!fullPass && verifyContent && (needsFullCheck || savedPosition === newestVersion)) {
     if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, stream })) {
       await sweepLexicalOrphans({
         connectorId,
@@ -1858,9 +1857,10 @@ async function backfillLexicalStream({
         resetEpoch,
         stream,
       });
-      return progressJob;
+      if (savedPosition === newestVersion) return progressJob;
+    } else {
+      fullPass = true;
     }
-    fullPass = true;
   }
   if (!(fullPass || (savedPosition !== null && savedPosition < newestVersion))) {
     return progressJob;
@@ -1946,7 +1946,8 @@ async function backfillLexicalConnectorInstance(
   log: (message?: unknown) => void,
   signal: AbortSignal | null,
   orphanStreamCleanup: boolean,
-  verifyContent: boolean
+  verifyContent: boolean,
+  needsFullCheck: boolean
 ): Promise<LexicalBackfillJob> {
   // Track which streams we visited so we can detect "previously participated,
   // no longer participates" — those need their stale index rows and meta
@@ -1974,6 +1975,7 @@ async function backfillLexicalConnectorInstance(
       signal,
       stream,
       verifyContent,
+      needsFullCheck,
     });
   });
   currentProgressJob = updateLexicalBackfillJob(currentProgressJob, {
@@ -2016,6 +2018,7 @@ export async function lexicalIndexBackfillForManifest({
   signal = null,
   orphanStreamCleanup = true,
   verifyContent = false,
+  needsFullCheck = false,
   generation = currentStorageGeneration(),
 }: LexicalBackfillOptions = {}): Promise<LexicalBackfillJob | undefined> {
   if (!(manifest?.connector_id && Array.isArray(manifest?.streams))) {
@@ -2071,7 +2074,8 @@ export async function lexicalIndexBackfillForManifest({
         log,
         signal,
         orphanStreamCleanup,
-        verifyContent
+        verifyContent,
+        needsFullCheck
       );
     });
     return progressJob;

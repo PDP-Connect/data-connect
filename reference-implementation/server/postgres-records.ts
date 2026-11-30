@@ -2153,7 +2153,8 @@ export async function postgresIngestRecord(
       await markSearchIndexDirtyPostgres(
         client,
         { connectorId: resolvedConnectorId, connectorInstanceId, stream },
-        nowIso()
+        nowIso(),
+        false
       );
       crashPoint("ingest:after-dirty-mark");
 
