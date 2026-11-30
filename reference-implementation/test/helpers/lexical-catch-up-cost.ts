@@ -489,7 +489,7 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         }
       };
       await lexicalPass({ onPhase: watch, repair: true });
-      assert.deepEqual(walked, [], "equal counts: no walk");
+      assert.equal(walked.length, 0, "equal counts: no walk");
       assert.deepEqual(await indexedText("ghost"), ["subject 3"], "left as it was");
 
       // One record removed without a tombstone: the counts disagree, so the walk runs and removes the leftover.
