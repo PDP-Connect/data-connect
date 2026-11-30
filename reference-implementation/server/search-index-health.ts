@@ -47,12 +47,15 @@ function movedRecently(value: string | null, now: Date): boolean {
 
 export function classifySearchIndexHealth(facts: SearchIndexHealthFacts): SearchIndexHealth {
   if (!facts.backendConfigured) return { cause: "no_backend", kind: "broken" };
-  const moving = movedRecently(facts.backfillUpdatedAt, facts.now) || movedRecently(facts.progressUpdatedAt, facts.now);
-  // A job admitted here that stopped moving is not catching up: it falls through to "behind".
-  if (facts.backfillUpdatedAt !== null && moving) return { kind: "catching_up" };
+  // A rebuild running here is judged by its own clock: an interrupted rebuild's older progress row must not make it look alive.
+  const live = facts.backfillUpdatedAt !== null;
+  const moving = movedRecently(live ? facts.backfillUpdatedAt : facts.progressUpdatedAt, facts.now);
+  // Movement elsewhere does not unblock a stuck source, so blocked sources are named even while a rebuild moves.
+  const blocked = facts.blockedConnectorIds.length > 0;
+  if (live && moving && !blocked) return { kind: "catching_up" };
   if (facts.profileMismatch) return { cause: "profile_mismatch", kind: "broken" };
-  if (facts.blockedConnectorIds.length > 0) return { connector_ids: facts.blockedConnectorIds, kind: "behind" };
-  if (facts.backfillUpdatedAt !== null || facts.progressUpdatedAt !== null) {
+  if (blocked) return { connector_ids: facts.blockedConnectorIds, kind: "behind" };
+  if (live || facts.progressUpdatedAt !== null) {
     return moving ? { kind: "catching_up" } : { connector_ids: [], kind: "behind" };
   }
   return { kind: "ok" };

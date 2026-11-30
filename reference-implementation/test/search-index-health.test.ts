@@ -50,6 +50,24 @@ test("a rebuild admitted in this process but not moving for hours is behind, not
   });
 });
 
+test("a stalled rebuild in this process is behind even when an interrupted rebuild's progress row is fresh", () => {
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(180), progressUpdatedAt: minutesAgo(1) }),
+    { connector_ids: [], kind: "behind" }
+  );
+});
+
+test("one source moving and another blocked is behind, naming the blocked source", () => {
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(1), blockedConnectorIds: ["slack"] }),
+    { connector_ids: ["slack"], kind: "behind" }
+  );
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...healthy, blockedConnectorIds: ["slack"], progressUpdatedAt: minutesAgo(1) }),
+    { connector_ids: ["slack"], kind: "behind" }
+  );
+});
+
 test("a timestamp from the future never counts as movement", () => {
   const future = new Date(NOW.getTime() + 3 * 60 * 60_000).toISOString();
   assert.deepEqual(classifySearchIndexHealth({ ...healthy, progressUpdatedAt: future }), { connector_ids: [], kind: "behind" });
