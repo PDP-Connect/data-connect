@@ -649,9 +649,7 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
       method: "GET",
       response: makeResponse({
         json: [
-          { height: 844, rate: 30, width: 390 },
-          { height: 844, rate: 30, width: 392 },
-          { height: 844, rate: 30, width: 400 },
+          { height: 844, rate: 30, width: 504 },
           { height: 720, rate: 30, width: 1280 },
         ],
       }),
@@ -659,12 +657,12 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
     },
     {
       method: "POST",
-      response: makeResponse({ json: { height: 844, rate: 30, width: 392 } }),
+      response: makeResponse({ json: { height: 844, rate: 30, width: 504 } }),
       url: "https://neko.test/api/room/screen",
     },
     {
       method: "GET",
-      response: makeResponse({ json: { height: 844, rate: 30, width: 392 } }),
+      response: makeResponse({ json: { height: 844, rate: 30, width: 504 } }),
       url: "https://neko.test/api/room/screen",
     },
   ]);
@@ -674,9 +672,9 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
         devicePixelRatio: 3,
         hasTouch: true,
         innerHeight: 844,
-        innerWidth: 392,
+        innerWidth: 504,
         screenHeight: 844,
-        screenWidth: 392,
+        screenWidth: 504,
         userAgent: "Mobile Safari test UA",
       },
     ],
@@ -703,7 +701,7 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
     mobile: true,
     type: "viewport",
     userAgent: "Mobile Safari test UA",
-    width: 390,
+    width: 504,
   });
   await companion.dispatch({ text: "one-time code 123456", type: "paste" });
   await companion.dispatch({ type: "copy" });
@@ -713,12 +711,12 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
     (call) => call.init.method === "POST" && call.url === "https://neko.test/api/room/screen"
   );
   assert.ok(screenPost, "expected a matching fetch call for screenPost");
-  assert.deepEqual(JSON.parse(screenPost.init.body ?? ""), { height: 844, rate: 30, width: 392 });
+  assert.deepEqual(JSON.parse(screenPost.init.body ?? ""), { height: 844, rate: 30, width: 504 });
 
   assert.ok(browserClient.calls.some((call) => call.op === "connect"));
   assert.ok(
     browserClient.calls.some(
-      (call) => call.op === "setViewportSize" && call.viewport?.width === 392 && call.viewport?.height === 844
+      (call) => call.op === "setViewportSize" && call.viewport?.width === 504 && call.viewport?.height === 844
     )
   );
   assert.ok(browserClient.calls.some((call) => call.op === "insertText" && call.text === "one-time code 123456"));
@@ -739,13 +737,13 @@ test("n.eko adapter applies RBS-style viewport, paste, and copy control through 
       devicePixelRatio: 3,
       hasTouch: true,
       innerHeight: 844,
-      innerWidth: 392,
+      innerWidth: 504,
       screenHeight: 844,
-      screenWidth: 392,
+      screenWidth: 504,
       userAgent: "Mobile Safari test UA",
     },
     page_cdp_available: true,
-    screen: { height: 844, rate: 30, width: 392 },
+    screen: { height: 844, rate: 30, width: 504 },
     window_skipped: {
       browser_owner_mode: "neko-owned",
       stealth_mode: "assistive",
@@ -984,10 +982,13 @@ test("n.eko adapter selects a high-DPR shallow landscape preset for Android land
   ]);
   const companion = createNekoCompanion({
     bearerToken: "token-landscape-dpr",
+    browserClient: makeFakeBrowserClient(),
+    cdpHttpUrl: "http://127.0.0.1:9222",
     fetchImpl,
     origin: "https://neko.test",
     screenConfigurationsEndpoint: "/api/room/screen/configurations",
     screenEndpoint: "/api/room/screen",
+    stealthMode: "assistive",
   });
 
   await companion.dispatch({
@@ -1025,10 +1026,10 @@ test("n.eko adapter selects near-exact 1x portrait preset for native n.eko input
       method: "GET",
       response: makeResponse({
         json: [
-          { height: 916, rate: 30, width: 448 },
+          { height: 916, rate: 30, width: 504 },
           { height: 915, rate: 30, width: 496 },
           { height: 915, rate: 30, width: 500 },
-          { height: 820, rate: 30, width: 448 },
+          { height: 820, rate: 30, width: 504 },
           { height: 1920, rate: 30, width: 1080 },
         ],
       }),
@@ -1054,9 +1055,9 @@ test("n.eko adapter selects near-exact 1x portrait preset for native n.eko input
     height: 819,
     mobile: true,
     screenHeight: 819,
-    screenWidth: 448,
+    screenWidth: 504,
     type: "viewport",
-    width: 448,
+    width: 504,
   });
 
   const screenPost = fetchImpl.calls.find(
@@ -1064,7 +1065,99 @@ test("n.eko adapter selects near-exact 1x portrait preset for native n.eko input
   );
   assert.ok(screenPost, "expected POST to /api/room/screen");
   const applied = JSON.parse(screenPost.init.body ?? "");
-  assert.deepEqual(applied, { height: 820, rate: 30, width: 448 });
+  assert.deepEqual(applied, { height: 820, rate: 30, width: 504 });
+});
+
+async function postedScreenFor(
+  viewport: Record<string, unknown>,
+  configs: Array<{ height: number; rate: number; width: number }>
+): Promise<{ height: number; rate: number; width: number }> {
+  const fetchImpl = makeFetch([
+    {
+      method: "GET",
+      response: makeResponse({ json: configs }),
+      url: "https://neko.test/api/room/screen/configurations",
+    },
+    {
+      method: "POST",
+      response: ({ init }) => makeResponse({ json: JSON.parse(init.body ?? "") }),
+      url: "https://neko.test/api/room/screen",
+    },
+  ]);
+  const companion = createNekoCompanion({
+    bearerToken: "token-phone-shape",
+    fetchImpl,
+    origin: "https://neko.test",
+    screenConfigurationsEndpoint: "/api/room/screen/configurations",
+    screenEndpoint: "/api/room/screen",
+    stealthMode: "strict",
+  });
+  await companion.dispatch({ ...viewport, type: "viewport" });
+  const post = fetchImpl.calls.find(
+    (call) => call.init.method === "POST" && call.url === "https://neko.test/api/room/screen"
+  );
+  assert.ok(post, "expected POST to /api/room/screen");
+  await companion.stop();
+  return JSON.parse(post.init.body ?? "");
+}
+
+const PHONE_SHAPE_CONFIGS = [
+  { height: 916, rate: 30, width: 504 },
+  { height: 820, rate: 30, width: 504 },
+  { height: 1008, rate: 30, width: 504 },
+  { height: 1056, rate: 30, width: 504 },
+  { height: 1688, rate: 30, width: 784 },
+  { height: 900, rate: 30, width: 1440 },
+];
+
+test("n.eko strict mode gives a phone the phone's own portrait shape, never narrower than the browser window minimum", async () => {
+  const applied = await postedScreenFor(
+    {
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      height: 797,
+      mobile: true,
+      screenHeight: 1688,
+      screenWidth: 784,
+      width: 390,
+    },
+    PHONE_SHAPE_CONFIGS
+  );
+  assert.ok(applied.width >= 500, `screen ${applied.width}x${applied.height} is narrower than the window minimum`);
+  assert.ok(applied.height > applied.width, "a portrait phone gets a portrait screen");
+  assert.deepEqual(applied, { height: 1008, rate: 30, width: 504 });
+});
+
+test("n.eko never picks a screen narrower than the browser window minimum while a wider one exists", async () => {
+  const applied = await postedScreenFor(
+    {
+      deviceScaleFactor: 1,
+      hasTouch: true,
+      height: 819,
+      mobile: true,
+      screenHeight: 819,
+      screenWidth: 448,
+      width: 448,
+    },
+    PHONE_SHAPE_CONFIGS
+  );
+  assert.ok(applied.width >= 500);
+});
+
+test("n.eko strict mode leaves a desktop 1440x900 client on the 1440x900 screen", async () => {
+  const applied = await postedScreenFor(
+    {
+      deviceScaleFactor: 1,
+      hasTouch: false,
+      height: 900,
+      mobile: false,
+      screenHeight: 900,
+      screenWidth: 1440,
+      width: 1440,
+    },
+    PHONE_SHAPE_CONFIGS
+  );
+  assert.deepEqual(applied, { height: 900, rate: 30, width: 1440 });
 });
 
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {
@@ -1074,7 +1167,7 @@ test("n.eko adapter emits explicit screen-configuration telemetry for mobile vie
       response: makeResponse({
         json: [
           { height: 900, rate: 30, width: 1440 },
-          { height: 820, rate: 30, width: 448 },
+          { height: 820, rate: 30, width: 504 },
         ],
       }),
       url: "https://neko.test/api/room/screen/configurations",
@@ -1103,7 +1196,7 @@ test("n.eko adapter emits explicit screen-configuration telemetry for mobile vie
     screenHeight: 819,
     screenWidth: 448,
     type: "viewport",
-    width: 448,
+    width: 504,
   });
 
   const telemetryScreenPost = fetchImpl.calls.find(
@@ -1113,14 +1206,14 @@ test("n.eko adapter emits explicit screen-configuration telemetry for mobile vie
   assert.deepEqual(JSON.parse(telemetryScreenPost.init.body ?? ""), {
     height: 820,
     rate: 30,
-    width: 448,
+    width: 504,
   });
   assert.deepEqual(events, [
     {
-      applied: { height: 820, rate: 30, width: 448 },
+      applied: { height: 820, rate: 30, width: 504 },
       kind: "screen_configuration",
-      requested: { height: 819, width: 448 },
-      selected: { height: 820, rate: 30, width: 448 },
+      requested: { height: 819, width: 504 },
+      selected: { height: 820, rate: 30, width: 504 },
     },
   ]);
 });
@@ -1443,20 +1536,20 @@ test("n.eko adapter strict browser-owner mode keeps CDP assistive helpers off", 
       method: "GET",
       response: makeResponse({
         json: [
-          { height: 844, rate: 30, width: 390 },
-          { height: 844, rate: 30, width: 400 },
+          { height: 1092, rate: 30, width: 504 },
+          { height: 844, rate: 30, width: 1440 },
         ],
       }),
       url: "https://neko.test/api/room/screen/configurations",
     },
     {
       method: "POST",
-      response: makeResponse({ json: { height: 844, rate: 30, width: 400 } }),
+      response: makeResponse({ json: { height: 1092, rate: 30, width: 504 } }),
       url: "https://neko.test/api/room/screen",
     },
     {
       method: "GET",
-      response: makeResponse({ json: { height: 844, rate: 30, width: 400 } }),
+      response: makeResponse({ json: { height: 1092, rate: 30, width: 504 } }),
       url: "https://neko.test/api/room/screen",
     },
   ]);
@@ -1499,14 +1592,14 @@ test("n.eko adapter strict browser-owner mode keeps CDP assistive helpers off", 
     (call) => call.init.method === "POST" && call.url === "https://neko.test/api/room/screen"
   );
   assert.ok(screenPost, "expected a matching fetch call for screenPost");
-  assert.deepEqual(JSON.parse(screenPost.init.body ?? ""), { height: 844, rate: 30, width: 400 });
+  assert.deepEqual(JSON.parse(screenPost.init.body ?? ""), { height: 1092, rate: 30, width: 504 });
   assert.equal(browserClientFactoryCalls, 0);
   assert.deepEqual(events, [
     {
-      applied: { height: 844, rate: 30, width: 400 },
+      applied: { height: 1092, rate: 30, width: 504 },
       kind: "screen_configuration",
-      requested: { height: 844, width: 390 },
-      selected: { height: 844, rate: 30, width: 400 },
+      requested: { height: 1091, width: 504 },
+      selected: { height: 1092, rate: 30, width: 504 },
     },
   ]);
   assert.deepEqual(status, {
@@ -1515,7 +1608,7 @@ test("n.eko adapter strict browser-owner mode keeps CDP assistive helpers off", 
       browser_owner_mode: "browser-owner",
       stealth_mode: "strict",
     },
-    screen: { height: 844, rate: 30, width: 400 },
+    screen: { height: 1092, rate: 30, width: 504 },
     window_skipped: {
       browser_owner_mode: "browser-owner",
       stealth_mode: "strict",
@@ -1671,8 +1764,8 @@ test("n.eko presentation serializes viewport epochs and discards a stale queued 
       method: "GET",
       response: makeResponse({
         json: [
-          { height: 844, rate: 30, width: 390 },
-          { height: 390, rate: 30, width: 844 },
+          { height: 1092, rate: 30, width: 504 },
+          { height: 504, rate: 30, width: 1092 },
         ],
       }),
       url: "https://neko.test/api/room/screen/configurations",
@@ -1682,7 +1775,7 @@ test("n.eko presentation serializes viewport epochs and discards a stale queued 
       response: async ({ init }) => {
         const body = JSON.parse(init.body ?? "");
         posted.push(body);
-        if (body.width === 390) {
+        if (body.width === 504) {
           await firstApply;
         }
         return makeResponse({ json: body });
@@ -1700,15 +1793,15 @@ test("n.eko presentation serializes viewport epochs and discards a stale queued 
   });
   await companion.start();
 
-  const portrait = companion.dispatch({ deviceScaleFactor: 1, height: 844, type: "viewport", width: 390 });
+  const portrait = companion.dispatch({ deviceScaleFactor: 1, height: 1092, type: "viewport", width: 504 });
   await waitFor(() => posted.length === 1);
-  const landscape = companion.dispatch({ deviceScaleFactor: 1, height: 390, type: "viewport", width: 844 });
+  const landscape = companion.dispatch({ deviceScaleFactor: 1, height: 504, type: "viewport", width: 1092 });
   const stopped = companion.stop();
   releaseFirstApply();
   await Promise.all([portrait, landscape, stopped]);
 
   assert.deepEqual(posted, [
-    { height: 844, rate: 30, width: 390 },
+    { height: 1092, rate: 30, width: 504 },
     { height: 720, rate: 30, width: 1280 },
   ]);
 });

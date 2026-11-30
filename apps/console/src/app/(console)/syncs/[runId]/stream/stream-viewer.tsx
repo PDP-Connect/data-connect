@@ -141,6 +141,7 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
+import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
 import { STREAMING_UNAVAILABLE_TAG } from "./streaming-protocol.ts";
@@ -719,32 +720,6 @@ function readContainerRect(node: Element | null): { height: number; width: numbe
   return {
     height: Math.max(1, Math.round(rect.height)),
     width: Math.max(1, Math.round(rect.width)),
-  };
-}
-
-interface ViewportPostDecision {
-  action: "post" | "suppress";
-  reason: string;
-}
-
-function decideViewportPost({
-  controlCommand,
-  force,
-  keyboardResizeSuppress,
-}: {
-  controlCommand: StreamViewerCommand | null;
-  force: boolean;
-  keyboardResizeSuppress: boolean;
-}): ViewportPostDecision {
-  if (!force && keyboardResizeSuppress) {
-    return { action: "suppress", reason: "keyboard-resize" };
-  }
-  if (!force && controlCommand?.type === "viewport.hold") {
-    return { action: "suppress", reason: controlCommand.reason };
-  }
-  return {
-    action: "post",
-    reason: controlCommand?.type === "viewport.post" ? controlCommand.reason : "post",
   };
 }
 
@@ -2865,10 +2840,17 @@ function StreamStage({
         controlCommand: viewportControlCommand,
         force,
         keyboardResizeSuppress: keyboardResize.suppress,
+        mobile: viewport.mobile === true,
+        next: viewport,
+        previous,
       });
       if (decision.action === "suppress" && decision.reason === "keyboard-resize") {
         logViewportDecision(decision.action, decision.reason);
         logDebug("viewport.suppress.keyboard", debugPayload);
+        return null;
+      }
+      if (decision.action === "suppress" && decision.reason === "same-orientation") {
+        logViewportDecision(decision.action, decision.reason);
         return null;
       }
       if (decision.action === "suppress" && viewportControlCommand?.type === "viewport.hold") {
