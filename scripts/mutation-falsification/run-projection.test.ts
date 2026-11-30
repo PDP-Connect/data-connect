@@ -23,7 +23,9 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  canonicalJSON,
   type CohortDefinition,
+  digestOf,
   type ExecutionInputs,
   freezeIntent,
   parseNameStatusZ,
@@ -331,5 +333,66 @@ describe("run-projection rejects reports it cannot read as evidence", () => {
     expect(receipt.attempt.baselineComplete).toBe(true)
     // Still no evidence -- accepting the run is not claiming it proved anything.
     expect(receipt.attempt.status).toBe("no_evidence")
+  })
+})
+
+describe("run-projection reads a not_attempted intent only when its shape is sound", () => {
+  /** A not_attempted packet, edited by `edit`, then re-sealed so its digest is intact. */
+  function notAttemptedIntentPath(edit: (completeness: Record<string, unknown>) => void): string {
+    const completeness: Record<string, unknown> = {
+      kind: "not_attempted",
+      reason: "no_traceable_test",
+      bound: { maxChangedLines: 20, maxTests: 2 },
+      files: { total: 1 },
+      changedLines: { total: 7 },
+      tests: { selected: 1, traced: 0 },
+    }
+    edit(completeness)
+    const body = {
+      schema: "pdpp.mutation.intent.v1",
+      cohort: "client",
+      baseCommit: "base",
+      headCommit: "head",
+      mutate: [],
+      scope: [],
+      excluded: [],
+      executionInputs: inputs,
+      applicability: "applicable",
+      completeness,
+    }
+    const path = join(workdir, "intent.json")
+    writeFileSync(path, `${JSON.stringify({ ...body, intentDigest: digestOf(canonicalJSON(body)) })}\n`)
+    return path
+  }
+
+  const absentReport = () => join(workdir, "absent-mutation.json")
+
+  it("still reports Not applicable for a well-formed packet", () => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath(() => {}),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("Not applicable: no test file selected")
+    expect(result.stdout).not.toContain("undefined")
+  })
+
+  const malformed: readonly [string, (completeness: Record<string, unknown>) => void][] = [
+    ["no reason", (c) => delete c.reason],
+    ["an empty reason", (c) => (c.reason = "")],
+    ["an unknown reason", (c) => (c.reason = "because")],
+    ["no bound", (c) => delete c.bound],
+    ["a non-numeric count", (c) => (c.files = { total: "one" })],
+  ]
+  it.each(malformed)("rejects an intact-digest packet with %s", (_name, edit) => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath(edit),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain("Not applicable")
+    expect(result.stderr).toContain("intent packet is malformed")
   })
 })

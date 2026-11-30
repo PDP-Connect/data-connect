@@ -44,11 +44,42 @@ const NOT_ATTEMPTED_TEXT: Record<NotAttemptedReason, string> = {
     "attempt bound together with the tests that exercise it",
 }
 
+const isCount = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0
+
+const hasCounts = (value: unknown, keys: readonly string[]): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  keys.every((key) => isCount((value as Record<string, unknown>)[key]))
+
+/**
+ * Whether a parsed JSON value has the shape of {@link NotAttempted}: a reason this
+ * program can say in words, and every count the sentence prints. An intent is read
+ * from a file, so the type alone vouches for nothing.
+ */
+export function isNotAttempted(value: unknown): value is NotAttempted {
+  if (typeof value !== "object" || value === null) {
+    return false
+  }
+  const record = value as Record<string, unknown>
+  return (
+    record.kind === "not_attempted" &&
+    typeof record.reason === "string" &&
+    Object.hasOwn(NOT_ATTEMPTED_TEXT, record.reason) &&
+    hasCounts(record.bound, ["maxChangedLines", "maxTests"]) &&
+    hasCounts(record.files, ["total"]) &&
+    hasCounts(record.changedLines, ["total"]) &&
+    hasCounts(record.tests, ["selected", "traced"])
+  )
+}
+
 /** The one sentence a reader sees, in the log and in the job summary. */
 export function describeNotAttempted(completeness: NotAttempted): string {
   const { bound, files, changedLines, tests } = completeness
+  const why =
+    NOT_ATTEMPTED_TEXT[completeness.reason] ??
+    "the attempt recorded no reason, so none can be stated here"
   return (
-    `Not applicable: ${NOT_ATTEMPTED_TEXT[completeness.reason]}. ` +
+    `Not applicable: ${why}. ` +
     `0 of ${files.total} changed production files (0 of ${changedLines.total} changed lines) ` +
     `attempted; ${tests.selected} selected test files, ${tests.traced} of them tracing to a ` +
     `changed file; bound ${bound.maxChangedLines} changed lines and ${bound.maxTests} test ` +

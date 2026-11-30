@@ -26,7 +26,12 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { classifySelection, planEngineRun } from "./selection-outcome.ts"
+import {
+  classifySelection,
+  describeNotAttempted,
+  type NotAttempted,
+  planEngineRun,
+} from "./selection-outcome.ts"
 
 const REPOSITORY_ROOT = process.cwd()
 const TOOLING = resolve(REPOSITORY_ROOT, "scripts/mutation-falsification")
@@ -470,5 +475,27 @@ describe("the workflow", () => {
     expect(workflow).toContain(
       "STRYKER_EXIT: ${{ steps.observe.outputs.stryker_exit || steps.plan.outputs.engine_exit }}"
     )
+  })
+})
+
+describe("describeNotAttempted", () => {
+  const complete: NotAttempted = {
+    kind: "not_attempted",
+    reason: "no_traceable_test",
+    bound: { maxChangedLines: 20, maxTests: 2 },
+    files: { total: 1 },
+    changedLines: { total: 7 },
+    tests: { selected: 1, traced: 0 },
+  }
+
+  it("states the recorded reason", () => {
+    expect(describeNotAttempted(complete)).toContain("no test file selected for this revision")
+  })
+
+  it("states that the reason was not recorded instead of printing undefined", () => {
+    const { reason: _reason, ...withoutReason } = complete
+    const text = describeNotAttempted(withoutReason as unknown as NotAttempted)
+    expect(text).not.toContain("undefined")
+    expect(text).toContain("the attempt recorded no reason")
   })
 })

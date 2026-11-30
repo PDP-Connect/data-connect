@@ -14,7 +14,7 @@ import {
   readObservations,
   type ReportValidity,
 } from "./stryker-adapter.ts"
-import { type IntentPacket, verifyIntentDigest } from "./select-pr-files.ts"
+import { readIntentPacket } from "./select-pr-files.ts"
 import { describeNotAttempted, ENGINE_NOT_RUN } from "./selection-outcome.ts"
 
 /**
@@ -51,12 +51,7 @@ function argument(name: string): string {
   return value
 }
 
-const intent = JSON.parse(readFileSync(argument("intent"), "utf8")) as IntentPacket
-if (!verifyIntentDigest(intent)) {
-  // The packet was edited between freezing and projection. Refusing here is the
-  // point: evidence bound to an intent nobody can vouch for is not evidence.
-  throw new Error(`intent packet digest does not match its contents: ${intent.intentDigest}`)
-}
+const intent = readIntentPacket(JSON.parse(readFileSync(argument("intent"), "utf8")))
 
 const reportPath = argument("report")
 const strykerExit = argument("stryker-exit")

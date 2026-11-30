@@ -29,7 +29,7 @@
 
 import { createHash } from "node:crypto"
 import ts from "typescript"
-import type { NotAttempted } from "./selection-outcome.ts"
+import { isNotAttempted, type NotAttempted } from "./selection-outcome.ts"
 
 /**
  * A production source entry selected for mutation, relative to the cohort root.
@@ -1425,6 +1425,43 @@ export function freezeIntent(input: {
     completeness: (input.sample?.completeness ?? { kind: "complete" }) as Completeness,
   }
   return { ...body, intentDigest: digestOf(canonicalJSON(body)) }
+}
+
+/**
+ * Turn a parsed intent file into an {@link IntentPacket}, or say what is wrong with
+ * it. The digest proves the bytes were not edited after freezing; it does not prove
+ * the bytes were ever a packet, so the shape is checked first and the digest second.
+ * This is the one place a packet enters the projection step.
+ */
+export function readIntentPacket(raw: unknown): IntentPacket {
+  const record = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {}
+  const completeness = record.completeness as { kind?: unknown } | null | undefined
+  const problems: string[] = []
+  if (typeof record.intentDigest !== "string") {
+    problems.push("intentDigest is not a string")
+  }
+  if (!Array.isArray(record.mutate) || record.mutate.some((entry) => typeof entry !== "string")) {
+    problems.push("mutate is not a list of strings")
+  }
+  if (completeness?.kind === "not_attempted") {
+    if (!isNotAttempted(completeness)) {
+      problems.push(
+        "completeness is not_attempted without a known reason and the counts that go with it"
+      )
+    }
+  } else if (completeness?.kind !== "complete" && completeness?.kind !== "partial") {
+    problems.push("completeness.kind is not complete, partial or not_attempted")
+  }
+  if (problems.length > 0) {
+    throw new Error(`intent packet is malformed: ${problems.join("; ")}`)
+  }
+  const packet = raw as IntentPacket
+  if (!verifyIntentDigest(packet)) {
+    // The packet was edited between freezing and projection. Refusing here is the
+    // point: evidence bound to an intent nobody can vouch for is not evidence.
+    throw new Error(`intent packet digest does not match its contents: ${packet.intentDigest}`)
+  }
+  return packet
 }
 
 export function verifyIntentDigest(packet: IntentPacket): boolean {
