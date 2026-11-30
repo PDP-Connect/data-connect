@@ -252,7 +252,7 @@ const localeEnvelope = {
   device_id: "dev-1",
   run_id: "run-1",
   source_instance_id: "src-1",
-  state_delta: { z: { cursor: 2 }, a: { cursor: 1 } },
+  state_delta: { a: { cursor: 1 }, z: { cursor: 2 } },
   terminal_facts: [],
   version: 1 as const,
 };
@@ -261,7 +261,7 @@ function canonicalInLocale(locale: string, streams: string[]): string {
   const moduleUrl = new URL("./local-device-envelope.ts", import.meta.url).href;
   const input = {
     ...localeEnvelope,
-    terminal_facts: streams.map((stream) => ({ stream, coverage_statuses: ["collected"] })),
+    terminal_facts: streams.map((stream) => ({ coverage_statuses: ["collected"], stream })),
   };
   return execFileSync(
     process.execPath,
@@ -270,7 +270,7 @@ function canonicalInLocale(locale: string, streams: string[]): string {
       "-e",
       `import { canonicalTerminalRunCommitEnvelope } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(canonicalTerminalRunCommitEnvelope(${JSON.stringify(input)})));`,
     ],
-    { env: { ...process.env, LANG: locale, LC_ALL: locale }, encoding: "utf8" }
+    { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } }
   );
 }
 
@@ -308,12 +308,8 @@ test("collector canonicalizer is byte-identical to the server vendor's pdpp sour
     "../../../reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz",
     import.meta.url
   );
-  const canonicalSource = execFileSync(
-    "tar",
-    ["xOf", tarball.pathname, "package/src/common/terminal-run-commit.ts"],
-    {
-      encoding: "utf8",
-    }
-  );
+  const canonicalSource = execFileSync("tar", ["xOf", tarball.pathname, "package/src/common/terminal-run-commit.ts"], {
+    encoding: "utf8",
+  });
   assert.equal(readFileSync(new URL("./terminal-run-commit.ts", import.meta.url), "utf8"), canonicalSource);
 });

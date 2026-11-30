@@ -262,4 +262,4 @@ rebuild before comparing package contents. The installed-package regression test
 The terminal commit canonicalizer keeps version 1 and sorts stream names by
 UTF-16 code unit before hashing. The collector carries an exact copy of the
 canonicalizer; `local-device-envelope.test.ts` byte-compares it against this
-tarball. The source revision is `276a9ded0a3ae7e9667b6147c0299a732728ac8a` in `PDP-Connect/pdpp`.
+tarball. The source revision is `24e26d2b092d7e45627e366abb4c6c7f20dacabc` in `PDP-Connect/pdpp`.
