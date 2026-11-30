@@ -39,6 +39,7 @@ const HTTP_METHODS = [
 
 export interface RegisteredRoute {
 	readonly method: string;
+	readonly readsThroughReadAuthority?: boolean;
 	readonly url: string;
 }
 
@@ -59,6 +60,21 @@ export function serverRouteKeys(server: ListeningServer): string[] {
 	] as const) {
 		for (const route of routes) {
 			keys.add(`${listener} ${route.method} ${route.url}`);
+		}
+	}
+	return [...keys].sort();
+}
+
+/** Routes whose middleware chain includes the read authority middleware, as `serverRouteKeys` names them. */
+export function readAuthorityRouteKeys(server: ListeningServer): string[] {
+	const keys = new Set<string>();
+	for (const [listener, routes] of [
+		["AS", server.asServer.__pdppRegisteredRoutes],
+		["RS", server.rsServer.__pdppRegisteredRoutes],
+	] as const) {
+		for (const route of routes) {
+			if (route.readsThroughReadAuthority)
+				keys.add(`${listener} ${route.method} ${route.url}`);
 		}
 	}
 	return [...keys].sort();

@@ -10,15 +10,21 @@
  * too. Entries marked `evidence: "replayed"` are also replayed against the
  * running two-person world, so a `known_red` route that stops leaking, or a
  * `refused` route that stops refusing, fails until its entry is updated.
+ * Evidence binder limits: it trusts an identifier anywhere in an assertion,
+ * does not prove the assertion checks the response, misses runtime template
+ * interpolation, does not treat string concatenation as one route, and DOES
+ * walk into nested helper statements.
  */
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import ts from "typescript";
 
 import { replayRoutes } from "./helpers/people/access-replay.ts";
 import {
 	consoleKeys,
+	readAuthorityRouteKeys,
 	consoleProxyKeys,
 	jobKeys,
 	serverRouteKeys,
@@ -35,6 +41,12 @@ type RouteClass = "person" | "admin" | "public";
 
 type Entry = {
 	class?: RouteClass;
+	/**
+	 * How a server route reaches the read authority function (server/read-authority.ts).
+	 * `function`: its middleware chain includes it, checked against the route table.
+	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
+	 */
+	readAuthority?: "function" | "pending:S2" | "pending:S3";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
 } & (
@@ -65,6 +77,16 @@ type Entry = {
 			/** Why the route acts only on the caller's own rows. */
 			reason: string;
 			result: "green_guard";
+			status?: number;
+			/** The two-person test that proves it: a file under test/ and a test name in that file. */
+			test: { file: string; name: string };
+	  }
+	| {
+			kind?: string;
+			evidence?: string;
+			/** Why the route is believed to act only on the caller's own rows. No two-person test names it yet. */
+			reason: string;
+			result: "claimed_not_tested";
 			status?: number;
 	  }
 	| {
@@ -105,7 +127,19 @@ const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
-const SETTLED_BUDGET = { green_guard: 43, not_applicable: 112, refused: 98 };
+const SETTLED_BUDGET = {
+	claimed_not_tested: 47,
+	green_guard: 1,
+	not_applicable: 108,
+	refused: 97,
+};
+
+/**
+ * Server routes still waiting to go through the read authority function, by the
+ * slice that converts them. Converting a route changes its entry and lowers
+ * this number; a new route cannot start as pending without a reviewer raising it.
+ */
+const READ_AUTHORITY_BUDGET = { function: 26, "pending:S2": 126, "pending:S3": 62 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -182,6 +216,17 @@ test("every entry states its result with the field that result requires", () => 
 				assert.ok(
 					entry.reason.length > 10,
 					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+				);
+				break;
+			case "claimed_not_tested":
+				assert.equal(
+					entry.class,
+					"person",
+					`${key}: a claimed route is a person route`,
+				);
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: claimed_not_tested needs the reason it is believed to act only on the caller's own rows`,
 				);
 				break;
 			case "needs_decision":
@@ -271,6 +316,7 @@ test("the reviewed settled counts hold", () => {
 			.length;
 	assert.deepEqual(
 		{
+			claimed_not_tested: count("claimed_not_tested"),
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
@@ -320,7 +366,10 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 	for (const key of replayedKeys) {
 		const entry = manifest.entries[key] as Entry;
 		const seen = results.get(key);
-		if (!seen) continue;
+		if (!seen) {
+			problems.push(`${key}: replay produced no result`);
+			continue;
+		}
 		const ok2xx =
 			typeof seen.status === "number" &&
 			seen.status >= 200 &&
@@ -361,6 +410,7 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 				}
 				break;
 			case "green_guard":
+			case "claimed_not_tested":
 			case "not_applicable":
 				// A request error or a server error proves nothing, so it is not accepted.
 				if (
@@ -382,6 +432,175 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 			default:
 				break;
 		}
+	}
+	assert.deepEqual(problems, []);
+});
+
+test("a server route that reads a person's data goes through the read authority function, and the manifest says so truthfully", () => {
+	const usesFunction = new Set(readAuthorityRouteKeys(world.server as never));
+	const problems: string[] = [];
+	const counts: Record<string, number> = {};
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (!/^(AS|RS) /.test(key)) continue;
+		const readsData =
+			entry.class === "person" ||
+			entry.class === "admin" ||
+			entry.result === "known_red" ||
+			entry.result === "claimed_not_tested" ||
+			entry.result === "green_guard";
+		if (!readsData) {
+			if (entry.readAuthority !== undefined)
+				problems.push(`${key}: reads no person data, so it needs no readAuthority`);
+			if (usesFunction.has(key))
+				problems.push(`${key}: uses the function but the manifest calls it data-free`);
+			continue;
+		}
+		if (entry.readAuthority === undefined) {
+			problems.push(`${key}: needs readAuthority (function, pending:S2 or pending:S3)`);
+			continue;
+		}
+		counts[entry.readAuthority] = (counts[entry.readAuthority] ?? 0) + 1;
+		if (entry.readAuthority === "function" && !usesFunction.has(key))
+			problems.push(`${key}: claims the function but its middleware chain lacks readAuthorityMiddleware`);
+		if (entry.readAuthority !== "function" && usesFunction.has(key))
+			problems.push(`${key}: uses the function, so mark it readAuthority "function"`);
+	}
+	for (const key of usesFunction)
+		if (!manifest.entries[key]) problems.push(`${key}: uses the function but has no manifest entry`);
+	assert.deepEqual(problems, []);
+	assert.deepEqual(
+		[...usesFunction].sort(),
+		[
+		"AS DELETE /_ref/connections/:connectorInstanceId",
+		"AS DELETE /_ref/connections/:connectorInstanceId/schedule",
+		"AS DELETE /_ref/connectors/:connectorId/schedule",
+		"AS GET /_ref/connections",
+		"AS GET /_ref/connections/:connectorInstanceId",
+		"AS GET /_ref/connector-instances",
+		"AS GET /_ref/connector-instances/:connectorInstanceId",
+		"AS GET /_ref/connectors",
+		"AS GET /_ref/connectors/:connectorId",
+		"AS GET /_ref/connectors/:connectorId/schedule",
+		"AS GET /_ref/fleet-health",
+		"AS PATCH /_ref/connections/:connectorInstanceId",
+		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge",
+		"AS POST /_ref/connections/:connectorInstanceId/reactivate",
+		"AS POST /_ref/connections/:connectorInstanceId/reset-state",
+		"AS POST /_ref/connections/:connectorInstanceId/revoke",
+		"AS POST /_ref/connections/:connectorInstanceId/run",
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/pause",
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/resume",
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/park",
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/rearm",
+		"AS POST /_ref/connectors/:connectorId/run",
+		"AS POST /_ref/connectors/:connectorId/schedule/pause",
+		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+		"AS PUT /_ref/connections/:connectorInstanceId/schedule",
+		"AS PUT /_ref/connectors/:connectorId/schedule",
+		],
+		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
+	);
+	assert.deepEqual(
+		{ function: 0, "pending:S2": 0, "pending:S3": 0, ...counts },
+		READ_AUTHORITY_BUDGET,
+		"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file",
+	);
+});
+
+/** Find an asserted request to this route inside the named registered test. */
+function citesRoute(source: string, name: string, route: string): boolean {
+	const file = ts.createSourceFile("evidence.ts", source, ts.ScriptTarget.Latest, true);
+	const [, method, path] = route.split(" ");
+	if (!path) return false;
+	const pattern = new RegExp(
+		path.split("/").map((part) => part.startsWith(":") ? "[^/\\s'\"`?]+" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "(?=[\\s'\"`?]|$)",
+	);
+	let matches = false;
+	function hasRequest(node: ts.Node): boolean {
+		let found = false;
+		function find(child: ts.Node): void {
+			if (ts.isCallExpression(child)) {
+				const fn = child.expression.getText(file);
+				const isRequest = /(?:^|\.)(?:fetch|get|post|as|rs)$/.test(fn);
+				let actualMethod = /(?:^|\.)post$/.test(fn) ? "POST" : "GET";
+				for (const arg of child.arguments) {
+					if (!ts.isObjectLiteralExpression(arg)) continue;
+					for (const property of arg.properties) {
+						if (ts.isPropertyAssignment(property) && property.name.getText(file) === "method")
+							actualMethod = ts.isStringLiteral(property.initializer) ? property.initializer.text : "unknown";
+					}
+				}
+				const hasPath = child.arguments.some((arg) =>
+					(ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg) || ts.isTemplateExpression(arg)) && pattern.test(arg.getText(file)),
+				);
+				if (isRequest && method === actualMethod && hasPath) found = true;
+			}
+			ts.forEachChild(child, find);
+		}
+		find(node);
+		return found;
+	}
+	function visit(node: ts.Node): void {
+		if (ts.isCallExpression(node) && node.expression.getText(file) === "test" && node.arguments.length === 2 &&
+			node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) {
+			const callback = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+			if (!callback) return;
+			const requests = new Set<string>();
+			const assertions: ts.CallExpression[] = [];
+			function inspect(child: ts.Node): void {
+				if (ts.isVariableDeclaration(child) && ts.isIdentifier(child.name) && child.initializer && hasRequest(child.initializer)) requests.add(child.name.text);
+				if (ts.isCallExpression(child) && child.expression.getText(file).startsWith("assert.")) assertions.push(child);
+				ts.forEachChild(child, inspect);
+			}
+			inspect(callback);
+			matches = assertions.some((assertion) => {
+				let usesResponse = false;
+				function findResponse(child: ts.Node): void {
+					if (ts.isIdentifier(child) && requests.has(child.text)) usesResponse = true;
+					ts.forEachChild(child, findResponse);
+				}
+				findResponse(assertion);
+				return hasRequest(assertion) || usesResponse;
+			});
+			return;
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(file);
+	return matches;
+}
+
+test("route citations require an assertion on the named test's request", () => {
+	const source = `test("covers", async () => { const reply = await fetch("/owner/sessions"); assert.equal(reply.status, 200); });`;
+	assert.equal(citesRoute(source, "covers", "AS GET /owner/sessions"), true);
+	assert.equal(citesRoute(source, "covers", "AS GET /owner/password"), false);
+	assert.equal(citesRoute(`test("covers", async () => { const reply = await fetch("/owner/sessions/extra"); assert.equal(reply.status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(source, "covers", "AS POST /owner/sessions"), false);
+	assert.equal(citesRoute(source, "other", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`const x = "covers"; // /owner/sessions`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", async () => { await fetch("/owner/sessions"); assert.equal(1, 1); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", async () => { const reply = await fetch(url /* /owner/sessions */); assert.equal(reply.status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", { skip: true }, async () => { assert.equal((await fetch("/owner/sessions")).status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+});
+
+test("a green entry names a test that asserts a request to its route", () => {
+	const problems: string[] = [];
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (entry.result !== "green_guard") continue;
+		const named = (entry as { test?: { file?: string; name?: string } }).test;
+		if (!named?.file || !named.name) {
+			problems.push(`${key}: green names no test; name one, or mark it claimed_not_tested`);
+			continue;
+		}
+		let text: string;
+		try {
+			text = readFileSync(new URL(`../${named.file}`, import.meta.url), "utf8");
+		} catch {
+			problems.push(`${key}: names ${named.file}, which does not exist`);
+			continue;
+		}
+		if (!citesRoute(text, named.name, key))
+			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);
 });

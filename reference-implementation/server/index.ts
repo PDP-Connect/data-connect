@@ -280,6 +280,7 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -5867,7 +5868,38 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "controller_unavailable",
         };
 
+  // The one answer to "who is reading, and whose data": see `read-authority.ts`.
+  const readAuthorityPeople = createPeopleStore();
+  let openInstanceAmbiguityLogged = false;
+  const readAuthorityDeps: ReadAuthorityDeps = {
+    people: readAuthorityPeople,
+    // This is the only place a person is chosen without a credential. An install
+    // started with owner auth off (local development, or an explicit override;
+    // `requireOwnerSession` already refused the request when that posture is not
+    // allowed) has no sign-in, so the person is the install's only active one.
+    // With two or more people nobody can be chosen: the read is refused. With
+    // owner auth on there is no such path: no session means no read.
+    readSession: async (req) =>
+      ownerAuth.enabled
+        ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
+        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+            if (openInstanceAmbiguityLogged) return;
+            openInstanceAmbiguityLogged = true;
+            opts.logger?.warn?.(
+              { activePeople },
+              "owner auth is off and the install does not have exactly one active person: reads are refused"
+            );
+          }),
+  };
+  const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "person_data",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
   const refConnectorsContext = {
+    requireReadAuthority,
     canonicalConnectorKey,
     resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
       resetOwnerConnectionAndStartFullSync({ ...input, controller }),
@@ -5906,14 +5938,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
+    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+      getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async () => {
-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
-      // Inventory and summaries consume one owner-visible snapshot. This
-      // boundary removes internal rows before reconciliation and preserves
-      // the configured owner subject instead of falling back to owner_local.
+    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+      // Inventory and summaries consume one owner-visible snapshot of the
+      // requesting person's own connections. This boundary removes internal
+      // rows before reconciliation.
       const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
@@ -5931,7 +5963,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
         summaries,
       });
     },
-    getOwnerSubjectId,
     getRuntimeStatus,
     getSchedule: async (connectorId: string, options: unknown) =>
       controller
@@ -7959,8 +7990,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,

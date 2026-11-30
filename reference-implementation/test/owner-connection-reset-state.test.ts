@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { mountOwnerConnectionResetState } from "../server/routes/owner-connection-reset-state.ts";
 import { mountRefConnectionResetState } from "../server/routes/ref-connectors.ts";
 
@@ -31,7 +32,7 @@ test("owner reset-state route delegates an allowed reset", async () => {
   });
   assert.ok(handler);
   await handler(
-    { params: { connectorInstanceId: "source-1" } },
+    { params: { connectorInstanceId: "source-1" }, readAuthority: await mintReadAuthority("person_session", "owner-1") },
     {
       json(value: unknown) {
         body = value;
@@ -107,9 +108,9 @@ test("owner-session reset-state route resolves the connection and clears its sta
   mountRefConnectionResetState(
     app as never,
     {
-      getOwnerSubjectId: () => "owner-1",
       handleError: (_res: unknown, error: unknown) => assert.fail(String(error)),
       requireOwnerSession: () => undefined,
+      requireReadAuthority: () => undefined,
       resetConnectionState: async (input: unknown) => {
         resetInput = input;
         return { run_id: "run-reset-2" };
@@ -126,7 +127,7 @@ test("owner-session reset-state route resolves the connection and clears its sta
   );
   assert.ok(handler);
   await handler(
-    { params: { connectorInstanceId: "source-1" } },
+    { params: { connectorInstanceId: "source-1" }, readAuthority: await mintReadAuthority("person_session", "owner-1") },
     {
       json(value: unknown) {
         body = value;

@@ -208,6 +208,7 @@ import {
 } from "./stores/collection-revision-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import {
@@ -6135,6 +6136,12 @@ export interface ListConnectorSummariesOptions {
   /** Owner whose configured, owner-visible connections are projected. */
   readonly ownerSubjectId?: string;
   /**
+   * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
+   * coalesced only when this is present, and only with an equal reader and data
+   * owner; a read without it always runs on its own.
+   */
+  readonly readAuthority?: ReadAuthority;
+  /**
    * A previously read owner-visible inventory. Supplying it makes inventory
    * reconciliation and summary projection consume one exact visibility set.
    */
@@ -6172,7 +6179,12 @@ export function decideConnectorSummariesCacheRead(
 function shouldCacheConnectorSummaries(options: ListConnectorSummariesOptions): boolean {
   // Coalesce only the all-list path. Hook/concurrency calls are explicit
   // diagnostics that must observe real worker behavior.
-  return isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
+  return (
+    isNullish(options.concurrency) &&
+    isNullish(options.onInFlightChange) &&
+    isNullish(options.visibleConnections) &&
+    !isNullish(options.readAuthority)
+  );
 }
 
 function connectorSummariesCacheStorageKey(): string {
@@ -6212,8 +6224,9 @@ export function connectorSummariesCacheKey(
   } else if (options.includeRunSummaries === "singleton-active") {
     runDepth = "singleton-active-runs";
   }
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
-  return `${storageKey}:${controllerKey}:${runDepth}:owner:${ownerSubjectId}`;
+  const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
+  const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
 /**
@@ -9142,7 +9155,10 @@ function resolveUnambiguousConnectionForConnectorId(
  * merely to resolve one id — the same "read everything to find one thing"
  * anti-pattern the gate rejected for the unscoped list route.
  */
-async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<ConnectorIdResolution> {
+async function resolveOwnerVisibleConnectionForRoute(
+  routeId: string,
+  ownerSubjectId: string
+): Promise<ConnectorIdResolution> {
   const store = getConnectorInstanceStore();
   const exact = await Promise.resolve(store.get(routeId));
   // The exact-id fast path bypasses the paged listing query entirely, so it
@@ -9150,7 +9166,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // enforces (terminal-gate revision, 2026-07-29 fallout fix): a `revoked`
   // browser-enrollment-shell/static-secret-draft/manual-upload-draft row is
   // hidden from every owner-visible read surface, not just the list.
-  if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {
+  if (exact && exact.ownerSubjectId === ownerSubjectId && isOwnerVisibleConnectorInstance(exact)) {
     // A grouped fragment's own source-detail route resolves to its canonical
     // sibling's row (one logical account, one detail page) rather than
     // rendering the fragment's own identity/evidence — mirrors the Sources
@@ -9158,14 +9174,14 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
     // typed `/sources/<fragment-id>` URL lands on the same connection Sources
     // shows, instead of a page Sources never links to.
     const groups = isPostgresStorageBackend()
-      ? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)
-      : loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);
+      ? await loadOwnerConnectorInstanceGroupsPostgres(ownerSubjectId)
+      : loadOwnerConnectorInstanceGroupsSqlite(ownerSubjectId);
     const canonicalId = resolveCanonicalConnectorInstanceId(exact.connectorInstanceId, groups);
     if (canonicalId !== exact.connectorInstanceId) {
       const canonical = await Promise.resolve(store.get(canonicalId));
       if (
         canonical &&
-        canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&
+        canonical.ownerSubjectId === ownerSubjectId &&
         isOwnerVisibleConnectorInstance(canonical)
       ) {
         return { match: canonical as unknown as ConnectorInstanceRow, matchCount: 1 };
@@ -9177,7 +9193,7 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
   // never leak a match across owners). Fall back to the connector_id page,
   // filtered to exactly this id: bounded by however many connections share
   // this one connector_id (typically 0 or 1), never by fleet size.
-  const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {
+  const page = await listOwnerVisibleConnectorInstancePage(ownerSubjectId, {
     connectorId: routeId,
     limit: CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
   });
@@ -9191,24 +9207,28 @@ async function resolveOwnerVisibleConnectionForRoute(routeId: string): Promise<C
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "identity_inventory" }
+  options: { readonly ownerSubjectId?: string; readonly profile: "identity_inventory" }
 ): Promise<ConnectorIdentityInventorySummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller: ControllerLike | null | undefined,
-  options: { readonly profile: "retained_count_summary" }
+  options: { readonly ownerSubjectId?: string; readonly profile: "retained_count_summary" }
 ): Promise<ConnectorRetainedCountSummary | null>;
 export function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options?: { readonly profile?: ConnectorSummaryPageProfile }
+  options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
 ): Promise<ConnectorSummary | null>;
 export async function getConnectorSummaryForRoute(
   routeId: string,
   controller?: ControllerLike | null,
-  options: { readonly profile?: ConnectorSummaryPageProfile } = {}
+  options: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile } = {}
 ): Promise<ConnectorSummary | ConnectorIdentityInventorySummary | ConnectorRetainedCountSummary | null> {
-  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId);
+  // The person whose connection this is. A caller with a request passes the
+  // read authority's data owner; a background caller without one keeps the
+  // install owner it always read.
+  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  const { match } = await resolveOwnerVisibleConnectionForRoute(routeId, ownerSubjectId);
   if (match === null) {
     return null;
   }
@@ -9231,7 +9251,7 @@ export async function getConnectorSummaryForRoute(
   // store call `listConnectorSummaryPage` already uses for every connector_id
   // on its page, never a fleet-wide in-memory count.
   const activeConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
   // Plain active sibling cardinality, ungated: `match` is a connection the owner
   // already created and this route addressed it directly, so catalog listability
@@ -9306,8 +9326,12 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<ConnectorDetail> {
+  // The person whose connection this is; a caller without a request keeps the
+  // install owner it always read.
+  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9319,7 +9343,7 @@ export async function getConnectorDetail(
   // resolver rather than a divergent connector-wide read — bounded to a
   // point lookup plus (at most) one connector_id-filtered page, never the
   // full owner fleet.
-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId);
+  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, ownerSubjectId);
   if (match === null) {
     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
   }
@@ -9334,7 +9358,7 @@ export async function getConnectorDetail(
   // `status === "active"` sibling cardinality, which is exactly what this store
   // aggregate counts. Never a fleet-wide in-memory count.
   const activeVisibleConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,
@@ -9398,9 +9422,11 @@ export async function getConnectorDetail(
 // needs a per-connection health primitive" / "Connection-scoped vs owner-wide
 // boundary").
 //
-// It is correct-by-construction connection-scoped: it derives entirely from the
-// ONE `ConnectorSummary` whose `connector_instance_id` matches the addressed
-// `connection_id`. `listConnectorSummaries` already projects per-configured-
+// It is connection-scoped: it derives entirely from the ONE `ConnectorSummary`
+// whose `connector_instance_id` matches the addressed `connection_id`, looked up
+// among the connections of the `ownerSubjectId` the caller passes (the route has
+// already checked that person owns it; without one, the install owner's, which
+// is what a background caller reads). `listConnectorSummaries` already projects per-configured-
 // connection rows that carry no sibling-connection or device-exporter-subsystem
 // state, so selecting one row cannot leak another connection's diagnostics. This
 // is the structural distinction from `GET /_ref/device-exporters/diagnostics`,
@@ -9569,9 +9595,10 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<OwnerConnectionDiagnostics | null> {
-  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller);
+  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {
     return null;
   }

@@ -22,6 +22,7 @@ import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createApp } from "../server/transport.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 
 // mountRefFleetHealth only reads getFleetHealthVerdict / handleError /
 // requireOwnerSession from the shared MountRefConnectorsContext, but the
@@ -35,7 +36,10 @@ function unusedContextMember(name: string): () => never {
 }
 
 function fleetHealthTestContext(
-  overrides: Pick<MountRefConnectorsContext, "getFleetHealthVerdict" | "handleError" | "requireOwnerSession">
+  overrides: Pick<
+    MountRefConnectorsContext,
+    "getFleetHealthVerdict" | "handleError" | "requireOwnerSession" | "requireReadAuthority"
+  >
 ): MountRefConnectorsContext {
   return {
     canonicalConnectorKey: unusedContextMember("canonicalConnectorKey"),
@@ -47,7 +51,6 @@ function fleetHealthTestContext(
     ensureRequestId: unusedContextMember("ensureRequestId"),
     getConnectorDetail: unusedContextMember("getConnectorDetail"),
     getConnectorSummaryForRoute: unusedContextMember("getConnectorSummaryForRoute"),
-    getOwnerSubjectId: unusedContextMember("getOwnerSubjectId"),
     getRuntimeStatus: unusedContextMember("getRuntimeStatus"),
     getSchedule: unusedContextMember("getSchedule"),
     listSchedules: unusedContextMember("listSchedules"),
@@ -118,13 +121,22 @@ test("fleet-health route uses the real transport, contract registry, and owner-s
   mountRefFleetHealth(
     app,
     fleetHealthTestContext({
-      getFleetHealthVerdict: () => HEALTHY_VERDICT,
+      getFleetHealthVerdict: (ownerSubjectId: string) => {
+        // The route asks for the caller's own verdict: the person the read authority names.
+        assert.equal(ownerSubjectId, "owner_local");
+        return HEALTHY_VERDICT;
+      },
       handleError: (_res: unknown, error: unknown) => {
         throw error;
       },
       requireOwnerSession: (...args: unknown[]) => {
         const [req, res, next] = args as Parameters<typeof ownerAuth.requireOwnerSession>;
         return ownerAuth.requireOwnerSession(req, res, next);
+      },
+      requireReadAuthority: async (...args: unknown[]) => {
+        const [req, , next] = args as [{ readAuthority?: unknown }, unknown, () => void];
+        req.readAuthority = await mintReadAuthority("person_session", "owner_local");
+        next();
       },
     })
   );
@@ -206,6 +218,8 @@ test("production fleet wiring projects one custom-owner visible population witho
     });
   }
 
+  // With owner auth off the install's only person reads; server start adopts them.
+  await createPeopleStore().adoptInstallOwner(CUSTOM_OWNER_SUBJECT_ID);
   const app = buildAsApp({
     ownerAuthPassword: "",
     ownerAuthSubjectId: CUSTOM_OWNER_SUBJECT_ID,
@@ -334,6 +348,8 @@ test("production wiring: a paused connection is neutral and classCounts reaches 
     });
   }
 
+  // With owner auth off the install's only person reads; server start adopts them.
+  await createPeopleStore().adoptInstallOwner(CUSTOM_OWNER_SUBJECT_ID);
   const app = buildAsApp({
     ownerAuthPassword: "",
     ownerAuthSubjectId: CUSTOM_OWNER_SUBJECT_ID,

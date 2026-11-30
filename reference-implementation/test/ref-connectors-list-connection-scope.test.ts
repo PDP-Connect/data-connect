@@ -47,6 +47,7 @@ import {
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test connector-summary cursor key";
 
 import { recordReceivedHead } from "../server/continuation-budget.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import type { MiddlewareHandler } from "../server/routes/_route-contract.ts";
 import { type MountRefConnectorsContext, mountRefConnectorsList } from "../server/routes/ref-connectors.ts";
 
@@ -120,6 +121,7 @@ function buildHarness({
 }) {
   const calls = {
     getConnectorSummaryForRoute: [] as string[],
+    summaryOwners: [] as (string | undefined)[],
     listConnectorSummaryPage: 0,
     pdppError: [] as { status: number; code: string; param: string | null | undefined }[],
     reconcileDirtyConnectorSummaryEvidence: 0,
@@ -142,12 +144,12 @@ function buildHarness({
     emitSpineEvent: () => unusedByThisRoute("emitSpineEvent"),
     ensureRequestId: () => unusedByThisRoute("ensureRequestId"),
     getConnectorDetail: () => unusedByThisRoute("getConnectorDetail"),
-    getConnectorSummaryForRoute(routeId: string) {
+    getConnectorSummaryForRoute(routeId: string, options) {
       calls.getConnectorSummaryForRoute.push(routeId);
+      calls.summaryOwners.push(options?.ownerSubjectId);
       return summaryForRoute(routeId);
     },
     getFleetHealthVerdict: () => unusedByThisRoute("getFleetHealthVerdict"),
-    getOwnerSubjectId: () => "owner_test",
     // Unlike the other stubs above, this route DOES call getRuntimeStatus —
     // executeRefConnectorsList reads it unconditionally to build the optional
     // `runtime` envelope field. A steady "ok" verdict keeps every test's
@@ -178,6 +180,7 @@ function buildHarness({
     },
     requireOwnerSession: (_req: unknown, _res: unknown, next: unknown) =>
       typeof next === "function" ? next() : undefined,
+    requireReadAuthority: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
     resolveOwnerConnectorNamespace: () => unusedByThisRoute("resolveOwnerConnectorNamespace"),
     resolveRegisteredConnectorManifest: () => unusedByThisRoute("resolveRegisteredConnectorManifest"),
     // Mirror the production helper: take the first string value, ignore arrays
@@ -245,7 +248,9 @@ function buildHarness({
       if (!handler) {
         throw new Error("mountRefConnectorsList must register a GET handler");
       }
-      const req: RouteRequest = options.withTransport === false ? { params: {}, query } : { params: {}, query, raw: WIRE_REQUEST };
+      const readAuthority = await mintReadAuthority("person_session", "owner_test");
+      const base = options.withTransport === false ? { params: {}, query } : { params: {}, query, raw: WIRE_REQUEST };
+      const req: RouteRequest = Object.assign(base, { readAuthority });
       await handler(req, res);
       return recorded ?? null;
     },
@@ -269,6 +274,7 @@ test("scoped request projects only the resolved connection and skips the bounded
     "the route no longer owns a redundant barrier call (Sol P1.2) — getConnectorSummaryForRoute/listConnectorSummaryPage each run their own barrier internally"
   );
   assert.deepEqual(harness.calls.getConnectorSummaryForRoute, ["conn-work"]);
+  assert.deepEqual(harness.calls.summaryOwners, ["owner_test"], "the summary is read for the person behind the request");
 
   assert.ok(envelope);
   assert.equal(envelope.object, "list");

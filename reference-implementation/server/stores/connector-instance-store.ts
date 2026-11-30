@@ -526,6 +526,21 @@ export class ConnectorInstanceResolutionError extends Error {
   }
 }
 
+// Another person's connection answers exactly as an id nobody has, so a
+// request cannot learn which ids exist (or whose they are). Returns the error to
+// throw: the store's own "does not exist" error for an owner mismatch, the
+// given error otherwise.
+export function foreignConnectionAsUnknown(err: unknown, connectorInstanceId: string): unknown {
+  if (err instanceof ConnectorInstanceResolutionError && err.code === "connector_instance_owner_mismatch") {
+    return new ConnectorInstanceResolutionError(
+      "connector_instance_not_found",
+      `Connector instance '${connectorInstanceId}' does not exist.`,
+      { connectorInstanceId }
+    );
+  }
+  return err;
+}
+
 // A scheduler row that names a connection which no longer exists is an
 // EXPECTED, fully handled outcome, not an operational fault: the scheduler
 // skips the row and keeps running. Callers use this to log the skip at debug
