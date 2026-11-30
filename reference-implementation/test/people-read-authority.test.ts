@@ -23,6 +23,8 @@ import {
 import {
 	type ReadAuthorityDeps,
 	type ReadAuthorityRequest,
+	openInstanceSession,
+	ownDataOwner,
 	readAuthorityCacheKey,
 	resolveReadAuthority,
 } from "../server/read-authority.ts";
@@ -348,6 +350,13 @@ test("the connections list over HTTP holds each person's own connections and no 
 
 // Last: it removes B, and the other tests need B.
 test("a removed person's session, token and approval read nothing, and their list answers 401", async () => {
+	// Two active people: with owner auth off nobody can be chosen.
+	const seen: number[] = [];
+	assert.equal(
+		await openInstanceSession(createPeopleStore(), (n) => seen.push(n)),
+		null,
+	);
+	assert.deepEqual(seen, [2]);
 	const bToken = await tokenInfoOf(B().ownerToken);
 	const bApp = await tokenInfoOf(B().app.accessToken);
 	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [
@@ -395,4 +404,73 @@ test("a removed person's session, token and approval read nothing, and their lis
 		).ok,
 		true,
 	);
+});
+
+test("a forged authority is refused at run time, not just by the type", async () => {
+	const forged = {
+		access: "own_data",
+		dataOwner: A().subject,
+		reader: { kind: "person_session", subjectId: A().subject },
+	} as never;
+	assert.throws(() => readAuthorityCacheKey(forged), /not a read authority/u);
+	assert.throws(
+		() => ownDataOwner({ readAuthority: forged }),
+		/not a read authority/u,
+	);
+	const real = await answer(
+		"person_data",
+		asPerson({ headers: { cookie: A().sessionCookie } }),
+	);
+	assert.ok(real.ok);
+	assert.equal(ownDataOwner({ readAuthority: real.authority }), A().subject);
+	assert.throws(
+		() => ownDataOwner({ readAuthority: { ...real.authority } as never }),
+		/not a read authority/u,
+		"a copy is not the one this module made",
+	);
+});
+
+test("a run blob upload token reads nothing: no read route takes it", async () => {
+	const result = await answer(
+		"person_data",
+		asPerson({
+			tokenInfo: {
+				pdpp_token_kind: "run_blob_upload",
+				subject_id: A().subject,
+			},
+		}),
+	);
+	assert.equal(result.ok, false);
+	assert.equal(
+		result.ok ? null : result.refusal.code,
+		"unsupported_credential",
+	);
+});
+
+test("with owner auth off, only an install with exactly one active person has a session", async () => {
+	// B was removed by the test above, so A is the only active person.
+	assert.deepEqual(
+		await openInstanceSession(createPeopleStore(), () => assert.fail()),
+		{ sub: A().subject },
+	);
+	const person = (subjectId: string, removedAt: number | null) =>
+		({ removedAt, subjectId }) as never;
+	const fake = (...people: unknown[]) => ({
+		list: async () => people as never,
+	});
+	assert.deepEqual(
+		await openInstanceSession(fake(person("only", null)), () => assert.fail()),
+		{ sub: "only" },
+	);
+	assert.deepEqual(
+		await openInstanceSession(
+			fake(person("gone", 5), person("only", null)),
+			() => assert.fail(),
+		),
+		{ sub: "only" },
+		"a removed person does not count",
+	);
+	const none: number[] = [];
+	assert.equal(await openInstanceSession(fake(), (n) => none.push(n)), null);
+	assert.deepEqual(none, [0]);
 });

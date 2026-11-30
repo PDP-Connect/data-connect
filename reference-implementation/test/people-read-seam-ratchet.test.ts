@@ -80,3 +80,29 @@ test("bare setTimeout and setInterval call sites are all listed as known_red aga
 		"timer call sites changed: a new timer needs an owner and an entry in fixtures/people/read-seam-ratchet.json; a removed one lowers the count",
 	);
 });
+
+test("no file outside read-authority.ts casts a value to a read authority", () => {
+	const cast =
+		/\bas\s+(?:unknown\s+as\s+)?(?:ReadAuthority|OwnDataAuthority|ServerPagesAuthority)\b/u;
+	const roots = ["server", "test", "runtime", "lib", "cli", "scripts"];
+	const offenders: string[] = [];
+	const walk = (dir: string) => {
+		for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (entry.name !== "node_modules") walk(path);
+			} else if (
+				/\.(ts|mts|tsx)$/u.test(entry.name) &&
+				path !== join("server", "read-authority.ts") &&
+				cast.test(readFileSync(join(ROOT, path), "utf8"))
+			)
+				offenders.push(path);
+		}
+	};
+	for (const root of roots) walk(root);
+	assert.deepEqual(
+		offenders,
+		[],
+		"a cast forges a read authority; get one from resolveReadAuthority (tests: test/helpers/people/read-authority.ts)",
+	);
+});

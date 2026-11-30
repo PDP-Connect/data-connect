@@ -26,6 +26,10 @@
  * connection a background job works on (`background_job`). A request that
  * carries two credentials of different people is refused.
  *
+ * The authority answers whose data a read is about, not which part of it. An
+ * app approval's stream and field limits stay enforced where they are today;
+ * `own_data` never means "all of it".
+ *
  * `ReadAuthority` can only be produced here, so a storage read that takes one as an
  * argument cannot be called without going through this function.
  */
@@ -75,8 +79,24 @@ export type ReadAuthority = (OwnDataAuthority | ServerPagesAuthority) & {
 	readonly [producedByResolveReadAuthority]: true;
 };
 
+/**
+ * Every authority this module made. The type brand stops a careless caller at
+ * compile time; this set stops `as ReadAuthority` at run time.
+ */
+const minted = new WeakSet<object>();
+
 function mint(value: OwnDataAuthority | ServerPagesAuthority): ReadAuthority {
+	minted.add(value);
 	return value as ReadAuthority;
+}
+
+export function isMintedReadAuthority(value: unknown): value is ReadAuthority {
+	return typeof value === "object" && value !== null && minted.has(value);
+}
+
+function assertMinted(value: unknown): asserts value is ReadAuthority {
+	if (!isMintedReadAuthority(value))
+		throw new Error("not a read authority made by resolveReadAuthority");
 }
 
 export type ReadRefusalCode =
@@ -167,7 +187,9 @@ async function readersOf(
 	const token = req.tokenInfo;
 	if (token) {
 		const kind = token.pdpp_token_kind;
-		if (kind === "owner" || kind === "run_blob_upload") {
+		// `run_blob_upload` is not accepted: no read route takes it today, so it
+		// reads as unsupported until the lane that needs it adds it with its route.
+		if (kind === "owner") {
 			const subject = nonEmpty(token.subject_id);
 			if (subject) readers.push({ kind: "person_token", subjectId: subject });
 			else unsupported = true;
@@ -288,12 +310,34 @@ export async function resolveReadAuthority(
 }
 
 /**
+ * The session of an install that runs with owner auth off. Nobody signs in
+ * there, so the person is the install's only active one. With none, or with
+ * two or more, nobody can be chosen and the answer is null, so the read is
+ * refused; `onAmbiguous` lets the caller log that. This is not part of
+ * `resolveReadAuthority`: the caller wires it as the session reader, and it
+ * is the only place a person is chosen without a credential.
+ */
+export async function openInstanceSession(
+	people: Pick<PeopleStore, "list">,
+	onAmbiguous: (activePeople: number) => void,
+): Promise<{ readonly sub: string } | null> {
+	const active = (await people.list()).filter(
+		(person) => person.removedAt === null,
+	);
+	const only = active[0];
+	if (active.length === 1 && only) return { sub: only.subjectId };
+	onAmbiguous(active.length);
+	return null;
+}
+
+/**
  * The key a read cache must use. It names the reader and the data owner, so an
  * entry made for one reader is never found by another, and a future kind of
  * reader (a share) that reads the same owner's data does not share an entry
  * with the owner.
  */
 export function readAuthorityCacheKey(authority: ReadAuthority): string {
+	assertMinted(authority);
 	return `reader:${authority.reader.kind}:${authority.reader.subjectId}:owner:${authority.dataOwner ?? "none"}`;
 }
 
@@ -354,6 +398,7 @@ export function ownDataOwner(req: {
 	readonly readAuthority?: ReadAuthority;
 }): string {
 	const authority = req.readAuthority;
+	if (authority !== undefined) assertMinted(authority);
 	if (authority?.access !== "own_data")
 		throw new Error(
 			"read authority missing: route is not behind readAuthorityMiddleware",

@@ -2,7 +2,7 @@
 	"about": "Ratchets for the read seam. legacyResolvers: per-file call sites of the old owner and subject resolvers that fall back to the configured owner; each must move to server/read-authority.ts in its S2 lane, and the count may only go down by editing this file with the reason. timers: bare setTimeout and setInterval call sites, each known_red against lane 4 (background owner), which owns their removal or owner binding.",
 	"legacyResolvers": {
 		"server/connector-summary-evidence-engine.ts": 1,
-		"server/index.ts": 29,
+		"server/index.ts": 28,
 		"server/manifest-resolution.ts": 2,
 		"server/owner-auth.ts": 1,
 		"server/owner-session-constants.ts": 1,

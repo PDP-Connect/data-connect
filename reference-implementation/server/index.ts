@@ -280,7 +280,7 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, readAuthorityMiddleware } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -5869,17 +5869,27 @@ export function buildAsApp(opts: ServerOpts = {}) {
         };
 
   // The one answer to "who is reading, and whose data": see `read-authority.ts`.
+  const readAuthorityPeople = createPeopleStore();
+  let openInstanceAmbiguityLogged = false;
   const readAuthorityDeps: ReadAuthorityDeps = {
-    people: createPeopleStore(),
-    // An install started with owner auth off (local development, or an explicit
-    // override) has no sign-in, so the person is the install's own, the one
-    // adopted at startup. `requireOwnerSession` already refused the request
-    // when that posture is not allowed. With owner auth on there is no such
-    // fallback: no session means no read.
+    people: readAuthorityPeople,
+    // This is the only place a person is chosen without a credential. An install
+    // started with owner auth off (local development, or an explicit override;
+    // `requireOwnerSession` already refused the request when that posture is not
+    // allowed) has no sign-in, so the person is the install's only active one.
+    // With two or more people nobody can be chosen: the read is refused. With
+    // owner auth on there is no such path: no session means no read.
     readSession: async (req) =>
       ownerAuth.enabled
         ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
-        : { sub: ownerAuth.subjectId },
+        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+            if (openInstanceAmbiguityLogged) return;
+            openInstanceAmbiguityLogged = true;
+            opts.logger?.warn?.(
+              { activePeople },
+              "owner auth is off and the install does not have exactly one active person: reads are refused"
+            );
+          }),
   };
   const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
     purpose: "person_data",

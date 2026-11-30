@@ -16,7 +16,7 @@ import {
   listConnectorSummaries,
 } from "../server/ref-control.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
-import type { ReadAuthority } from "../server/read-authority.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 
 // `ControllerLike` is module-private in ref-control.ts; redeclared here
 // matching the shape listConnectorSummaries actually reads, plus the
@@ -185,11 +185,7 @@ test(
 
     // Coalescing needs a reader: two calls for the same reader share one
     // observation, and a call with no read authority never joins one.
-    const readAuthority = {
-      access: "own_data",
-      dataOwner: "owner_local",
-      reader: { kind: "person_session", subjectId: "owner_local" },
-    } as unknown as ReadAuthority;
+    const readAuthority = await mintReadAuthority("person_session", "owner_local");
     const [concurrentA, concurrentB] = await Promise.all([
       listConnectorSummaries(controller, { readAuthority }),
       listConnectorSummaries(controller, { readAuthority }),

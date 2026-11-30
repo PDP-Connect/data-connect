@@ -39,6 +39,7 @@ const HTTP_METHODS = [
 
 export interface RegisteredRoute {
 	readonly method: string;
+	readonly readsThroughReadAuthority?: boolean;
 	readonly url: string;
 }
 
