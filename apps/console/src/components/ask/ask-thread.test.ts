@@ -228,25 +228,36 @@ test("what the model writes before a tool call is in the steps, not in the answe
 	await ui.unmount();
 });
 
-test("text, then a tool, then a finish with no more text: that text is the answer", async () => {
+test("narration, a successful search, then an empty finish keeps the empty notice, the records and Try again, and the narration stays in the steps", async () => {
 	const ui = await mount([
 		{
 			calls: [{ arguments: { q: "filters" }, name: "search" }],
-			text: ["You bought two things."],
+			text: ["Searching your records."],
 		},
 		{ text: [] },
 	]);
 	await ui.type("Which coffee filters did I buy?");
 	await ui.click("Send");
 	await ui.settle(150);
+	assert.match(
+		ui.container.querySelector("[role=status]")?.textContent ?? "",
+		/came back empty\. Here's what I found:/i,
+	);
+	assert.match(ui.text(), /Melitta filters/);
+	assert.ok(
+		[...ui.container.querySelectorAll("button")].some(
+			(b) => b.textContent === "Try again",
+		),
+	);
 	const steps = ui.container.querySelector("[data-ask-steps]");
+	assert.match(steps?.textContent ?? "", /Searching your records\./);
 	const outside = [
 		...(ui.container.querySelector("[data-ask-answer]")?.children ?? []),
 	]
 		.filter((child) => child !== steps)
 		.map((child) => child.textContent)
 		.join(" ");
-	assert.match(outside, /You bought two things\./);
+	assert.doesNotMatch(outside, /Searching your records\./);
 	await ui.unmount();
 });
 

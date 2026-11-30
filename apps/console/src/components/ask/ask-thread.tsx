@@ -16,7 +16,6 @@ import {
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
 	Exchange,
-	ExchangePart,
 	ToolStep,
 } from "../../lib/ask/harness/exchange.ts";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
@@ -300,23 +299,15 @@ function ExchangeView({
 	const records = recordsFromSteps(steps);
 	// What the model wrote before its last tool call ("Searching your records.") is part of the steps; the answer is what follows them.
 	const lastStep = exchange.parts.findLastIndex((part) => part.type === "tool");
-	let lead = exchange.parts.slice(0, lastStep + 1);
-	let answer = exchange.parts.slice(lastStep + 1);
+	const lead = exchange.parts.slice(0, lastStep + 1);
+	const answer = exchange.parts.slice(lastStep + 1);
 	const running = exchange.status === "running";
-	let words = notice(exchange, records.length > 0);
-	const endedEmpty =
-		exchange.status === "answered" ||
-		(exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE);
-	const lastStepFailed = steps.at(-1)?.isError === true;
-	if (endedEmpty && !lastStepFailed && !answer.some(isWrittenText)) {
-		// The turn finished without text after its last step: the last thing the model wrote is the answer. With nothing written, the notice says so.
-		const written = lead.findLastIndex(isWrittenText);
-		if (written >= 0) {
-			answer = [lead[written] as ExchangePart];
-			lead = lead.filter((_, index) => index !== written);
-			words = notice({ ...exchange, status: "answered" }, records.length > 0);
-		}
-	}
+	const emptyAnswer =
+		exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE;
+	const words =
+		emptyAnswer && records.length > 0
+			? `${EMPTY_ANSWER_MESSAGE} Here's what I found:`
+			: notice(exchange, records.length > 0);
 	return (
 		<>
 			{steps.length > 0 ? <StepsView parts={lead} running={running} /> : null}
@@ -337,7 +328,7 @@ function ExchangeView({
 					{words}
 				</p>
 			) : null}
-			{exchange.status === "step-cap" ? (
+			{exchange.status === "step-cap" || (emptyAnswer && steps.length > 0) ? (
 				<>
 					<AnswerRecords records={records} />
 					<button
@@ -365,10 +356,6 @@ function ExchangeView({
 			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} />}
 		</>
 	);
-}
-
-function isWrittenText(part: ExchangePart): boolean {
-	return part.type === "text" && part.text.trim().length > 0;
 }
 
 function notice(exchange: Exchange, foundRecords: boolean): string | null {
