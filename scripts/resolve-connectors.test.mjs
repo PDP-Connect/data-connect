@@ -75,26 +75,29 @@ describe("legacy connector release downloads", () => {
     const releaseUrl = lock.connectors.find(connector =>
       connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
     ).artifactUrl
-    await withReleaseServer((request, response) => {
-      if (request.url === "/release.tgz") {
-        releases += 1
-        response.writeHead(302, { location: "/asset" }).end()
-        return
+    await withReleaseServer(
+      (request, response) => {
+        if (request.url === "/release.tgz") {
+          releases += 1
+          response.writeHead(302, { location: "/asset" }).end()
+          return
+        }
+        assets += 1
+        if (assets < 3) response.writeHead(618, "jwt:expired").end()
+        else response.writeHead(200).end("connector archive")
+      },
+      async localUrl => {
+        const bytes = await legacyFetchBinary(releaseUrl, {
+          fetchImpl: createRetryingReleaseFetch({
+            fetchImpl: () => fetch(`${localUrl}`),
+          }),
+          jitter: false,
+          baseDelayMs: 0,
+          sleep: async () => {},
+        })
+        expect(bytes.toString()).toBe("connector archive")
       }
-      assets += 1
-      if (assets < 3) response.writeHead(618, "jwt:expired").end()
-      else response.writeHead(200).end("connector archive")
-    }, async localUrl => {
-      const bytes = await legacyFetchBinary(releaseUrl, {
-        fetchImpl: createRetryingReleaseFetch({
-          fetchImpl: () => fetch(`${localUrl}`),
-        }),
-        jitter: false,
-        baseDelayMs: 0,
-        sleep: async () => {},
-      })
-      expect(bytes.toString()).toBe("connector archive")
-    })
+    )
 
     expect(releases).toBe(3)
     expect(assets).toBe(3)
@@ -113,31 +116,71 @@ describe("legacy connector release downloads", () => {
     const releaseUrl = lock.connectors.find(connector =>
       connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
     ).artifactUrl
-    await withReleaseServer((request, response) => {
-      if (request.url === "/release.tgz") {
-        releases += 1
-        response.writeHead(302, { location: "/asset" }).end()
-        return
+    await withReleaseServer(
+      (request, response) => {
+        if (request.url === "/release.tgz") {
+          releases += 1
+          response.writeHead(302, { location: "/asset" }).end()
+          return
+        }
+        assets += 1
+        response.writeHead(618, "jwt:expired").end()
+      },
+      async localUrl => {
+        await expect(
+          legacyFetchBinary(releaseUrl, {
+            fetchImpl: createRetryingReleaseFetch({
+              fetchImpl: () => fetch(localUrl),
+            }),
+            jitter: false,
+            baseDelayMs: 0,
+            sleep: async () => {},
+          })
+        ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 618 jwt:expired`)
       }
-      assets += 1
-      response.writeHead(618, "jwt:expired").end()
-    }, async localUrl => {
-      await expect(
-        legacyFetchBinary(releaseUrl, {
-          fetchImpl: createRetryingReleaseFetch({
-            fetchImpl: () => fetch(localUrl),
-          }),
-          jitter: false,
-          baseDelayMs: 0,
-          sleep: async () => {},
-        })
-      ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 618 jwt:expired`)
-    })
+    )
 
     expect(releases).toBe(3)
     expect(assets).toBe(3)
     expect(warnings).toHaveBeenCalledTimes(2)
     warnings.mockRestore()
+  })
+
+  it("does not retry a 404 answered by the release host", async () => {
+    let releases = 0
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer(
+      (_request, response) => {
+        releases += 1
+        response.writeHead(404, "Not Found").end()
+      },
+      async localUrl => {
+        await expect(
+          legacyFetchBinary(releaseUrl, {
+            fetchImpl: createRetryingReleaseFetch({
+              fetchImpl: async () => {
+                const response = await fetch(localUrl)
+                return {
+                  ok: response.ok,
+                  status: response.status,
+                  statusText: response.statusText,
+                  url: releaseUrl,
+                  body: response.body,
+                  arrayBuffer: () => response.arrayBuffer(),
+                }
+              },
+            }),
+            jitter: false,
+            baseDelayMs: 0,
+            sleep: async () => {},
+          })
+        ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 404 Not Found`)
+      }
+    )
+
+    expect(releases).toBe(1)
   })
 })
 
@@ -618,6 +661,80 @@ function fixture(root, { key = "ynab", withDeclaration = true } = {}) {
 }
 
 describe("OCI consumer acceptance", () => {
+  it("reuses matching restored bundles without making registry requests", async () =>
+    temporary(async root => {
+      const f = fixture(root)
+      const cacheRoot = join(root, "bundle-cache")
+      const initialFetch = vi.fn(f.options.fetchImpl)
+      await installConnectorsAtomically({
+        lock: f.lockFor(f.oci),
+        installRoot: join(root, "initial"),
+        bundleCacheRoot: cacheRoot,
+        ...f.options,
+        fetchImpl: initialFetch,
+      })
+      expect(initialFetch).toHaveBeenCalled()
+      expect(existsSync(join(cacheRoot, "lock.json"))).toBe(false)
+
+      const restoredFetch = vi.fn(() => {
+        throw new Error("matching cache should not fetch")
+      })
+      const restoredRoot = join(root, "restored")
+      const result = await installConnectorsAtomically({
+        lock: f.lockFor(f.oci),
+        installRoot: restoredRoot,
+        bundleCacheRoot: cacheRoot,
+        ...f.options,
+        fetchImpl: restoredFetch,
+      })
+
+      expect(restoredFetch).not.toHaveBeenCalled()
+      expect(result.connectorCount).toBe(1)
+      expect(
+        checkInstalledLock({
+          lock: f.lockFor(f.oci),
+          installRoot: restoredRoot,
+        }).ok
+      ).toBe(true)
+    }))
+
+  it("downloads a restored bundle again when its locked bytes fail verification", async () =>
+    temporary(async root => {
+      const f = fixture(root)
+      const cacheRoot = join(root, "bundle-cache")
+      await installConnectorsAtomically({
+        lock: f.lockFor(f.oci),
+        installRoot: join(root, "initial"),
+        bundleCacheRoot: cacheRoot,
+        ...f.options,
+      })
+      writeFileSync(
+        join(
+          cacheRoot,
+          "collection-profiles/ynab-pdpp/dist/collection-profile.mjs"
+        ),
+        "corrupt cache bytes"
+      )
+
+      const fetchSpy = vi.fn(f.options.fetchImpl)
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: f.lockFor(f.oci),
+        installRoot: restoredRoot,
+        bundleCacheRoot: cacheRoot,
+        ...f.options,
+        fetchImpl: fetchSpy,
+      })
+
+      expect(fetchSpy).toHaveBeenCalled()
+      expect(
+        checkInstalledLock({
+          lock: f.lockFor(f.oci),
+          installRoot: restoredRoot,
+        }).ok
+      ).toBe(true)
+    }))
+
   it("does not reintroduce OCI entries that are absent from requested dependencies", async () =>
     temporary(async root => {
       const legacy = legacyArtifacts[0]

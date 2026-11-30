@@ -45,6 +45,7 @@ import { isMainModule } from "./is-main-module.js"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, "..")
 const CONNECTORS_DIR = join(ROOT, "connectors")
+const CONNECTOR_BUNDLE_CACHE_DIR = join(ROOT, ".connector-bundle-cache")
 const DEPENDENCIES_PATH = join(CONNECTORS_DIR, "connector-dependencies.json")
 const LOCK_PATH = join(CONNECTORS_DIR, "lock.json")
 const PDP_CONNECT_ARTIFACT_IDENTITY =
@@ -82,12 +83,22 @@ function isLegacyReleaseArtifactUrl(value) {
   return VANA_LEGACY_ARTIFACT_URLS.has(artifactUrl)
 }
 
+function isRedirectedAssetResponse(url, response) {
+  if (!response.url) return false
+  try {
+    return (
+      new URL(url instanceof Request ? url.url : String(url)).hostname ===
+        "github.com" && new URL(response.url).hostname !== "github.com"
+    )
+  } catch {
+    return false
+  }
+}
+
 export function createRetryingReleaseFetch({
   fetchImpl = fetch,
   onRetry = ({ url, status }) =>
-    console.warn(
-      `[resolve-connectors] retrying ${url} after HTTP ${status}`
-    ),
+    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
     if (!isLegacyReleaseArtifactUrl(url)) return fetchImpl(url, options)
@@ -97,6 +108,7 @@ export function createRetryingReleaseFetch({
       const response = await fetchImpl(url, options)
       if (
         response.ok ||
+        !isRedirectedAssetResponse(url, response) ||
         response.status === 429 ||
         (response.status >= 500 && response.status <= 599) ||
         attempt === RELEASE_FETCH_ATTEMPTS
@@ -355,6 +367,53 @@ function assertInstalled(result) {
     )
 }
 
+function installedBundleRoots(entry) {
+  if (entry.artifactKind === "pdpp-collection-profile") {
+    return [`collection-profiles/${entry.connectorId}`]
+  }
+  return [entry.sourceFiles?.metadata, entry.sourceFiles?.script]
+    .filter(Boolean)
+    .map(dirname)
+    .filter(root => root !== ".")
+}
+
+function copyInstalledBundles(sourceRoot, destinationRoot, entries) {
+  const roots = new Set(entries.flatMap(installedBundleRoots))
+  for (const root of roots) {
+    const sourcePath = join(sourceRoot, root)
+    if (!existsSync(sourcePath) || lstatSync(sourcePath).isSymbolicLink())
+      continue
+    cpSync(sourcePath, join(destinationRoot, root), {
+      recursive: true,
+      filter: path => {
+        try {
+          return !lstatSync(path).isSymbolicLink()
+        } catch (error) {
+          if (error.code === "ENOENT") return false
+          throw error
+        }
+      },
+    })
+  }
+}
+
+function isBundleCacheHit(lock, entry, installRoot) {
+  try {
+    return checkInstalledLock({
+      lock: { ...lock, connectors: [entry] },
+      installRoot,
+    }).ok
+  } catch {
+    return false
+  }
+}
+
+function refreshBundleCache(cacheRoot, installRoot, entries) {
+  rmSync(cacheRoot, { recursive: true, force: true })
+  mkdirSync(cacheRoot, { recursive: true })
+  copyInstalledBundles(installRoot, cacheRoot, entries)
+}
+
 function reportInstalledCheck(result, { checkForInstall }) {
   if (result.ok) return true
   // A clean checkout has no ignored connector bundle yet; postinstall uses
@@ -423,6 +482,7 @@ export async function installConnectorsAtomically({
   source = LOCKED_ARTIFACT_SOURCE,
   installRoot,
   install = installLockedConnectors,
+  bundleCacheRoot = null,
   ...options
 }) {
   recoverInterruptedInstall(installRoot)
@@ -455,15 +515,44 @@ export async function installConnectorsAtomically({
         },
       })
     else mkdirSync(staged)
-    const result = await install({
-      lock,
-      source,
-      installRoot: staged,
-      layout: "source",
-      artifactCertificateIdentityResolver,
-      ociCertificateIdentityResolver,
-      ...options,
-    })
+    const useBundleCache =
+      install === installLockedConnectors && bundleCacheRoot !== null
+    const cacheSource = useBundleCache
+      ? existsSync(bundleCacheRoot)
+        ? bundleCacheRoot
+        : hadPrevious
+          ? installRoot
+          : null
+      : null
+    const cachedEntries = cacheSource
+      ? lock.connectors.filter(entry =>
+          isBundleCacheHit(lock, entry, cacheSource)
+        )
+      : []
+    const entriesToInstall = useBundleCache
+      ? lock.connectors.filter(entry => !cachedEntries.includes(entry))
+      : lock.connectors
+    if (cacheSource) copyInstalledBundles(cacheSource, staged, cachedEntries)
+
+    const installed =
+      entriesToInstall.length > 0 || !useBundleCache
+        ? await install({
+            lock: { ...lock, connectors: entriesToInstall },
+            source,
+            installRoot: staged,
+            layout: "source",
+            artifactCertificateIdentityResolver,
+            ociCertificateIdentityResolver,
+            ...options,
+          })
+        : { connectorCount: 0, filesWritten: 0 }
+    const result = useBundleCache
+      ? {
+          ...installed,
+          connectorCount:
+            cachedEntries.length + (installed.connectorCount ?? 0),
+        }
+      : installed
     assertInstalled(checkInstalledLock({ lock, installRoot: staged }))
     writeFileSync(
       join(staged, "lock.json"),
@@ -476,6 +565,15 @@ export async function installConnectorsAtomically({
     try {
       renameSync(staged, installRoot)
       published = true
+      if (useBundleCache) {
+        try {
+          refreshBundleCache(bundleCacheRoot, installRoot, lock.connectors)
+        } catch (error) {
+          console.warn(
+            `[resolve-connectors] installed bundle is valid; could not refresh connector cache ${bundleCacheRoot}: ${error.message}`
+          )
+        }
+      }
     } catch (error) {
       if (moved) {
         try {
@@ -720,6 +818,7 @@ async function main() {
       artifactCertificateIdentityResolver,
       installRoot: CONNECTORS_DIR,
       layout: "source",
+      bundleCacheRoot: CONNECTOR_BUNDLE_CACHE_DIR,
       fetchImpl: createRetryingReleaseFetch(),
     })
     console.log(
@@ -802,6 +901,7 @@ async function main() {
     artifactCertificateIdentityResolver,
     installRoot: CONNECTORS_DIR,
     layout: "source",
+    bundleCacheRoot: CONNECTOR_BUNDLE_CACHE_DIR,
     fetchImpl: createRetryingReleaseFetch(),
   })
 
