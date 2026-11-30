@@ -137,6 +137,9 @@ export function buildStreamMetadataEntry({
     views: projectedManifestStream.views || [],
   };
   if (streamGrant) {
+    if (streamGrant.filter_fields) {
+      entry.filter_fields = structuredClone(streamGrant.filter_fields);
+    }
     entry.instance_ids = Array.isArray(streamGrant.instance_ids) ? [...streamGrant.instance_ids] : [];
     if (Array.isArray(streamGrant.resources)) {
       entry.resources = [...streamGrant.resources];
