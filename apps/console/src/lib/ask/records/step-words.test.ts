@@ -40,6 +40,24 @@ test("what came back is said as found, empty or failed, never as ok for an error
 		"2 records found",
 	);
 	assert.equal(resultWords(step({ text: "" })), "Nothing came back");
-	assert.equal(resultWords(step({ isError: true, text: "boom" })), "Failed");
+	assert.equal(resultWords(step({ isError: true, text: "boom" })), "Failed: boom");
+	assert.equal(resultWords(step({ isError: true, text: "" })), "Failed");
 	assert.equal(resultWords(step({ status: "running" })), null);
+});
+
+test("a failed call says the error's own reason in one sentence, from its message field, else its code", () => {
+	const failed = (text: string) => resultWords(step({ isError: true, text }));
+	assert.equal(
+		failed(
+			JSON.stringify({
+				code: "not_found",
+				message:
+					"No source has a stream named 'nope'. Call schema to see what is available.",
+				type: "not_found",
+			}),
+		),
+		"Failed: No source has a stream named 'nope'.",
+	);
+	assert.equal(failed(JSON.stringify({ code: "rate_limited" })), "Failed: rate_limited");
+	assert.equal(failed(JSON.stringify({ ok: false })), "Failed");
 });

@@ -544,7 +544,12 @@ test("a server that does not answer is an error, never an empty answer", async (
 	const { harness } = harnessFor([{ text: ["x"] }], down);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.match(exchange.message ?? "", /did not answer/);
+	assert.equal(
+		exchange.message,
+		"DataConnect could not reach your records. The connection failed before any reply.",
+	);
+	assert.match(exchange.detail ?? "", /did not answer the initialize request/);
+	assert.match(buildReport(exchange), /Detail: The server did not answer the initialize request/);
 });
 
 test("the model's reasoning is kept in order as reasoning parts, apart from the answer, the model's history and the details", async () => {
@@ -603,7 +608,7 @@ test("a stopped run keeps the reasoning it had written", async () => {
 	assert.deepEqual(last?.parts, [{ text: "Thinking about it", type: "reasoning" }]);
 });
 
-test("a tool call that fails to reach the server shows what failed in the step and in the message", async () => {
+test("a tool call that fails to reach the server shows the exact failure in the step and the report, and says what was lost in the message", async () => {
 	const base = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
 	const flaky: McpFetch = (url, init) =>
 		(JSON.parse(init.body) as { method?: string }).method === "tools/call"
@@ -620,7 +625,11 @@ test("a tool call that fails to reach the server shows what failed in the step a
 	assert.equal(step.isError, true);
 	assert.match(step.text ?? "", /search/);
 	assert.match(step.text ?? "", /connection failed before any reply/);
-	assert.equal(step.text, exchange.message);
+	assert.equal(step.text, exchange.detail);
+	assert.equal(
+		exchange.message,
+		"DataConnect could not reach your records. The connection failed before any reply.",
+	);
 });
 
 test("a model error ends the run with its message and keeps what was shown", async () => {

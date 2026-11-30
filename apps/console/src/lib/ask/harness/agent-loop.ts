@@ -7,6 +7,7 @@ import {
 	isAbortError,
 	McpAccessEndedError,
 	type McpClient,
+	McpTransportError,
 } from "./mcp-client.ts";
 import {
 	clipResult,
@@ -96,11 +97,18 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		},
 		messages: [...messages],
 	});
-	const finish = (status: Exchange["status"], message?: string): Snapshot => {
+	const finish = (
+		status: Exchange["status"],
+		message?: string,
+		detail?: string,
+	): Snapshot => {
 		closeOpenCalls();
 		exchange.status = status;
 		if (message !== undefined) {
 			exchange.message = message;
+		}
+		if (detail !== undefined) {
+			exchange.detail = detail;
 		}
 		exchange.details.totalMs = run.now() - startedAt;
 		return snapshot();
@@ -171,6 +179,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			yield finish("stopped");
 		} else if (error instanceof McpAccessEndedError) {
 			yield finish("access-ended");
+		} else if (error instanceof McpTransportError) {
+			yield finish("error", error.plain, error.message);
 		} else {
 			yield finish(
 				"error",

@@ -57,6 +57,8 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
+	/** The exact technical line behind `message`, for the report only; the page never shows it. */
+	detail?: string;
 	id: string;
 	/** Set when the run ended without an answer: what the person should read. */
 	message?: string;

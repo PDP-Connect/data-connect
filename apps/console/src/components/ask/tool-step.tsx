@@ -40,7 +40,8 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 }
 
 /** The one line of a fold, as tall as a finger, with its mark first. */
-const FOLD_LINE = "flex min-h-11 cursor-pointer items-center gap-2";
+const GAP = "gap-2";
+const FOLD_LINE = `flex min-h-11 cursor-pointer items-center ${GAP}`;
 const FOLD_MARK = "size-4 shrink-0 group-open:rotate-90";
 
 /** What the model wrote, between the tool calls. Reasoning is the same column, upright and quieter. */
@@ -96,6 +97,8 @@ export function StepsView({
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
 	);
 	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
+	// While running, the line is the finished steps plus the time since the last one began, so it never reads less than the rows under it.
+	const runningSeconds = Math.floor((ms + seconds * 1000) / 1000);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
 	const [tapped, setTapped] = useState<boolean | null>(null);
@@ -123,7 +126,7 @@ export function StepsView({
 					: running && answering
 						? `Looked in your records · ${count}`
 						: running
-							? `Looking in your records · ${count} · ${seconds} s`
+							? `Looking in your records · ${count} · ${runningSeconds} s`
 							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>
@@ -164,26 +167,36 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 		step.shownChars < step.totalChars
 			? `result shortened: ${step.shownChars} of ${step.totalChars} characters shown`
 			: null;
+	const result = step.status === "running" ? null : resultWords(step);
+	// A failure says why on a line under the title at any width, and nothing else sits beside it; any other result sits beside the title when there is room.
+	const failed = step.isError && result !== null;
 	const outcome =
 		step.status === "running"
 			? `${seconds} s`
-			: [resultWords(step), took].filter(Boolean).join(" · ");
+			: failed
+				? result
+				: [result, took].filter(Boolean).join(" · ");
 	return (
 		<div className="my-2" data-ask-step={step.name}>
-			<details
-				className="group rounded-md border border-border bg-secondary/40"
-				open={step.isError}
-			>
+			<details className="group rounded-md border border-border bg-secondary/40">
 				<summary className={`${FOLD_LINE} px-3 text-sm`}>
 					<ChevronRight
 						aria-hidden="true"
 						className={`${FOLD_MARK} text-muted-foreground`}
 					/>
-					<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-						{stepWords(step)}
-					</span>
-					<span className="shrink-0 text-muted-foreground text-xs">
-						{outcome}
+					{/* Narrow: the title and, under it, the result and time. Wide: one line. */}
+					<span
+						className={`min-w-0 flex-1 ${failed ? "" : "sm:flex sm:items-baseline sm:justify-between"} ${GAP}`}
+					>
+						<span className="block [overflow-wrap:anywhere] sm:flex-1">
+							{stepWords(step)}
+						</span>
+						<span
+							className="block text-muted-foreground text-xs [overflow-wrap:anywhere] sm:shrink-0"
+							data-ask-step-outcome=""
+						>
+							{outcome}
+						</span>
 					</span>
 				</summary>
 				<div className="space-y-2 border-border border-t px-3 py-2 text-xs">

@@ -28,6 +28,7 @@ import { recencyNote } from "../../lib/ask/records/recency-note.ts";
 import { EMPTY_ANSWER_MESSAGE } from "../../lib/ask/harness/agent-loop.ts";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
+import { useFollowNewest } from "./follow-newest.ts";
 import { StepsView, WorkingLine } from "./tool-step.tsx";
 import { useKeyboardInset } from "./use-keyboard-inset.ts";
 
@@ -114,6 +115,8 @@ function ThreadBody({
 	runsOn: string | undefined;
 }) {
 	const aui = useAui();
+	const running = useAuiState((s) => s.thread.isRunning);
+	const follow = useFollowNewest(running);
 	const epoch = useSyncExternalStore(
 		harness.subscribe,
 		() => harness.epoch,
@@ -198,14 +201,16 @@ function ThreadBody({
 			>
 				<ThreadPrimitive.Viewport
 					autoScroll={false}
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere] data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
+					className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere] data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
 					data-ask-viewport=""
-					onScroll={(event) =>
+					onScroll={(event) => {
 						event.currentTarget.toggleAttribute(
 							"data-scrolled",
 							event.currentTarget.scrollTop > 0,
-						)
-					}
+						);
+						follow.onScroll();
+					}}
+					ref={follow.viewport}
 				>
 					<p
 						className="mb-4 text-muted-foreground text-sm"
@@ -226,12 +231,14 @@ function ThreadBody({
 							<p>Chats aren't saved.</p>
 						</div>
 					</ThreadPrimitive.Empty>
-					<ThreadPrimitive.Messages
-						components={messageComponents}
-					/>
+					<div ref={follow.content}>
+						<ThreadPrimitive.Messages
+							components={messageComponents}
+						/>
+					</div>
 					<AuiIf condition={(s) => !s.thread.isEmpty}>
 						{/* Room below the last answer, so a new question can sit at the top of the view. */}
-						<div aria-hidden="true" className="h-[50dvh] shrink-0" />
+						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={follow.end} />
 					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}

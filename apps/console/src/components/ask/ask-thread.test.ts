@@ -802,10 +802,12 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	assert.match(step?.textContent ?? "", /Failed/);
 	assert.match(step?.textContent ?? "", /search call: the connection failed before any reply \(\d+\.\d s\)/);
 	assert.doesNotMatch(step?.textContent ?? "", /Running/);
-	assert.match(
-		ui.container.querySelector("[role=status]")?.textContent ?? "",
-		/search call: the connection failed before any reply/,
+	// The page says what was lost; the exact technical line is for Copy report, not the page.
+	assert.equal(
+		ui.container.querySelector("[role=status]")?.textContent,
+		"DataConnect could not reach your records. The connection failed before any reply.",
 	);
+	assert.doesNotMatch(ui.container.textContent ?? "", /did not answer the initialize/);
 	assert.ok(
 		[...ui.container.querySelectorAll("button")].some(
 			(b) => b.textContent === "Try again",

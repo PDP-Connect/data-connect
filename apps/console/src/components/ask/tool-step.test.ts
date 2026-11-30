@@ -122,3 +122,66 @@ test("the line before the first step says what is happening and for how long: op
 	await React.act(async () => root.unmount());
 	assert.equal(active, 0);
 });
+
+const mount = async (parts: unknown[], running: boolean) => {
+	const React = await import("react");
+	(globalThis as { React?: unknown }).React = React;
+	const { createRoot } = await import("react-dom/client");
+	const { StepsView } = await import("./tool-step.tsx");
+	const clock = { clear: () => {}, every: () => 1, now: () => 0 };
+	const container = dom.window.document.createElement("div");
+	const root = createRoot(container);
+	await React.act(async () => {
+		root.render(React.createElement(StepsView, { clock, parts: parts as never, running }));
+	});
+	return { container, unmount: () => React.act(async () => root.unmount()) };
+};
+
+test("a failed call gives its reason in the row and keeps the raw call and reply behind a tap; the row does not open itself", async () => {
+	const failed = {
+		...step("f"),
+		arguments: { stream: "nope" },
+		durationMs: 40,
+		isError: true,
+		name: "query_records",
+		text: JSON.stringify({
+			code: "not_found",
+			message: "No source has a stream named 'nope'. Call schema to see what is available.",
+		}),
+	};
+	const { container, unmount } = await mount([failed], false);
+	const row = container.querySelector("[data-ask-step] details") as HTMLDetailsElement;
+	assert.equal(row.open, false);
+	assert.equal(
+		container.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Failed: No source has a stream named 'nope'.",
+	);
+	// Closed rows still hold the raw call and reply for the tap.
+	assert.match(row.textContent ?? "", /"stream": "nope"/);
+	assert.match(row.textContent ?? "", /"code":"not_found"/);
+	await unmount();
+});
+
+test("a row's title and its result are separate lines at phone width: the title takes the whole first line and the result and time follow under it", async () => {
+	const done = { ...step("d"), arguments: { q: "Proxmox" }, durationMs: 2600, text: "x" };
+	const { container, unmount } = await mount([done], false);
+	const summary = container.querySelector("[data-ask-step] summary") as HTMLElement;
+	const lines = summary.children[1] as HTMLElement;
+	// Stacked by default (phone), side by side from the sm breakpoint.
+	assert.match(lines.className, /\bsm:flex\b/);
+	assert.match((lines.children[0] as HTMLElement).className, /\bblock\b/);
+	assert.match((lines.children[1] as HTMLElement).className, /\bblock\b/);
+	assert.match(summary.querySelector("[data-ask-step-outcome]")?.textContent ?? "", /Done · 2\.6 s/);
+	await unmount();
+});
+
+test("while a run goes, the top line is never smaller than the finished rows under it", async () => {
+	const done = (id: string, durationMs: number) => ({ ...step(id), durationMs });
+	const inFlight = { ...step("c"), status: "running" as const };
+	const { container, unmount } = await mount(
+		[done("a", 2600), done("b", 2700), inFlight],
+		true,
+	);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /3 steps · 5 s/);
+	await unmount();
+});

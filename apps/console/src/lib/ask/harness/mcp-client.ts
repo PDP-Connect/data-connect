@@ -29,9 +29,12 @@ export class McpAccessEndedError extends Error {
 	}
 }
 export class McpTransportError extends Error {
-	constructor(message: string) {
+	/** What the person lost, in their words; `message` stays the exact technical line, for the report. */
+	readonly plain: string;
+	constructor(message: string, because: string) {
 		super(message);
 		this.name = "McpTransportError";
+		this.plain = `DataConnect could not reach your records. ${because}`;
 	}
 }
 export class McpProtocolError extends Error {
@@ -115,6 +118,7 @@ export function createMcpClient(options: {
 					.catch(() => "");
 				throw new McpTransportError(
 					`The server answered ${response.status} to the ${call} (${elapsed()})${said ? `: ${said}` : "."}`,
+					"The server answered with an error.",
 				);
 			}
 			return response;
@@ -132,6 +136,9 @@ export function createMcpClient(options: {
 				timeout.aborted
 					? `The server took too long to answer the ${call} (${elapsed()}).`
 					: `The server did not answer the ${call}: the connection failed before any reply (${elapsed()}).`,
+				timeout.aborted
+					? "It took too long to answer."
+					: "The connection failed before any reply.",
 			);
 		}
 	}
@@ -153,7 +160,10 @@ export function createMcpClient(options: {
 			if (signal.aborted) {
 				throw signal.reason instanceof Error ? signal.reason : abortError();
 			}
-			throw new McpTransportError("The reply was cut off.");
+			throw new McpTransportError(
+				"The reply was cut off.",
+				"The reply was cut off.",
+			);
 		}
 		const reply = pickReply(
 			text,
@@ -161,7 +171,10 @@ export function createMcpClient(options: {
 			id,
 		);
 		if (!reply) {
-			throw new McpTransportError("The server's reply was not understood.");
+			throw new McpTransportError(
+				"The server's reply was not understood.",
+				"Its reply could not be read.",
+			);
 		}
 		if (reply.error && typeof reply.error === "object") {
 			const e = reply.error as JsonObject;
