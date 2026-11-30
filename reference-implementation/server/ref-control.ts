@@ -112,6 +112,7 @@ import {
   getPendingConsent,
   getPendingConsentRowByApprovalId,
   getRegisteredClient,
+  readPendingConsentRequest,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -1283,6 +1284,8 @@ interface ConsentApproval {
   readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never approved. */
+  readonly damaged: boolean;
   readonly grant_preview: {
     readonly access_mode: string | null;
     readonly purpose_code: string | null;
@@ -9631,7 +9634,13 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  const request = parseManifest(row.params_json, `pending consent ${row.approval_id}`) as ConsentRequestEnvelope;
+  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // Fixed text: nothing from the row is logged.
+  const stored = readPendingConsentRequest(row.params_json);
+  if (!stored) {
+    console.warn("[approvals] a pending request is damaged; listing it as damaged");
+  }
+  const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
   return {
     approval_id: row.approval_id,
@@ -9639,6 +9648,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
     client: null,
     client_id: request.client?.client_id || null,
     created_at: row.created_at,
+    damaged: stored === null,
     grant_preview: {
       access_mode: request.selection?.access_mode || null,
       purpose_code: request.selection?.purpose_code || null,

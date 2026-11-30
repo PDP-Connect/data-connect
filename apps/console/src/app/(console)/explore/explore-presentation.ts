@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { rowPrimary, formatCalendarDate, formatInstantAbsolute, formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
@@ -43,23 +43,27 @@ export function exploreDataSourceRows(
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }, now = Date.now()) {
+export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }, now = Date.now(), local = false) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.connectionDisplayName ?? "Data source",
-    time: exploreRecordTime(entry.displayAt, now),
+    time: exploreRecordTime(entry.displayAt, now, local),
     title: exploreRecordTitle(entry),
   };
 }
 
-/** Recent times use relative language. Older records use a calendar date. */
-export function exploreRecordTime(value: string, now = Date.now()): string {
+/**
+ * Recent times use relative language. Older records use a calendar date: in UTC
+ * where the page is drawn on the server, in the viewer's own zone (`local`) where
+ * it is drawn only in the browser.
+ */
+export function exploreRecordTime(value: string, now = Date.now(), local = false): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return "";
   }
   const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek ? formatRelative(date, now) : formatCalendarDate(date);
+  return withinAWeek ? formatRelative(date, now) : local ? formatInstantAbsolute(date, "date", true) : formatCalendarDate(date);
 }
 
 export function exploreCountLine(args: {
