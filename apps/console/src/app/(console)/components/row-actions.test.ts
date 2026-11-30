@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import * as React from "react";
 import { act } from "react";
@@ -44,4 +45,10 @@ test("a trailing action does not activate the row button", async () => {
     await act(async () => buttons[0]!.click());
     assert.equal(opened, 1);
   } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+test("split-row keyboard focus belongs to the focused target alone", async () => {
+  const css = await readFile(new URL("../../../styles/grammar.css", import.meta.url), "utf8");
+  assert.equal(/\.rr-g-row--split:has\(> \.rr-g-row:focus-visible\)::after/.test(css), false, "the primary ring must not enclose the independent action");
+  assert.equal(/\.rr-g-row--split > \.rr-g-row:focus-visible\s*\{[^}]*outline:\s*none/.test(css), false, "the primary target retains its own focus ring");
 });
