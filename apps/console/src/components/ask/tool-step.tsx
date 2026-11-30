@@ -21,7 +21,7 @@ const realClock: StepClock = {
 };
 
 /** Whole seconds since the step began; starts over when `step` changes, and stops with `running`. */
-function useStepSeconds(step: number, running: boolean, clock: StepClock) {
+function useStepSeconds(step: number | string, running: boolean, clock: StepClock) {
 	const [seconds, setSeconds] = useState(0);
 	useEffect(() => {
 		setSeconds(0);
@@ -48,11 +48,18 @@ export function WorkingLine({
 	/** 0 to 1 while the model loads into memory; null once it is open. */
 	loadProgress: number | null;
 }) {
-	const seconds = useStepSeconds(0, true, clock);
+	// Opening and thinking are different phases: the clock starts over between them.
+	const seconds = useStepSeconds(
+		loadProgress === null ? "thinking" : "opening",
+		true,
+		clock,
+	);
 	const label =
 		loadProgress === null
 			? "Thinking"
-			: `Opening the model · ${Math.floor(loadProgress * 100)}%`;
+			: Number.isFinite(loadProgress)
+				? `Opening the model · ${Math.floor(Math.min(1, Math.max(0, loadProgress)) * 100)}%`
+				: "Opening the model";
 	return (
 		<p className="text-muted-foreground text-sm" role="status">
 			{`${label} · ${seconds} s`}

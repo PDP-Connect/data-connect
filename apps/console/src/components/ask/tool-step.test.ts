@@ -115,10 +115,37 @@ test("the line before the first step says what is happening and for how long: op
 	await React.act(async () => tick?.());
 	assert.equal(container.textContent, "Opening the model · 42% · 12 s");
 	await show(null);
+	// Thinking starts on its own clock, not with the opening time already counted.
+	assert.equal(container.textContent, "Thinking · 0 s");
 	time = 15_000;
 	await React.act(async () => tick?.());
-	assert.equal(container.textContent, "Thinking · 15 s");
+	assert.equal(container.textContent, "Thinking · 3 s");
 	assert.equal(active, 1);
 	await React.act(async () => root.unmount());
 	assert.equal(active, 0);
+});
+
+test("a load progress that is not a number, or is outside 0 to 1, never shows a wrong percent, and clears after the load", async () => {
+	const React = await import("react");
+	(globalThis as { React?: unknown }).React = React;
+	const { createRoot } = await import("react-dom/client");
+	const { WorkingLine } = await import("./tool-step.tsx");
+	const clock = { clear: () => {}, every: () => 1, now: () => 0 };
+	const container = dom.window.document.createElement("div");
+	const root = createRoot(container);
+	const show = (loadProgress: number | null) =>
+		React.act(async () => {
+			root.render(React.createElement(WorkingLine, { clock, loadProgress }));
+		});
+	await show(Number.NaN);
+	assert.equal(container.textContent, "Opening the model · 0 s");
+	await show(Number.POSITIVE_INFINITY);
+	assert.equal(container.textContent, "Opening the model · 0 s");
+	await show(1.7);
+	assert.equal(container.textContent, "Opening the model · 100% · 0 s");
+	await show(-0.2);
+	assert.equal(container.textContent, "Opening the model · 0% · 0 s");
+	await show(null);
+	assert.equal(container.textContent, "Thinking · 0 s");
+	await React.act(async () => root.unmount());
 });

@@ -18,7 +18,7 @@ test("a record just after midnight UTC reads as the viewer's own day, once, in t
 			}),
 		},
 		6000,
-		"source_created_at",
+		{ consent_time_field: null, cursor_field: "source_created_at" },
 	);
 	const { line } = recordRowText(
 		{

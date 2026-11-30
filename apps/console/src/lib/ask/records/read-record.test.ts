@@ -130,7 +130,7 @@ test("a record's date is the stream's declared field, picked by the record page'
 			}),
 		},
 		6000,
-		"source_created_at",
+		{ consent_time_field: null, cursor_field: "source_created_at" },
 	);
 	assert.equal(view.displayAt, "2026-10-01T01:52:25.210Z");
 	// Not repeated among the fields, where another rule could write it as the day before.
@@ -148,7 +148,7 @@ test("with no declared field there is no date, whatever the record carries", () 
 
 test("zero-shaped dates are not a date", () => {
 	assert.equal(
-		buildRecordView({ text: JSON.stringify({ played_at: "0001-01-01T00:00:00Z" }) }, 6000, "played_at").displayAt,
+		buildRecordView({ text: JSON.stringify({ played_at: "0001-01-01T00:00:00Z" }) }, 6000, { consent_time_field: null, cursor_field: "played_at" }).displayAt,
 		null,
 	);
 });
@@ -193,5 +193,27 @@ test("when the stream's schema cannot be read the view says the date was not che
 	if (undeclared.status === "ok") {
 		assert.equal(undeclared.view.dateChecked, true);
 		assert.equal(undeclared.view.displayAt, null);
+	}
+});
+
+test("Chat and the record page get the same date from the same stream declaration, including a declared emitted_at and a consent field with no value", async () => {
+	const { pickSemanticTimestamp } = await import(
+		"../../../app/(console)/lib/semantic-timestamp.ts"
+	);
+	const cases = [
+		// The platform honours what a stream declares, as the record page does.
+		{ declared: { cursor_field: "emitted_at" }, data: { emitted_at: "2026-11-30T09:44:00.000Z" } },
+		// A declared consent field that is empty falls back to the cursor field.
+		{
+			declared: { consent_time_field: "posted_at", cursor_field: "edited_at" },
+			data: { edited_at: "2026-10-01T01:52:25.210Z", posted_at: "" },
+		},
+	];
+	for (const { declared, data } of cases) {
+		const fields = declaredTimeField({ stream: { ...declared } });
+		const view = buildRecordView({ text: JSON.stringify(data) }, 6000, fields);
+		const sheet = pickSemanticTimestamp(declared, data);
+		assert.ok(sheet);
+		assert.equal(view.displayAt, sheet.value);
 	}
 });
