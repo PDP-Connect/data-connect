@@ -49,15 +49,7 @@ import { createPostgresManualUploadArtifactStore } from "../server/stores/manual
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
-const RAW_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
-const POSTGRES_URL = dedicatedPostgresTestUrl(RAW_POSTGRES_URL);
-
-if (RAW_POSTGRES_URL && !POSTGRES_URL) {
-  throw new Error(
-    "PDPP_TEST_POSTGRES_URL must be a query- and fragment-free dedicated loopback PostgreSQL test URL " +
-      "(127.0.0.1:55447) -- refusing to run against an unrecognized or production-shaped connection string"
-  );
-}
+const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLAIM_CHILD_ENTRYPOINT = join(__dirname, "manual-upload-claim-sweep-postgres-child.ts");
