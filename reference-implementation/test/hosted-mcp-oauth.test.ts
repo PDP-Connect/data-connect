@@ -2791,6 +2791,36 @@ test("revoking one child grant silently removes that source from the package /mc
   }
 });
 
+test("revoking every package member refuses record reads and makes introspection inactive", async () => {
+  const server = await startOpenTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  try {
+    const spotify = await registerAuthorizedSpotify(asUrl);
+    const client = await registerAuthCodeClient(asUrl);
+    const { accessToken, packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id],
+    });
+    const members = await getGrantPackageAccess(packageId);
+    assert.ok(members);
+    const grantId = (members.members as Array<{ grant_id: string }>)[0]?.grant_id;
+    assert.ok(grantId);
+    await revokeGrant(grantId, { request_id: "package-record-read-revocation-test" });
+    const read = await postMcpJson(rsUrl, accessToken, {
+      id: 1,
+      jsonrpc: "2.0",
+      method: "tools/call",
+      params: { arguments: { limit: 1, stream: "tracks" }, name: "query_records" },
+    });
+    assert.equal(read.status, 401, "record reads must be refused");
+    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, false);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("revoking a package's last child challenges its token as invalid", async () => {
   const server = await startOpenTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
@@ -2813,7 +2843,7 @@ test("revoking a package's last child challenges its token as invalid", async ()
     await revokeGrant(packageMember.grant_id, {
       request_id: "mcp-package-last-child-revoked-test",
     });
-    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, true);
+    assert.equal((await introspectAccessToken(asUrl, accessToken)).active, false);
     const emptyPackageAccess = await getGrantPackageAccess(packageId);
     assert.equal((emptyPackageAccess?.members as unknown[] | undefined)?.length, 0);
 
