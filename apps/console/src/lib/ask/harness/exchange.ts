@@ -16,7 +16,7 @@ export interface ToolStep {
 	name: string;
 	/** Characters of the result the model was given (before the shortening note). */
 	shownChars?: number;
-	status: "done" | "running";
+	status: "done" | "not-run" | "running";
 	/** Display-only payload from the server. Never sent to the model or copied into reports. */
 	structured?: unknown;
 	/** What the model read, including any shortening note. */

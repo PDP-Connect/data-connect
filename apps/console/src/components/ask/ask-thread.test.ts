@@ -827,6 +827,40 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	await ui.unmount();
 });
 
+test("a call that never ran is not shown as a failure", async () => {
+	const ui = await mountTraced(
+		[
+			{
+				calls: [
+					{ arguments: { q: "first" }, name: "search" },
+					{ arguments: { q: "second" }, name: "search" },
+				],
+			},
+		],
+		{ failCall: true },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(120);
+	const steps = [...ui.container.querySelectorAll('[data-ask-step="search"]')];
+	assert.equal(steps.length, 2);
+	assert.equal(
+		steps[0]?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.equal(
+		steps[1]?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Not run: the question ended before this step.",
+	);
+	assert.match(steps[0]?.textContent ?? "", /connection failed before any reply/);
+	assert.doesNotMatch(steps[1]?.textContent ?? "", /Couldn't read your records/);
+	assert.match(
+		steps[1]?.querySelector("summary span span")?.parentElement?.className ?? "",
+		/\bsm:flex\b/,
+	);
+	await ui.unmount();
+});
+
 test("a 500 row stays plain and keeps the technical reply in its Detail", async () => {
 	const ui = await mountTraced(
 		[{ calls: [{ arguments: { q: "filters" }, name: "search" }] }],

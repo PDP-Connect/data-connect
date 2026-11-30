@@ -43,6 +43,9 @@ export function resultWords(step: ToolStep): string | null {
 	if (step.status === "running") {
 		return null;
 	}
+	if (step.status === "not-run") {
+		return "Not run: the question ended before this step.";
+	}
 	if (step.isError) {
 		return failureSentence(step.failureCode ?? "unknown");
 	}

@@ -387,9 +387,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	function closeOpenCalls() {
 		for (const part of exchange.parts) {
 			if (part.type === "tool" && part.status === "running") {
-				part.status = "done";
-				part.isError = true;
-				part.text = "Not run: the question stopped first.";
+				part.status = "not-run";
 			}
 		}
 		const lastAssistant = [...messages]

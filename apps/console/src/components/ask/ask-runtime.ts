@@ -52,7 +52,7 @@ export function toContent(exchange: Exchange): Content {
 					args: toArgs(part.arguments),
 					argsText: part.argumentsText,
 					isError: part.isError,
-					...(part.status === "done" ? { result: part.text ?? "" } : {}),
+					...(part.status === "running" ? {} : { result: part.text ?? "" }),
 					toolCallId: part.id,
 					toolName: part.name,
 					type: "tool-call" as const,
