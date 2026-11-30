@@ -42,7 +42,7 @@ export function AnswerFooter({
 						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
 					</p>
 					{exchange.detail ? (
-						<p className="pb-2 text-muted-foreground" data-ask-detail="">
+						<p className="rr-g-group__note" data-ask-detail="">
 							Detail: {exchange.detail}
 						</p>
 					) : null}
