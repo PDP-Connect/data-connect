@@ -47,6 +47,7 @@ import {
 } from "../server/hosted-ui.ts";
 import {
   ActiveBindingLookupError,
+  buildConsentClientDisplay,
   type ConsentPickerBinding,
   type ConsentPickerCapabilities,
   type ConsentUiRenderer,
@@ -232,9 +233,9 @@ test("picker exposes Select all / Clear all / Expand all / Collapse all controls
   // Owner-facing labels.
   assert.match(html, />Select every source</, "bulk select is owner-labelled");
   assert.match(html, />Clear selection</, "bulk clear is owner-labelled");
-  // server-consent.md item 2: owner-facing copy says "kinds of records".
-  assert.match(html, />Show all kinds of records</, "expand is owner-labelled");
-  assert.match(html, />Hide all kinds of records</, "collapse is owner-labelled");
+  // server-consent.md item 2: owner-facing copy says "types of data".
+  assert.match(html, />Show all types of data</, "expand is owner-labelled");
+  assert.match(html, />Hide all types of data</, "collapse is owner-labelled");
   // The 54 per-source buttons are gone: the tri-state parent checkbox already
   // selects and clears its own source, and 27 sources x 2 buttons was the
   // page compensating for a list that should have been shorter.
@@ -353,7 +354,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   }
 
   // Only Spotify's genuinely distinct name survives as a connection-name span.
-  const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name">([^<]*)<\/span>/g)].map((m) =>
+  const connectionNames = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.deepEqual(
@@ -363,7 +364,7 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
   );
 
   // The connector type label itself stays clean (no scheme leak in the row title).
-  const typeLabels = [...html.matchAll(/<span class="hosted-ui-connector-type">([^<]*)<\/span>/g)].map((m) =>
+  const typeLabels = [...html.matchAll(/<span class="hosted-ui-connector-type"><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.ok(typeLabels.includes("Spotify") && typeLabels.includes("GitHub"), "connector type labels are human names");
@@ -374,15 +375,15 @@ test("redundant URL / placeholder connection labels never surface as owner-visib
 
 test("picker row meta never repeats a URL-shaped connector id as the technical key", async () => {
   const html = await renderPicker();
-  const metas = [...html.matchAll(/<span class="hosted-ui-option-meta"[^>]*>([^<]*)<\/span>/g)].map((m) =>
+  const metas = [...html.matchAll(/<span class="hosted-ui-option-meta"[^>]*><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     mustExist(m[1], "capture group must exist")
   );
   assert.ok(metas.length >= 2, "each source row carries a meta line");
   for (const meta of metas) {
     assert.equal(meta.includes("https"), false, "row meta must not echo a registry URL");
     assert.equal(meta.includes("/connectors/"), false, "row meta must not echo a registry URL path");
-    // server-consent.md item 2: "data types" is replaced by "kinds of records".
-    assert.match(meta, /\d+ kinds of records?/, "row meta still summarizes the count of data the owner holds");
+    // server-consent.md item 2: "data types" is replaced by "types of data".
+    assert.match(meta, /\d+ types? of data/, "row meta still summarizes the count of data the owner holds");
     assert.equal(/\bstreams?\b/.test(meta), false, '"stream" is a protocol noun, not owner-facing copy');
   }
 });
@@ -499,8 +500,8 @@ test("a held connector's 'streams available' count reflects real per-connection 
 
   // Real holdings (2), not the manifest's full offering (3) and not 0.
   // server-consent.md item 2: the count keeps the same value in plain words.
-  assert.match(row.meta, /\b2 kinds of records\b/, `expected the real held count of 2, got meta: ${row.meta}`);
-  assert.equal(row.meta.includes("3 kinds of records"), false, "must not fall back to the manifest catalog count");
+  assert.match(row.meta, /\b2 types of data\b/, `expected the real held count of 2, got meta: ${row.meta}`);
+  assert.equal(row.meta.includes("3 types of data"), false, "must not fall back to the manifest catalog count");
 
   // The full manifest catalog must still be present in the grantable stream
   // list — including `starred_repos`, which has no data yet — so the owner
@@ -534,7 +535,7 @@ test("picker carries the source-first validation guards and an inline error bann
   // The two guard messages that keep an orphaned stream / sourceless submit
   // from ever reaching the server as a confusing grant.
   // server-consent.md item 2: validation uses the same plain record wording.
-  assert.match(html, /Choose at least one kind of record to continue/i, "guards against a sourceless submit");
+  assert.match(html, /Choose at least one type of data to continue/i, "guards against a sourceless submit");
   assert.match(
     html,
     /Choose data from each selected source, or clear the source/i,
@@ -635,7 +636,7 @@ test("picker states the purpose once, naming its origin, with no purpose-code UR
   // that said one idea three times, one of them as a URI.
   assert.match(
     html,
-    /Set by this server because ChatGPT didn&#39;t give one: use the data you select as context for your AI assistant\./,
+    /Used for: use the data you select as context for your AI assistant\./,
     "purpose is one sentence that names its own origin"
   );
   assert.equal(
@@ -658,7 +659,7 @@ test("picker states the purpose once, naming its origin, with no purpose-code UR
     /class="hosted-ui-authorship" data-authorship="manifest"[^>]*aria-label="What this server sets and what the app said"/,
     "the purpose block renders as server-generated text (manifest authorship), not a client claim"
   );
-  assert.match(html, /Set by this server because/, "the purpose sentence names its own origin");
+  assert.match(html, /Used for:/, "purpose stays visible without an authorship preamble");
 });
 
 // ── FIX 1: retention is a structured policy declaration, not enforcement ─────
@@ -745,7 +746,7 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
   // trust signal. The monogram is the safe stand-in.
-  assert.match(html, /hosted-ui-client-monogram[^>]*>DA</, "a two-letter monogram stands in for the logo");
+  assert.match(html, /hosted-ui-client-monogram[^>]*><bdi>DA<\/bdi></, "a two-letter monogram stands in for the logo");
   assert.equal(/<img[^>]+logo/i.test(html), false, "no logo image is fetched or rendered for an unverified client");
 });
 
@@ -796,7 +797,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*>ChatGPT wants to read your data<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read your data<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -804,7 +805,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   );
   // The domain is still shown, as its own quiet line, and the trust status
   // sits with it so a resolved name is never presented as more than it is.
-  assert.match(html, /hosted-ui-client-identity-domain[^>]*>chatgpt\.com</, "the domain remains available in Details");
+  assert.match(html, /hosted-ui-client-identity-domain[^>]*><bdi>chatgpt\.com<\/bdi></, "the domain remains available in Details");
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
@@ -825,7 +826,7 @@ test("H1 falls back to the registered name for a client with no distinct origin 
   // Pre-registered/public clients have no verifiable origin distinct from
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
-  assert.match(html, /<h1[^>]*>Demo App wants to read your data<\/h1>/, "H1 uses the single registered name");
+  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "H1 uses the single registered name");
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -839,7 +840,7 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1>ChatGPT wants to read your data</h1>");
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read your data</h1>");
   const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
@@ -963,13 +964,13 @@ test("picker states the resolved field/time-range scope once, on the approval ar
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
     html,
-    /<details class="hosted-ui-details"><summary>Details<\/summary>[\s\S]*Each kind of record you check is shared in full unless you narrow it\./,
+    /<details class="hosted-ui-details"><summary>Details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
   // The approval artifact keeps the same terms available in Details.
   assert.match(
     html,
-    /data-hosted-mcp-review[\s\S]*data-hosted-mcp-review-terms[\s\S]*<dt>What it includes<\/dt><dd>Everything in each kind of record you check, unless you narrowed it above\.<\/dd>/,
+    /data-hosted-mcp-review[\s\S]*data-hosted-mcp-review-terms[\s\S]*<dt>What it includes<\/dt><dd>Everything in each type of data you check, unless you narrowed it above\.<\/dd>/,
     "the reviewed terms remain available in Details"
   );
   // The old wording asserted an absence the server no longer has.
@@ -997,7 +998,7 @@ test("the server-authored register announces itself once, not once per fact", as
 
   // Both facts still render, and still in the server's voice — collapsing the
   // eyebrow must not collapse the distinction it carries.
-  assert.match(html, /Set by this server because ChatGPT didn&#39;t give one/, "purpose survives");
+  assert.match(html, /Used for: use the data you select as context for your AI assistant/, "purpose survives");
   assert.match(html, /ChatGPT did not say how long it keeps the data it receives/, "retention survives");
 });
 
@@ -1037,13 +1038,13 @@ test("a source row's meta line states holdings, never the connector key", async 
   // Use a fixture whose display names and registry keys genuinely differ —
   // which is the normal case on a real deployment ("Chase" / `chase-bank`).
   const html = await renderPicker(makeWideCaps(3));
-  const metas = [...html.matchAll(/<span class="hosted-ui-option-meta"[^>]*>([^<]*)<\/span>/g)].map((m) =>
+  const metas = [...html.matchAll(/<span class="hosted-ui-option-meta"[^>]*><bdi>([^<]*)<\/bdi><\/span>/g)].map((m) =>
     (m[1] ?? "").trim()
   );
   assert.ok(metas.length >= 2, "fixture must render source meta lines");
   for (const meta of metas) {
-    // server-consent.md item 2: labels count kinds of records in plain words.
-    assert.match(meta, /^\d+ kinds of records?$/, `meta must state holdings alone, got: ${meta}`);
+    // server-consent.md item 2: labels count types of data in plain words.
+    assert.match(meta, /^\d+ types? of data$/, `meta must state holdings alone, got: ${meta}`);
   }
   assert.equal(/·\s*src\d/.test(html), false, "the registry connector key must not reach the owner surface");
 });
@@ -1391,4 +1392,46 @@ test("consent names leave every form, action, method, field name and posted valu
     assert.deepEqual(formContract(named), formContract(unnamed), `${screen}: form contract unchanged`);
     assert.equal(JSON.stringify(pending), before, `${screen}: the pending request and its review stay untouched`);
   }
+});
+
+test("ongoing access wording includes expiry as well as owner removal", async () => {
+  const html = await renderPicker();
+  assert.match(html, /until the end date you choose or until you remove access, whichever comes first/);
+});
+test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
+ const html=await renderPicker();
+ for(const sentence of ["until you ask it to delete it", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
+});
+test("N6 declaration field text wins and language maps fall back without guessing", async()=>{
+ const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};
+ const caps=makeCaps({listRegisteredConnectorIds:async()=>[SPOTIFY_ID],getConnectorManifest:async()=>manifest});
+ const {buildHostedMcpConsentChallengeModel}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const m=await buildHostedMcpConsentChallengeModel("test","owner_local",caps,ui,null);
+ const stream=m.sources[0]!.streams[0]!;
+ assert.equal(stream.fields.find(f=>f.name==="when")?.label,"Owner date");
+ assert.equal(stream.fields.find(f=>f.name==="when")?.description,"the day assigned in your local time");
+ assert.equal(stream.fields.find(f=>f.name==="name")?.label,"Schema name");
+ assert.equal(stream.timeMeaning,"the day assigned in your local time");
+ const html=await renderPicker(caps);assert.match(html,/Owner date/);assert.match(html,/Dates use: <bdi>the day assigned in your local time<\/bdi>/);assert.match(html,/Schema name meaning/);assert.match(html,/A stable identifier for this record/);assert.ok(!html.includes("Do not guess"));
+});
+test("N7 HTML isolates connector and account names",async()=>{
+ const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);
+});
+test("isolating an app named like a CSS class never changes attributes",async()=>{
+ const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read your data<\/h1>/);
+});
+
+
+test("missing names are explained without attributing fallback IDs to the app", () => {
+  const missing = buildConsentClientDisplay({ client_id: "https://app.example/client.json", registration_mode: "client_id_metadata_document" }, ui);
+  assert.match(missing.nameNotice ?? "", /did not provide a name/);
+  assert.equal(missing.displayName, "https://app.example/client.json");
+  assert.equal(missing.selfDescribedName, null);
+  assert.deepEqual(missing.clientFacts, []);
+  const resolved = buildConsentClientDisplay({ client_id: "operator-app", registration_mode: "pre_registered_public" }, ui, {
+    logoHosts: [], trustedClients: [{ client_id: "operator-app", client_name: "Operator-resolved app" }],
+  });
+  assert.equal(resolved.nameNotice, null);
+  assert.equal(resolved.displayName, "Operator-resolved app");
 });

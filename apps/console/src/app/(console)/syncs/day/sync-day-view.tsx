@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
@@ -46,7 +47,7 @@ export function SyncDayRows({name,day,offset,rows,demo,fixture,sources=[]}:{name
 }
 
 export function SyncDayView({name,day,offset,rows,demo,fixture,nextCursor,loadMore,sourceRows,sources=[]}: {name:string;day:string;offset:number;rows:SyncEntry[];demo?:string;fixture?:string;moreHref?:string;nextCursor?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;sourceRows?:SyncDay[];sources?:HistorySource[]}) {
-  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={[{href:"/syncs",label:"Sync history"},{href:rows[0] ? `/sources/${encodeURIComponent(rows[0].connection_id)}` : "/sources",label:name}]}>
+  return <ThingPage mark={rows[0] ? <ConnectorMark connectorId={rows[0].connector_id} name={name} /> : undefined} title={`${name}, ${sentenceDayLabel(day,offset)}`} trail={navTrail("/syncs", {href:rows[0] ? `/sources/${encodeURIComponent(rows[0].connection_id)}` : "/sources",label:name})}>
     {sourceRows ? <SyncHistoryDays rows={sourceRows} sources={sources} offset={offset} demo={fixture} expand /> : <RowGroup><AppendHistory key={`${day}:${name}:${rows[0]?.connection_id ?? ""}`} initial={{content:<SyncDayRows name={name} day={day} offset={offset} rows={rows} demo={demo} fixture={fixture} sources={sources} />,next:nextCursor ?? null}} load={loadMore} label="Show more" /></RowGroup>}
     {rows[0] ? <RowGroup><Row href={`/sources/${encodeURIComponent(rows[0].connection_id)}`} name={`See ${name}`} /></RowGroup> : null}
   </ThingPage>;

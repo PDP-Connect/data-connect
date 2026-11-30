@@ -13,12 +13,13 @@
     "./product-identity": "./src/product-identity.ts",
     "./sanitize-svg": "./src/sanitize-svg.ts",
     "./shell.css": "./src/shell.css",
-    "./pending-submit": "./src/pending-submit.tsx"
+    "./pending-submit": "./src/pending-submit.tsx",
+    "./navigation": "./src/navigation.ts"
   },
   "scripts": {
     "check": "ultracite check",
     "fix": "ultracite fix",
-    "test": "node --import tsx ../../scripts/test-scratch/run-command.ts -- node ../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\"",
+    "test": "node --import tsx ../../../scripts/test-scratch/run-command.ts -- node ../../../scripts/run-node-tests.mjs --test --import tsx --import ./css-stub-register.ts \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "verify": "pnpm typecheck && pnpm check && pnpm test"
   },

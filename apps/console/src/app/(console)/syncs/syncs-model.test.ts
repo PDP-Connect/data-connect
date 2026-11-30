@@ -743,8 +743,8 @@ test("describeLastRunOutcome reports run status without presenting event count a
   assert.equal(describeLastRunOutcome({ failed: true, status: "failed" }), "Sync failed");
 });
 
-test("sync groups call their count kinds of records", () => {
-  assert.match(SYNCS_VIEW_SOURCE, /group\.streams\.length === 1 \? "kind of record" : "kinds of records"/);
+test("sync groups call their count types of data", () => {
+  assert.match(SYNCS_VIEW_SOURCE, /group\.streams\.length === 1 \? "type of data" : "types of data"/);
 });
 
 test("describeDuration formats sub-minute and minute spans", () => {

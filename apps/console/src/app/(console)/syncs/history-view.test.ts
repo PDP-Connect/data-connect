@@ -167,3 +167,19 @@ test("source options keep date and problems while clearing paging, with current 
     }
   } finally {dom.window.close();}
 });
+
+test("source group counts say type of data and types of data", () => {
+  const group = DEMO_SYNCS_MODEL.groups[0];
+  assert.ok(group);
+  const stream = group.streams[0];
+  assert.ok(stream);
+  for (const count of [1, 2]) {
+    const model = {
+      ...DEMO_SYNCS_MODEL,
+      groups: [{ ...group, streams: Array.from({ length: count }, (_, index) => ({ ...stream, stream: `fixture_${index}` })) }],
+    };
+    const { document } = visibleHistoryText(model, paging, true);
+    assert.equal(document.querySelector(".rr-sync-group__count")?.textContent?.trim(),
+      `${count} ${count === 1 ? "type of data" : "types of data"}`);
+  }
+});

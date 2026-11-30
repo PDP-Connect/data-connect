@@ -1,11 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { TaskPage } from "../../components/page-kinds.tsx";
-import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
@@ -46,11 +46,7 @@ export function ConnectTask({
       intro={step || description ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}</> : undefined}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
-      trail={[
-        { href: dashboardRoutes.section.overview, label: "Home" },
-        { href: dashboardRoutes.section.records, label: "Data sources" },
-        ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]),
-      ]}
+      trail={navTrail("/sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
     >
       {children}
     </TaskPage>

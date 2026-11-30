@@ -1,4 +1,5 @@
 "use client";
+import { navTrail } from "../../components/navigation-trail.ts";
 import { appAccessKinds } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -95,7 +96,7 @@ export function AppPage({
       state={<>{state}{!app.verified ? <StateMark tone="attention">Not verified · DataConnect could not confirm who runs this app. Remove its access if you don’t recognise it.</StateMark> : null}</>}
       technical={`/grants/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
       title={app.name}
-      trail={[{ href: "/grants", label: "Apps" }]}
+      trail={navTrail("/grants", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
         <p className="rr-g-second">To let it read again, connect it again from {app.name}.</p>

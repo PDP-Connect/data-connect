@@ -11,6 +11,7 @@
  * connection is never told to "log in again".
  */
 
+import { navTrail } from "../components/navigation-trail.ts";
 import { recentSyncsHref, type RecentSyncsFilterOption, RecentSyncsFilterPopover } from "./history-source-filter.tsx";
 export { recentSyncsFilterHref } from "./history-source-filter.tsx";
 import { TechnicalPage } from "../components/page-kinds.tsx";
@@ -648,7 +649,7 @@ function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIc
           {group.name}
         </span>
         <span className="rr-sync-group__count">
-          {group.streams.length} {group.streams.length === 1 ? "kind of record" : "kinds of records"}
+          {group.streams.length} {group.streams.length === 1 ? "type of data" : "types of data"}
         </span>
         <SyncGroupLastRun
           outcome={group.lastRunOutcome}
@@ -703,7 +704,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={[{ href: "/syncs", label: "Sync history" }, { label: title }]}>
+    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={navTrail("/syncs", { label: title })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}
