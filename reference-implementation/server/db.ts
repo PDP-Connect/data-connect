@@ -2245,6 +2245,12 @@ CREATE TABLE IF NOT EXISTS lexical_search_meta (
   stream              TEXT NOT NULL,
   fields_fingerprint  TEXT NOT NULL,
   updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  -- The stream's records.version the lexical index is complete through
+  -- (records.version is the stream-wide change sequence; deletes are
+  -- tombstones). Saved in the same transaction as each page's index write so
+  -- an attempt resumes where it stopped. NULL: no position saved yet, the next
+  -- pass is one full pass.
+  indexed_through_version INTEGER,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -6973,6 +6979,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // Spec: openspec/changes/reconcile-active-summary-evidence/specs/
   //       reference-connector-instances/spec.md
   addColumnIfMissing(raw, "grants", "trust_signal_json", "TEXT");
+  addColumnIfMissing(raw, "lexical_search_meta", "indexed_through_version", "INTEGER");
   addColumnIfMissing(raw, "spine_events", "connector_instance_id", "TEXT");
   // Terminal provenance is source-bound, not projection-bound. This trigger
   // shares SQLite's single-writer ordering with registry mutation. It accepts

@@ -26,6 +26,16 @@ defineLexicalCatchUpCostTests({
         .prepare("SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_instance_id = ?")
         .get<{ n: number }>(INSTANCE_ID)?.n
     ),
+  indexedText: async (recordKey) =>
+    getDb()
+      .prepare("SELECT text FROM lexical_search_index WHERE connector_instance_id = ? AND record_key = ? ORDER BY field")
+      .all<{ text: string }>(INSTANCE_ID, recordKey)
+      .map((row) => row.text),
+  setSavedPosition: async (position) => {
+    getDb()
+      .prepare("UPDATE lexical_search_meta SET indexed_through_version = ? WHERE connector_instance_id = ?")
+      .run(position, INSTANCE_ID);
+  },
   withStorage: async (body) => {
     initDb(":memory:");
     configureSemanticBackend(null);

@@ -221,6 +221,7 @@ test("SQLite: retry after a later-page failure preserves completed lexical rows"
     await assert.rejects(
       lexicalIndexBackfillForManifest({
         manifest: { ...baseManifest, storage_binding: { connector_instance_id: connectorInstanceId } },
+        verifyContent: true,
       }),
       LATER_PAGE_FAILURE
     );
@@ -238,6 +239,7 @@ test("SQLite: retry after a later-page failure preserves completed lexical rows"
 
     await lexicalIndexBackfillForManifest({
       manifest: { ...baseManifest, storage_binding: { connector_instance_id: connectorInstanceId } },
+      verifyContent: true,
     });
     const rowidAfterRetry = getDb()
       .prepare(

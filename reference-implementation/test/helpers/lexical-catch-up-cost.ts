@@ -51,7 +51,7 @@ export function manifest() {
   );
 }
 
-async function ingest(from: number, to: number): Promise<void> {
+export async function ingest(from: number, to: number): Promise<void> {
   for (let index = from; index < to; index += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: sequential fixture ingest keeps record order deterministic.
     await ingestRecord(
@@ -67,7 +67,15 @@ async function ingest(from: number, to: number): Promise<void> {
   }
 }
 
-async function dirtyScope() {
+export async function ingestOne(key: string, subject: string, op: "delete" | "upsert" = "upsert"): Promise<void> {
+  await ingestRecord(
+    { connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID },
+    { data: { id: key, subject }, emitted_at: "2026-07-16T00:00:00.000Z", key, op, stream: "items" },
+    { deferIndexes: true }
+  );
+}
+
+export async function dirtyScope() {
   const scope = (await listDirtySearchIndexScopes(10)).find(
     (candidate) => candidate.connectorInstanceId === INSTANCE_ID && candidate.stream === "items"
   );
@@ -76,7 +84,7 @@ async function dirtyScope() {
 }
 
 /** Run one reconcile attempt, counting pages read through the lexical phase hook; `onPhase` may throw to interrupt. */
-async function reconcileCounting(
+export async function reconcileCounting(
   onPhase?: (pagesFetched: number, phase: string) => void,
   scope?: Awaited<ReturnType<typeof dirtyScope>>
 ): Promise<{ outcome: string; pages: number }> {
@@ -100,12 +108,16 @@ export interface LexicalCatchUpBackend {
   /** Hits for the given record keys in the lexical index of the fixture instance. */
   hitsFor(recordKeys: readonly string[]): Promise<number>;
   indexedRows(): Promise<number>;
+  /** Index text stored for one record key (all fields). */
+  indexedText(recordKey: string): Promise<string[]>;
+  /** Forget the saved position, as on a stream indexed before positions existed (`null`) or after a reset (a number). */
+  setSavedPosition(position: number | null): Promise<void>;
   /** Fresh storage with the fixture connector registered; tears down after `body`. */
   withStorage(body: () => Promise<void>): Promise<void>;
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedRows, withStorage } = backend;
+  const { hitsFor, indexedRows, indexedText, setSavedPosition, withStorage } = backend;
 
   test("interrupted lexical catch-up resumes after the pages already written", {
     concurrency: false,
@@ -175,6 +187,60 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.ok(seen.length > 0, "the hook must observe the attempt");
       assert.ok(seen.every((n) => n >= before), `indexed hits dropped during the attempt: ${seen.join(",")}`);
       assert.ok((await hitsFor(watched)) >= before);
+    });
+  });
+
+  test("catch-up re-indexes an edited record and removes a deleted one", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await ingestOne("k1", "edited subject");
+      await ingestOne("k2", "", "delete");
+      const catchUp = await reconcileCounting();
+      assert.equal(catchUp.outcome, "converged");
+      assert.equal(catchUp.pages, 1);
+      assert.deepEqual(await indexedText("k1"), ["edited subject"]);
+      assert.deepEqual(await indexedText("k2"), []);
+      assert.deepEqual(await indexedText("k3"), ["subject 3"]);
+    });
+  });
+
+  test("a stream indexed before positions existed is rebuilt once, then caught up by position", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    const existing = PAGE * 3;
+    await withStorage(async () => {
+      await ingest(0, existing);
+      assert.equal((await reconcileCounting()).pages, 3);
+      await setSavedPosition(null);
+      await ingest(existing, existing + 2);
+      const upgraded = await reconcileCounting();
+      assert.equal(upgraded.outcome, "converged");
+      assert.equal(upgraded.pages, 4, "no saved position: one full pass");
+      await ingest(existing + 2, existing + 4);
+      const next = await reconcileCounting();
+      assert.equal(next.pages, 1, "the full pass saved the position; the next catch-up reads the new records only");
+      assert.equal(await indexedRows(), existing + 4);
+    });
+  });
+
+  test("a saved position ahead of the stream (the stream was reset) is rebuilt, not trusted", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 20);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await setSavedPosition(1_000_000);
+      await ingestOne("k20", "subject 20");
+      const rebuilt = await reconcileCounting();
+      assert.equal(rebuilt.outcome, "converged");
+      assert.equal(await indexedRows(), 21);
+      assert.equal(rebuilt.pages, 1);
     });
   });
 }

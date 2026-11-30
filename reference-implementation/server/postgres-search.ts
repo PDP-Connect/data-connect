@@ -361,7 +361,6 @@ export async function postgresLexicalIndexPrunePageWithClient(
        AND r.stream = $2
        AND r.record_key = p.record_key
        AND r.version = p.version
-       AND r.deleted = FALSE
        AND NOT EXISTS (
          SELECT 1 FROM unnest($5::text[], $6::text[]) AS e(record_key, field)
          WHERE e.record_key = l.record_key AND e.field = l.field
@@ -413,7 +412,7 @@ export async function postgresLexicalMetaGetFingerprint({
   stream,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>) {
   const result = await postgresQuery(
-    "SELECT fields_fingerprint FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2",
+    "SELECT fields_fingerprint, indexed_through_version::text AS indexed_through_version FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = $2",
     [connectorInstanceId, stream]
   );
   return result.rows[0] || null;
@@ -456,6 +455,47 @@ export async function postgresLexicalMetaUpsertFingerprintWithClient(
        fields_fingerprint = EXCLUDED.fields_fingerprint,
        updated_at = EXCLUDED.updated_at`,
     [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt]
+  );
+}
+
+/** A full pass starts: publish the fingerprint and restart the saved position at 0. */
+export async function postgresLexicalMetaBeginPassWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorId,
+    connectorInstanceId,
+    stream,
+    fieldsFingerprint,
+    updatedAt,
+  }: ConnectorStreamScope & { connectorInstanceId: string; fieldsFingerprint: string; updatedAt: string }
+): Promise<void> {
+  await client.query(
+    `INSERT INTO lexical_search_meta(connector_id, connector_instance_id, stream, fields_fingerprint, updated_at, indexed_through_version)
+     VALUES($1, $2, $3, $4, $5, 0)
+     ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
+       connector_id = EXCLUDED.connector_id,
+       fields_fingerprint = EXCLUDED.fields_fingerprint,
+       updated_at = EXCLUDED.updated_at,
+       indexed_through_version = 0`,
+    [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt]
+  );
+}
+
+/** Save the position in the same transaction as the page's index write. */
+export async function postgresLexicalMetaAdvancePositionWithClient(
+  client: PostgresTransactionClient,
+  {
+    connectorInstanceId,
+    stream,
+    throughVersion,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { throughVersion: number }
+): Promise<void> {
+  await client.query(
+    `UPDATE lexical_search_meta
+        SET indexed_through_version = $3
+      WHERE connector_instance_id = $1 AND stream = $2
+        AND (indexed_through_version IS NULL OR indexed_through_version < $3)`,
+    [connectorInstanceId, stream, throughVersion]
   );
 }
 
@@ -565,6 +605,38 @@ export async function postgresLexicalLiveRecordKeys({
     [connectorInstanceId, stream, recordKeys]
   );
   return new Set(result.rows.map((row) => row.record_key));
+}
+
+/** The newest change number of a stream (live or deleted); 0 when it has no records. */
+export async function postgresLexicalRecordsMaxVersion({
+  connectorInstanceId,
+  stream,
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">>): Promise<number> {
+  const result = await postgresQuery<{ max_version: string }>(
+    "SELECT COALESCE(MAX(version), 0)::text AS max_version FROM records WHERE connector_instance_id = $1 AND stream = $2",
+    [connectorInstanceId, stream]
+  );
+  return Number(result.rows[0]?.max_version ?? 0);
+}
+
+/** One page of records changed after `afterVersion` (tombstones included), in change order. */
+export async function postgresLexicalRecordsPageAfterVersion({
+  connectorInstanceId,
+  stream,
+  afterVersion,
+  limit,
+}: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { afterVersion: number; limit: number }) {
+  const result = await postgresQuery(
+    `SELECT id, record_key, record_json::text AS record_json, version, deleted
+     FROM records
+     WHERE connector_instance_id = $1
+       AND stream = $2
+       AND version > $3
+     ORDER BY version ASC
+     LIMIT $4`,
+    [connectorInstanceId, stream, afterVersion, limit]
+  );
+  return result.rows;
 }
 
 export async function postgresLexicalRecordsPageNonDeleted({

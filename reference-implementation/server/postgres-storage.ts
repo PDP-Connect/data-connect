@@ -3433,8 +3433,10 @@ async function bootstrapPostgresSchemaOnce({
         stream TEXT NOT NULL,
         fields_fingerprint TEXT NOT NULL,
         updated_at TEXT NOT NULL,
+        indexed_through_version BIGINT,
         PRIMARY KEY(connector_instance_id, stream)
       );
+      ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
 
       CREATE TABLE IF NOT EXISTS semantic_search_blob (
         connector_id TEXT NOT NULL,

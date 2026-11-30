@@ -490,6 +490,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexPageByRecordKeysAfterRowid: ReadManyQuery;
   readonly searchIndexRowByIdentity: ReadOneQuery;
   readonly searchIndexRowsByRecordKeys: ReadManyQuery;
+  readonly searchMetaAdvancePosition: MutationQuery;
+  readonly searchMetaBeginPass: MutationQuery;
   readonly searchMetaDeleteByStream: MutationQuery;
   // Lexical retrieval — backfill drift detection metadata.
   readonly searchMetaExistsByStream: ReadOneQuery;
@@ -500,6 +502,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchRecordsCountNonDeleted: ReadOneQuery;
   // Lexical retrieval — record paging for backfill scans + counts.
   readonly searchRecordsLiveKeysByRecordKeys: ReadManyQuery;
+  readonly searchRecordsMaxVersion: ReadOneQuery;
+  readonly searchRecordsPageAfterVersion: ReadManyQuery;
   readonly searchRecordsPageNonDeleted: ReadManyQuery;
   readonly searchSemanticBlobCountAll: ReadOneQuery;
   readonly searchSemanticBlobCountByScope: ReadOneQuery;
@@ -1008,6 +1012,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchIndexDeleteByStream",
     "searchIndexCountByStream",
     // Lexical retrieval — backfill drift detection metadata.
+    "searchMetaAdvancePosition",
+    "searchMetaBeginPass",
     "searchMetaExistsByStream",
     "searchMetaDeleteByStream",
     "searchMetaGetFingerprintByStream",
@@ -1015,6 +1021,8 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchMetaListStreamsForConnector",
     // Lexical retrieval — record paging for backfill scans + counts.
     "searchRecordsLiveKeysByRecordKeys",
+    "searchRecordsMaxVersion",
+    "searchRecordsPageAfterVersion",
     "searchRecordsPageNonDeleted",
     "searchRecordsCountNonDeleted",
     "searchRecordsCountIndexableTextValues",

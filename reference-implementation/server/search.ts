@@ -65,7 +65,6 @@ import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
   postgresLexicalCandidateLimit,
-  postgresLexicalCountIndexableTextValues,
   postgresLexicalIndexCountByStream,
   postgresLexicalIndexDelete,
   postgresLexicalIndexDeleteByConnectorStream,
@@ -78,12 +77,16 @@ import {
   postgresLexicalIndexPublishWithClient,
   postgresLexicalIndexRowsForKeys,
   postgresLexicalLiveRecordKeys,
+  postgresLexicalMetaAdvancePositionWithClient,
+  postgresLexicalMetaBeginPassWithClient,
   postgresLexicalMetaGetFingerprint,
   postgresLexicalMetaListStreamsForConnector,
   postgresLexicalMetaUpsertFingerprint,
   postgresLexicalMetaUpsertFingerprintWithClient,
   postgresLexicalRecordsCountNonDeleted,
+  postgresLexicalRecordsMaxVersion,
   postgresLexicalRecordsPageNonDeleted,
+  postgresLexicalRecordsPageAfterVersion,
   postgresLexicalSearch,
 } from "./postgres-search.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
@@ -95,13 +98,11 @@ import {
 } from "./postgres-storage.ts";
 import { compileRequestFilters, passesGrantRecordConstraints, passesRequestFilters } from "./record-filters.ts";
 import { mapSearchFanout } from "./search-fanout.ts";
-import { sqliteCountIndexableTextValues } from "./search-index-counts.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
 
 type JsonObject = Record<string, unknown>;
-type SqlBindValue = string | number | bigint | null | Uint8Array;
 const FTS_TERM_SEPARATOR = /\s+/;
 interface LexicalManifestStream {
   name: string;
@@ -124,6 +125,7 @@ interface LexicalGrantStream {
 }
 type LexicalGrant = Omit<SearchLexicalGrant, "streams"> & { streams?: LexicalGrantStream[] };
 interface LexicalRecordRow {
+  deleted?: boolean | number;
   id: number | string;
   record_json?: string | null;
   record_key: string;
@@ -172,6 +174,8 @@ interface LexicalPostgresQueryResult {
 }
 interface LexicalMetaRow {
   fields_fingerprint?: string | null;
+  /** records.version the index is complete through; null/absent: no position saved yet. */
+  indexed_through_version?: number | string | null;
   [key: string]: unknown;
 }
 interface LexicalSnapshotRow {
@@ -368,9 +372,9 @@ interface LexicalBackfillOptions {
   orphanStreamCleanup?: boolean;
   signal?: AbortSignal | null;
   /**
-   * Explicit repair mode (search-index reconcile only): compare exact canonical
-   * and indexed content on both backends instead of relying on row counts.
-   * Default false so startup/registration backfills keep the cheap count check.
+   * Explicit repair mode (search-index reconcile only): when no record changed
+   * after the stream's saved position, compare exact canonical and indexed
+   * content on both backends to find drift no catch-up can see. Default false.
    */
   verifyContent?: boolean;
 }
@@ -877,19 +881,27 @@ async function rebuildLexicalFetchRecordsPage(
   {
     resolvedConnectorInstanceId,
     stream,
-    lastId,
+    afterVersion,
     limit,
-  }: { resolvedConnectorInstanceId: string; stream: string; lastId: number; limit: number }
+  }: { resolvedConnectorInstanceId: string; stream: string; afterVersion: number; limit: number }
 ): Promise<readonly LexicalRecordRow[]> {
   return usePostgres
-    ? ((await postgresLexicalRecordsPageNonDeleted({
-        afterId: lastId,
+    ? ((await postgresLexicalRecordsPageAfterVersion({
+        afterVersion,
         connectorInstanceId: resolvedConnectorInstanceId,
         limit,
         stream,
       })) as unknown as readonly LexicalRecordRow[])
-    : (getMany(referenceQueries.searchRecordsPageNonDeleted, [resolvedConnectorInstanceId, stream, lastId], { limit })
-        .rows as unknown as readonly LexicalRecordRow[]);
+    : (getMany(referenceQueries.searchRecordsPageAfterVersion, [resolvedConnectorInstanceId, stream, afterVersion], {
+        limit,
+      }).rows as unknown as readonly LexicalRecordRow[]);
+}
+
+async function lexicalRecordsMaxVersion(connectorInstanceId: string, stream: string): Promise<number> {
+  if (isPostgresStorageBackend()) {
+    return await postgresLexicalRecordsMaxVersion({ connectorInstanceId, stream });
+  }
+  return Number(getOne<{ max_version: number }>(referenceQueries.searchRecordsMaxVersion, [connectorInstanceId, stream])?.max_version ?? 0);
 }
 
 function writeSqliteLexicalPage({
@@ -898,12 +910,14 @@ function writeSqliteLexicalPage({
   stream,
   entries,
   pageRows,
+  throughVersion,
 }: {
   connectorId: string;
   connectorInstanceId: string;
   stream: string;
   entries: readonly LexicalIndexEntry[];
   pageRows: readonly LexicalRecordRow[];
+  throughVersion: number;
 }): void {
   transaction(() => {
     const keys = [...new Set(pageRows.map((row) => row.record_key))];
@@ -937,6 +951,8 @@ function writeSqliteLexicalPage({
       afterRowId = existing.at(-1)?.rowid ?? afterRowId;
     }
     insertMissingSqliteLexicalRows({ connectorId, connectorInstanceId, currentByKey, entries, kept, stream });
+    // Same transaction as the page's index write: the saved position never runs ahead of the index.
+    exec(referenceQueries.searchMetaAdvancePosition, [throughVersion, connectorInstanceId, stream, throughVersion]);
   });
 }
 
@@ -952,7 +968,7 @@ function preserveMatchingSqliteLexicalRows(
     const pair = JSON.stringify([row.record_key, row.field]);
     const pageRow = pageRows.get(row.record_key);
     const current = currentByKey.get(row.record_key);
-    if (!(pageRow && current) || current.deleted || current.version !== Number(pageRow.version)) {
+    if (!(pageRow && current) || current.version !== Number(pageRow.version)) {
       continue;
     }
     if (expected.get(pair) === row.text && !kept.has(pair)) {
@@ -1012,6 +1028,7 @@ function insertMissingSqliteLexicalRows({
  * @returns {{
  *   entries: Array<{recordKey: string, field: string, text: string}>,
  *   lastId: number,
+ *   lastVersion: number,
  *   scannedRecords: number,
  *   indexEntries: number,
  * }}
@@ -1019,14 +1036,26 @@ function insertMissingSqliteLexicalRows({
 function parseLexicalIndexRecordsPage(
   rows: readonly LexicalRecordRow[],
   declaredFields: readonly string[]
-): { entries: LexicalIndexEntry[]; indexEntries: number; lastId: number; scannedRecords: number } {
+): {
+  entries: LexicalIndexEntry[];
+  indexEntries: number;
+  lastId: number;
+  lastVersion: number;
+  scannedRecords: number;
+} {
   let lastId = 0;
+  let lastVersion = 0;
   let scannedRecords = 0;
   const entries: LexicalIndexEntry[] = [];
 
   for (const row of rows) {
     lastId = Number(row.id);
+    lastVersion = Number(row.version);
     scannedRecords += 1;
+    // A tombstone contributes no index rows; the page writer removes the record's old ones.
+    if (row.deleted === true || row.deleted === 1) {
+      continue;
+    }
     let data: JsonObject | null;
     try {
       data = row.record_json ? JSON.parse(row.record_json) : null;
@@ -1045,7 +1074,7 @@ function parseLexicalIndexRecordsPage(
     }
   }
 
-  return { entries, indexEntries: entries.length, lastId, scannedRecords };
+  return { entries, indexEntries: entries.length, lastId, lastVersion, scannedRecords };
 }
 
 async function pruneStaleSqliteLexicalRows(
@@ -1165,13 +1194,23 @@ function isSqliteLexicalRowCanonical(
   }
 }
 
-function rebuildLexicalIndexForStream({
+/**
+ * Index every record of a stream that changed after `fromVersion` (records.version
+ * is the stream-wide change sequence; deletes are tombstones), one page at a
+ * time. Each page saves its version as the stream's position in the same
+ * transaction as its index write, so an interrupted attempt continues from the
+ * last finished page. `pruneOrphans` (a full pass, or repair mode) also drops index rows whose
+ * record is gone without a tombstone.
+ */
+function indexLexicalChangesForStream({
   connectorId,
   mStream,
   connectorInstanceId,
   generation,
   stream,
   declaredFields,
+  fromVersion,
+  pruneOrphans,
   recordsToScan = null,
   progressJob = null,
   signal = null,
@@ -1182,6 +1221,8 @@ function rebuildLexicalIndexForStream({
   generation: number;
   stream: string;
   declaredFields: readonly string[];
+  fromVersion: number;
+  pruneOrphans: boolean;
   recordsToScan?: number | null;
   progressJob?: LexicalBackfillJob | null;
   signal?: AbortSignal | null;
@@ -1224,7 +1265,7 @@ function rebuildLexicalIndexForStream({
   const PAGE = usePostgres
     ? CONTENT_CHECK_PAGE
     : Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(fields.length, 1))));
-  async function rebuildPage(lastId: number, scanned: number, indexed: number): Promise<number> {
+  async function rebuildPage(afterVersion: number, scanned: number, indexed: number): Promise<number> {
     // Cancellation hook: signaled when the CLI is shutting down so the
     // backfill releases the WAL writer before `closeDb()` runs. Checked
     // between page transactions only — interrupting mid-transaction would
@@ -1242,21 +1283,26 @@ function rebuildLexicalIndexForStream({
     // maintainRecordIndexesWithinPermit: "expensive/unlocked compute first
     // ... THEN one short transaction."
     const rows = await rebuildLexicalFetchRecordsPage(usePostgres, {
-      lastId,
+      afterVersion,
       limit: PAGE,
       resolvedConnectorInstanceId,
       stream,
     });
     if (rows.length === 0) {
-      await pruneStaleRows();
+      if (pruneOrphans) {
+        await pruneStaleRows();
+      }
       return indexed;
     }
     await maybeLexicalBackfillPhaseForTest("after-page-fetch", {
       connectorInstanceId: resolvedConnectorInstanceId,
       stream,
     });
-    const { entries, indexEntries, lastId: pageLastId, scannedRecords } = parseLexicalIndexRecordsPage(rows, fields);
-    const nextLastId = pageLastId;
+    // A full pass ends by pruning every index row whose record is not live, so
+    // it skips tombstones; a catch-up has no such prune and removes them here.
+    const pageRows = pruneOrphans ? rows.filter((row) => !(row.deleted === true || row.deleted === 1)) : rows;
+    const { entries, indexEntries, scannedRecords } = parseLexicalIndexRecordsPage(pageRows, fields);
+    const nextVersion = Number(rows.at(-1)?.version);
     const nextScanned = scanned + scannedRecords;
     let nextIndexed = indexed;
     // Validate the declaration and current record versions in the same
@@ -1271,8 +1317,9 @@ function rebuildLexicalIndexForStream({
           connectorId,
           connectorInstanceId: resolvedConnectorInstanceId,
           entries,
-          pageRows: rows,
+          pageRows,
           stream,
+          throughVersion: nextVersion,
         }),
       async (client) => {
         await postgresLexicalIndexInsertManyWithClient(client, {
@@ -1284,8 +1331,13 @@ function rebuildLexicalIndexForStream({
         await postgresLexicalIndexPrunePageWithClient(client, {
           connectorInstanceId: resolvedConnectorInstanceId,
           entries,
-          pageRecords: rows.map((row) => ({ recordKey: row.record_key, version: Number(row.version) })),
+          pageRecords: pageRows.map((row) => ({ recordKey: row.record_key, version: Number(row.version) })),
           stream,
+        });
+        await postgresLexicalMetaAdvancePositionWithClient(client, {
+          connectorInstanceId: resolvedConnectorInstanceId,
+          stream,
+          throughVersion: nextVersion,
         });
       }
     );
@@ -1303,12 +1355,14 @@ function rebuildLexicalIndexForStream({
     }
     await yieldImmediate();
     if (rows.length < PAGE) {
-      await pruneStaleRows();
+      if (pruneOrphans) {
+        await pruneStaleRows();
+      }
       return nextIndexed;
     }
-    return rebuildPage(nextLastId, nextScanned, nextIndexed);
+    return rebuildPage(nextVersion, nextScanned, nextIndexed);
   }
-  return rebuildPage(0, 0, 0);
+  return rebuildPage(fromVersion, 0, 0);
 }
 
 /**
@@ -1326,35 +1380,6 @@ function fingerprintLexicalFields(declaredFields: readonly string[]): string {
   const unique = Array.from(new Set(declaredFields));
   unique.sort();
   return JSON.stringify(unique);
-}
-
-function jsonPathForTopLevelField(field: string): string {
-  return `$."${String(field).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
-async function countIndexableTextValues({
-  connectorInstanceId,
-  stream,
-  declaredFields,
-}: {
-  connectorInstanceId: string;
-  stream: string;
-  declaredFields: readonly string[];
-}): Promise<number> {
-  if (isPostgresStorageBackend()) {
-    return await postgresLexicalCountIndexableTextValues({
-      connectorInstanceId,
-      declaredFields,
-      stream,
-    });
-  }
-  return sqliteCountIndexableTextValues({
-    connectorInstanceId,
-    declaredFields,
-    iterateDynamicSql: (sql, params) => iterateDynamicSqlAcknowledged<JsonObject>(sql, params as SqlBindValue[]),
-    jsonPathForField: jsonPathForTopLevelField,
-    stream,
-  });
 }
 
 async function lexicalMetaGetFingerprint({
@@ -1636,21 +1661,20 @@ async function indexRowsAllCanonical({
  *   - registerConnector (polyfill mode: backfills the connector being
  *     registered or updated)
  *
- * Drift detection has two independent signals:
+ * Catching up is positional. Each (instance, stream) saves, in
+ * lexical_search_meta.indexed_through_version, the records.version its index is
+ * complete through (written in the same transaction as each page's index
+ * write). records.version is the stream-wide change sequence, so a catch-up
+ * reads only records changed after it; deletes arrive as tombstones. A full
+ * pass from the first record runs only when
  *
- *   1. Field-set fingerprint mismatch (authoritative). Per (connector_id,
- *      stream) we persist a sorted-JSON fingerprint of the declared
- *      lexical_fields set in lexical_search_meta after every rebuild. If
- *      the current declaration differs from the persisted one, we rebuild
- *      unconditionally. This is what catches same-cardinality field-set
- *      changes such as ['title'] -> ['selftext']: the row-count heuristic
- *      alone would skip that case because stale title rows satisfy the
- *      count band, missing all selftext-only historical hits.
+ *   1. the declared lexical_fields fingerprint changed (an in-place rebuild;
+ *      the live index cannot be built beside, so status says "rebuilding"),
+ *   2. no position was saved yet (a stream indexed before positions existed),
+ *   3. the saved position is ahead of the stream's newest version (reset), or
+ *   4. repair mode (reconcile) finds content drift while nothing new arrived.
  *
- *   2. Exact row-count guard (secondary). For streams whose fingerprint already
- *      matches, the current index row count must equal the number of non-empty
- *      declared text values in storage. Any mismatch means the index is stale or
- *      partial and is rebuilt.
+ * Row counts are not evidence: they say nothing while ingest runs.
  *
  * Streams that previously participated but no longer declare
  * lexical_fields are also handled here: their stale index rows and meta
@@ -1728,106 +1752,86 @@ async function backfillLexicalStream({
   const fingerprintRow = await lexicalMetaGetFingerprint({ connectorInstanceId, stream });
   const persistedFingerprint = fingerprintRow?.fields_fingerprint ?? null;
   const fingerprintChanged = persistedFingerprint !== newFingerprint;
+  const savedPosition =
+    fingerprintRow?.indexed_through_version === null || fingerprintRow?.indexed_through_version === undefined
+      ? null
+      : Number(fingerprintRow.indexed_through_version);
 
-  let needsRebuild = fingerprintChanged;
-  let recordCount = 0;
-  let indexCount = 0;
-  let expectedIndexRows = 0;
-
-  if (!needsRebuild && verifyContent) {
-    // Repair mode: counts cannot see same-count wrong value/key drift. Compare
-    // canonical and index rows in bounded keyset pages (reads only); a clean
-    // stream writes nothing (the rebuild below never runs).
-    needsRebuild = !(await lexicalContentInSync({
-      connectorInstanceId,
-      declaredFields: Array.from(new Set(declaredFields)),
-      stream,
-    }));
-  } else if (!needsRebuild) {
-    // Fingerprint matches — use exact non-empty text counts only to
-    // distinguish a complete index from an unbuilt or partially-built one.
-    // A loose non-zero heuristic lets historical records remain invisible
-    // after a manifest/schema change or interrupted startup backfill.
-    recordCount = await lexicalRecordsCountNonDeleted({ connectorInstanceId, stream });
-    indexCount = await lexicalIndexCountByStream({ connectorInstanceId, stream });
-    expectedIndexRows = await countIndexableTextValues({
-      connectorInstanceId,
-      declaredFields: Array.from(new Set(declaredFields)),
-      stream,
-    });
-
-    const maxIndexRows = recordCount * declaredFields.length;
-    const inSync = indexCount === expectedIndexRows && indexCount <= maxIndexRows;
-    needsRebuild = !inSync;
+  // Catching up reads only what changed after the saved position. A full pass
+  // (from the first record) is needed only when no position was saved yet
+  // (a stream indexed before positions existed, or a new one), when the field
+  // set changed, when the saved position is ahead of the stream's newest
+  // version (the stream was reset), or in explicit repair mode when the
+  // content disagrees. A row count is no evidence either way while ingest runs.
+  const declaredUnique = Array.from(new Set(declaredFields));
+  const newestVersion = await lexicalRecordsMaxVersion(connectorInstanceId, stream);
+  let fullPass = fingerprintChanged || savedPosition === null || savedPosition > newestVersion;
+  // Repair mode compares exact content, but only when nothing new arrived: a
+  // scope that is dirty while no record changed after the saved position is
+  // suspect for drift that no catch-up can see (an index row lost or altered).
+  // New records are caught up by position, never by a whole-stream pass.
+  if (!fullPass && verifyContent && savedPosition === newestVersion) {
+    fullPass = !(await lexicalContentInSync({ connectorInstanceId, declaredFields: declaredUnique, stream }));
   }
-
-  if (!needsRebuild) {
+  if (!(fullPass || (savedPosition !== null && savedPosition < newestVersion))) {
     return progressJob;
   }
-  if (recordCount === 0) {
-    recordCount = await lexicalRecordsCountNonDeleted({ connectorInstanceId, stream });
-  }
+
+  const recordCount = fullPass ? await lexicalRecordsCountNonDeleted({ connectorInstanceId, stream }) : null;
   progressJob = updateLexicalBackfillJob(progressJob, {
     indexedRows: 0,
-    phase: "rebuilding",
+    phase: fullPass ? "rebuilding" : "catching-up",
     recordsScanned: 0,
     recordsTotal: recordCount,
     stream,
   });
 
-  if (fingerprintChanged) {
+  if (fullPass) {
     log(
-      `[PDPP] Lexical index field-set change for ${connectorId} stream='${stream}' ` +
-        `(was=${persistedFingerprint ?? "null"}, now=${newFingerprint}) — rebuilding`
+      fingerprintChanged
+        ? `[PDPP] Lexical index field-set change for ${connectorId} stream='${stream}' ` +
+            `(was=${persistedFingerprint ?? "null"}, now=${newFingerprint}) — rebuilding`
+        : `[PDPP] Lexical index for ${connectorId} stream='${stream}' has no usable saved position ` +
+            `(saved=${savedPosition ?? "none"}, newest=${newestVersion}) — rebuilding once`
     );
-  } else {
-    log(
-      `[PDPP] Lexical index drift for ${connectorId} stream='${stream}' ` +
-        `(records=${recordCount}, index=${indexCount}, expected=${expectedIndexRows}) — rebuilding`
+    await maybeLexicalBackfillPhaseForTest("before-meta-publication", { connectorInstanceId, stream });
+    const updatedAt = new Date().toISOString();
+    await withLexicalBackfillWrite(
+      connectorId,
+      connectorInstanceId,
+      generation,
+      mStream,
+      () => {
+        exec(referenceQueries.searchMetaBeginPass, [connectorId, connectorInstanceId, stream, newFingerprint, updatedAt]);
+      },
+      (client) =>
+        postgresLexicalMetaBeginPassWithClient(client, {
+          connectorId,
+          connectorInstanceId,
+          fieldsFingerprint: newFingerprint,
+          stream,
+          updatedAt,
+        })
     );
   }
 
-  const indexedRows = await rebuildLexicalIndexForStream({
+  const indexedRows = await indexLexicalChangesForStream({
     connectorId,
     connectorInstanceId,
     declaredFields,
+    fromVersion: fullPass ? 0 : (savedPosition ?? 0),
     generation,
     mStream,
     progressJob,
+    // Repair mode also drops index rows whose record is gone, by id (no record parsing, no writes when clean).
+    pruneOrphans: fullPass || verifyContent,
     recordsToScan: recordCount,
     signal,
     stream,
   });
   log(
-    `[PDPP] Lexical index rebuild completed for ${connectorId} stream='${stream}' ` +
-      `(records=${recordCount}, indexed_rows=${indexedRows})`
-  );
-
-  // Publication must validate the declaration again after the last page.
-  await maybeLexicalBackfillPhaseForTest("before-meta-publication", { connectorInstanceId, stream });
-  const updatedAt = new Date().toISOString();
-  await withLexicalBackfillWrite(
-    connectorId,
-    connectorInstanceId,
-    generation,
-    mStream,
-    () => {
-      exec(referenceQueries.searchMetaUpsertFingerprint, [
-        connectorId,
-        connectorInstanceId,
-        stream,
-        newFingerprint,
-        updatedAt,
-      ]);
-    },
-    (client) =>
-      postgresLexicalMetaUpsertFingerprintWithClient(client, {
-        connectorId,
-        connectorInstanceId,
-        fieldsFingerprint: newFingerprint,
-        stream,
-        updatedAt,
-      })
+    `[PDPP] Lexical index ${fullPass ? "rebuild" : "catch-up"} completed for ${connectorId} stream='${stream}' ` +
+      `(indexed_rows=${indexedRows})`
   );
   return progressJob;
 }
