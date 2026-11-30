@@ -44,32 +44,51 @@ const NOT_ATTEMPTED_TEXT: Record<NotAttemptedReason, string> = {
     "attempt bound together with the tests that exercise it",
 }
 
-const isCount = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 0
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0
 
-const hasCounts = (value: unknown, keys: readonly string[]): boolean =>
+/** A record with exactly these keys, each a count. Extra keys are refused: the packet is hashed whole. */
+const hasExactCounts = (value: unknown, keys: readonly string[]): value is Record<string, number> =>
   typeof value === "object" &&
   value !== null &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === keys.length &&
   keys.every((key) => isCount((value as Record<string, unknown>)[key]))
+
+const NOT_ATTEMPTED_KEYS = ["kind", "reason", "bound", "files", "changedLines", "tests"]
 
 /**
  * Whether a parsed JSON value has the shape of {@link NotAttempted}: a reason this
- * program can say in words, and every count the sentence prints. An intent is read
- * from a file, so the type alone vouches for nothing.
+ * program can say in words, every count the sentence prints, and counts that agree
+ * with that reason. An intent is read from a file, so the type alone vouches for
+ * nothing, and an intact digest only proves the bytes were not edited afterwards.
  */
 export function isNotAttempted(value: unknown): value is NotAttempted {
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false
   }
   const record = value as Record<string, unknown>
-  return (
-    record.kind === "not_attempted" &&
-    typeof record.reason === "string" &&
-    Object.hasOwn(NOT_ATTEMPTED_TEXT, record.reason) &&
-    hasCounts(record.bound, ["maxChangedLines", "maxTests"]) &&
-    hasCounts(record.files, ["total"]) &&
-    hasCounts(record.changedLines, ["total"]) &&
-    hasCounts(record.tests, ["selected", "traced"])
-  )
+  if (
+    Object.keys(record).length !== NOT_ATTEMPTED_KEYS.length ||
+    !NOT_ATTEMPTED_KEYS.every((key) => Object.hasOwn(record, key)) ||
+    record.kind !== "not_attempted" ||
+    typeof record.reason !== "string" ||
+    !Object.hasOwn(NOT_ATTEMPTED_TEXT, record.reason) ||
+    !hasExactCounts(record.bound, ["maxChangedLines", "maxTests"]) ||
+    !hasExactCounts(record.files, ["total"]) ||
+    !hasExactCounts(record.changedLines, ["total"]) ||
+    !hasExactCounts(record.tests, ["selected", "traced"])
+  ) {
+    return false
+  }
+  const { bound, tests } = record as { bound: Record<string, number>; tests: Record<string, number> }
+  // A bound of zero admits no file, so it could never have been the cause of a deferral.
+  if (bound.maxChangedLines < 1 || bound.maxTests < 1 || tests.traced > tests.selected) {
+    return false
+  }
+  // The reason is derived from the traced count (`sampleAttempt`): none traced is
+  // `no_traceable_test`, some traced but none fitting is `no_candidate_fits_bound`.
+  return record.reason === "no_traceable_test" ? tests.traced === 0 : tests.traced > 0
 }
 
 /** The one sentence a reader sees, in the log and in the job summary. */

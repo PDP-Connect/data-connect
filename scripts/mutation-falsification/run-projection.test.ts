@@ -378,12 +378,37 @@ describe("run-projection reads a not_attempted intent only when its shape is sou
     expect(result.stdout).not.toContain("undefined")
   })
 
+  it("still reports Not applicable for a well-formed no_candidate_fits_bound packet", () => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath((c) => {
+        c.reason = "no_candidate_fits_bound"
+        c.tests = { selected: 3, traced: 2 }
+      }),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("Not applicable: tests that exercise")
+  })
+
   const malformed: readonly [string, (completeness: Record<string, unknown>) => void][] = [
     ["no reason", (c) => delete c.reason],
     ["an empty reason", (c) => (c.reason = "")],
     ["an unknown reason", (c) => (c.reason = "because")],
     ["no bound", (c) => delete c.bound],
     ["a non-numeric count", (c) => (c.files = { total: "one" })],
+    [
+      "more traced tests than selected tests",
+      (c) => {
+        c.reason = "no_candidate_fits_bound"
+        c.tests = { selected: 1, traced: 2 }
+      },
+    ],
+    ["traced tests but the reason says none were traceable", (c) => (c.tests = { selected: 2, traced: 1 })],
+    ["no traced tests but the reason says they exist", (c) => (c.reason = "no_candidate_fits_bound")],
+    ["a zero bound", (c) => (c.bound = { maxChangedLines: 20, maxTests: 0 })],
+    ["an extra field", (c) => (c.note = "x")],
+    ["an extra count", (c) => (c.files = { total: 1, extra: 0 })],
   ]
   it.each(malformed)("rejects an intact-digest packet with %s", (_name, edit) => {
     const result = runProjection({
