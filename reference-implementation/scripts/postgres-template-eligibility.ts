@@ -210,6 +210,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Reads progress and dirty rows it seeds itself, not schema bootstrap.
   "test/search-index-health-readout.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
+  "test/search-lexical-catch-up-cost.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
   // Lexical cleanup debt over seeded rows; does not observe schema bootstrap.
