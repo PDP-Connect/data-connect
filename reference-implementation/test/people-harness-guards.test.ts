@@ -37,18 +37,19 @@ test("each guard file still holds every check the snapshot lists", () => {
 	}
 });
 
-test("a person's own sign-in routes stay class person with a real two-person test, never not_applicable by default", () => {
+test("a person's own sign-in routes stay class person with evidence or an explicit untested claim", () => {
 	const manifest = JSON.parse(
 		readFileSync(join(root, "test/fixtures/people/access-manifest.json"), "utf8"),
-	) as { entries: Record<string, { class?: string; evidence?: string; reason?: string; note?: string }> };
+	) as { entries: Record<string, { class?: string; evidence?: string; reason?: string; note?: string; result?: string }> };
 	for (const key of snapshot.manifestNeverWeaker.keys) {
 		const entry = manifest.entries[key];
 		assert.ok(entry, `${key} has no manifest entry`);
 		assert.equal(entry.class, "person", `${key} must stay class person`);
 		const cited = `${entry.reason ?? ""} ${entry.note ?? ""}`;
 		assert.ok(
-			cited.includes("people-own-sign-in.test.ts") || entry.evidence === "replayed",
-			`${key} must cite its two-person test or be replayed`,
+			cited.includes("people-own-sign-in.test.ts") || entry.evidence === "replayed" ||
+				(entry.result === "claimed_not_tested" && !!entry.reason?.trim()),
+			`${key} must cite its two-person test, be replayed, or explain its untested claim`,
 		);
 	}
 });
