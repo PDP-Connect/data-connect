@@ -16,7 +16,10 @@ import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.
 const { Client } = pg;
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const baseUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
-const restoreUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_RESTORE_URL);
+const restoreUrl = dedicatedPostgresTestUrl(
+  process.env.PDPP_TEST_POSTGRES_RESTORE_URL,
+  "PDPP_TEST_POSTGRES_RESTORE_URL"
+);
 const skipReason = baseUrl && restoreUrl ? false : "set dedicated primary and restore URLs";
 
 type SignalResult = { code: number | null; output: string };
