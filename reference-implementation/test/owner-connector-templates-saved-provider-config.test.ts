@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 // Provider-app-config values are sealed at rest through this operator-held key.
@@ -29,21 +30,6 @@ const OWNER_SUBJECT_ID = "owner_local";
 // Local development owner session with no password set: the empty cookie
 // header is the open session, exactly as the other owner-session tests use it.
 const OPEN_SESSION_COOKIE = "";
-
-type TestServer = Awaited<ReturnType<typeof startServerUntyped>> & {
-  asServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-  rsServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
-};
-
-async function closeServer(server: TestServer): Promise<void> {
-  server.schedulerManager?.stop?.();
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
-}
 
 interface JsonResult {
   body: any;
@@ -120,7 +106,7 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     assert.ok(postgresUrl, "PostgreSQL test profile requires a dedicated database");
   }
 
-  const server = (await startServerUntyped({
+  const server = await startServerUntyped({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
     dbPath: ":memory:",
@@ -131,7 +117,7 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
-  })) as TestServer;
+  });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
 
@@ -176,6 +162,6 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     assert.equal(afterReadiness.state, "ready", JSON.stringify(afterReadiness));
     assert.deepEqual(afterReadiness.blockers, []);
   } finally {
-    await closeServer(server);
+    await closeTestServer(server);
   }
 });
