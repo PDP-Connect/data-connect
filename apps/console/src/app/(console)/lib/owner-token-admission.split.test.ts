@@ -137,13 +137,13 @@ test("split: anonymous request, then authenticated request — the owner is not 
 
 test("split: an anonymous request cannot join an authenticated mint that is in flight", async () => {
   clearOwnerToken();
-  const deviceAuthorizationCalls = () => asCalls().filter((url) => url.endsWith("/oauth/device_authorization")).length;
-  const before = deviceAuthorizationCalls();
+  const ownerBearerCalls = () => asCalls().filter((url) => url.endsWith("/oauth/owner_bearer")).length;
+  const before = ownerBearerCalls();
 
   const owner = asRequest(ownerCookie, () => getOwnerToken());
   // Wait until the owner's mint is really on the wire before the anonymous
   // request arrives, so it would find the shared in-flight promise.
-  while (deviceAuthorizationCalls() === before) {
+  while (ownerBearerCalls() === before) {
     await new Promise((resolve) => setImmediate(resolve));
   }
   const anonymous = asRequest(null, () => getOwnerToken());
@@ -230,4 +230,38 @@ test("split: owner read and mutation through the Server Actions reach the real R
   const after = await asRequest(ownerCookie, () => loadAppConfigAction());
   assert.equal(after.closeToTray, initial.closeToTray);
   assert.equal(after.startMinimized, !initial.startMinimized);
+});
+
+test("split: a 2xx answer without a usable access_token fails the mint and is not cached", async () => {
+  clearOwnerToken();
+  const original = globalThis.fetch;
+  let mintCalls = 0;
+  const isMint = (input: Parameters<typeof fetch>[0]) =>
+    String(input instanceof Request ? input.url : input).endsWith("/oauth/owner_bearer");
+  for (const answer of [{}, { access_token: "" }, { access_token: "   " }, { access_token: "two words" }, { access_token: 5 }]) {
+    globalThis.fetch = (input, init) => {
+      if (!isMint(input)) return original(input, init);
+      mintCalls += 1;
+      return Promise.resolve(Response.json(answer));
+    };
+    try {
+      await assert.rejects(
+        asRequest(ownerCookie, () => getOwnerToken()),
+        /owner_bearer answered without an access_token/
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+  assert.equal(mintCalls, 5, "every bad answer was a fresh mint call, none served from cache");
+  globalThis.fetch = (input, init) => {
+    if (isMint(input)) mintCalls += 1;
+    return original(input, init);
+  };
+  try {
+    assert.ok((await asRequest(ownerCookie, () => getOwnerToken())).length > 0, "the next request mints normally");
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(mintCalls, 6, "the next attempt after the bad answers made a fresh mint call");
 });
