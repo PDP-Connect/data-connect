@@ -5,7 +5,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Exchange } from "./exchange.ts";
-import { createAskHarness, type HarnessOptions } from "./harness.ts";
+import {
+	createAskHarness,
+	DEFAULT_SYSTEM_PROMPT,
+	type HarnessOptions,
+} from "./harness.ts";
 import { createFakeMcp } from "./testing/fake-mcp.ts";
 import { realServerTransport } from "./testing/real-server.ts";
 import {
@@ -673,4 +677,9 @@ test("readTool: reset() discards a result that arrives late; the caller's abort 
 	controller.abort();
 	release?.();
 	assert.deepEqual(await aborted, { status: "discarded" });
+});
+
+test("the instructions say to write dates in words and never print internal ids", () => {
+	assert.match(DEFAULT_SYSTEM_PROMPT, /dates the way a person says them/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /Never write record ids/);
 });

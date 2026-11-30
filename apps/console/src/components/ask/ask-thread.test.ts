@@ -228,6 +228,27 @@ test("what the model writes before a tool call is in the steps, not in the answe
 	await ui.unmount();
 });
 
+test("sending scrolls the new question to the top of the view, and long words may break", async () => {
+	const scrolled: string[] = [];
+	const proto = win.HTMLElement.prototype as unknown as {
+		scrollIntoView?: (options?: ScrollIntoViewOptions) => void;
+	};
+	proto.scrollIntoView = function (this: HTMLElement, options) {
+		scrolled.push(`${this.textContent}|${options?.block}`);
+	};
+	const ui = await mount([{ text: ["One."] }, { text: ["Two."] }]);
+	await ui.type("first question");
+	await ui.click("Send");
+	await ui.settle();
+	await ui.type("second question");
+	await ui.click("Send");
+	await ui.settle();
+	assert.ok(scrolled.some((entry) => entry === "second question|start"));
+	const viewport = ui.container.querySelector("[data-ask-viewport]");
+	assert.match(viewport?.className ?? "", /\[overflow-wrap:anywhere\]/);
+	await ui.unmount();
+});
+
 test("narration, a successful search, then an empty finish keeps the empty notice, the records and Try again, and the narration stays in the steps", async () => {
 	const ui = await mount([
 		{

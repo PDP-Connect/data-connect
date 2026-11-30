@@ -164,7 +164,7 @@ function ThreadBody({
 						Experimental
 					</span>
 				</div>
-				<div className="flex items-center gap-4">
+				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
 					<button
 						className="min-h-11 text-primary text-sm"
@@ -182,8 +182,9 @@ function ThreadBody({
 				className={`flex min-h-0 flex-1 flex-col ${panel ? "hidden" : ""}`}
 			>
 				<ThreadPrimitive.Viewport
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
-					autoScroll
+					autoScroll={false}
+					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 [overflow-wrap:anywhere]"
+					data-ask-viewport=""
 				>
 					<p
 						className="mb-4 text-muted-foreground text-sm"
@@ -207,6 +208,10 @@ function ThreadBody({
 					<ThreadPrimitive.Messages
 						components={messageComponents}
 					/>
+					<AuiIf condition={(s) => !s.thread.isEmpty}>
+						{/* Room below the last answer, so a new question can sit at the top of the view. */}
+						<div aria-hidden="true" className="h-[50dvh] shrink-0" />
+					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}
 				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} />
@@ -223,8 +228,13 @@ function ThreadBody({
 }
 
 function UserMessage() {
+	// A question that has just been sent goes to the top of the view; the answer grows below it.
+	const ref = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		ref.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+	}, []);
 	return (
-		<MessagePrimitive.Root className="mb-5 flex justify-end">
+		<MessagePrimitive.Root className="mb-5 flex justify-end" ref={ref}>
 			<div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3 text-[15px]">
 				<MessagePrimitive.Parts />
 			</div>

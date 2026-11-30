@@ -3,8 +3,9 @@
 
 import { useSyncExternalStore } from "react";
 import type { EngineModelProvider } from "../../lib/ask/engine/index.ts";
+import { ProgressBar } from "./progress-bar.tsx";
+import { gb } from "./size-words.ts";
 
-const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const mb = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
 
 /** Where the weights come from, in words: a Hugging Face repository, or the host of a custom address. */
@@ -52,18 +53,19 @@ export function AskModelPrompt({
 						? "Checking the download"
 						: "Downloading for answers on this device"}
 				</p>
-				<p className="text-muted-foreground">
-					{mb(status.loaded)} of {gb(status.total || entry.sizeBytes)} · Keep
-					this page open
-				</p>
-				<progress
-					aria-label="Download progress"
-					className="w-full"
-					max={100}
-					value={
-						status.total > 0
-							? Math.min(100, Math.floor((status.loaded / status.total) * 100))
-							: 0
+				{checking ? null : (
+					<p className="text-muted-foreground">
+						{mb(status.loaded)} of {gb(entry.sizeBytes)} · Keep this page open
+					</p>
+				)}
+				<ProgressBar
+					label="Download progress"
+					percent={
+						checking || status.total <= 0
+							? checking
+								? 100
+								: 0
+							: (status.loaded / status.total) * 100
 					}
 				/>
 				<div>

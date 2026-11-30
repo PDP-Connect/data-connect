@@ -7,6 +7,8 @@ import type {
 	ModelStatus,
 } from "../../lib/ask/engine/index.ts";
 import { isCustom, type ModelEntry } from "../../lib/ask/engine/models.ts";
+import { ProgressBar } from "./progress-bar.tsx";
+import { gb } from "./size-words.ts";
 
 const VERDICT_WORDS = {
 	"may-be-slow": "May be slow here",
@@ -14,8 +16,6 @@ const VERDICT_WORDS = {
 	"will-not-run": "Will not run here",
 } as const;
 
-const gb = (bytes: number) =>
-	bytes > 0 ? `${(bytes / 1e9).toFixed(2)} GB` : "size unknown";
 /** Where a model comes from: "From LiquidAI on Hugging Face"; a custom address shows its host. */
 const source = (engineModel: string) =>
 	engineModel.startsWith("https://")
@@ -297,16 +297,14 @@ function StatusBlock({
 			return (
 				<div className="space-y-2">
 					<p>
-						{label}: {pct}%
-						{status.kind !== "loading"
-							? ` (${gb(status.loaded)} of ${gb(status.total)})`
+						{status.kind === "verifying" ? label : `${label}: ${pct}%`}
+						{status.kind === "downloading"
+							? ` (${gb(status.loaded)} of ${gb(size)})`
 							: ""}
 					</p>
-					<progress
-						aria-label={label}
-						className="w-full"
-						max={100}
-						value={pct}
+					<ProgressBar
+						label={label}
+						percent={status.kind === "verifying" ? 100 : pct}
 					/>
 					<button
 						className={buttonClass}
