@@ -2960,8 +2960,7 @@ function buildGenericProviderAuthExchanger(
  * has anything for, must still read from the real process environment
  * exactly as it did before this resolver existed). Keyed the way
  * connection-setup-plan.ts's buildDeploymentReadiness reads it
- * (`env[entry.envAlias ?? entry.logicalKey]`). Used only for the initiate
- * route's readiness check, so a Console-configured provider-app-config store
+ * (`env[entry.envAlias ?? entry.logicalKey]`). Used for setup readiness, so a Console-configured provider-app-config store
  * value satisfies deployment readiness exactly as it will win at
  * token-exchange time — DB overrides env, not the other way around, so this
  * resolver must always consult the store even when the env var is already
@@ -8100,6 +8099,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     readinessResolver: ownerConnectorReadinessResolver,
     requireOwner,
     requireToken,
+    resolveDeploymentEnv: resolveProviderAuthDeploymentEnv,
     resolveResource: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitResource),
     uatConnectorAllowlist: parseUatConnectorAllowlist(process.env.PDPP_UAT_CONNECTOR_ALLOWLIST),

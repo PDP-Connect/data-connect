@@ -101,6 +101,7 @@ export interface MountOwnerConnectorTemplatesContext {
   readinessResolver: BrowserEnrollmentReadinessResolver;
   requireOwner: MiddlewareHandler;
   requireToken: MiddlewareHandler;
+  resolveDeploymentEnv: (manifest: ConnectorManifestLike) => Promise<Readonly<Record<string, string | undefined>>>;
   resolveResource: (req: unknown) => string;
   uatConnectorAllowlist?: ReadonlySet<string>;
   uatExposeUnlistedConnectors?: boolean;
@@ -347,7 +348,8 @@ function projectTemplate(
   manifest: ConnectorManifestLike,
   connectionsByConnector: ReadonlyMap<string, readonly ConnectorInstanceRow[]>,
   resource: string,
-  readiness: BrowserEnrollmentReadiness | null
+  readiness: BrowserEnrollmentReadiness | null,
+  deploymentEnv: Readonly<Record<string, string | undefined>>
 ): Record<string, unknown> | null {
   const connectorKey = connectorKeyFromManifest(ctx, manifest);
   if (!connectorKey) {
@@ -358,6 +360,7 @@ function projectTemplate(
     browserEnrollmentRunnable: browserRunnable,
     configuredProviderAuthConnectorKeys: ctx.configuredProviderAuthConnectorKeys ?? [],
     connectorKey,
+    deploymentEnv,
     manifest,
     // Every template is a manifest read from the registry by `collectConnectorTemplates`.
     proofProvenance: "registered_catalog",
@@ -479,15 +482,25 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
           connectionsByConnectorKey(ctx, ownerSubjectId),
         ]);
         const readiness = await readinessByConnectorKey(ctx, templates);
+        const resolved = await Promise.all(
+          templates.map(async (manifest) => ({ deploymentEnv: await ctx.resolveDeploymentEnv(manifest), manifest }))
+        );
         res.json({
-          data: templates
-            .map((manifest) => {
+          data: resolved
+            .map(({ manifest, deploymentEnv }) => {
               // A malformed registered manifest should not blank every other
               // template from an owner agent — same isolation as the read loop
               // in collectConnectorTemplates above.
               try {
                 const key = connectorKeyFromManifest(ctx, manifest);
-                return projectTemplate(ctx, manifest, connections, resource, (key && readiness.get(key)) || null);
+                return projectTemplate(
+                  ctx,
+                  manifest,
+                  connections,
+                  resource,
+                  (key && readiness.get(key)) || null,
+                  deploymentEnv
+                );
               } catch {
                 return null;
               }

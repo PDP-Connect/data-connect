@@ -90,6 +90,7 @@ function mountAndCaptureHandler(manifests: Record<string, unknown>[]): CapturedR
     readinessResolver: { resolve: async () => assert.fail("unexpected readiness read"), resolveMany: async () => [] },
     requireOwner: (...args: unknown[]) => (args[2] as () => void)(),
     requireToken: (...args: unknown[]) => (args[2] as () => void)(),
+    resolveDeploymentEnv: async () => process.env,
     resolveResource: () => "http://localhost",
   });
   assert.ok(captured, "route handler must be captured");
