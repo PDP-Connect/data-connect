@@ -1,3 +1,4 @@
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -228,11 +229,7 @@ export default async function StreamPage({
       // honest state instead of crashing to the segment error boundary.
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title={humanizeFieldLabel(streamName)} trail={[
-              { href: "/sources", label: "Data sources" },
-              { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-              { label: humanizeFieldLabel(streamName) },
-            ]}>
+          <ThingPage title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
               This kind of record is not available for {sourceLabel}.
@@ -314,11 +311,7 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={[
-          { href: "/sources", label: "Data sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel },
-          { label: humanizeFieldLabel(streamName) },
-        ]} intro={
+      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>

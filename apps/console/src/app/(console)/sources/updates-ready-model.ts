@@ -168,7 +168,7 @@ export function readUpdatesReadySafely(read: () => Promise<ConnectorUpdatesRead>
   return readServerData(Promise.resolve().then(read)).then((result) => {
     if (!result.available) return "unavailable" as const;
     const { existingSources, snapshot } = result.data;
-    return existingSources.truncated ? null : buildUpdatesReadyModel(snapshot, existingSources.byConnector);
+    return existingSources.truncated ? "unavailable" : buildUpdatesReadyModel(snapshot, existingSources.byConnector);
   });
 }
 

@@ -11,7 +11,7 @@ test("Explore opens ordinary record rows without a Details fold or boxed chevron
   assert.ok(!source.includes('aria-label="Show filter chips"'));
 });
 
-test("source list uses the shared row and breadcrumb keeps at most two steps", () => {
+test("source list uses the shared row and breadcrumb keeps its full trail", () => {
   assert.ok(read("./sources/sources-view.tsx").includes("<Row href={instance.detailHref}"));
-  assert.ok(read("./components/page-kinds.tsx").includes("items.slice(-2).map"));
+  assert.ok(read("./components/page-kinds.tsx").includes("items.map"));
 });

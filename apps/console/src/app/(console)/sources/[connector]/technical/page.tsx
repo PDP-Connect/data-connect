@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../../components/row.tsx";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
@@ -32,7 +33,7 @@ export default async function SourceTechnicalRoute({
 			<TechnicalPage
 				intro="Ids, logs and measurements for whoever is helping you with a problem."
 				title={`Technical details for ${model.displayName}`}
-				trail={[{ href: "/sources", label: "Data sources" }, { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" }]}
+				trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" })}
 			>
 				<RowGroup>
 					<Row href="/sources/technical/history" name="Data sources technical overview" />

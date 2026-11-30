@@ -41,3 +41,11 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
     }
   });
 }
+
+test("a metadata-document app without its own name keeps the missing-name notice when an operator name is not displayed", () => {
+  const client = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document" };
+  const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: client.client_id, client_name: "Operator-approved name" }] });
+  const display = buildConsentClientDisplay(client, ui, config);
+  assert.notEqual(display.displayName, "Operator-approved name");
+  assert.equal(display.nameNotice, "This app did not provide a name.");
+});

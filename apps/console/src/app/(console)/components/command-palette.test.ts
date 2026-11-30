@@ -239,13 +239,14 @@ test("the jump list keeps one entry for Explore and Data sources, using their me
 
 test("live shell menu uses the requested five destinations and section children", async () => {
   const src = await readFile(RECORDROOM_SHELL_FILE, "utf8");
-  const menu = src.slice(src.indexOf("export const NAV_GROUPS"), src.indexOf("export const NAV_ITEMS"));
+  const nav = await readFile(fileURLToPath(new URL("../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url)), "utf8");
+  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_ITEMS"));
   // DIRECTION.md "The frame and the menu": five primary destinations with named children.
   for (const label of ["Home", "Data sources", "Explore", "Apps", "Settings"]) {
-    assert.match(src, new RegExp(`label:\\s*["']${label}["']`));
+    assert.match(nav, new RegExp(`label:\\s*["']${label}["']`));
   }
   // DIRECTION.md "The frame and the menu": each of the five primary items has a line icon.
-  assert.equal((menu.match(/icon:\s*(?:Home|Database|Compass|AppWindow|Settings2)/g) ?? []).length, 5);
+  assert.equal((menu.match(/icon:\s*["'](?:home|database|compass|apps|settings)["']/g) ?? []).length, 5);
   for (const label of [
     "Sync history",
     "Schedules",
@@ -256,9 +257,9 @@ test("live shell menu uses the requested five destinations and section children"
     "Collectors on your devices",
     "Webhooks",
   ]) {
-    assert.match(src, new RegExp(`label(?::|Before:)\\s*["']${label}["']`));
+    assert.match(nav, new RegExp(`label(?::|Before:)\\s*["']${label}["']`));
   }
-  assert.match(src, APPS_NAV_LINK_RE);
+  assert.match(nav, APPS_NAV_LINK_RE);
   assert.match(src, SHELL_JUMP_BUTTON_RE);
   assert.match(src, SHELL_JUMP_KEY_LABEL_RE);
   assert.match(src, SECTION_CHILDREN_RE);
@@ -269,8 +270,8 @@ test("live shell menu uses the requested five destinations and section children"
 });
 
 test("every current shell address stays in the menu and the jump dialog", async () => {
-  const src = await readFile(RECORDROOM_SHELL_FILE, "utf8");
-  const menu = src.slice(src.indexOf("export const NAV_GROUPS"), src.indexOf("export const NAV_ITEMS"));
+  const nav = await readFile(fileURLToPath(new URL("../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url)), "utf8");
+  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_ITEMS"));
   const commands = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   for (const href of TODAY_MENU_HREFS) {
     // DIRECTION.md "The frame and the menu": keep every current address reachable.

@@ -494,7 +494,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     assert.match(html, /name="approved_source_indexes" value="0" checked form="hosted-ui-batch-per-source-form"/);
     assert.match(
       html,
-      /class="hosted-ui-consent-source-row"[^>]*>[\s\S]*?Choose kinds of records/,
+      /class="hosted-ui-consent-source-row"[^>]*>[\s\S]*?Choose types of data/,
       "each source selection row has its record details folded below it"
     );
     const actionStart = html.indexOf('<div class="hosted-ui-consent-pair">');

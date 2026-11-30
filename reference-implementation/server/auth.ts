@@ -4458,11 +4458,11 @@ function coerceAiTrainingConsent(value: unknown): boolean | null {
   throw err;
 }
 
-function requireReviewedAiTrainingConsent(selection: GrantSelection, aiTrainingConsented: boolean | null): void {
-  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training" && aiTrainingConsented !== true) {
-    const err: AuthError = new Error("Explicit affirmative consent required for ai_training purpose");
+function rejectWithdrawnTrainingPurpose(selection: GrantSelection): void {
+  if (selection.purpose_code === "https://pdpp.dev/purpose/ai_training") {
+    const err: AuthError = new Error("AI training is not supported by this server");
     err.code = "invalid_request";
-    err.param = "ai_training_consented";
+    err.param = "purpose_code";
     throw err;
   }
 }
@@ -7171,6 +7171,16 @@ function narrowResolvedStream(
   return narrowed;
 }
 
+function requiredReviewedStreamNames(selection: GrantSelection, resolved: readonly StreamSelection[]): string[] {
+  const streams = selection.streams ?? [];
+  if (streams.some((stream) => stream.name === "*" && stream.necessity === "required")) {
+    return resolved.map((stream) => stream.name);
+  }
+  // A named type is required unless explicitly optional, matching the review page.
+  const required = streams.filter((stream) => stream.name !== "*" && stream.necessity !== "optional");
+  return required.filter((stream) => isNonEmptyString(stream.name)).map((stream) => stream.name as string);
+}
+
 function narrowResolvedSelectionForSource(
   baselineResolved: StreamSelection[],
   narrowing: Record<string, unknown> | null | undefined,
@@ -7188,7 +7198,7 @@ function narrowResolvedSelectionForSource(
   if (droppedRequired.length > 0) {
     throw bindingError(
       "invalid_request",
-      `Cannot drop required streams for '${sourceLabel}': ${droppedRequired.join(", ")}`
+      "This app requires the kinds of records you left out. Keep them selected, or choose Don’t allow."
     );
   }
   const fieldsNarrowing = isRecord(narrowing.fields) ? narrowing.fields : {};
@@ -7552,7 +7562,8 @@ async function buildReviewedBatchApprovalState(
         baselineStreams,
         isRecord(sourceNarrowing[stagedIndex]) ? sourceNarrowing[stagedIndex] : null,
         sourceBinding.id || `source ${stagedIndex + 1}`,
-        retainedDeclaration
+        retainedDeclaration,
+        requiredReviewedStreamNames(slice.selection, baselineStreams)
       );
       // biome-ignore lint/performance/noAwaitInLoops: Per-source eligibility is intentionally resolved in stable approval order before any package write.
       const resolvedStreams = await resolveSnapshotStreamsForApproval(
@@ -8115,9 +8126,7 @@ async function resolveSingleConsentReviewStreams(
   const sourceNarrowing = opts.sourceNarrowing && typeof opts.sourceNarrowing === "object" ? opts.sourceNarrowing : {};
   requireNumericObjectKeys(sourceNarrowing, "source_narrowing");
   requireApprovedSourceNarrowings(sourceNarrowing, [0]);
-  const requiredStreamNames = (request.selection.streams ?? [])
-    .filter((stream) => stream.necessity !== "optional" && isNonEmptyString(stream.name) && stream.name !== "*")
-    .map((stream) => stream.name as string);
+  const requiredStreamNames = requiredReviewedStreamNames(request.selection, baselineStreams);
   const narrowedStreams = narrowResolvedSelectionForSource(
     baselineStreams,
     isRecord(sourceNarrowing["0"]) ? sourceNarrowing["0"] : null,
@@ -8175,7 +8184,7 @@ export async function getPendingConsent(
       : null;
     if (opts.finalizeReview && opts.subjectId) {
       const aiTrainingConsented = coerceAiTrainingConsent(opts.ai_training_consented);
-      requireReviewedAiTrainingConsent(request.selection, aiTrainingConsented);
+      rejectWithdrawnTrainingPurpose(request.selection);
       const artifact = buildApprovalReviewArtifact({
         aiTrainingConsented,
         client: request.client,
@@ -8302,7 +8311,7 @@ export async function approveGrant(
   // A missing affirmation is a consent-policy rejection, not an internal failure;
   // surface it as a typed PDPP error envelope (status 400, code `invalid_request`)
   // so callers do not see it as a generic 500.
-  requireReviewedAiTrainingConsent(selection, aiTrainingConsented);
+  rejectWithdrawnTrainingPurpose(selection);
 
   const grantId = generateId("grt");
   const issuedAt = nowIso();
