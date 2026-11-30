@@ -53,6 +53,19 @@ test("a client with no matching stream grant gets no manifest field names", () =
   assert.deepEqual(callerReadableFields(clientWithStreamGrant, stream), ["id"]);
 });
 
+test("client unknown-field hints list only granted fields still declared by the stream", () => {
+  const stream = {
+    name: "private_stream",
+    schema: { properties: { id: {}, manifest_only_marker: {} } },
+  };
+  const client = {
+    pdpp_token_kind: "client",
+    grant: { streams: [{ fields: ["id", "removed_from_stream"], name: "private_stream" }] },
+  } as Parameters<typeof callerReadableFields>[0];
+
+  assert.deepEqual(callerReadableFields(client, stream), ["id"]);
+});
+
 test("the list stops at 40 names and says how many more", () => {
   const names = Array.from({ length: 45 }, (_, index) => `f${index}`);
   const hint = readableFieldsHint(names);

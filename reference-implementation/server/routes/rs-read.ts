@@ -113,7 +113,9 @@ export function callerReadableFields(
       ? (tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name) ?? null)
       : null;
   if (tokenInfo.pdpp_token_kind === "client") {
-    return clientReadableFieldNames(streamGrant);
+    const schema = manifestStream?.schema as { properties?: Record<string, unknown> } | undefined;
+    const declaredFields = new Set(Object.keys(schema?.properties ?? {}));
+    return clientReadableFieldNames(streamGrant).filter((field) => declaredFields.has(field));
   }
   return readableFieldNames(manifestStream, streamGrant);
 }
