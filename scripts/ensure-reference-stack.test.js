@@ -96,6 +96,7 @@ function fixtureRoot() {
     "vec\n"
   )
   mkdirSync(join(root, "scripts"), { recursive: true })
+  writeFileSync(join(root, "package.json"), '{"dependencies":{}}\n')
   writeFileSync(join(root, "scripts", "ensure-reference-stack.js"), "// recipe v1\n")
   writeFileSync(join(root, "scripts", "is-main-module.js"), "// helper v1\n")
   writeFileSync(join(root, "scripts", "stage-generations.js"), "// helper v1\n")
@@ -165,7 +166,15 @@ function tauriHookFixture() {
         : "so"
   writeFileSync(
     fakeNpm,
-    `import { mkdirSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n}\n`
+    `import { mkdirSync, readFileSync, writeFileSync } from "node:fs"\nimport { join } from "node:path"\n\nif (process.argv[2] === "install") {\n  const files = [\n    ["node_modules/tsx/package.json", "{}\\n"],\n    ["node_modules/patchright/package.json", "{}\\n"],\n    ["node_modules/@ngrok/ngrok/package.json", '{"name": "@ngrok/ngrok", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok/fixture.node", "inert fixture"],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/package.json", '{"name": "@ngrok/ngrok-linux-x64-gnu", "version": "1.7.0", "main": "fixture.node"}'],\n    ["node_modules/@ngrok/ngrok-linux-x64-gnu/fixture.node", "inert fixture"],\n    ["node_modules/better-sqlite3/build/Release/better_sqlite3.node", "sqlite\\n"],\n    ["node_modules/sqlite-vec/build/Release/vec0.${nativeExtension}", "vec\\n"],\n  ]\n  for (const [path, content] of files) {\n    const filePath = join(process.cwd(), path)\n    mkdirSync(join(filePath, ".."), { recursive: true })\n    writeFileSync(filePath, content)\n  }\n  const { dependencies } = JSON.parse(readFileSync("package.json", "utf8"))
+  for (const [name, specifier] of Object.entries(dependencies)) {
+    if (!specifier.startsWith("file:vendor-packages/")) continue
+    const packageRoot = join(process.cwd(), "node_modules", name)
+    mkdirSync(packageRoot, { recursive: true })
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name, type: "module", exports: "./index.js" }))
+    writeFileSync(join(packageRoot, "index.js"), "export {}\\n")
+  }
+}\n`
   )
 
   return { fakeNpm, nodeBinary, root, target }
@@ -176,7 +185,64 @@ afterEach(() => {
     rmSync(root, { force: true, recursive: true })
 })
 
+function vendoredPackageFixture({ present, source }) {
+  const root = fixtureRoot()
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({ dependencies: { x: "file:vendor-packages/x" } })
+  )
+  if (present) {
+    const packageRoot = join(root, "node_modules", "x")
+    mkdirSync(packageRoot, { recursive: true })
+    writeFileSync(
+      join(packageRoot, "package.json"),
+      JSON.stringify({ type: "module", exports: "./index.js" })
+    )
+    writeFileSync(join(packageRoot, "index.js"), source)
+  }
+  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+  writeLaunchScript(root)
+  const manifest = buildManifest({
+    nodeBinary: process.execPath,
+    projectRoot: root,
+    stageRoot: root,
+    target: "linux-x64",
+    profile: "debug",
+  })
+  writeFileSync(join(root, "manifest.json"), `${JSON.stringify(manifest)}\n`)
+  return root
+}
+
 describe("reference stack staging contract", () => {
+  it("fails verification when a vendored package is missing", () => {
+    const root = vendoredPackageFixture({ present: false, source: "" })
+
+    expect(() =>
+      verifyReferenceStackRoot(root, process.execPath)
+    ).toThrow(/vendored dependency x/)
+  })
+
+  it("fails verification when a vendored package import throws", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: 'throw new Error("broken fixture")\n',
+    })
+
+    expect(() =>
+      verifyReferenceStackRoot(root, process.execPath)
+    ).toThrow(/vendored dependency x/)
+  })
+
+  it("passes verification when a vendored package imports", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: "export {}\n",
+    })
+
+    expect(verifyReferenceStackRoot(root, process.execPath).target).toBe(
+      "linux-x64"
+    )
+  })
   it("derives a profile-scoped output root", () => {
     expect(referenceStackRoot("/workspace/data-connect", "release")).toBe(
       "/workspace/data-connect/src-tauri/target/release/reference-stack/ri"
@@ -236,6 +302,7 @@ describe("reference stack staging contract", () => {
       ])
     ).toMatchObject({
       profile: "release",
+      nodeBinary: process.execPath,
       root: "/workspace/src-tauri/target/release/reference-stack/ri",
     })
     expect(() =>

@@ -242,7 +242,14 @@ jobs:
           node scripts/ensure-console-stack.js --profile release
 
       - name: Verify staged reference implementation
-        run: node scripts/verify-reference-stack.mjs --profile release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
+          if [ "${{ matrix.os_family }}" = "windows" ]; then
+            node_binary="${node_binary}.exe"
+          fi
+          node scripts/verify-reference-stack.mjs --profile release --node-binary "$node_binary"
 
       - name: Clear cached AppImage staging output
         if: matrix.os_family == 'linux'

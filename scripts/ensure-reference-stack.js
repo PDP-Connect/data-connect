@@ -746,8 +746,56 @@ export function buildManifest({
   }
 }
 
-export function verifyReferenceStackRoot(stageRoot) {
+function verifyVendoredPackages(stageRoot, nodeBinary) {
+  const packageJson = JSON.parse(
+    readFileSync(join(stageRoot, "package.json"), "utf8")
+  )
+  const vendoredDependencies = Object.entries(
+    packageJson.dependencies || {}
+  ).filter(
+    ([, specifier]) =>
+      typeof specifier === "string" &&
+      specifier.startsWith("file:vendor-packages/")
+  )
+
+  for (const [name] of vendoredDependencies) {
+    const packageJsonPath = join(
+      stageRoot,
+      "node_modules",
+      name,
+      "package.json"
+    )
+    if (!existsSync(packageJsonPath)) {
+      fail(
+        `vendored dependency ${name} is missing at ${relative(stageRoot, packageJsonPath)}`
+      )
+    }
+
+    const result = spawnSync(
+      resolve(nodeBinary),
+      ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`],
+      { cwd: stageRoot, encoding: "utf8" }
+    )
+    const detail = (
+      result.stderr ||
+      result.stdout ||
+      result.error?.message ||
+      ""
+    ).trim()
+    if (result.error || result.status !== 0) {
+      fail(
+        `vendored dependency ${name} failed to import${detail ? `: ${detail}` : ` with status ${result.status}`}`
+      )
+    }
+  }
+}
+
+export function verifyReferenceStackRoot(
+  stageRoot,
+  nodeBinary = process.execPath
+) {
   const requiredPaths = [
+    "package.json",
     "launch.mjs",
     "parent-lifeline.mjs",
     "manifest.json",
@@ -770,15 +818,19 @@ export function verifyReferenceStackRoot(stageRoot) {
   if (JSON.stringify(manifest.files) !== JSON.stringify(actualFiles)) {
     fail("manifest file hashes do not match the staged root")
   }
+  verifyVendoredPackages(stageRoot, nodeBinary)
   return manifest
 }
 
-function matchesReferenceGeneration(existingRoot, candidateRoot) {
+function matchesReferenceGeneration(existingRoot, candidateRoot, nodeBinary) {
   try {
     assertNoSymlinks(existingRoot)
     assertNoSymlinks(candidateRoot)
-    const existingManifest = verifyReferenceStackRoot(existingRoot)
-    const candidateManifest = verifyReferenceStackRoot(candidateRoot)
+    const existingManifest = verifyReferenceStackRoot(existingRoot, nodeBinary)
+    const candidateManifest = verifyReferenceStackRoot(
+      candidateRoot,
+      nodeBinary
+    )
     return JSON.stringify(existingManifest) === JSON.stringify(candidateManifest)
   } catch {
     return false
@@ -828,7 +880,7 @@ export function stageReferenceStack({
       // Matching inputs do not prove output integrity. Do not automatically
       // replace corrupt output: a live process may still be reading it.
       try {
-        verifyReferenceStackRoot(resolvedOutputRoot)
+        verifyReferenceStackRoot(resolvedOutputRoot, nodeBinary)
       } catch (error) {
         fail(
           `staged root at ${resolvedOutputRoot} matches the expected build but failed integrity verification (${error instanceof Error ? error.message : error}). Stop the app using this directory, move it aside, then rerun to restage.`
@@ -892,18 +944,20 @@ export function stageReferenceStack({
     rmSync(generationCandidate, { force: true, recursive: true })
     copyDereferencedTree(temporaryRoot, generationCandidate)
     assertNoSymlinks(generationCandidate)
-    verifyReferenceStackRoot(generationCandidate)
+    verifyReferenceStackRoot(generationCandidate, nodeBinary)
+    const generationsMatch = (existingRoot, candidateRoot) =>
+      matchesReferenceGeneration(existingRoot, candidateRoot, nodeBinary)
     installStageGeneration(
       generationRoot,
       generationCandidate,
-      matchesReferenceGeneration,
+      generationsMatch,
     )
     assertNoSymlinks(generationRoot)
-    verifyReferenceStackRoot(generationRoot)
+    verifyReferenceStackRoot(generationRoot, nodeBinary)
     publishStageGeneration(
       resolvedOutputRoot,
       generationRoot,
-      matchesReferenceGeneration,
+      generationsMatch,
     )
     collectOldStageGenerations(parent, "ri", KEEP_GENERATIONS)
     return { manifest, reused: false, root: resolvedOutputRoot }
