@@ -478,7 +478,6 @@ function markRemoteKeyboardFocused(
     viewerRef,
   }: RemoteKeyboardFocusContext
 ): void {
-  const hadAwaitingGesture = keyboardFocusStateRef.current.gesture?.phase === "awaiting-confirmation";
   const focusTransition = transitionMobileKeyboardFocus(keyboardFocusStateRef.current, {
     atMs: Date.now(),
     rect: remoteEditableRect,
@@ -512,7 +511,7 @@ function markRemoteKeyboardFocused(
     if (focusTransition.state.affordanceVisible) {
       logDebug("neko.keyboard_focus.affordance", {
         inputType,
-        reason: hadAwaitingGesture ? "remote-focus-confirmed-after-trusted-touch" : "remote-focus-before-local-gesture",
+        reason: "remote-focus-before-local-gesture",
         remoteEditableRect,
       });
     } else if (!remoteEditableRect) {
@@ -4202,9 +4201,14 @@ function NekoSurface({
         return;
       }
       const focused = focusNekoKeyboardProxy(viewerRef.current, nekoSurfaceAdapterRef.current, mountNode);
+      if (!focused) {
+        // "Show keyboard" stays as the fallback when the browser refused the focus.
+        keyboardFocusStateRef.current = { ...keyboardFocusStateRef.current, affordanceVisible: true };
+        setKeyboardAffordanceVisible(true);
+      }
       logDebug(focused ? "neko.keyboard_focus.trusted_touch" : "neko.keyboard_focus.trusted_touch_failed", {
         controllerTextareaFocused: focused,
-        reason: "remote-focus-confirmed-before-touch-release",
+        reason: "tap-released-inside-user-gesture",
         snapshot: readSurfaceDebugSnapshot(mountNode),
         userActivationActive: navigator.userActivation?.isActive ?? null,
       });
