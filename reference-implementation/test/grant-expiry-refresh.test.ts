@@ -161,6 +161,25 @@ for (const backend of ["sqlite", "postgres"] as const) {
 			? "PDPP_TEST_POSTGRES_URL unset"
 			: false;
 
+	test(`package tokens reject mismatched child token bindings [${backend}]`, { skip }, () =>
+		withStorage(backend, async (spec) => {
+			const other = await createPackage(spec, 1);
+			for (const column of ["grant_id", "subject_id", "client_id"] as const) {
+				const pkg = await createPackage(spec, 1);
+				assert.equal((await introspect(pkg.packageToken)).active, true);
+				const sql = `UPDATE tokens SET ${column} = ? WHERE token_id = (SELECT token_id FROM grant_package_members WHERE package_id = ?)`;
+				const value = column === "grant_id" ? other.childGrantIds[0] : "other";
+				assert.ok(value);
+				if (spec.backend === "postgres") {
+					await postgresQuery(sql.replace("?", "$1").replace("?", "$2"), [value, pkg.packageId]);
+				} else {
+					getDb().prepare(sql).run(value, pkg.packageId);
+				}
+				assert.equal((await introspect(pkg.packageToken)).active, false, column);
+			}
+		}),
+	);
+
 	test(
 		`an app can refresh before its grant's end date [${backend}]`,
 		{ skip },
