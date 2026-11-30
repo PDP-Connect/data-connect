@@ -3,10 +3,12 @@
 
 import { StringDecoder } from "node:string_decoder";
 import { closeDb, initDb } from "../../server/db.ts";
-import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH } from "../../server/owner-password-verifier.ts";
+import { OWNER_PASSWORD_MIN_LENGTH } from "../../server/owner-password-verifier.ts";
+import { resetAdminPassword } from "../../server/people-admin-reset.ts";
 import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, resolveStorageBackend } from "../../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../../server/stores/owner-password-verifier-store.ts";
+import { createPeopleStore } from "../../server/stores/people-store.ts";
 
 let pendingSecretInput = "";
 
@@ -65,7 +67,8 @@ function readSecret(prompt: string): Promise<string> {
   });
 }
 
-export async function resetOwnerPassword(): Promise<void> {
+/** Reset an admin's sign-in from the server. `signInName` is needed once several people share the install. */
+export async function resetOwnerPassword(signInName?: string): Promise<void> {
   if (typeof process.env.PDPP_OWNER_PASSWORD === "string" && process.env.PDPP_OWNER_PASSWORD.length > 0) {
     throw new Error(
       "PDPP_OWNER_PASSWORD is set and remains authoritative. Change it in the environment and restart the server; unset it before using this CLI."
@@ -88,12 +91,29 @@ export async function resetOwnerPassword(): Promise<void> {
   try {
     await initDb(backend.backend === "postgres" ? ":memory:" : (sqlitePath as string));
     await initPostgresStorage(backend.backend === "postgres" ? backend : null);
-    const passwordStore = createOwnerPasswordVerifierStore();
+    const people = createPeopleStore();
+    // The install's owner is the subject it was adopted with, even if the
+    // configuration names another one: this command is how an admin gets back
+    // in, so it must not depend on the configuration being right.
+    const subjectId =
+      (await people.readAdoptedSubject()) ||
+      process.env.PDPP_OWNER_SUBJECT_ID ||
+      OWNER_SESSION_DEFAULT_SUBJECT_ID;
+    const passwordStore = createOwnerPasswordVerifierStore(subjectId);
     if (!passwordStore.isDurable()) throw new Error("The configured owner password store is not durable.");
-    if (!(await passwordStore.read()))
+    await people.adoptInstallOwner(subjectId);
+    if (!signInName && (await people.count()) > 1) {
+      throw new Error("Several people share this install. Pass the admin's sign-in name.");
+    }
+    if (!signInName && !(await passwordStore.read()))
       throw new Error("No app-managed owner password exists. Claim the install at /setup first.");
-    const subjectId = process.env.PDPP_OWNER_SUBJECT_ID || OWNER_SESSION_DEFAULT_SUBJECT_ID;
-    await passwordStore.writeAndRevokeAccess(await createOwnerPasswordVerifier(password), subjectId);
+    await resetAdminPassword({
+      installOwnerSubjectId: subjectId,
+      newPassword: password,
+      passwordStore,
+      people,
+      signInName,
+    });
     process.stdout.write("Owner password reset. All browser sessions and owner tokens were signed out.\n");
   } finally {
     closeDb();

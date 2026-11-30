@@ -1,0 +1,74 @@
+{
+	"about": "What the several-people harness must keep checking. A later slice that loosens any of these fails people-harness-guards.test.ts; to change one, edit this file in the same commit and give the reason.",
+	"guards": [
+		{
+			"file": "test/people-access-manifest.test.ts",
+			"mustContain": [
+				"every route, console page and action, and job has a manifest entry, and no entry is stale",
+				"every entry states its result with the field that result requires",
+				"the reviewed red budget holds",
+				"each of the six background job kinds has an entry, and every job names its kind",
+				"replayed entries still behave as recorded when B acts on A's things",
+				"only admin routes conflict",
+				"class must be person, admin or public",
+				"a reviewer must change RED_BUDGET in this file",
+				"the number of red entries changed: a reviewer must change RED_BUDGET in this file",
+				"the reviewed settled counts hold",
+				"the number of settled entries changed: a reviewer must change SETTLED_BUDGET in this file",
+				"these manifest entries name something that no longer exists",
+				"the scan found too few console proxies",
+				"job kind ${kind} has no entry",
+				"expected refused ${entry.status}",
+				"and changed A's things"
+			],
+			"why": "Every route needs a reviewed answer; red entries cannot grow unseen; a replayed refusal must not leak or change A's state."
+		},
+		{
+			"file": "test/helpers/people/access-replay.ts",
+			"mustContain": [
+				"const before = mutating ? await snapshotA() : \"\"",
+				"changedA: mutating ? (await snapshotA()) !== before : false",
+				"needles.filter((needle) => response.text.includes(needle))",
+				"const sessionId = sessions.sessions?.[0]?.id",
+				"const bearerId = sessions.bearers?.[0]?.id",
+				"a.pushEndpoint",
+				"a.webhook.subscriptionId",
+				"a.app.grantId"
+			],
+			"why": "The replay compares A's state before and after B acts, searches B's answers for A's identifiers, and targets A's real session and bearer ids."
+		},
+		{
+			"file": "test/real-wait-ratchet.test.ts",
+			"mustContain": [
+				"const THRESHOLD_MS = 50",
+				"total <= BASELINE",
+				"total >= BASELINE - SLACK",
+				"the real-wait counter counts long literal waits and ignores short, computed and commented ones"
+			],
+			"why": "Real waits over 50 ms cannot grow, and the baseline must be lowered when waits are removed."
+		},
+		{
+			"file": "test/people-known-red-ratchet.test.ts",
+			"mustContain": [
+				"has no entry in people-tests.json",
+				"flip this entry to green_guard",
+				"not for the stated reason",
+				"harness is broken"
+			],
+			"why": "Every people risk test needs a reviewed status."
+		}
+	],
+	"manifestNeverWeaker": {
+		"why": "These routes act on a person's own sign-in. They are class person and are green only with the two-person tests in people-own-sign-in.test.ts: B cannot list, revoke or log out A's devices or change A's password.",
+		"keys": [
+			"AS GET /owner/sessions",
+			"AS GET /owner/password",
+			"AS POST /owner/logout",
+			"AS POST /owner/password/change",
+			"AS POST /owner/sessions/:publicId/revoke",
+			"AS POST /owner/sessions/revoke-all",
+			"AS POST /owner/sessions/revoke-others",
+			"AS POST /owner/bearers/:publicId/revoke"
+		]
+	}
+}

@@ -539,9 +539,20 @@
 		"AS GET /owner/password": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Answers about the caller's own sign-in (probed: no needle of A).",
+			"reason": "Answers about the caller's own sign-in (probed: no needle of A); B reading it gets B's own answer and A's is unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"status": 200
+		},
+		"AS GET /owner/people/first-invite": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS GET /owner/recover": {
+			"evidence": "read",
+			"reason": "Public form: the recovery page holds nothing of anyone's.",
+			"result": "not_applicable"
 		},
 		"AS GET /owner/session": {
 			"class": "person",
@@ -553,7 +564,7 @@
 		"AS GET /owner/sessions": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Lists the caller's own sessions only (probed: none of A's session ids appear).",
+			"reason": "Lists the caller's own sessions only (probed: none of A's session ids appear); B's list shares no id with A's and A's list is unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"status": 200
 		},
@@ -1058,7 +1069,7 @@
 		"AS POST /owner/bearers/:publicId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "B gets 404 for A's bearer id (probed); lookup is by the caller's own subject.",
+			"note": "B gets 404 for A's bearer id (probed); lookup is by the caller's own subject; A's owner token stays active (people-own-sign-in.test.ts).",
 			"result": "refused",
 			"status": 404
 		},
@@ -1076,43 +1087,60 @@
 		},
 		"AS POST /owner/desktop-pairings/redeem": {
 			"evidence": "read",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"reason": "Public: the pairing code proves itself, and the desktop session it opens belongs to the person who made the code.",
 			"result": "not_applicable"
 		},
 		"AS POST /owner/login": {
 			"evidence": "read",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
+			"reason": "Public: the caller proves itself with a sign-in name and password, and the session issued is for that person.",
 			"result": "not_applicable"
 		},
 		"AS POST /owner/logout": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps.",
+			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps. B logging out leaves A's sessions and list unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard"
 		},
 		"AS POST /owner/password/change": {
+			"class": "person",
 			"evidence": "test",
-			"note": "One install-wide verifier (P5 test).",
-			"result": "known_red",
-			"slice": "S1"
+			"reason": "Changes only the caller's own password; B cannot change A's, A's password and sessions are unchanged afterwards, and B's own change works (people-own-sign-in.test.ts).",
+			"result": "green_guard"
+		},
+		"AS POST /owner/people/first-invite": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403
+		},
+		"AS POST /owner/recover": {
+			"evidence": "test",
+			"reason": "Public: the caller proves itself with a person's sign-in name and recovery code, and it changes only that person's password and sessions (people-sign-in.test.ts).",
+			"result": "not_applicable"
+		},
+		"AS POST /owner/recovery-code": {
+			"class": "person",
+			"evidence": "test",
+			"reason": "Makes a recovery code for the signed-in person only, found by the subject on their session; using B's code changes only B's password and ends only B's sessions, A's stay valid (people-sign-in.test.ts).",
+			"result": "green_guard"
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Revoke looks up the id among the caller's own sessions only (owner-auth.ts; keyed by the signed-in subject). Not replayed: the replay's session is already logged out by /owner/logout.",
+			"note": "Revoke looks up the id among the caller's own sessions only (owner-auth.ts; keyed by the signed-in subject). Not replayed: the replay's session is already logged out by /owner/logout. B gets 404 for A's session id and A's session stays valid (people-own-sign-in.test.ts).",
 			"result": "refused",
 			"status": 404
 		},
 		"AS POST /owner/sessions/revoke-all": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject).",
+			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject). B signing out everywhere leaves A's devices working (people-own-sign-in.test.ts).",
 			"result": "green_guard"
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject).",
+			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject). B signing out other devices leaves A's devices working (people-own-sign-in.test.ts).",
 			"result": "green_guard"
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
@@ -1338,10 +1366,9 @@
 		"RS GET /v1/owner/credential/reveal": {
 			"class": "person",
 			"evidence": "read",
-			"note": "Returns the one owner password the process was started with ({data:{password}}, owner-credential-reveal.ts:111 and index.ts:7050). It reads no person, so with several people it would show everyone the same password; S1 should return the caller's own sign-in credential. Reaching it needs the desktop reveal proof header (index.ts:8154). Decision: remove it on installs with several people and keep today's behaviour on a one-person install with an environment password, behind the desktop reveal proof; the S1 slice owns that change.",
-			"question": "person (own sign-in); best guess: refused. 404 for B; not read to the end.",
-			"result": "known_red",
-			"slice": "S1"
+			"reason": "Once a second person exists the route answers 404 to everyone, the admin included (isEligibleForReveal in index.ts counts people). On a one-person install with an environment password it keeps today's behaviour behind the desktop reveal proof. Pinned by owner-credential-reveal-server.test.ts: one person gets the password, two people both get 404 with no password in the body.",
+			"result": "refused",
+			"status": 404
 		},
 		"RS GET /v1/owner/live/revisions": {
 			"class": "admin",

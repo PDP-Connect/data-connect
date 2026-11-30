@@ -1,0 +1,233 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Two people, one install. B signed in as B tries to reach A's devices, A's
+ * app tokens and A's password through every sign-in route that takes an id or
+ * acts on "my" sign-ins. Each test names what B receives and then proves A's
+ * state is exactly what it was. Runs on whichever backend the runner supplies.
+ */
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import { issueOwnerToken } from "../server/auth.ts";
+import {
+	B_PASSWORD,
+	OWNER_PASSWORD,
+	type PeopleWorld,
+	SIGN_IN_NAMES,
+	signInAs,
+	startPeopleWorld,
+} from "./helpers/people/world.ts";
+
+let world: PeopleWorld;
+
+before(async () => {
+	world = await startPeopleWorld({ appManagedPassword: true });
+});
+
+after(async () => {
+	await world.close();
+});
+
+interface Reply {
+	body: unknown;
+	status: number;
+}
+
+async function send(
+	cookie: string,
+	path: string,
+	init: RequestInit & { json?: Record<string, unknown> } = {},
+): Promise<Reply> {
+	const { json, ...rest } = init;
+	const response = await fetch(`${world.asUrl}${path}`, {
+		...rest,
+		...(json === undefined ? {} : { body: JSON.stringify(json) }),
+		headers: {
+			Accept: "application/json",
+			...(json === undefined ? {} : { "Content-Type": "application/json" }),
+			Cookie: cookie,
+		},
+		redirect: "manual",
+	});
+	const text = await response.text();
+	let body: unknown = text;
+	try {
+		body = text ? JSON.parse(text) : null;
+	} catch {
+		// Non-JSON body kept as text.
+	}
+	return { body, status: response.status };
+}
+
+const get = (cookie: string, path: string) => send(cookie, path);
+const post = (cookie: string, path: string, json: Record<string, unknown> = {}) =>
+	send(cookie, path, { json, method: "POST" });
+
+interface Listing {
+	bearers: { id: string }[];
+	sessions: { current: boolean; id: string }[];
+}
+
+async function listing(cookie: string): Promise<Listing> {
+	const reply = await get(cookie, "/owner/sessions");
+	assert.equal(reply.status, 200);
+	return reply.body as Listing;
+}
+
+async function loginStatus(signInName: string, password: string) {
+	const response = await fetch(`${world.asUrl}/owner/login`, {
+		body: JSON.stringify({ password, signInName }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		method: "POST",
+		redirect: "manual",
+	});
+	await response.text();
+	return response.status;
+}
+
+const streamsStatus = async (token: string) =>
+	(
+		await fetch(`${world.rsUrl}/v1/streams`, {
+			headers: { Authorization: `Bearer ${token}` },
+		})
+	).status;
+
+async function twoPeople() {
+	const a = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const a2 = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const b = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	return { a, a2, b };
+}
+
+test("B listing devices gets only B's own, and the list shares no id with A's", async () => {
+	const { a, b } = await twoPeople();
+	const asA = await listing(a);
+	const asB = await listing(b);
+	const idsA = new Set([...asA.sessions, ...asA.bearers].map((row) => row.id));
+	assert.ok(asB.sessions.length > 0);
+	for (const row of [...asB.sessions, ...asB.bearers]) {
+		assert.ok(!idsA.has(row.id), "B never sees an id of A's");
+	}
+	assert.ok(asB.sessions.some((row) => row.current));
+	assert.deepEqual(await listing(a), asA, "A's own list is unchanged");
+});
+
+test("B signing out A's device by its id gets 404, and A's device keeps working", async () => {
+	const { a, a2, b } = await twoPeople();
+	const before = await listing(a);
+	const target = before.sessions.find((row) => !row.current);
+	assert.ok(target, "A has a second device");
+	const reply = await post(b, `/owner/sessions/${target.id}/revoke`);
+	assert.equal(reply.status, 404, "B is told there is no such device");
+	assert.equal((await get(a2, "/owner/sessions")).status, 200, "A's other device still works");
+	assert.equal((await get(a, "/owner/sessions")).status, 200);
+	assert.deepEqual(
+		(await listing(a)).sessions.map((row) => row.id).sort(),
+		before.sessions.map((row) => row.id).sort(),
+		"A's device list is the same ids as before",
+	);
+});
+
+test("B revoking A's app token by its id gets 404, and A's owner token stays active", async () => {
+	const { a, b } = await twoPeople();
+	const aToken = await issueOwnerToken(world.people.A.subject, {
+		clientId: "pdpp_cli",
+	});
+	const bearers = (await listing(a)).bearers;
+	assert.ok(bearers.length > 0, "set-up: A has an owner token listed");
+	const target = bearers[0];
+	assert.ok(target);
+	assert.notEqual(await streamsStatus(aToken), 401, "set-up: the token works");
+	const reply = await post(b, `/owner/bearers/${target.id}/revoke`);
+	assert.equal(reply.status, 404);
+	assert.notEqual(await streamsStatus(aToken), 401, "A's token still works");
+	assert.deepEqual(
+		(await listing(a)).bearers.map((row) => row.id).sort(),
+		bearers.map((row) => row.id).sort(),
+		"A's token list is unchanged",
+	);
+});
+
+test("B logging out ends only B's session; A's sessions are untouched", async () => {
+	const { a, a2, b } = await twoPeople();
+	const before = await listing(a);
+	assert.equal((await post(b, "/owner/logout")).status < 400, true);
+	assert.equal((await get(b, "/owner/sessions")).status, 401, "B is signed out");
+	assert.equal((await get(a, "/owner/sessions")).status, 200);
+	assert.equal((await get(a2, "/owner/sessions")).status, 200);
+	assert.equal((await listing(a)).sessions.length, before.sessions.length);
+});
+
+test("B signing out everywhere ends only B's devices", async () => {
+	const { a, a2, b } = await twoPeople();
+	const b2 = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const before = await listing(a);
+	assert.equal((await post(b, "/owner/sessions/revoke-all")).status, 204);
+	assert.equal((await get(b, "/owner/sessions")).status, 401);
+	assert.equal((await get(b2, "/owner/sessions")).status, 401);
+	assert.equal((await get(a, "/owner/sessions")).status, 200);
+	assert.equal((await get(a2, "/owner/sessions")).status, 200);
+	assert.equal((await listing(a)).sessions.length, before.sessions.length);
+});
+
+test("B signing out other devices ends only B's other devices", async () => {
+	const { a, a2, b } = await twoPeople();
+	const b2 = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const before = await listing(a);
+	assert.equal((await post(b, "/owner/sessions/revoke-others")).status, 204);
+	assert.equal((await get(b, "/owner/sessions")).status, 200, "B keeps this device");
+	assert.equal((await get(b2, "/owner/sessions")).status, 401);
+	assert.equal((await get(a, "/owner/sessions")).status, 200);
+	assert.equal((await get(a2, "/owner/sessions")).status, 200);
+	assert.equal((await listing(a)).sessions.length, before.sessions.length);
+});
+
+test("B's password change changes B's password only; A's password and sessions are unchanged", async () => {
+	const { a, b } = await twoPeople();
+	const before = await listing(a);
+	// Giving A's password as B's current password is not a way into A.
+	const wrong = await post(b, "/owner/password/change", {
+		currentPassword: OWNER_PASSWORD,
+		newPassword: "a brand new password for a",
+	});
+	assert.equal(wrong.status, 401, "B is told the current password is wrong");
+	assert.equal(await loginStatus(SIGN_IN_NAMES.A, OWNER_PASSWORD), 302, "A's password still works");
+	assert.equal(await loginStatus(SIGN_IN_NAMES.A, "a brand new password for a"), 401);
+	assert.equal((await get(a, "/owner/sessions")).status, 200);
+	// The checks above signed A in again, so A has more devices, never fewer.
+	const nowIds = new Set((await listing(a)).sessions.map((row) => row.id));
+	for (const row of before.sessions) assert.ok(nowIds.has(row.id), "none of A's devices ended");
+
+	const own = await post(b, "/owner/password/change", {
+		currentPassword: B_PASSWORD,
+		newPassword: "the new password for person b",
+	});
+	assert.ok(own.status < 400, `B changes B's own password (status ${own.status})`);
+	assert.equal(await loginStatus(SIGN_IN_NAMES.B, "the new password for person b"), 302);
+	assert.equal(await loginStatus(SIGN_IN_NAMES.B, B_PASSWORD), 401);
+	assert.equal(await loginStatus(SIGN_IN_NAMES.A, OWNER_PASSWORD), 302, "A is unaffected");
+	// Put B's password back for the tests after this one.
+	const cookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, "the new password for person b");
+	assert.ok(
+		(
+			await post(cookie, "/owner/password/change", {
+				currentPassword: "the new password for person b",
+				newPassword: B_PASSWORD,
+			})
+		).status < 400,
+	);
+});
+
+test("B reading the password answer gets B's own, with nothing of A's in it", async () => {
+	const { a, b } = await twoPeople();
+	const asA = await get(a, "/owner/password");
+	const asB = await get(b, "/owner/password");
+	assert.equal(asB.status, 200);
+	const text = JSON.stringify(asB.body);
+	assert.ok(!text.includes(SIGN_IN_NAMES.A));
+	assert.ok(!text.includes("owner_local"));
+	assert.equal((await get(a, "/owner/password")).status, asA.status, "A's answer is unchanged");
+});

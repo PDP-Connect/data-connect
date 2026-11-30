@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
+import { OWNER_SESSION_DEFAULT_SUBJECT_ID } from "../owner-session-constants.ts";
+import { newPersonId } from "./people-store.ts";
 import { createOwnerPasswordVerifier, parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
   isPostgresStorageBackend,
@@ -17,10 +19,18 @@ export async function lockOwnerPasswordVerifierRevision(client: PostgresTransact
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('pdpp_owner_password_verifier_revision', 0))");
 }
 
+/**
+ * Password verifiers, one per person, kept in `people.verifier_json` and
+ * addressed by the person's subject. `read`, `write` and `writeIfMissing`
+ * address the install owner (person #1); `readVersioned` and
+ * `writeAndRevokeAccess` take the subject of whoever is signing in or changing
+ * their password. The revision is a hash of the stored verifier, so a sign-in
+ * or approval that started before a password change fails once it changes.
+ */
 export interface OwnerPasswordVerifierStore {
   isDurable: () => boolean;
   read: () => Promise<OwnerPasswordVerifier | null>;
-  readVersioned: () => Promise<{ verifier: OwnerPasswordVerifier; revision: string } | null>;
+  readVersioned: (subjectId?: string) => Promise<{ verifier: OwnerPasswordVerifier; revision: string } | null>;
   write: (verifier: OwnerPasswordVerifier) => Promise<void>;
   writeIfMissing: (verifier: OwnerPasswordVerifier) => Promise<boolean>;
   writeAndRevokeAccess: (
@@ -69,7 +79,19 @@ function withDurableSqliteWrite<T>(write: (database: ReturnType<typeof getDb>) =
   }
 }
 
-export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
+/** The verifier revision the sign-in fence compares against; null when the person has none. */
+export async function readPersonVerifierRevision(subjectId: string): Promise<string | null> {
+  const row = isPostgresStorageBackend()
+    ? (
+        await postgresQuery<VerifierRow>("SELECT verifier_json FROM people WHERE subject_id = $1", [subjectId])
+      ).rows[0]
+    : getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get<VerifierRow>(subjectId);
+  return row?.verifier_json ? ownerPasswordVerifierRevision(row.verifier_json) : null;
+}
+
+export function createOwnerPasswordVerifierStore(
+  ownerSubjectId: string = OWNER_SESSION_DEFAULT_SUBJECT_ID
+): OwnerPasswordVerifierStore {
   return {
     isDurable(): boolean {
       if (isPostgresStorageBackend()) {
@@ -84,11 +106,19 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
     async read(): Promise<OwnerPasswordVerifier | null> {
       return (await this.readVersioned())?.verifier ?? null;
     },
-    async readVersioned(): Promise<{ verifier: OwnerPasswordVerifier; revision: string } | null> {
+    async readVersioned(
+      subjectId = ownerSubjectId
+    ): Promise<{ verifier: OwnerPasswordVerifier; revision: string } | null> {
       const row = isPostgresStorageBackend()
-        ? (await postgresQuery<VerifierRow>("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1"))
-            .rows[0]
-        : getDb().prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1").get<VerifierRow>();
+        ? (
+            await postgresQuery<VerifierRow>(
+              "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL",
+              [subjectId]
+            )
+          ).rows[0]
+        : getDb()
+            .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
+            .get<VerifierRow>(subjectId);
       if (!row) {
         return null;
       }
@@ -111,10 +141,10 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
           await lockOwnerPasswordVerifierRevision(client);
           await client.query("SET LOCAL synchronous_commit = on");
           await client.query(
-            `INSERT INTO owner_password_verifier(singleton, verifier_json, created_at, updated_at)
-             VALUES(1, $1, $2, $2)
-             ON CONFLICT(singleton) DO UPDATE SET verifier_json = EXCLUDED.verifier_json, updated_at = EXCLUDED.updated_at`,
-            [serialized, now]
+            `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+             VALUES($1, $2, 'Admin', $3, 1, $4)
+             ON CONFLICT(subject_id) DO UPDATE SET verifier_json = EXCLUDED.verifier_json`,
+            [newPersonId(), ownerSubjectId, serialized, now]
           );
         });
       }
@@ -123,11 +153,11 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
           .transaction(() => {
             database
               .prepare(
-                `INSERT INTO owner_password_verifier(singleton, verifier_json, created_at, updated_at)
-             VALUES(1, ?, ?, ?)
-             ON CONFLICT(singleton) DO UPDATE SET verifier_json = excluded.verifier_json, updated_at = excluded.updated_at`
+                `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+             VALUES(?, ?, 'Admin', ?, 1, ?)
+             ON CONFLICT(subject_id) DO UPDATE SET verifier_json = excluded.verifier_json`
               )
-              .run(serialized, now, now);
+              .run(newPersonId(), ownerSubjectId, serialized, now);
           })
           .immediate()
       );
@@ -139,24 +169,26 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
         return await withPostgresTransaction(async (client) => {
           await lockOwnerPasswordVerifierRevision(client);
           await client.query("SET LOCAL synchronous_commit = on");
-          const result = await client.query<{ singleton: number }>(
-            `INSERT INTO owner_password_verifier(singleton, verifier_json, created_at, updated_at)
-             VALUES(1, $1, $2, $2)
-             ON CONFLICT(singleton) DO NOTHING
-             RETURNING singleton`,
-            [serialized, now]
+          const result = await client.query(
+            `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+             VALUES($1, $2, 'Admin', $3, 1, $4)
+             ON CONFLICT(subject_id) DO UPDATE SET verifier_json = EXCLUDED.verifier_json
+               WHERE people.verifier_json IS NULL`,
+            [newPersonId(), ownerSubjectId, serialized, now]
           );
-          return result.rows.length === 1;
+          return (result.rowCount ?? 0) === 1;
         });
       }
       return withDurableSqliteWrite(
         (database) =>
           database
             .prepare(
-              `INSERT OR IGNORE INTO owner_password_verifier(singleton, verifier_json, created_at, updated_at)
-           VALUES(1, ?, ?, ?)`
+              `INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
+           VALUES(?, ?, 'Admin', ?, 1, ?)
+           ON CONFLICT(subject_id) DO UPDATE SET verifier_json = excluded.verifier_json
+             WHERE people.verifier_json IS NULL`
             )
-            .run(serialized, now, now).changes === 1
+            .run(newPersonId(), ownerSubjectId, serialized, now).changes === 1
       );
     },
     async writeAndRevokeAccess(verifier, subjectId, keepSessionIdHash = null, expectedRevision): Promise<boolean> {
@@ -169,14 +201,15 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
           if (expectedRevision !== undefined) {
             const current = (
               await client.query<VerifierRow>(
-                "SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE"
+                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL FOR UPDATE",
+                [subjectId]
               )
             ).rows[0];
             if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
           }
           const update = await client.query(
-            "UPDATE owner_password_verifier SET verifier_json = $1, updated_at = $2 WHERE singleton = 1 RETURNING singleton",
-            [serialized, now]
+            "UPDATE people SET verifier_json = $1 WHERE subject_id = $2 AND verifier_json IS NOT NULL RETURNING person_id",
+            [serialized, subjectId]
           );
           if (update.rows.length !== 1) throw new Error("App-managed owner password verifier is missing.");
           await client.query(
@@ -198,13 +231,13 @@ export function createOwnerPasswordVerifierStore(): OwnerPasswordVerifierStore {
           .transaction(() => {
             if (expectedRevision !== undefined) {
               const current = database
-                .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
-                .get<VerifierRow>();
+                .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL")
+                .get<VerifierRow>(subjectId);
               if (!current || ownerPasswordVerifierRevision(current.verifier_json) !== expectedRevision) return false;
             }
             const update = database
-              .prepare("UPDATE owner_password_verifier SET verifier_json = ?, updated_at = ? WHERE singleton = 1")
-              .run(serialized, now);
+              .prepare("UPDATE people SET verifier_json = ? WHERE subject_id = ? AND verifier_json IS NOT NULL")
+              .run(serialized, subjectId);
             if (update.changes !== 1) throw new Error("App-managed owner password verifier is missing.");
             database
               .prepare(

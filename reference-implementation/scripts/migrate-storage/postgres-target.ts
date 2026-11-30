@@ -31,6 +31,8 @@ const ALL_TABLE_NAMES = [
   "owner_device_auth",
   "owner_sessions",
   "owner_password_verifier",
+  "people",
+  "people_install_state",
   "device_exporters",
   "device_ingest_credentials",
   "device_enrollment_codes",

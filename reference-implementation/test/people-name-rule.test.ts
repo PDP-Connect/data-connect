@@ -1,0 +1,315 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The sign-in name rule with two people on the install: a name is always
+ * asked for, a missing or unknown name never signs anyone in, and the
+ * owner's correct password cannot be used without the owner's name. The way
+ * back in for a locked-out admin is the server command, not the sign-in
+ * page. Also: a removed person's sessions stop at once, pairing codes belong
+ * to the person who made them, and one recovery code works once even when
+ * two people send it together. Runs on whichever backend the runner supplies.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+
+import { getDb } from "../server/db.ts";
+import { resetAdminPassword, AdminResetRefusedError } from "../server/people-admin-reset.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import {
+	B_PASSWORD,
+	OWNER_PASSWORD,
+	type PeopleWorld,
+	SIGN_IN_NAMES,
+	signInAs,
+	startPeopleWorld,
+} from "./helpers/people/world.ts";
+
+let world: PeopleWorld;
+// Pairing writes the server's identity file under PDPP_DATA_DIR; keep it out of the working tree.
+const identityDir = mkdtempSync(join(tmpdir(), "pdpp-name-rule-identity-"));
+process.env.PDPP_DATA_DIR = identityDir;
+
+before(async () => {
+	world = await startPeopleWorld({ appManagedPassword: true });
+});
+
+after(async () => {
+	await world.close();
+	rmSync(identityDir, { force: true, recursive: true });
+});
+
+interface Attempt {
+	alert: string;
+	body: string;
+	contentType: string | null;
+	setsSession: boolean;
+	status: number;
+}
+
+async function attempt(signInName: string | undefined, password: string): Promise<Attempt> {
+	const response = await fetch(`${world.asUrl}/owner/login`, {
+		body: JSON.stringify(signInName === undefined ? { password } : { password, signInName }),
+		headers: { Accept: "text/html", "Content-Type": "application/json" },
+		method: "POST",
+		redirect: "manual",
+	});
+	const body = await response.text();
+	return {
+		alert: /role="alert">([^<]*)</u.exec(body)?.[1] ?? "",
+		body,
+		contentType: response.headers.get("content-type"),
+		setsSession: response.headers
+			.getSetCookie()
+			.some((entry) => entry.startsWith("pdpp_owner_session=")),
+		status: response.status,
+	};
+}
+
+async function sql(text: string, params: unknown[] = []): Promise<void> {
+	if (isPostgresStorageBackend()) {
+		let index = 0;
+		await postgresQuery(
+			text.replace(/\?/gu, () => `$${++index}`),
+			params,
+		);
+		return;
+	}
+	getDb()
+		.prepare(text)
+		.run(...params);
+}
+
+async function send(cookie: string, path: string, json?: Record<string, unknown>) {
+	const response = await fetch(`${world.asUrl}${path}`, {
+		headers: {
+			Accept: "application/json",
+			...(json === undefined ? {} : { "Content-Type": "application/json" }),
+			Cookie: cookie,
+		},
+		method: json === undefined ? "GET" : "POST",
+		redirect: "manual",
+		...(json === undefined ? {} : { body: JSON.stringify(json) }),
+	});
+	const text = await response.text();
+	let body: unknown = text;
+	try {
+		body = text ? JSON.parse(text) : null;
+	} catch {
+		// Non-JSON body kept as text.
+	}
+	return { body, status: response.status };
+}
+
+test("two people: no name with the owner's correct password is refused and gives no session", async () => {
+	const nameless = await attempt(undefined, OWNER_PASSWORD);
+	const empty = await attempt("", OWNER_PASSWORD);
+	const blank = await attempt("   ", OWNER_PASSWORD);
+	for (const reply of [nameless, empty, blank]) {
+		assert.equal(reply.status, 401);
+		assert.equal(reply.setsSession, false, "no session cookie is issued");
+	}
+});
+
+test("two people: an unknown name with the owner's correct password looks exactly like a wrong password", async () => {
+	const wrong = await attempt(SIGN_IN_NAMES.A, "this is not the password");
+	const unknown = await attempt("nobody-here", OWNER_PASSWORD);
+	const swapped = await attempt(SIGN_IN_NAMES.B, OWNER_PASSWORD);
+	assert.equal(unknown.setsSession, false);
+	assert.equal(unknown.status, wrong.status);
+	assert.equal(unknown.contentType, wrong.contentType);
+	assert.equal(unknown.alert, wrong.alert, "the same words");
+	assert.ok(wrong.alert.length > 0);
+	assert.equal(swapped.status, wrong.status);
+	assert.equal(swapped.alert, wrong.alert);
+	// Whole pages match once the one-off page token is taken out.
+	const plain = (page: string) => page.replace(/value="[^"]*"/gu, 'value=""');
+	assert.equal(plain(unknown.body), plain(wrong.body), "the same page, not only the same words");
+});
+
+test("two people: each signs in with their own name and password", async () => {
+	assert.equal((await attempt(SIGN_IN_NAMES.A, OWNER_PASSWORD)).setsSession, true);
+	assert.equal((await attempt(SIGN_IN_NAMES.B, B_PASSWORD)).setsSession, true);
+});
+
+test("a server command, not the sign-in page, is the way back in for a locked-out admin", async () => {
+	const people = createPeopleStore();
+	const passwordStore = createOwnerPasswordVerifierStore();
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+
+	// A person who is not an admin cannot be reset this way.
+	await assert.rejects(
+		resetAdminPassword({
+			installOwnerSubjectId: world.people.A.subject,
+			newPassword: "reset password that b must not get",
+			passwordStore,
+			people,
+			signInName: SIGN_IN_NAMES.B,
+		}),
+		(error: unknown) => error instanceof AdminResetRefusedError && error.reason === "not_admin",
+	);
+	await assert.rejects(
+		resetAdminPassword({
+			installOwnerSubjectId: world.people.A.subject,
+			newPassword: "reset password for nobody",
+			passwordStore,
+			people,
+			signInName: "nobody-here",
+		}),
+		(error: unknown) => error instanceof AdminResetRefusedError && error.reason === "unknown_person",
+	);
+	assert.equal((await send(bCookie, "/owner/sessions")).status, 200, "B was not touched");
+	assert.equal((await attempt(SIGN_IN_NAMES.B, B_PASSWORD)).setsSession, true);
+
+	// The admin can: by name, and only that admin's sign-ins end.
+	await resetAdminPassword({
+		installOwnerSubjectId: world.people.A.subject,
+		newPassword: "the admin's new password after reset",
+		passwordStore,
+		people,
+		signInName: SIGN_IN_NAMES.A,
+	});
+	assert.equal((await send(aCookie, "/owner/sessions")).status, 401, "A's old sign-in ended");
+	assert.equal((await send(bCookie, "/owner/sessions")).status, 200, "B's sign-in is untouched");
+	assert.equal((await attempt(SIGN_IN_NAMES.A, OWNER_PASSWORD)).setsSession, false);
+	assert.equal(
+		(await attempt(SIGN_IN_NAMES.A, "the admin's new password after reset")).setsSession,
+		true,
+	);
+	// Put A's password back for the rest of the file.
+	await resetAdminPassword({
+		installOwnerSubjectId: world.people.A.subject,
+		newPassword: OWNER_PASSWORD,
+		passwordStore,
+		people,
+		signInName: SIGN_IN_NAMES.A,
+	});
+});
+
+test("the server command refuses an admin who has been removed", async () => {
+	const people = createPeopleStore();
+	const passwordStore = createOwnerPasswordVerifierStore();
+	await sql("UPDATE people SET is_admin = 1, removed_at = ? WHERE subject_id = ?", [
+		Math.floor(Date.now() / 1000),
+		world.people.B.subject,
+	]);
+	try {
+		await assert.rejects(
+			resetAdminPassword({
+				installOwnerSubjectId: world.people.A.subject,
+				newPassword: "reset password for a removed admin",
+				passwordStore,
+				people,
+				signInName: SIGN_IN_NAMES.B,
+			}),
+			(error: unknown) => error instanceof AdminResetRefusedError && error.reason === "unknown_person",
+		);
+	} finally {
+		await sql("UPDATE people SET is_admin = 0, removed_at = NULL WHERE subject_id = ?", [world.people.B.subject]);
+	}
+	assert.equal((await attempt(SIGN_IN_NAMES.B, B_PASSWORD)).setsSession, true, "B's password was not changed");
+});
+
+test("a pairing code belongs to the person who made it", async () => {
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const made = await send(aCookie, "/owner/desktop-pairings", {});
+	assert.equal(made.status, 201, JSON.stringify(made.body));
+	const code = (made.body as { code?: string }).code;
+	assert.equal(typeof code, "string");
+
+	const redeemed = await send("", "/owner/desktop-pairings/redeem", { code });
+	assert.equal(redeemed.status, 200, JSON.stringify(redeemed.body));
+	const session = (redeemed.body as { session?: string }).session;
+	assert.equal(typeof session, "string");
+
+	// The new session is A's: it lists A's devices and not B's.
+	const cookieName = "pdpp_owner_session";
+	const asNew = await send(`${cookieName}=${session}`, "/owner/sessions");
+	assert.equal(asNew.status, 200);
+	const forB = await send(bCookie, "/owner/sessions");
+	const idsNew = new Set((asNew.body as { sessions: { id: string }[] }).sessions.map((row) => row.id));
+	for (const row of (forB.body as { sessions: { id: string }[] }).sessions) {
+		assert.ok(!idsNew.has(row.id), "the paired session shows none of B's devices");
+	}
+	// Same code twice gives nothing the second time.
+	assert.equal((await send("", "/owner/desktop-pairings/redeem", { code })).status, 401);
+});
+
+test("a pairing code made by a person who has since been removed gives no session", async () => {
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const made = await send(bCookie, "/owner/desktop-pairings", {});
+	assert.equal(made.status, 201);
+	const code = (made.body as { code?: string }).code;
+	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [
+		Math.floor(Date.now() / 1000),
+		world.people.B.subject,
+	]);
+	try {
+		const reply = await send("", "/owner/desktop-pairings/redeem", { code });
+		assert.notEqual(reply.status, 200);
+		assert.equal(
+			(reply.body as { session?: unknown } | null)?.session,
+			undefined,
+			"no session id in the answer",
+		);
+	} finally {
+		await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", [world.people.B.subject]);
+	}
+});
+
+test("a removed person's sessions and sign-in stop at once, and nobody else's do", async () => {
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	assert.equal((await send(bCookie, "/owner/sessions")).status, 200);
+	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [
+		Math.floor(Date.now() / 1000),
+		world.people.B.subject,
+	]);
+	try {
+		assert.equal((await send(bCookie, "/owner/sessions")).status, 401, "B's open session is refused");
+		assert.equal(
+			(await send(bCookie, "/owner/sessions/revoke-all", {})).status,
+			401,
+			"and cannot act",
+		);
+		const login = await attempt(SIGN_IN_NAMES.B, B_PASSWORD);
+		assert.equal(login.status, 401);
+		assert.equal(login.setsSession, false, "B cannot sign in again");
+		assert.equal((await send(aCookie, "/owner/sessions")).status, 200, "A is untouched");
+	} finally {
+		await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", [world.people.B.subject]);
+	}
+});
+
+test("one recovery code sent twice at once works exactly once", async () => {
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const made = await send(bCookie, "/owner/recovery-code", { currentPassword: B_PASSWORD });
+	const code = (made.body as { recoveryCode?: string }).recoveryCode;
+	assert.equal(typeof code, "string");
+	const sendRecover = (newPassword: string) =>
+		send("", "/owner/recover", { newPassword, recoveryCode: code, signInName: SIGN_IN_NAMES.B });
+	const [first, second] = await Promise.all([
+		sendRecover("first concurrent recovery password"),
+		sendRecover("second concurrent recovery password"),
+	]);
+	const statuses = [first.status, second.status].sort();
+	assert.deepEqual(statuses, [200, 401], "one wins, the other is refused");
+	const winnerPassword =
+		first.status === 200
+			? "first concurrent recovery password"
+			: "second concurrent recovery password";
+	const loserPassword =
+		first.status === 200
+			? "second concurrent recovery password"
+			: "first concurrent recovery password";
+	assert.equal((await attempt(SIGN_IN_NAMES.B, winnerPassword)).setsSession, true);
+	assert.equal((await attempt(SIGN_IN_NAMES.B, loserPassword)).setsSession, false);
+});

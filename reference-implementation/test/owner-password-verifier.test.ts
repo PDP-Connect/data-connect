@@ -29,9 +29,9 @@ const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRE
 const MIN_LENGTH_ERROR_PATTERN = /at least 15 characters/u;
 
 async function verifyPasswordRotationFencesSessionIssuance(): Promise<void> {
-  const passwordStore = createOwnerPasswordVerifierStore();
-  const sessionStore = getOwnerSessionStore();
   const subjectId = "owner-password-race-test";
+  const passwordStore = createOwnerPasswordVerifierStore(subjectId);
+  const sessionStore = getOwnerSessionStore();
   await setOwnerPassword(passwordStore, "original owner password");
   const original = await passwordStore.readVersioned();
   assert.ok(original);
@@ -99,7 +99,7 @@ test("SQLite stores only the verifier and imports the legacy password file once"
     assert.equal(await verifyOwnerPassword(password, imported.verifier), true);
     await assert.rejects(readFile(legacyPath), { code: "ENOENT" });
 
-    const row = getDb().prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1").get() as {
+    const row = getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get("owner_local") as {
       verifier_json: string;
     };
     assert.doesNotMatch(row.verifier_json, new RegExp(password, "u"));

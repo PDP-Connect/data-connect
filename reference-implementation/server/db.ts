@@ -1124,14 +1124,48 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
 CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
   ON owner_sessions(subject_id, revoked_at, expires_at);
 
--- The single app-managed owner password is stored as a salted scrypt verifier.
--- The verifier JSON contains no plaintext password; singleton=1 keeps this
--- table intentionally limited to one owner credential.
+-- Legacy single-owner password verifier. Read once by adoptInstallOwner, which
+-- moves it into people.verifier_json and empties this table; nothing writes it
+-- after that. Kept so an install from before several people can still upgrade.
 CREATE TABLE IF NOT EXISTS owner_password_verifier (
   singleton      INTEGER PRIMARY KEY CHECK (singleton = 1),
   verifier_json  TEXT NOT NULL,
   created_at     INTEGER NOT NULL,
   updated_at     INTEGER NOT NULL
+);
+
+-- One row per person who signs in to this install. subject_id is the
+-- identity everything a person owns hangs off (sources, grants, tokens,
+-- sessions), so the install owner keeps the subject they already had.
+-- verifier_json is the person's own salted password verifier. NULL means the
+-- install's environment password (or the desktop app) is the authority for
+-- the install owner. recovery_code_hash is the SHA-256 of the one-time
+-- recovery code; the code itself is shown once and never stored.
+CREATE TABLE IF NOT EXISTS people (
+  person_id          TEXT PRIMARY KEY,
+  subject_id         TEXT NOT NULL UNIQUE,
+  name               TEXT NOT NULL,
+  sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
+  verifier_json      TEXT,
+  recovery_code_hash TEXT,
+  is_admin           INTEGER NOT NULL DEFAULT 0,
+  created_at         INTEGER NOT NULL,
+  last_signed_in_at  INTEGER,
+  removed_at         INTEGER
+);
+
+-- removed_at is set when a person is removed (the screen for that is a later
+-- slice); a person with removed_at set cannot sign in and their sessions stop
+-- working at once.
+
+-- What this install is, decided once. adopted_subject_id is the subject of the
+-- install owner (person #1); startup refuses to run under a different one.
+-- inviting_allowed_at is written once, only after the ownership check passes
+-- (see people-upgrade.ts).
+CREATE TABLE IF NOT EXISTS people_install_state (
+  singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
+  adopted_subject_id  TEXT,
+  inviting_allowed_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires

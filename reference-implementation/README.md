@@ -155,6 +155,27 @@ below). The desktop app keeps its owner password in the OS keychain and shows
 it under Settings > Owner password. `POST /owner/logout` is listed under
 "Stable owner-entry routes" below.
 
+Several people can share one install. The install's existing owner becomes
+person #1 and an admin, keeping their subject and password. While exactly one
+person exists, the password alone signs in. From two people on, the sign-in
+form always asks for a sign-in name: a missing or unknown name never signs
+anyone in, even with the right password, and there is no fallback on the
+sign-in page. Each person has their own password and a one-time recovery code
+(`POST /owner/recovery-code` makes a new one, shown once; `GET/POST
+/owner/recover` spends it, sets a new password and ends that person's sign-in
+sessions and console or owner tokens; app approvals are not ended). A password
+set in `PDPP_OWNER_PASSWORD` stays the first admin's and has no recovery code.
+The way back in for an admin who lost both is a server command, not the
+sign-in page: `reset-owner-password <sign-in-name>` resets that admin's sign-in
+and refuses a person who is not an admin. The server records which person
+adopted the install and refuses to start if `PDPP_OWNER_SUBJECT_ID` names a
+different subject; the error names that command. `GET
+/v1/owner/credential/reveal` is offered only while one person exists. Creating
+a second person is not available yet; `GET/POST /owner/people/first-invite`
+lets the admin pick their sign-in name and checks that everything on the
+install is theirs first, in one transaction with the mark that allows
+inviting.
+
 ### Owner self-export
 
 - `POST /oauth/device_authorization`
@@ -334,7 +355,7 @@ Routes gated by the placeholder (when enabled):
 Stable owner-entry routes:
 
 - `GET /owner/login` - owner access page (supports a safe same-origin `return_to` query parameter). When placeholder auth is disabled it renders an honest disabled-state landing page; when enabled it renders either the sign-in form or a signed-in landing page.
-- `POST /owner/login` - when placeholder auth is enabled, submits the owner password; on success sets a signed HTTP-only session cookie (`pdpp_owner_session`, 7 day lifetime by default, configurable with `PDPP_OWNER_SESSION_TTL_SECONDS`, `SameSite=Lax`, `Secure` when served over HTTPS) and redirects to `return_to`
+- `POST /owner/login` - when placeholder auth is enabled, submits the owner password (and the sign-in name once several people share the install); on success sets a signed HTTP-only session cookie (`pdpp_owner_session`, 30 days of idle time; each use extends it to 30 days from that use, up to 90 days after sign-in; setting `PDPP_OWNER_SESSION_TTL_SECONDS` makes the lifetime exactly that, `SameSite=Lax`, `Secure` when served over HTTPS) and redirects to `return_to`
 - `POST /owner/logout` - clears the session cookie when present
 - `GET /owner/session` - body-less admission check: `204` when the request would pass the owner-session gate (a valid session, or the open local-dev posture), otherwise the same `401` / login redirect as a protected route. A server that forwards the browser's cookie but cannot validate it itself (the console in a split deployment) asks this before it uses owner authority.
 
