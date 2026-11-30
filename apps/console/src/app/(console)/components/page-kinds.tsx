@@ -59,10 +59,10 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb">
       <p className="rr-g-page__trail">
-        {items.slice(-2).map((item, index) => (
+        {items.map((item, index) => (
           <span key={`${item.href ?? "here"}:${item.label}`}>
             {item.href ? <Link href={item.href}>{item.label}</Link> : <span>{item.label}</span>}
-            {index < Math.min(items.length, 2) - 1 ? <span aria-hidden="true"> / </span> : null}
+            {index < items.length - 1 ? <span aria-hidden="true"> / </span> : null}
           </span>
         ))}
       </p>

@@ -20,7 +20,6 @@ import {
 } from "../lib/ref-client.ts"
 import { WebhookList } from "./webhook-view.tsx"
 import { type WebhookScope, buildWebhookPractice, practiceWebhookScope, webhookState } from "./webhook-model.ts"
-import { settingsTrail } from "../settings/settings-trail.ts"
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Webhooks" }
 export default async function WebhooksPage({
@@ -107,7 +106,7 @@ export default async function WebhooksPage({
       <ListPage
         intro="An app can ask to be told when your data changes. It gives DataConnect an address to send a short message to."
         title="Webhooks"
-        trail={settingsTrail("Webhooks")}
+
       >
         {rows.length > 5 || params.status ? <form
           action="/event-subscriptions"

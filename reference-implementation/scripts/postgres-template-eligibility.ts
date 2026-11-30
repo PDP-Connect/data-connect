@@ -201,6 +201,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
+  // Reads dirty scopes it seeds itself, not schema bootstrap.
+  "test/search-index-blocked-connectors.test.ts",
+  // Reads progress and dirty rows it seeds itself, not schema bootstrap.
+  "test/search-index-health-readout.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",

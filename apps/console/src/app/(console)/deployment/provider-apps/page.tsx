@@ -11,7 +11,7 @@ import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { getProviderAppConfig, type ProviderAppConfigGroup } from "../../lib/ref-client.ts";
 import { setProviderAppConfigAction } from "./actions.ts";
 import { GroupForm } from "./group-form.tsx";
-import { settingsTrail } from "../../settings/settings-trail.ts"
+import { navTrail } from "../../components/navigation-trail.ts"
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <ListPage title="Sign-in apps for data sources" trail={settingsTrail("Sign-in apps for data sources")}>
+          <ListPage title="Sign-in apps for data sources" trail={navTrail("/deployment", { label: "Sign-in apps for data sources" })}>
             <ServerUnreachable />
           </ListPage>
         </RecordroomShellWithPalette>
@@ -52,7 +52,7 @@ export default async function ProviderAppConfigPage({ searchParams }: { searchPa
       <ListPage
         intro="These details let data sources start a sign-in with their provider."
         title="Sign-in apps for data sources"
-        trail={settingsTrail("Sign-in apps for data sources")}
+        trail={navTrail("/deployment", { label: "Sign-in apps for data sources" })}
       >
         {params.error ? (
           <div className="rr-g-stack">

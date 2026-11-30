@@ -335,7 +335,7 @@ test("floating record panels use the shared popover fill and shadow", async () =
 });
 
 test("menu groups contain no Advanced heading", async () => {
-  const frame = await readFile(FRAME, "utf8");
-  assert.equal(frame.includes('labelBefore: "Advanced"'), false);
-  assert.ok(frame.includes('label: "Server checks", href: "/deployment"'));
+  const navigation = await readFile(`${HERE}navigation.ts`, "utf8");
+  assert.equal(navigation.includes('labelBefore: "Advanced"'), false);
+  assert.ok(navigation.includes('label: "Server checks", href: "/deployment"'));
 });

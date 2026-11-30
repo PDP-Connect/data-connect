@@ -102,7 +102,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/syncs/day/page.tsx": [2, 1, 0, 0, 2],
   "(console)/syncs/page.tsx": [2, 1, 0, 0, 1],
   // Long kind descriptions expand with a button, leaving only the existing native disclosures.
-  "consent/page.tsx": [2, 14, 0, 2, 2],
+  "consent/page.tsx": [2, 13, 0, 1, 2],
   "design-system/page.tsx": [0, 1, 1, 0, 7],
 };
 

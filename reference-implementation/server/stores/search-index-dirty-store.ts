@@ -22,7 +22,7 @@
  * for that scope.
  */
 
-import { exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
+import { allowUnboundedReadAcknowledged, exec, getOne, iterate, referenceQueries, writeTransaction } from "../../lib/db.ts";
 import { withConnectorInstanceControlPlaneWrite } from "../connector-instance-write-coordinator.ts";
 import type { PostgresTransactionClient } from "../postgres-storage.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
@@ -335,6 +335,36 @@ export async function listDirtySearchIndexScopes(
     }
   }
   return scopes;
+}
+
+/**
+ * A dirty scope that has failed this many times in a row is blocked for the
+ * owner's purposes: the backoff ladder is past its quick retries (0s, 5s,
+ * 15s), so "search is behind" is no longer a blip.
+ */
+export const SEARCH_INDEX_BLOCKED_AFTER_FAILURES = 3;
+
+/**
+ * Connectors with at least one dirty scope the sweep will not pick up soon:
+ * parked, a legacy delay with a NULL parked flag, or failing repeatedly.
+ * Ordered by connector id. Read-only; feeds the search status on the
+ * deployment page.
+ */
+export async function listBlockedSearchIndexConnectorIds(): Promise<string[]> {
+  if (isPostgresStorageBackend()) {
+    const result = await postgresQuery<{ connector_id: string }>(
+      `SELECT DISTINCT connector_id FROM search_index_dirty
+       WHERE dirty <> 0 AND (operator_parked IS NULL OR operator_parked <> 0 OR attempts >= $1)
+       ORDER BY connector_id ASC
+       LIMIT 1024`,
+      [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
+    );
+    return result.rows.map((row) => row.connector_id);
+  }
+  // REVIEWED-BOUNDED: small_enumeration_table — distinct connector ids.
+  return allowUnboundedReadAcknowledged<{ connector_id: string }>(referenceQueries.searchIndexDirtyListBlockedConnectors, [
+    SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+  ]).map((row) => row.connector_id);
 }
 
 export async function countDirtySearchIndexScopes(): Promise<number> {

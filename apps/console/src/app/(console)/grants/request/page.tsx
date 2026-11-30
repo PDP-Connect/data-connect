@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
 import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
@@ -375,7 +376,7 @@ export default async function GrantRequestPage({ searchParams }: { searchParams:
       <DeveloperModeGate>
         <PageHeader
           actions={<HeaderActions ownerLoginUrl={ownerLoginUrl} />}
-          breadcrumbs={[{ href: "/grants", label: "Apps" }, { label: "Developer request tool" }]}
+          breadcrumbs={navTrail("/grants", { label: "Developer request tool" })}
           description="Set up and review a test request."
           meta={<HeaderMeta workspace={workspace} />}
           title="Developer request tool"

@@ -26,7 +26,7 @@
  */
 "use client";
 
-import { AppWindow, Compass, Database, Home, type LucideIcon, Menu, Settings2 } from "lucide-react";
+import { AppWindow, Compass, Database, Home, Menu, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -45,77 +45,11 @@ import { ShellThemeButton } from "./shell-theme.tsx";
 import "./shell.css";
 import { bindDrawerDrag } from "./drawer-drag.ts";
 
-export interface NavItem {
-  /** Real route href (pinned by redirects/tests). */
-  href: string;
-  /** Display label (design vocabulary where it maps). */
-  label: string;
-  icon?: LucideIcon;
-  section?: NavSection;
-  children?: NavItem[];
-  labelBefore?: string;
-}
+export type { NavGroup, NavItem, NavSection } from "./navigation.ts";
+export { NAV_GROUPS, NAV_ITEMS } from "./navigation.ts";
+import { NAV_GROUPS, type NavItem, type NavSection } from "./navigation.ts";
 
-export type NavSection = "data-sources" | "apps" | "settings";
-
-export interface NavGroup {
-  /** Group heading; null for the ungrouped orientation items. */
-  heading: string | null;
-  items: NavItem[];
-}
-
-/**
- * Edit this array to change the menu. The flat list and rendered links derive
- * from it.
- */
-export const NAV_GROUPS: NavGroup[] = [
-  {
-    heading: null,
-    items: [
-      { label: "Home", href: "/", icon: Home },
-      {
-        label: "Data sources",
-        href: "/sources",
-        icon: Database,
-        section: "data-sources",
-        children: [
-          { label: "Sync history", href: "/syncs" },
-          { label: "Schedules", href: "/schedules" },
-          { label: "Collectors on your devices", href: "/device-exporters" },
-        ],
-      },
-      { label: "Explore", href: "/explore", icon: Compass },
-      {
-        label: "Apps",
-        href: "/grants",
-        icon: AppWindow,
-        section: "apps",
-        children: [
-          { label: "Connect an app", href: "/connect" },
-          { label: "Activity", href: "/audit" },
-          { label: "Webhooks", href: "/event-subscriptions" },
-        ],
-      },
-      {
-        label: "Settings",
-        href: "/settings",
-        icon: Settings2,
-        section: "settings",
-        children: [
-          { label: "Notifications", href: "/notifications" },
-          { label: "Server checks", href: "/deployment" },
-        ],
-      },
-    ],
-  },
-];
-
-function flattenNavItems(items: NavItem[]): NavItem[] {
-  return items.flatMap((item) => [item, ...flattenNavItems(item.children ?? [])]);
-}
-
-/** Flat list of every menu item, including section children. */
-export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItems(group.items));
+const NAV_ICONS = { home: Home, database: Database, compass: Compass, apps: AppWindow, settings: Settings2 };
 
 // ─── Active-route matching ────────────────────────────────────────
 //
@@ -226,7 +160,7 @@ function NavList({ pathname, onNavigate }: { onNavigate?: () => void; pathname: 
   const section = navSectionForPathname(pathname);
   const renderItem = (item: NavItem, nested = false, previousSibling?: NavItem) => {
     const active = isNavItemActive(item.href, pathname);
-    const Icon = item.icon;
+    const Icon = item.icon ? NAV_ICONS[item.icon] : undefined;
     return (
       <div className={nested ? "rr-nav-child" : undefined} key={item.href}>
         {"labelBefore" in item && item.labelBefore && item.labelBefore !== previousSibling?.labelBefore ? (
