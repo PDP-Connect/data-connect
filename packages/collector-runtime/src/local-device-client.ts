@@ -184,7 +184,7 @@ export interface TerminalRunCommitRequest {
   source_instance_id: string;
   state_delta: Record<string, unknown>;
   terminal_facts: readonly TerminalCollectionFact[];
-  version: 1 | 2;
+  version: 1;
 }
 
 export interface TerminalRunCommitResponse {
@@ -204,21 +204,12 @@ export interface PutSourceInstanceStateRequest {
   state: Record<string, unknown>;
 }
 
-/** Unsupported servers must leave immutable queued commits available after upgrade. */
-export class LocalDeviceTerminalVersionUnsupportedError extends Error {
-  constructor() {
-    super("server does not support terminal run commit version 2; upgrade the server before collecting");
-    this.name = "LocalDeviceTerminalVersionUnsupportedError";
-  }
-}
-
 export interface SourceInstanceStateResponse {
   connector_instance_id: string;
   device_id: string;
   object: "device_source_instance_state";
   source_instance_id: string;
   state: Record<string, unknown>;
-  terminal_run_commit_versions?: readonly number[];
   updated_at: string | null;
 }
 
@@ -450,11 +441,7 @@ export class LocalDeviceClient {
     );
   }
 
-  async commitTerminalRun(request: TerminalRunCommitRequest): Promise<TerminalRunCommitResponse> {
-    if (request.version === 2) {
-      // Recheck on delivery too: a queued v2 commit may outlive a server rollback.
-      await this.getSourceInstanceState({ sourceInstanceId: request.source_instance_id });
-    }
+  commitTerminalRun(request: TerminalRunCommitRequest): Promise<TerminalRunCommitResponse> {
     return this.#request<TerminalRunCommitResponse>(
       LOCAL_DEVICE_ENDPOINTS.terminalRunCommit(this.#requireDeviceId(), request.source_instance_id),
       { authenticate: true, body: request, method: "POST" }
@@ -478,14 +465,7 @@ export class LocalDeviceClient {
 
   getSourceInstanceState(request: GetSourceInstanceStateRequest): Promise<SourceInstanceStateResponse> {
     const path = LOCAL_DEVICE_ENDPOINTS.sourceInstanceState(this.#requireDeviceId(), request.sourceInstanceId);
-    return this.#request<SourceInstanceStateResponse>(path, { authenticate: true, method: "GET" }).then((response) => {
-      if (
-        !(Array.isArray(response.terminal_run_commit_versions) && response.terminal_run_commit_versions.includes(2))
-      ) {
-        throw new LocalDeviceTerminalVersionUnsupportedError();
-      }
-      return response;
-    });
+    return this.#request(path, { authenticate: true, method: "GET" });
   }
 
   putSourceInstanceState(request: PutSourceInstanceStateRequest): Promise<SourceInstanceStateResponse> {

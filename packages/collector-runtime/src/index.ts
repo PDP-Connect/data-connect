@@ -103,7 +103,6 @@ export {
   type LocalDeviceClientOptions,
   LocalDeviceHttpError,
   LocalDeviceRequestTimeoutError,
-  LocalDeviceTerminalVersionUnsupportedError,
   type PutSourceInstanceStateRequest,
   type SourceInstanceStateResponse,
 } from "./local-device-client.ts";

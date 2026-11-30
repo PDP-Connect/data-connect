@@ -25,7 +25,7 @@ import {
   type AckLocalCollectorGapRequest,
   type AckLocalCollectorGapResponse,
   type IngestBatchRequest,
-  LocalDeviceClient,
+  type LocalDeviceClient,
   LocalDeviceHttpError,
   type PutSourceInstanceStateRequest,
   type SourceInstanceStateResponse,
@@ -2471,7 +2471,6 @@ async function startCollectorHarness(options: CollectorHarnessOptions): Promise<
           object: "device_source_instance_state",
           source_instance_id: "src-1",
           state: persistedState,
-          terminal_run_commit_versions: [1, 2],
           updated_at: null,
         });
         return;
@@ -2494,7 +2493,6 @@ async function startCollectorHarness(options: CollectorHarnessOptions): Promise<
         object: "device_source_instance_state",
         source_instance_id: "src-1",
         state: persistedState,
-        terminal_run_commit_versions: [1, 2],
         updated_at: new Date().toISOString(),
       });
       return;
@@ -3143,7 +3141,6 @@ test("drainCollectorOutbox blocks checkpoint behind retry-delayed predecessors b
           object: "device_source_instance_state",
           source_instance_id: request.sourceInstanceId,
           state: request.state,
-          terminal_run_commit_versions: [1, 2],
           updated_at: "2026-05-20T12:00:00.000Z",
         });
       },
@@ -3933,7 +3930,6 @@ test("runCollectorConnector rebuilds a rejected terminal commit after a complete
     assert.equal(result.outboxSummary.deadLetter, 0);
     assert.equal(harness.terminalCommits.length, 1, "the old terminal bytes must not be retried");
     assert.equal(harness.terminalCommits[0]?.run_id, "replacement-run");
-    assert.equal(harness.terminalCommits[0]?.version, 2);
     assert.notEqual(harness.terminalCommits[0]?.commit_id, "old-terminal-commit");
     assert.equal(harness.ingestedBatches.length, 1, "the completed pass must retain and upload its record batch");
 
@@ -3941,8 +3937,6 @@ test("runCollectorConnector rebuilds a rejected terminal commit after a complete
     try {
       const old = after.get(oldId);
       assert.equal(old?.status, "dead_letter", "old evidence remains retained, not deleted or rewritten");
-      assert.equal((old?.payload as TerminalRunCommitRequest).version, 1);
-      assert.equal((old?.payload as TerminalRunCommitRequest).commit_id, "old-terminal-commit");
       assert.equal(after.isTerminalCommitSuperseded(oldId), true);
       assert.equal(after.summary({ sourceInstanceId: "src-terminal-rebuild" }).deadLetter, 0);
       assert.equal(
@@ -4391,7 +4385,6 @@ async function startTogglableHarness(options: {
           object: "device_source_instance_state",
           source_instance_id: "src-1",
           state: persistedState,
-          terminal_run_commit_versions: [1, 2],
           updated_at: null,
         });
         return;
@@ -4406,7 +4399,6 @@ async function startTogglableHarness(options: {
         object: "device_source_instance_state",
         source_instance_id: "src-1",
         state: persistedState,
-        terminal_run_commit_versions: [1, 2],
         updated_at: new Date().toISOString(),
       });
       return;
@@ -6602,69 +6594,6 @@ test("drainCollectorOutbox waits for checkpoint blocked by delayed predecessor",
   outbox.close();
 });
 
-for (const version of [1, 2] as const) {
-  test(`durable version ${version} commit keeps its version and hash after retry and reopen`, async () => {
-    const path = await tempQueuePath();
-    const payload: TerminalRunCommitRequest = {
-      collection_boundary: "unscoped",
-      commit_id: "existing-commit",
-      connector_id: "fixture-version",
-      connector_instance_id: "cin-1",
-      device_id: "device-1",
-      run_id: "existing-run",
-      source_instance_id: "src-version",
-      state_delta: {},
-      terminal_facts: ["A", "a", "a_", "a0", "aab", "b"].map((stream) => ({
-        coverage_statuses: ["collected"],
-        stream,
-      })),
-      version,
-    };
-    const seen: TerminalRunCommitRequest[] = [];
-    const client = new LocalDeviceClient({
-      baseUrl: "http://127.0.0.1:1",
-      deviceId: "device-1",
-      deviceToken: "token",
-      fetchImpl: (_url, init) => {
-        if (init?.method === "GET") {
-          return Promise.resolve(Response.json({ terminal_run_commit_versions: [1, 2] }));
-        }
-        const body = JSON.parse(String(init?.body)) as TerminalRunCommitRequest;
-        seen.push(body);
-        if (seen.length === 1) {
-          return Promise.resolve(new Response("unavailable", { status: 503 }));
-        }
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              commit_id: body.commit_id,
-              envelope_hash: hashCanonicalJson(canonicalTerminalRunCommitEnvelope(payload)),
-              object: "device_terminal_run_commit",
-              run_id: body.run_id,
-              terminal_event_id: "evt-existing",
-            }),
-            { status: 200 }
-          )
-        );
-      },
-    });
-    const policy = { ...DEFAULT_COLLECTOR_OUTBOX_POLICY, maxDrainIterations: 1, retryBackoffMs: 0 };
-    let outbox = new LocalDeviceOutbox({ path });
-    try {
-      outbox.enqueue({ id: "existing", kind: "terminal_run_commit", payload, sourceInstanceId: "src-version" });
-      await drainCollectorOutbox({ client, connectorId: "fixture-version", holderId: "first", outbox, policy });
-      assert.equal(outbox.get("existing")?.status, "ready");
-      outbox.close();
-      outbox = new LocalDeviceOutbox({ path });
-      await drainCollectorOutbox({ client, connectorId: "fixture-version", holderId: "second", outbox, policy });
-      assert.equal(outbox.get("existing")?.status, "succeeded");
-      assert.deepEqual(seen, [payload, payload]);
-      assert.deepEqual(outbox.get("existing")?.payload, payload);
-    } finally {
-      outbox.close();
-    }
-  });
-}
 
 test("new terminal fact identities use UTF-16 order before the commit id is hashed", () => {
   const facts = buildTerminalCollectionFacts(
@@ -6674,51 +6603,4 @@ test("new terminal fact identities use UTF-16 order before the commit id is hash
     facts.map((fact) => fact.stream),
     ["A", "a", "a0", "a_", "aab", "b"]
   );
-});
-
-test("an unsupported server never dead-letters queued v2 work at the attempt limit", async () => {
-  const outbox = new LocalDeviceOutbox({ path: await tempQueuePath() });
-  const payload: TerminalRunCommitRequest = {
-    collection_boundary: "unscoped",
-    commit_id: "queued-v2",
-    connector_id: "fixture-version",
-    connector_instance_id: "cin-1",
-    device_id: "device-1",
-    run_id: "run-v2",
-    source_instance_id: "src-version",
-    state_delta: {},
-    terminal_facts: [{ coverage_statuses: ["collected"], stream: "a" }],
-    version: 2,
-  };
-  const client = new LocalDeviceClient({
-    baseUrl: "http://127.0.0.1:1",
-    deviceId: "device-1",
-    deviceToken: "token",
-    fetchImpl: () => Promise.resolve(Response.json({ state: {} })),
-  });
-  const policy = { ...DEFAULT_COLLECTOR_OUTBOX_POLICY, maxAttempts: 1, maxDrainIterations: 1, retryBackoffMs: 0 };
-  try {
-    outbox.enqueue({ id: "queued-v2", kind: "terminal_run_commit", payload, sourceInstanceId: "src-version" });
-    const first = await drainCollectorOutbox({
-      client,
-      connectorId: "fixture-version",
-      holderId: "first",
-      outbox,
-      policy,
-    });
-    const second = await drainCollectorOutbox({
-      client,
-      connectorId: "fixture-version",
-      holderId: "second",
-      outbox,
-      policy,
-    });
-    assert.equal(first.deadLettered, 0);
-    assert.equal(second.deadLettered, 0);
-    assert.equal(outbox.get("queued-v2")?.status, "ready");
-    assert.match(outbox.get("queued-v2")?.last_error ?? "", /upgrade the server/);
-    assert.deepEqual(outbox.get("queued-v2")?.payload, payload);
-  } finally {
-    outbox.close();
-  }
 });

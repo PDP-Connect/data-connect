@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { canonicalTerminalRunCommitJson } from "@pdpp/reference-contract/common";
-import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { handleLocalDeviceTerminalRunCommit } from "../operations/local-device-terminal-collection.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -478,64 +477,3 @@ test("SQLite route operation composes authorization with 201, exact response-los
     closeDb();
   }
 });
-
-for (const version of [undefined, 1, 2, 3] as const) {
-  test(`terminal commit dispatches declared version ${version} and collector accepts its receipt`, async () => {
-    const capture = responseCapture();
-    const body = {
-      ...validBody(),
-      version,
-      terminal_facts: ["A", "a", "a_", "a0", "aab", "b"].map((stream) => ({
-        stream,
-        coverage_statuses: ["collected"],
-      })),
-    };
-    await handleLocalDeviceTerminalRunCommit({
-      ctx: {
-        canonicalConnectorKey: () => "codex",
-        commitTerminalRun: async (input) => {
-          assert.equal(input.envelopeVersion, version ?? 1);
-          return {
-            replayed: false,
-            response: {
-              commit_id: input.commitId,
-              envelope_hash: input.envelopeHash,
-              object: "device_terminal_run_commit",
-              run_id: input.runId,
-              terminal_event_id: "evt-version",
-            },
-          };
-        },
-        emitSpineEvent: async () => {},
-        handleError: (_res, error) => {
-          throw error;
-        },
-        pdppError: (_res, status, code, message) => {
-          capture.response.status(status).json({ code, message });
-        },
-      },
-      req: { body, deviceExporter: { deviceId: "dev-1" }, params: { deviceId: "dev-1", sourceInstanceId: "src-1" } },
-      res: capture.response,
-      resolveAuthorizedSource: async () => ({
-        connectorInstance: { connectorInstanceId: "cin-1" },
-        sourceInstance: { connectorId: "codex" },
-      }),
-    });
-    if (version === 3) {
-      assert.equal(capture.snapshot().status, 400);
-      assert.equal((capture.snapshot().body as { code: string }).code, "unsupported_terminal_run_commit_version");
-      return;
-    }
-    assert.equal(capture.snapshot().status, 201);
-    const client = new LocalDeviceClient({
-      baseUrl: "http://127.0.0.1:1",
-      deviceId: "dev-1",
-      deviceToken: "token",
-      fetchImpl: async (url) =>
-        new URL(String(url)).pathname.endsWith("/state")
-          ? new Response(JSON.stringify({ terminal_run_commit_versions: [1, 2] }))
-          : new Response(JSON.stringify(capture.snapshot().body), { status: 201 }),
-    });
-    await client.commitTerminalRun({ ...body, version: version ?? 1 });
-  });
-}

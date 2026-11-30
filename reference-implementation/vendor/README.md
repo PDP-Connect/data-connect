@@ -257,13 +257,9 @@ patch from PDP-Connect PR #329. The upstream data-connectors pin predates this s
 rebuild before comparing package contents. The installed-package regression test
 `test/connector-runtime-vendored-host-cdp.test.ts` guards the runtime shipped in the app.
 
-## Terminal commit canonicalization v2
+## Terminal commit stream ordering
 
-The terminal commit canonicalizer in `src/common/terminal-run-commit.ts` and
-`dist/common/terminal-run-commit.js` now dispatches on envelope versions 1 and 2.
-The matching request schema accepts both versions (absent means v1), and the
-state response can advertise `terminal_run_commit_versions`. Other contract
-source remains at the existing vendor revision. The collector carries an exact
-copy of the canonicalizer because this private, source-only package cannot be
-a published collector dependency; `local-device-envelope.test.ts` byte-compares
-it against this tarball. The canonicalizer source revision is `e33fceec8be4e3ea85f593cc66c7f5df46dfdc3a` in `PDP-Connect/pdpp`.
+The terminal commit canonicalizer keeps version 1 and sorts stream names by
+UTF-16 code unit before hashing. The collector carries an exact copy of the
+canonicalizer; `local-device-envelope.test.ts` byte-compares it against this
+tarball. The source revision is `276a9ded0a3ae7e9667b6147c0299a732728ac8a` in `PDP-Connect/pdpp`.

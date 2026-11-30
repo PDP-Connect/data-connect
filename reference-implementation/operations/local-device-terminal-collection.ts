@@ -60,17 +60,6 @@ export async function handleLocalDeviceTerminalRunCommit(input: {
       return;
     }
     const body = asObject(req.body);
-    const version = body?.version === undefined ? 1 : body.version;
-    if (version !== 1 && version !== 2) {
-      ctx.pdppError(
-        res,
-        400,
-        "unsupported_terminal_run_commit_version",
-        "Unsupported terminal run commit version; supported versions are 1 and 2.",
-        "version"
-      );
-      return;
-    }
     const commitId = body && readRequiredString(body.commit_id);
     const reportedDeviceId = body && readRequiredString(body.device_id);
     const reportedSourceId = body && readRequiredString(body.source_instance_id);
@@ -94,6 +83,7 @@ export async function handleLocalDeviceTerminalRunCommit(input: {
       ? (ctx.canonicalConnectorKey(reportedConnectorId) ?? reportedConnectorId)
       : null;
     if (
+      body?.version !== 1 ||
       !commitId ||
       reportedDeviceId !== deviceId ||
       reportedSourceId !== sourceInstanceId ||
@@ -134,7 +124,7 @@ export async function handleLocalDeviceTerminalRunCommit(input: {
         scoped?: boolean;
         stream: string;
       }>,
-      version,
+      version: 1,
     } as const;
     const envelopeHash = createHash("sha256").update(canonicalTerminalRunCommitJson(canonicalEnvelope)).digest("hex");
     const result = await ctx.commitTerminalRun({
@@ -144,7 +134,6 @@ export async function handleLocalDeviceTerminalRunCommit(input: {
       connectorInstanceId: authorized.connectorInstance.connectorInstanceId,
       deviceId,
       envelopeHash,
-      envelopeVersion: version,
       normalizedFacts,
       runId,
       sourceInstanceId,
