@@ -183,6 +183,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/ref-connectors-record-corpus-independence.test.ts",
   "test/ref-connectors-retained-count-summary-profile.test.ts",
   "test/ref-connectors-retained-count-summary-route-parity.test.ts",
+  "test/ref-dataset-routes.test.ts",
   "test/ref-source-webhook-route.test.ts",
   "test/retained-size-read-model.test.ts",
   "test/rs-explore-list-partitions-loose-scan.test.ts",

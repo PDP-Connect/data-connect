@@ -59,11 +59,16 @@ export function WorkingLine({
 	/** 0 to 1 while the model loads into memory; null once it is open. */
 	loadProgress: number | null;
 }) {
-	const seconds = Math.floor(useSinceSettled("", true, clock) / 1000);
+	// Opening and thinking are different phases: the clock starts over between them.
+	const seconds = Math.floor(
+		useSinceSettled(loadProgress === null ? "thinking" : "opening", true, clock) / 1000,
+	);
 	const label =
 		loadProgress === null
 			? "Thinking"
-			: `Opening the model · ${Math.floor(loadProgress * 100)}%`;
+			: Number.isFinite(loadProgress)
+				? `Opening the model · ${Math.floor(Math.min(1, Math.max(0, loadProgress)) * 100)}%`
+				: "Opening the model";
 	return (
 		<p className="text-muted-foreground text-sm" role="status">
 			{`${label} · ${seconds} s`}

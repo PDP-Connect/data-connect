@@ -93,25 +93,32 @@ const IDENTIFIER_FIELD = /(?:^|[_\s-])id$|Id$/;
  * Explore reads them (lists joined, numbers grouped), everything is data shown
  * as plain text, and the whole is held to `limit` characters.
  */
-/** The time field the stream declares (its cursor field), as Explore reads it from the manifest. */
-export function declaredTimeField(schema: unknown): string | null {
-	const found = findField(schema, 0);
-	return found;
+/** The time fields a stream declares, in the shape the record page hands to the shared date function. */
+export interface DeclaredTimeFields {
+	consent_time_field: string | null;
+	cursor_field: string | null;
 }
 
-function findField(value: unknown, depth: number): string | null {
-	if (depth > 4 || value === null || typeof value !== "object") {
+/** The time fields the stream declares, as Explore reads them from the manifest. */
+export function declaredTimeField(
+	schema: unknown,
+	depth = 0,
+): DeclaredTimeFields | null {
+	if (depth > 4 || schema === null || typeof schema !== "object") {
 		return null;
 	}
-	const object = value as Record<string, unknown>;
-	for (const key of ["consent_time_field", "cursor_field"]) {
+	const object = schema as Record<string, unknown>;
+	const named = (key: string) => {
 		const field = object[key];
-		if (typeof field === "string" && field.length > 0) {
-			return field;
-		}
+		return typeof field === "string" && field.length > 0 ? field : null;
+	};
+	const consent = named("consent_time_field");
+	const cursor = named("cursor_field");
+	if (consent || cursor) {
+		return { consent_time_field: consent, cursor_field: cursor };
 	}
 	for (const child of Object.values(object)) {
-		const found = findField(child, depth + 1);
+		const found = declaredTimeField(child, depth + 1);
 		if (found) {
 			return found;
 		}
@@ -122,7 +129,7 @@ function findField(value: unknown, depth: number): string | null {
 export function buildRecordView(
 	structured: unknown,
 	limit: number,
-	declaredField: string | null = null,
+	declared: DeclaredTimeFields | null = null,
 ): RecordView {
 	const document = asObject(structured) ?? {};
 	const data: Record<string, string> = {};
@@ -139,7 +146,7 @@ export function buildRecordView(
 	}
 	// The record page's own rule: the stream's declared time field, shown once (in the header), never beside the fields.
 	const semantic = pickSemanticTimestamp(
-		{ cursor_field: declaredField },
+		declared,
 		{ ...metadata, ...parsed },
 	);
 	if (semantic) {

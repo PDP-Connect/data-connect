@@ -60,6 +60,8 @@ export interface RefApprovalConsent {
   readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
+  /** True when the stored request cannot be read: it can be dismissed, never approved. */
+  readonly damaged: boolean;
   readonly grant_preview: RefApprovalConsentGrantPreview;
   readonly kind: "consent";
   readonly object: "approval";

@@ -25,7 +25,7 @@ import { statfs } from "node:fs/promises";
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
-import type { SearchIndexHealth } from "./search-index-health.ts";
+import { SEARCH_FAILURE_REASONS, type SearchIndexHealth } from "./search-index-health.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -79,7 +79,17 @@ export type SemanticIndexState = "built" | "building" | "stale";
 export interface SemanticIndexHealthReport {
   readonly behind_sources: readonly string[];
   readonly cause: "no_backend" | "profile_mismatch" | null;
+  /** For a profile mismatch, what differs (model names shortened); else null. */
+  readonly cause_detail: string | null;
+  /** Groups of records that failed to index repeatedly. */
+  readonly failed_groups: number;
   readonly kind: SearchIndexHealth["kind"];
+  /** Owner-safe reason for the latest failure across sources, one of a fixed set of sentences; null when none is stored. */
+  readonly last_reason: string | null;
+  /** When that failure was recorded (ISO); null with `last_reason`. */
+  readonly last_reason_at: string | null;
+  /** Groups the operator parked. */
+  readonly parked_groups: number;
 }
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
@@ -1183,7 +1193,16 @@ function indexHealthReport(
           ),
         ]
       : [];
-  return { behind_sources: behindSources, cause: health.kind === "broken" ? health.cause : null, kind: health.kind };
+  return {
+    behind_sources: behindSources,
+    cause: health.kind === "broken" ? health.cause : null,
+    cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
+    failed_groups: health.kind === "behind" ? health.failed_groups : 0,
+    kind: health.kind,
+    last_reason: health.kind === "behind" && health.last_reason ? SEARCH_FAILURE_REASONS[health.last_reason.category] : null,
+    last_reason_at: health.kind === "behind" ? (health.last_reason?.at ?? null) : null,
+    parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+  };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {

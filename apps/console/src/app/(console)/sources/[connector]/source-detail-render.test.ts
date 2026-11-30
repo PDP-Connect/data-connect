@@ -296,6 +296,13 @@ test("the main device steps keep exactly the technical page's resolved commands"
 });
 
 
+test("a kind with no count says 'Not counted yet' and shows no count, zero or newest date", async () => {
+  const document = (await renderDemo("uncounted-kind")).window.document;
+  const row = document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "";
+  assert.match(row, /Not counted yet/);
+  assert.doesNotMatch(row, /None yet|\b0\b|newest/);
+});
+
 test("unknown counts are omitted while known zero remains a fact", async () => {
   const document = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(document.querySelector('a[href$="stream=messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
