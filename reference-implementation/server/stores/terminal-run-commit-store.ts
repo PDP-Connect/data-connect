@@ -19,6 +19,7 @@ export interface ResolvedTerminalRunCommit {
   readonly connectorInstanceId: string;
   readonly deviceId: string;
   readonly envelopeHash: string;
+  readonly envelopeVersion?: 1 | 2;
   readonly normalizedFacts: readonly Record<string, unknown>[];
   readonly runId: string;
   readonly sourceInstanceId: string;
@@ -109,6 +110,7 @@ function eventInputFor(
         },
         commit_id: input.commitId,
         envelope_hash: input.envelopeHash,
+        envelope_version: input.envelopeVersion ?? 1,
         response,
         version: 1,
       },
@@ -143,6 +145,7 @@ function parseStoredResponse(dataJson: unknown, input: ResolvedTerminalRunCommit
   const response = asRecord(receipt?.response);
   const exactReceiptFields = [
     receipt?.version === 1,
+    (receipt?.envelope_version ?? 1) === (input.envelopeVersion ?? 1),
     receipt?.commit_id === input.commitId,
     receipt?.envelope_hash === input.envelopeHash,
     bindings?.device_id === input.deviceId,

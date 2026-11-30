@@ -303,3 +303,37 @@ test("SQLite transaction-aware spine seam uses only the supplied handle", () => 
     closeDb();
   }
 });
+
+test("version 2 is stored with its receipt and replay refuses a different envelope version", async () => {
+  initDb(makeTemporaryDbPath("pdpp-terminal-version-"));
+  try {
+    seedConnection();
+    const commit = input({ envelopeVersion: 2 });
+    await commitTerminalRun(commit);
+    const row = getDb().prepare("SELECT data_json FROM spine_events WHERE event_type = 'run.completed'").get() as {
+      data_json: string;
+    };
+    assert.equal(JSON.parse(row.data_json).terminal_run_commit_receipt.envelope_version, 2);
+    assert.equal((await commitTerminalRun(commit)).replayed, true);
+    await assert.rejects(commitTerminalRun({ ...commit, envelopeVersion: 1 }), TerminalRunCommitConflictError);
+  } finally {
+    closeDb();
+  }
+});
+
+test("receipts stored before envelope_version was introduced still replay as v1", async () => {
+  initDb(makeTemporaryDbPath("pdpp-terminal-legacy-version-"));
+  try {
+    seedConnection();
+    const commit = input({ envelopeVersion: 1 });
+    const first = await commitTerminalRun(commit);
+    getDb()
+      .prepare("UPDATE spine_events SET data_json = json_remove(data_json, '$.terminal_run_commit_receipt.envelope_version')")
+      .run();
+    const replay = await commitTerminalRun(commit);
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.response, first.response);
+  } finally {
+    closeDb();
+  }
+});

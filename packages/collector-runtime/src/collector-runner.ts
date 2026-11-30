@@ -41,6 +41,7 @@ import {
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
+  LocalDeviceTerminalVersionUnsupportedError,
   type TerminalCollectionFact,
   type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
@@ -1498,7 +1499,12 @@ export function buildTerminalCollectionFacts(
   const rootScopedStreams = new Set(sourceRootScopableStreams);
   const scopedRun = rootsBounded || Object.keys(timeRanges).length > 0;
   return [...statusesByStream.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => {
+      if (left < right) {
+        return -1;
+      }
+      return left > right ? 1 : 0;
+    })
     .map(([stream, statuses]) => ({
       coverage_statuses: [...statuses].sort(),
       stream,
@@ -1989,7 +1995,7 @@ async function maybeCommitCheckpoint(input: {
         source_instance_id: input.config.sourceInstanceId,
         state_delta: input.bufferedState,
         terminal_facts: input.terminalFacts,
-        version: 1 as const,
+        version: 2 as const,
       }
     : null;
   const commitId = terminalCommitIdentity ? `terminal-commit:${hashCanonicalJson(terminalCommitIdentity)}` : null;
@@ -2798,7 +2804,9 @@ function failOutboxItem(
   // regardless of which error reached this path.
   const message = sanitizeCollectorGapDetails(error instanceof Error ? error.message : String(error));
   try {
-    const isExplicitTransient = !(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error);
+    const isExplicitTransient =
+      error instanceof LocalDeviceTerminalVersionUnsupportedError ||
+      (!(error instanceof OutboxPayloadShapeError) && classifyLocalDeviceFailure(error));
     const isTerminalCommitRejection =
       item.kind === "terminal_run_commit" &&
       ((error instanceof LocalDeviceHttpError &&
@@ -3119,7 +3127,7 @@ function assertTerminalRunCommitPayload(payload: unknown, id: string): TerminalR
     throw new OutboxPayloadShapeError(`terminal_run_commit payload is not an object: ${id}`);
   }
   if (
-    payload.version !== 1 ||
+    (payload.version !== 1 && payload.version !== 2) ||
     typeof payload.commit_id !== "string" ||
     typeof payload.run_id !== "string" ||
     typeof payload.device_id !== "string" ||
@@ -3144,7 +3152,7 @@ function assertTerminalRunCommitPayload(payload: unknown, id: string): TerminalR
     source_instance_id: payload.source_instance_id,
     state_delta: payload.state_delta,
     terminal_facts: payload.terminal_facts.filter(isTerminalCollectionFact),
-    version: 1,
+    version: payload.version,
   };
 }
 

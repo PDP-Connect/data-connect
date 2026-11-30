@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   buildLocalDeviceIngestBatchRequest,
@@ -239,4 +241,15 @@ test("local-device builders keep a valid source identity byte-for-byte, includin
   });
   assert.equal(batch.source_instance_id, spaced);
   assert.equal(batch.body_hash, hashCanonicalJson([{ ...plain, source_instance_id: spaced }]));
+});
+
+test("collector canonicalizer is byte-identical to the server vendor's pdpp source", () => {
+  const tarball = new URL(
+    "../../../reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz",
+    import.meta.url
+  );
+  const canonicalSource = execFileSync("tar", ["xOf", tarball.pathname, "package/src/common/terminal-run-commit.ts"], {
+    encoding: "utf8",
+  });
+  assert.equal(readFileSync(new URL("./terminal-run-commit.ts", import.meta.url), "utf8"), canonicalSource);
 });

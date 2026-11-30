@@ -31,29 +31,33 @@ function terminalRequest(): TerminalRunCommitRequest {
   };
 }
 
-test("LocalDeviceClient accepts only the exact canonical terminal receipt", async () => {
-  const request = terminalRequest();
-  const expectedHash = hashCanonicalJson(canonicalTerminalRunCommitEnvelope(request));
-  const client = new LocalDeviceClient({
-    baseUrl: "http://127.0.0.1:1",
-    deviceId: "device-1",
-    deviceToken: "device-token",
-    fetchImpl: () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            commit_id: request.commit_id,
-            envelope_hash: expectedHash,
-            object: "device_terminal_run_commit",
-            run_id: request.run_id,
-            terminal_event_id: "evt-1",
-          }),
-          { status: 200 }
-        )
-      ),
+for (const version of [1, 2] as const) {
+  test(`LocalDeviceClient accepts the exact version ${version} canonical terminal receipt`, async () => {
+    const request = { ...terminalRequest(), version };
+    const expectedHash = hashCanonicalJson(canonicalTerminalRunCommitEnvelope(request));
+    const client = new LocalDeviceClient({
+      baseUrl: "http://127.0.0.1:1",
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      fetchImpl: (url) =>
+        Promise.resolve(
+          new URL(String(url)).pathname.endsWith("/state")
+            ? Response.json({ terminal_run_commit_versions: [1, 2] })
+            : new Response(
+                JSON.stringify({
+                  commit_id: request.commit_id,
+                  envelope_hash: expectedHash,
+                  object: "device_terminal_run_commit",
+                  run_id: request.run_id,
+                  terminal_event_id: "evt-1",
+                }),
+                { status: 200 }
+              )
+        ),
+    });
+    assert.equal((await client.commitTerminalRun(request)).envelope_hash, expectedHash);
   });
-  assert.equal((await client.commitTerminalRun(request)).envelope_hash, expectedHash);
-});
+}
 
 for (const invalid of [
   {
@@ -568,6 +572,7 @@ async function startJsonServer(seen: SeenRequest[]): Promise<{ close: () => Prom
           req.method === "GET"
             ? { messages: { cursor: "abc" } }
             : ((body ? JSON.parse(body) : { state: {} }).state ?? {}),
+        terminal_run_commit_versions: [1, 2],
         updated_at: "2026-04-30T12:00:00.000Z",
       });
       return;
@@ -643,3 +648,45 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 }
+
+for (const versions of [undefined, [1], [3]]) {
+  test(`old or incompatible server blocks before collecting: ${JSON.stringify(versions)}`, async () => {
+    const client = new LocalDeviceClient({
+      baseUrl: "http://127.0.0.1:1",
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      fetchImpl: () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              object: "device_source_instance_state",
+              state: {},
+              terminal_run_commit_versions: versions,
+            }),
+            { status: 200 }
+          )
+        ),
+    });
+    await assert.rejects(
+      client.getSourceInstanceState({ sourceInstanceId: "source-1" }),
+      /server does not support terminal run commit version 2; upgrade the server/
+    );
+  });
+}
+
+test("a queued v2 commit checks an old server before POST and keeps its version", async () => {
+  const methods: string[] = [];
+  const request = { ...terminalRequest(), version: 2 as const };
+  const client = new LocalDeviceClient({
+    baseUrl: "http://127.0.0.1:1",
+    deviceId: "device-1",
+    deviceToken: "token",
+    fetchImpl: (_url, init) => {
+      methods.push(init?.method ?? "GET");
+      return Promise.resolve(Response.json({ state: {} }));
+    },
+  });
+  await assert.rejects(client.commitTerminalRun(request), /upgrade the server/);
+  assert.deepEqual(methods, ["GET"]);
+  assert.equal(request.version, 2);
+});
