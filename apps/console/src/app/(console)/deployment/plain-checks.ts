@@ -65,9 +65,11 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
         break
     }
   }
+  const unknownIndex = !health && inputs.vectorIndexKind !== null && inputs.vectorIndexState === null
+  const rebuilding = !health && inputs.vectorIndexState === "building"
   return {
     name: "Storage",
-    status: inputs.vectorIndexState === "stale" && !health ? "warn" : "ok",
+    status: (inputs.vectorIndexState === "stale" && !health) || unknownIndex || rebuilding ? "warn" : "ok",
     sentence:
       inputs.vectorIndexState === "building"
         ? "The search index is being rebuilt. Search may miss recent records until it finishes."
@@ -75,10 +77,14 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
           ? "The search index needs attention. Search may miss recent records."
           : noIndexYet
             ? "Your data is stored. A search index has not been set up yet."
-            : "Your data is stored and indexed.",
-    ...(inputs.vectorIndexState === "stale" && !health
-      ? { action: "Restart DataConnect." }
-      : {}),
+            : unknownIndex
+              ? "Your data is stored. DataConnect could not check the search index."
+              : "Your data is stored. No search-index problems were reported.",
+    ...(rebuilding
+      ? { action: "Check again.", href: "/deployment" }
+      : (inputs.vectorIndexState === "stale" && !health) || unknownIndex
+        ? { action: "Restart DataConnect." }
+        : {}),
   }
 }
 
