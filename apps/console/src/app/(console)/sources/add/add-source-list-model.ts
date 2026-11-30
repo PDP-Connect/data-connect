@@ -28,12 +28,14 @@ export interface AddSourceRow {
 
 export interface AddSourceListModel {
   readonly accountsNotInCatalog: boolean;
+  readonly existingAccountsUnavailable: boolean;
   /** Names of services that exist here but cannot be connected. Used only by search. */
   readonly notAddable: readonly string[];
   readonly rows: readonly AddSourceRow[];
 }
 
 export interface AddSourceListInput {
+  readonly existingAccountsUnavailable: boolean;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly catalogTransientlyUnavailable: boolean;
   /** Ids of the accounts the person already has, by connector key. */
@@ -104,7 +106,7 @@ function compareByName(a: { displayName: string }, b: { displayName: string }): 
 /** One alias choice for the list and every route that opens a service. */
 export function selectCatalogAlias(
   aliases: readonly ConnectorCatalogEntry[],
-  input: Omit<AddSourceListInput, "catalog">
+  input: Omit<AddSourceListInput, "catalog" | "existingAccountsUnavailable">
 ): ConnectorCatalogEntry | null {
   return aliases.find((entry) => canBeAdded(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable))
     ?? aliases.find((entry) => isConnectableEntry(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable))
@@ -147,7 +149,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   }
   rows.sort(compareByName);
   notAddable.sort((a, b) => a.localeCompare(b));
-  return { accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)), notAddable, rows };
+  return { existingAccountsUnavailable: input.existingAccountsUnavailable, accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)), notAddable, rows };
 }
 
 export type AddSourceSearchResult =

@@ -52,7 +52,7 @@ test("the not-fresh line names the time and shows no codes", () => {
 test("a list that is the kept copy shows the line above the services, in local time", () => {
   const model = buildAddSourceList({
     catalog: [],
-    catalogTransientlyUnavailable: true,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
     existingConnectionIds: {},
     lifecycleFor: () => null,
   });
@@ -73,7 +73,7 @@ test("services already installed still list when the catalog leg failed", () => 
         icon: null,
       } as never,
     ],
-    catalogTransientlyUnavailable: true,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
     existingConnectionIds: { github: ["conn_1"] },
     lifecycleFor: () => null,
   });

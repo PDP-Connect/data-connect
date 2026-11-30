@@ -76,7 +76,7 @@ export function AddSourceList({
           {notFreshCopy(notFresh.fetchedAt ? formatLocalTime(notFresh.fetchedAt) : null)}
         </p>
       ) : null}
-      {model.accountsNotInCatalog ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
+      {model.accountsNotInCatalog || model.existingAccountsUnavailable ? <p role="status">{model.existingAccountsUnavailable ? "Some connected sources could not be checked." : "Some connected sources aren't in this catalog."} <Link href="/sources">View Sources</Link></p> : null}
       <label className="sr-only" htmlFor="source_q">
         {ADD_SOURCE_COPY.searchPlaceholder}
       </label>

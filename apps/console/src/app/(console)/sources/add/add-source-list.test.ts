@@ -6,7 +6,7 @@ import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {AddSourceList} from "./add-source-list.tsx";
 Object.assign(globalThis,{React});
-const model={accountsNotInCatalog:false,notAddable:[],rows:[{displayName:"Gmail",connectorKey:"gmail",href:"/gmail",icon:null,added:false,blockedNote:null}]};
+const model={accountsNotInCatalog:false,existingAccountsUnavailable:false,notAddable:[],rows:[{displayName:"Gmail",connectorKey:"gmail",href:"/gmail",icon:null,added:false,blockedNote:null}]};
 test("a matching active search still offers Show all",()=>{
   const html=renderToStaticMarkup(React.createElement(AddSourceList,{model,query:"Gmail"}));
   assert.match(html,/add-source-list/);

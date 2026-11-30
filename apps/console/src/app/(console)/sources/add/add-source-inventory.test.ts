@@ -48,3 +48,18 @@ test("the add-source read discloses an explicitly incomplete account inventory",
   truncated = true;
   assert.equal((await readAddSourceCatalog()).existingAccountsUnavailable, true);
 });
+
+test("a truncated inventory discloses missing accounts even when none were discovered", async () => {
+  const { readAddSourceCatalog } = await setup;
+  includeRetired = false;
+  truncated = true;
+  const read = await readAddSourceCatalog();
+  assert.equal(read.existingAccountsUnavailable, true);
+  assert.deepEqual(read.existingConnectionIds, {});
+  const dom = new JSDOM(renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList(read), query: "" })));
+  try {
+    assert.ok(dom.window.document.querySelector('[role="status"]'));
+    assert.match(dom.window.document.body.textContent ?? "", /Some connected sources could not be checked/);
+    assert.equal(dom.window.document.querySelector('a[href="/sources"]')?.textContent, "View Sources");
+  } finally { dom.window.close(); }
+});
