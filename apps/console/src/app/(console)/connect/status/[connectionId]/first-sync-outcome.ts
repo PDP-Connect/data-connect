@@ -205,6 +205,11 @@ const NEEDS_YOU_STATES = new Set([
 	"awaiting_credential",
 ]);
 
+/** The connection is waiting on its browser sign-in, which may take more than one step. */
+export function awaitsBrowserLogin(setupState: string | null | undefined): boolean {
+	return setupState === "awaiting_browser_login";
+}
+
 const COULD_NOT_COPY = "DataConnect could not copy this.";
 
 /**

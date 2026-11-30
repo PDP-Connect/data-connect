@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { getCurrentBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
-import { resolveNoAssistanceEndedTerminalStatus, selectNoAssistanceStreamState, signInStillOpen } from "./stream-state.ts";
+import { resolveNoAssistanceEndedTerminalStatus, selectNoAssistanceStreamState } from "./stream-state.ts";
 
 const pageSource = readFileSync(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8") + readFileSync(fileURLToPath(new URL("./sign-in-parts.tsx", import.meta.url)), "utf8");
 const streamViewerSource = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
@@ -228,8 +228,6 @@ test("resolved browser work offers Continue and never asks for tab close", () =>
 });
 
 test("Done on a sign-in step keeps the viewer on the stream while the connection still awaits its sign-in", () => {
-  assert.equal(signInStillOpen("awaiting_browser_login"), true);
-  assert.equal(signInStillOpen("first_sync_running"), false);
-  assert.equal(signInStillOpen(undefined), false);
   assert.match(pageSource, /await signInIsStillOpen\([\s\S]{0,200}<PreparingBrowserSurface/);
+  assert.match(pageSource, /awaitsBrowserLogin\(\(await getConnectionSetupStatus/);
 });

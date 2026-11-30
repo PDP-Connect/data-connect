@@ -29,10 +29,10 @@ import {
   type ConnectorContext,
   resolveConnectorSummaryRouteId,
 } from "./connector-context-resolution.ts";
+import { awaitsBrowserLogin } from "../../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { normalizeInteractionPrompt } from "./interaction-prompt.ts";
 import {
   selectNoAssistanceStreamState,
-  signInStillOpen,
 } from "./stream-state.ts";
 import { ResolvedSurface, StreamSurface } from "./stream-viewer.tsx";
 
@@ -108,9 +108,9 @@ async function resolveConnectorContext(
   }
 }
 
+/** Done on one sign-in step does not finish setup: the connector may ask for another step a moment later. */
 async function signInIsStillOpen(connectorInstanceId: string, runId: string): Promise<boolean> {
-  const setup = await readServerData(optionalServerData(getConnectionSetupStatus(connectorInstanceId, runId)));
-  return setup.available && signInStillOpen(setup.data?.setup_state);
+  return awaitsBrowserLogin((await getConnectionSetupStatus(connectorInstanceId, runId)).setup_state);
 }
 
 async function renderNoAssistanceSurface({

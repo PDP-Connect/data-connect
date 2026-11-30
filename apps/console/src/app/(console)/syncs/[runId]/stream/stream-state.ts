@@ -58,11 +58,3 @@ export function resolveNoAssistanceEndedTerminalStatus({
   }
   return "failed";
 }
-
-/**
- * Done on one sign-in step does not finish setup: the connector may ask for another step a moment later. While the
- * connection still awaits its sign-in, the viewer stays on the stream page and waits instead of leaving for the status page.
- */
-export function signInStillOpen(setupState: string | null | undefined): boolean {
-  return setupState === "awaiting_browser_login";
-}

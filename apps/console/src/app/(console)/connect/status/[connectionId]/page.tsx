@@ -21,7 +21,7 @@ import { extractKnownGapsFromEventData, extractTerminalKnownGaps } from "../../.
 import { hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { setupStatusName } from "./setup-status-name.ts";
-import { type FirstSyncFacts, firstSyncOutcome } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, scheduleReadApplies } from "./first-sync-outcome.ts";
 
 import { flowPreview, flowPreviewState, previewStatus, previewFacts } from "../../flow-preview.ts";
 

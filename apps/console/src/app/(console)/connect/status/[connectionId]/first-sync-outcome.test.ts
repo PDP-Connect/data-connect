@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus } from "../../../lib/ref-client.ts";
 import { resolveSyncCause } from "../../../lib/sync-cause.ts";
-import { type FirstSyncFacts, firstSyncOutcome, headlineFor, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, awaitsBrowserLogin, headlineFor, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -496,4 +496,10 @@ test("an instance still in setup has no schedule to read, so its page can say wh
   const inSetup = status({ pending: false, running: true, setup_state: "first_sync_running", status: "draft" });
   const outcome = firstSyncOutcome(inSetup, "Amazon", { kinds: null, schedule: undefined });
   assert.equal(outcome.kind, "running");
+});
+
+test("a connection waiting on its browser sign-in is told apart from one that is copying", () => {
+  assert.equal(awaitsBrowserLogin("awaiting_browser_login"), true);
+  assert.equal(awaitsBrowserLogin("first_sync_running"), false);
+  assert.equal(awaitsBrowserLogin(undefined), false);
 });
