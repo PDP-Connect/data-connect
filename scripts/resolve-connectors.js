@@ -59,6 +59,7 @@ const VANA_LEGACY_ARTIFACT_URLS = new Set([
   "https://github.com/vana-com/data-connectors/releases/download/connectors-3f944c668395/oura-playwright-1.0.1.tgz",
   "https://github.com/vana-com/data-connectors/releases/download/connectors-3f944c668395/youtube-playwright-1.0.0.tgz",
 ])
+const RELEASE_FETCH_ATTEMPTS = 3
 const NON_CONNECTOR_FILES = new Set([
   "connector-dependencies.json",
   "connector-dependencies.schema.json",
@@ -72,6 +73,46 @@ export const LOCKED_ARTIFACT_SOURCE = Object.freeze({
   mode: "locked",
   doc: Object.freeze({}),
 })
+
+function isLegacyReleaseArtifactUrl(value) {
+  const url = value instanceof Request ? value.url : String(value)
+  const artifactUrl = url.endsWith(".sigstore.json")
+    ? url.slice(0, -".sigstore.json".length)
+    : url
+  return VANA_LEGACY_ARTIFACT_URLS.has(artifactUrl)
+}
+
+export function createRetryingReleaseFetch({
+  fetchImpl = fetch,
+  onRetry = ({ url, status }) =>
+    console.warn(
+      `[resolve-connectors] retrying ${url} after HTTP ${status}`
+    ),
+} = {}) {
+  return async (url, options) => {
+    if (!isLegacyReleaseArtifactUrl(url)) return fetchImpl(url, options)
+
+    const requestedUrl = url instanceof Request ? url.url : String(url)
+    for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
+      const response = await fetchImpl(url, options)
+      if (
+        response.ok ||
+        response.status === 429 ||
+        (response.status >= 500 && response.status <= 599) ||
+        attempt === RELEASE_FETCH_ATTEMPTS
+      ) {
+        return response
+      }
+      try {
+        await response.body?.cancel()
+      } catch {
+        // A failed body cleanup must not hide the original HTTP status.
+      }
+      await onRetry({ url: requestedUrl, status: response.status, attempt })
+    }
+    throw new Error("Unreachable release retry state")
+  }
+}
 
 // STOPGAP. The earlier installer core installs exactly 13 lock entries, and
 // this is the one place that names them. A guard test in
@@ -679,6 +720,7 @@ async function main() {
       artifactCertificateIdentityResolver,
       installRoot: CONNECTORS_DIR,
       layout: "source",
+      fetchImpl: createRetryingReleaseFetch(),
     })
     console.log(
       `[resolve-connectors] installed ${result.connectorCount} locked connector(s) into ${CONNECTORS_DIR}`
@@ -760,6 +802,7 @@ async function main() {
     artifactCertificateIdentityResolver,
     installRoot: CONNECTORS_DIR,
     layout: "source",
+    fetchImpl: createRetryingReleaseFetch(),
   })
 
   console.log(

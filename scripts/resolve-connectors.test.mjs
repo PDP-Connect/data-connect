@@ -3,6 +3,7 @@
 import { createHash, generateKeyPairSync, sign, verify } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
+import { createServer } from "node:http"
 import {
   existsSync,
   mkdirSync,
@@ -16,13 +17,17 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { describe, expect, it } from "vitest"
-import { installFromLock as legacyInstallFromLock } from "data-connectors-legacy-installer/installer-core"
+import { describe, expect, it, vi } from "vitest"
+import {
+  fetchBinary as legacyFetchBinary,
+  installFromLock as legacyInstallFromLock,
+} from "data-connectors-legacy-installer/installer-core"
 import {
   artifactCertificateIdentityResolver,
   authorOciLock,
   authorOciProfile,
   checkInstalledLock,
+  createRetryingReleaseFetch,
   installConnectorsAtomically,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
@@ -48,6 +53,93 @@ const npmLock = JSON.parse(readFileSync("package-lock.json", "utf8"))
 const legacyArtifacts = lock.connectors.filter(connector =>
   connector.artifactUrl?.startsWith("https://github.com/vana-com/")
 )
+
+describe("legacy connector release downloads", () => {
+  async function withReleaseServer(handler, callback) {
+    const server = createServer(handler)
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address()
+    try {
+      await callback(`http://127.0.0.1:${port}/release.tgz`)
+    } finally {
+      await new Promise((resolve, reject) =>
+        server.close(error => (error ? reject(error) : resolve()))
+      )
+    }
+  }
+
+  it("re-requests the release URL after two asset 618 responses", async () => {
+    let releases = 0
+    let assets = 0
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer((request, response) => {
+      if (request.url === "/release.tgz") {
+        releases += 1
+        response.writeHead(302, { location: "/asset" }).end()
+        return
+      }
+      assets += 1
+      if (assets < 3) response.writeHead(618, "jwt:expired").end()
+      else response.writeHead(200).end("connector archive")
+    }, async localUrl => {
+      const bytes = await legacyFetchBinary(releaseUrl, {
+        fetchImpl: createRetryingReleaseFetch({
+          fetchImpl: () => fetch(`${localUrl}`),
+        }),
+        jitter: false,
+        baseDelayMs: 0,
+        sleep: async () => {},
+      })
+      expect(bytes.toString()).toBe("connector archive")
+    })
+
+    expect(releases).toBe(3)
+    expect(assets).toBe(3)
+    expect(warnings).toHaveBeenCalledTimes(2)
+    expect(warnings.mock.calls.map(([line]) => line)).toEqual([
+      `[resolve-connectors] retrying ${releaseUrl} after HTTP 618`,
+      `[resolve-connectors] retrying ${releaseUrl} after HTTP 618`,
+    ])
+    warnings.mockRestore()
+  })
+
+  it("stops after three asset failures and preserves the status", async () => {
+    let releases = 0
+    let assets = 0
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer((request, response) => {
+      if (request.url === "/release.tgz") {
+        releases += 1
+        response.writeHead(302, { location: "/asset" }).end()
+        return
+      }
+      assets += 1
+      response.writeHead(618, "jwt:expired").end()
+    }, async localUrl => {
+      await expect(
+        legacyFetchBinary(releaseUrl, {
+          fetchImpl: createRetryingReleaseFetch({
+            fetchImpl: () => fetch(localUrl),
+          }),
+          jitter: false,
+          baseDelayMs: 0,
+          sleep: async () => {},
+        })
+      ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 618 jwt:expired`)
+    })
+
+    expect(releases).toBe(3)
+    expect(assets).toBe(3)
+    expect(warnings).toHaveBeenCalledTimes(2)
+    warnings.mockRestore()
+  })
+})
 
 // This is the reviewed data-connectors main commit containing the duplicate
 // normalized-member guard. Keep the ancestry check local and deterministic;
