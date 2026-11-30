@@ -814,3 +814,73 @@ test("a waiting job's queue timer does not tear down a child that is busy runnin
   assert.equal(await runningOutcome, "transformer_deadline");
   assert.equal(await waitingOutcome, "transformer_session_restarted");
 });
+
+test("silent child deadline reports started jobs and observed child state", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 30_000 });
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const work = executor.embed("private input", "backend-a", {});
+  const rejected = assert.rejects(work, assertCode("transformer_deadline"));
+  const [child] = children;
+  assert.ok(child);
+  child.onKill = () => child.exit(0, "SIGTERM");
+  t.mock.timers.tick(30_001);
+  await rejected;
+  const line = String(warn.mock.calls[0]?.arguments[0]);
+  const detail = JSON.parse(line.slice(line.indexOf("{")));
+  assert.equal(detail.pending_jobs, 1);
+  assert.equal(detail.started_jobs, 0);
+  assert.equal(detail.run_ms, 0);
+  assert.equal(detail.queue_wait_ms, 30_001);
+  assert.equal(detail.timer_lag_ms, 1);
+  assert.deepEqual(detail.child_state, {
+    active: null,
+    exit_confirmed: false,
+    fenced: false,
+    generation: 0,
+    last_reply_age_ms: null,
+    pid: child.pid,
+    queue_depth: null,
+    terminating: false,
+  });
+  assert.ok(!line.includes("private input"));
+  await executor.close();
+});
+
+test("long queue wait can follow healthy job turnover before a child stops starting jobs", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 30_000, workLimit: 1 });
+  const warn = t.mock.method(console, "warn", () => undefined);
+  const ahead = Array.from({ length: 21 }, () => executor.embed("ahead", "backend-a", {}));
+  const waiting = executor.embed("waiting", "backend-a", {});
+  const rejected = assert.rejects(waiting, assertCode("transformer_deadline"));
+  const [child] = children;
+  assert.ok(child);
+  const job = (index: number) => JSON.parse(child.writes[index] ?? "{}");
+  child.reply({ ...job(0), started: true });
+  // Keep one healthy job running across every waiting job timer, without
+  // any individual run reaching its own deadline.
+  t.mock.timers.tick(29_000);
+  for (let index = 1; index < ahead.length; index += 1) {
+    child.reply({ ...job(index - 1), vector: [1] });
+    child.reply({ ...job(index), started: true });
+    t.mock.timers.tick(29_000);
+  }
+  child.reply({ ...job(20), telemetry: { active: 1, queueDepth: 1 }, vector: [1] });
+  await Promise.all(ahead);
+  assert.equal(warn.mock.calls.length, 0);
+  child.onKill = () => child.exit(0, "SIGTERM");
+  t.mock.timers.tick(30_000);
+  await rejected;
+  const line = String(warn.mock.calls[0]?.arguments[0]);
+  const detail = JSON.parse(line.slice(line.indexOf("{")));
+  assert.equal(detail.started_jobs, 0);
+  assert.equal(detail.queue_wait_ms, 639_000);
+  assert.equal(detail.run_ms, 0);
+  assert.equal(detail.child_state.last_reply_age_ms, 30_000);
+  assert.equal(detail.child_state.active, 1, "last reply is a snapshot before the child's finally releases its slot");
+  assert.equal(detail.child_state.queue_depth, 1);
+  await executor.close();
+});
