@@ -73,6 +73,8 @@ import {
   assertConnectorManifestStreamSubsetWithClient,
 } from "./connector-manifest-write-fence.ts";
 import { getDb } from "./db.ts";
+import { classifySearchIndexHealth, type SearchIndexHealth } from "./search-index-health.ts";
+import { listBlockedSearchIndexConnectorIds } from "./stores/search-index-dirty-store.ts";
 import { intraOpNumThreadsForWorkLimit, resolveEmbeddingConcurrency } from "./embedding-concurrency.ts";
 import { LocalTransformerExecutor } from "./local-transformer-executor.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
@@ -84,6 +86,7 @@ import {
   postgresGetSemanticMeta,
   postgresGetSemanticProgress,
   postgresGetSemanticRecord,
+  postgresLatestSemanticProgressUpdate,
   postgresListAllSemanticMetaIdentities,
   postgresListExistingSemanticIdentitiesForRecords,
   postgresListSemanticConnectorInstanceIds,
@@ -589,6 +592,7 @@ const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
+  "transformer_session_restarted",
   "transformer_child_exited",
   "transformer_child_io_failed",
   "transformer_terminating",
@@ -2838,16 +2842,24 @@ async function rebuildSemanticIndexForStream({
               },
               { lockConnectorInstanceId: connectorInstanceId }
             )
+          ,
+            undefined,
+            { phase: "semantic-backfill" }
           )
         );
       } else {
-        await withConnectorInstanceWrite(connectorInstanceId, async () => {
-          transaction(() => {
-            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-            assertSemanticRepairBackend(repairScope);
-            vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-          });
-        });
+        await withConnectorInstanceWrite(
+          connectorInstanceId,
+          async () => {
+            transaction(() => {
+              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+              assertSemanticRepairBackend(repairScope);
+              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
+            });
+          },
+          undefined,
+          { phase: "semantic-backfill" }
+        );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
     }
@@ -4481,19 +4493,82 @@ export async function computeIndexState(
   if (rows.length === 0) {
     return "built";
   }
+  return metaDiffersFromBackend(rows) ? "stale" : "built";
+}
+
+/** True when any persisted index identity was built by a different model, dimension or metric than the configured backend. */
+function metaDiffersFromBackend(rows: readonly SemanticDbRow[]): boolean {
+  if (!backend) return true;
   const currentStorageIdentity = backendStorageIdentity(backend);
   const currentDims = backend.dimensions();
   const currentMetric = backend.distanceMetric();
-  for (const row of rows) {
-    if (
+  return rows.some(
+    (row) =>
       row.model_id !== currentStorageIdentity ||
       Number(row.dimensions) !== currentDims ||
       row.distance_metric !== currentMetric
-    ) {
-      return "stale";
-    }
+  );
+}
+
+/** When the rebuild running in this process last moved; null when none runs here. */
+function runningBackfillUpdatedAt(): string | null {
+  return isSemanticIndexBackfillActive() ? (latestBackfillJob()?.updatedAt ?? null) : null;
+}
+
+/**
+ * The owner-facing reading of the search index: ok, catching up, behind (with
+ * the connectors that are stuck) or broken (with the cause). Same facts as
+ * `computeIndexState`, plus recent rebuild progress and the sweep's blocked
+ * scopes. Read-only. `deps` is a test seam for the storage reads.
+ */
+export async function computeSearchIndexHealth(
+  deps: {
+    now?: () => Date;
+    isPostgresStorageBackend?: () => boolean;
+    backfillUpdatedAt?: () => string | null;
+    listBlockedConnectorIds?: () => Promise<readonly string[]>;
+    readMetaIdentities?: () => Promise<SemanticDbRow[]>;
+    readProgressUpdatedAt?: () => Promise<string | null>;
+  } = {}
+): Promise<SearchIndexHealth> {
+  const now = (deps.now ?? (() => new Date()))();
+  if (backend === null) {
+    // Broken whatever else is true: skip the reads.
+    return classifySearchIndexHealth({
+      backendConfigured: false,
+      backfillUpdatedAt: null,
+      blockedConnectorIds: [],
+      now,
+      profileMismatch: false,
+      progressUpdatedAt: null,
+    });
   }
-  return "built";
+  const usePostgres = deps.isPostgresStorageBackend ? deps.isPostgresStorageBackend() : isPostgresStorageBackend();
+  const readProgressUpdatedAt =
+    deps.readProgressUpdatedAt ??
+    (usePostgres
+      ? postgresLatestSemanticProgressUpdate
+      : () =>
+          Promise.resolve(
+            (getOne(referenceQueries.searchSemanticProgressLatestUpdate, [])?.updated_at as string | null | undefined) ?? null
+          ));
+  const readMetaIdentities =
+    deps.readMetaIdentities ??
+    (usePostgres
+      ? () => postgresListAllSemanticMetaIdentities() as Promise<SemanticDbRow[]>
+      : () =>
+          // REVIEWED-BOUNDED: small_enumeration_table — same bounded read as computeIndexState.
+          Promise.resolve(
+            allowUnboundedReadAcknowledged(referenceQueries.searchSemanticMetaListAllIdentities, []) as SemanticDbRow[]
+          ));
+  return classifySearchIndexHealth({
+    backendConfigured: true,
+    backfillUpdatedAt: (deps.backfillUpdatedAt ?? runningBackfillUpdatedAt)(),
+    blockedConnectorIds: await (deps.listBlockedConnectorIds ?? listBlockedSearchIndexConnectorIds)(),
+    now,
+    profileMismatch: metaDiffersFromBackend(await readMetaIdentities()),
+    progressUpdatedAt: await readProgressUpdatedAt(),
+  });
 }
 
 // ─── Public-route entry point ──────────────────────────────────────────────

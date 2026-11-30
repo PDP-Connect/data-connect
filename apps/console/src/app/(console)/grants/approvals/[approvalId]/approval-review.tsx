@@ -73,15 +73,6 @@ function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArti
   return evidence.join("; ");
 }
 
-/** The app's client id is an https address (a client metadata document DataConnect fetched and matched). */
-function confirmedClient(clientId: string): boolean {
-  try {
-    return new URL(clientId).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 function DisplayLink({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) {
     return null;
@@ -313,9 +304,9 @@ export function ApprovalReview({
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
-  const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
-  // The request's own client id decides "verified" here, as on the consent page; a domain the list
-  // projection claims for a client id that is not an https address is not shown as verified.
+  // This view has no fetched-and-matched result; a displayed URL cannot establish it, so a domain the list
+  // projection claims is not shown as verified here.
+  const verified = artifact ? false : null;
   const checkedClient = client && verified === false ? { ...client, verified_domain: null } : client;
   const askingLine = checkedClient
     ? pendingClientLine(checkedClient)

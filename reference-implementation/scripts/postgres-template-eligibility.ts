@@ -205,6 +205,10 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/scheduler-owner-isolation.test.ts",
   "test/scheduler-store-reset-state-admission.test.ts",
   "test/scheduler-store-semantic-surface.test.ts",
+  // Reads dirty scopes it seeds itself, not schema bootstrap.
+  "test/search-index-blocked-connectors.test.ts",
+  // Reads progress and dirty rows it seeds itself, not schema bootstrap.
+  "test/search-index-health-readout.test.ts",
   "test/search-index-lexical-resume.postgres.test.ts",
   "test/search-index-reconcile-scope-isolation.postgres.test.ts",
   "test/search-index-repair-correctness.postgres.test.ts",
@@ -212,6 +216,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/search-reconcile-g1-postgres.test.ts",
   // Semantic cleanup debt over seeded vectors; does not observe schema bootstrap.
   "test/search-reconcile-g2-postgres.test.ts",
+  // Dirty-scope bookkeeping over seeded rows; does not observe schema bootstrap.
+  "test/search-reconcile-not-the-scopes-fault.test.ts",
   "test/setup-binding-promotion.test.ts",
   "test/source-declaration-trust.test.ts",
   "test/source-field-name-records-parity.test.ts",
@@ -282,6 +288,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/run-history-duplicate-run-id-identity.test.ts",
   "test/run-history-interrupted-migration-reconciliation.test.ts",
   "test/run-history-writer-authority.test.ts",
+  // Re-runs the schema bootstrap over a seeded legacy table.
+  "test/search-index-null-parked.test.ts",
   "test/semantic-index-skip-unchanged-postgres.test.ts",
   // Exercises additive semantic input-identity migration and real publication.
   "test/semantic-startup-backfill-catches-crash-abandoned-record.test.ts",

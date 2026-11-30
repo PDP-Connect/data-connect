@@ -2306,6 +2306,12 @@ export interface DeploymentDiagnostics {
     index: {
       kind: "sqlite-vec" | "blob-flat" | null;
       state: "built" | "building" | "stale" | null;
+      // Owner-facing reading of `state`; absent on a server that predates it.
+      health?: {
+        behind_sources: readonly string[];
+        cause: "no_backend" | "profile_mismatch" | null;
+        kind: "ok" | "catching_up" | "behind" | "broken";
+      } | null;
       backfill_progress: {
         active_jobs: number;
         connector_id: string;

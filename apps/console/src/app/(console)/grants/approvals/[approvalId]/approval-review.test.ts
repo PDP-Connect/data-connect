@@ -243,3 +243,13 @@ test("a verified domain the server sends is not shown when the request's own cli
   assert.doesNotMatch(html, /verified domain/);
   assert.match(html, /Sends you back to tools\.example · not verified/);
 });
+
+test("an HTTPS display id without verification evidence retains the identity warning", () => {
+  const original = artifact();
+  const detail = consent({ approval_review: artifact({ client: { ...original.client, client_id: "https://app.example/client.json" } }) });
+  for (const confirm of [false, true]) {
+    const visible = visibleMarkup(render(detail, confirm));
+    assert.match(visible, /Not verified/);
+    assert.match(visible, /DataConnect could not confirm who runs this app/);
+  }
+});

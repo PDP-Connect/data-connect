@@ -95,3 +95,50 @@ test("every check that needs attention names a step", () => {
     }
   }
 });
+
+// The search status says what is true: moving, behind (and where), or broken (and why).
+function storageRow(vectorIndexHealth: NonNullable<Parameters<typeof plainServerChecks>[0]["vectorIndexHealth"]>, state: "built" | "stale" = "stale") {
+  const model = buildServerPractice("fine")!
+  const inputs = { ...model.inputs, vectorIndexHealth, vectorIndexState: state }
+  return plainServerChecks(inputs, model.address, model.probe).find((row) => row.name === "Storage")!
+}
+
+test("search catching up is not a warning and asks for nothing", () => {
+  const row = storageRow({ behind_sources: [], cause: null, kind: "catching_up" })
+  assert.equal(row.sentence, "Search is catching up on new records. Nothing to do.")
+  assert.notEqual(row.status, "warn")
+  assert.equal(row.action, undefined)
+})
+
+test("search behind names the sources and does not tell the owner to restart", () => {
+  const row = storageRow({ behind_sources: ["Slack", "Codex"], cause: null, kind: "behind" })
+  assert.equal(row.sentence, "Search is missing recent records from Slack and Codex.")
+  assert.equal(row.status, "warn")
+  assert.equal(row.action, undefined)
+})
+
+test("search behind from a stopped rebuild is the one case a restart fixes", () => {
+  const row = storageRow({ behind_sources: [], cause: null, kind: "behind" })
+  assert.equal(row.status, "warn")
+  assert.equal(row.action, "Restart DataConnect.")
+})
+
+test("search broken keeps the true cause", () => {
+  const row = storageRow({ behind_sources: [], cause: "profile_mismatch", kind: "broken" })
+  assert.match(row.sentence, /different search model/)
+  assert.equal(row.status, "warn")
+})
+
+test("search with no search model states that cause and offers no restart that cannot fix it", () => {
+  const row = storageRow({ behind_sources: [], cause: "no_backend", kind: "broken" })
+  assert.match(row.sentence, /no search model is set up/)
+  assert.equal(row.status, "ok")
+  assert.equal(row.action, undefined)
+})
+
+test("a healthy index and an older server without health read as before", () => {
+  assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored and indexed.")
+  const model = buildServerPractice("fine")!
+  const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
+  assert.match(old.sentence, /needs attention/)
+})
