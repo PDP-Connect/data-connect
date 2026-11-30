@@ -14,13 +14,18 @@ import {
 	useLocalRuntime,
 } from "@assistant-ui/react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Exchange, ToolStep } from "../../lib/ask/harness/exchange.ts";
+import type {
+	Exchange,
+	ExchangePart,
+	ToolStep,
+} from "../../lib/ask/harness/exchange.ts";
 import type { AskHarness } from "../../lib/ask/harness/harness.ts";
 import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
 import { DOWNLOAD_DECLINED_MESSAGE } from "../../lib/ask/engine/model-gate.ts";
 import { AnswerFooter } from "./answer-footer.tsx";
 import { AnswerMarkdown } from "./answer-markdown.tsx";
 import { AnswerRecords, recordsFromSteps } from "./ask-record-row.tsx";
+import { EMPTY_ANSWER_MESSAGE } from "../../lib/ask/harness/agent-loop.ts";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
 import { StepsView } from "./tool-step.tsx";
@@ -295,10 +300,22 @@ function ExchangeView({
 	const records = recordsFromSteps(steps);
 	// What the model wrote before its last tool call ("Searching your records.") is part of the steps; the answer is what follows them.
 	const lastStep = exchange.parts.findLastIndex((part) => part.type === "tool");
-	const lead = exchange.parts.slice(0, lastStep + 1);
-	const answer = exchange.parts.slice(lastStep + 1);
+	let lead = exchange.parts.slice(0, lastStep + 1);
+	let answer = exchange.parts.slice(lastStep + 1);
 	const running = exchange.status === "running";
-	const words = notice(exchange, records.length > 0);
+	let words = notice(exchange, records.length > 0);
+	const endedEmpty =
+		exchange.status === "answered" ||
+		(exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE);
+	if (endedEmpty && !answer.some(isWrittenText)) {
+		// The turn finished without text after its last step: the last thing the model wrote is the answer. With nothing written, the notice says so.
+		const written = lead.findLastIndex(isWrittenText);
+		if (written >= 0) {
+			answer = [lead[written] as ExchangePart];
+			lead = lead.filter((_, index) => index !== written);
+			words = notice({ ...exchange, status: "answered" }, records.length > 0);
+		}
+	}
 	return (
 		<>
 			{steps.length > 0 ? <StepsView parts={lead} running={running} /> : null}
@@ -347,6 +364,10 @@ function ExchangeView({
 			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} />}
 		</>
 	);
+}
+
+function isWrittenText(part: ExchangePart): boolean {
+	return part.type === "text" && part.text.trim().length > 0;
 }
 
 function notice(exchange: Exchange, foundRecords: boolean): string | null {

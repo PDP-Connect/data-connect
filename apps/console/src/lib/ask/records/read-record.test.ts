@@ -114,3 +114,26 @@ test("against the real server: one fetch with the handle returns the record's fi
 		);
 	}
 });
+
+test("the display date is the first valid one: metadata display_at beats a payload date, and non-dates are skipped", () => {
+	const view = buildRecordView(
+		{
+			metadata: { display_at: "2026-11-29T21:31:28.455Z" },
+			text: JSON.stringify({ created_at: "2020-01-01T00:00:00Z", date: "n/a" }),
+		},
+		6000,
+	);
+	assert.equal(view.displayAt, "2026-11-29T21:31:28.455Z");
+	const skipped = buildRecordView(
+		{
+			metadata: { emitted_at: "soon" },
+			text: JSON.stringify({ date: "see notes", created_at: "2026-03-04" }),
+		},
+		6000,
+	);
+	assert.equal(skipped.displayAt, "2026-03-04");
+	assert.equal(
+		buildRecordView({ text: JSON.stringify({ date: "n/a" }) }, 6000).displayAt,
+		null,
+	);
+});

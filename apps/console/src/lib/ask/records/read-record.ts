@@ -91,7 +91,7 @@ export function buildRecordView(structured: unknown, limit: number): RecordView 
 	if (metadata) {
 		addFields(data, metadata);
 	}
-	return capFields(data, limit, recordTime(parsed, metadata));
+	return capFields(data, limit, recordTime(metadata, parsed));
 }
 
 function addFields(into: Record<string, string>, source: Record<string, unknown>) {
@@ -142,19 +142,24 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-/** The first time-like field the record or its metadata carries. */
+/** The first valid time the record or its metadata carries: fields in RECORD_DATE_FIELDS order, metadata before the record's own text. */
 function recordTime(
 	...sources: (Record<string, unknown> | null)[]
 ): string | null {
-	for (const source of sources) {
-		for (const field of RECORD_DATE_FIELDS) {
+	for (const field of RECORD_DATE_FIELDS) {
+		for (const source of sources) {
 			const value = source?.[field];
-			if (typeof value === "string" && value.length > 0) {
+			if (typeof value === "string" && isDateText(value)) {
 				return value;
 			}
 		}
 	}
 	return null;
+}
+
+/** A date or a date-time: starts with a year-month-day and parses. */
+function isDateText(value: string): boolean {
+	return /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function capFields(

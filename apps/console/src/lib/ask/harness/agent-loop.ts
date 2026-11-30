@@ -24,6 +24,9 @@ import type {
 	Usage,
 } from "./types.ts";
 
+/** What the person reads when the model ends a turn without writing anything. */
+export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
+
 export interface AgentRun {
 	exchangeId: string;
 	fallbackReadToolNames: readonly string[];
@@ -135,7 +138,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				messages.push({ content: turn.text, role: "assistant" });
 				yield turn.text.trim().length > 0
 					? finish("answered")
-					: finish("error", "The answer came back empty.");
+					: finish("error", EMPTY_ANSWER_MESSAGE);
 				return;
 			}
 			messages.push({

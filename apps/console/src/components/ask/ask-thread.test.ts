@@ -228,6 +228,55 @@ test("what the model writes before a tool call is in the steps, not in the answe
 	await ui.unmount();
 });
 
+test("text, then a tool, then a finish with no more text: that text is the answer", async () => {
+	const ui = await mount([
+		{
+			calls: [{ arguments: { q: "filters" }, name: "search" }],
+			text: ["You bought two things."],
+		},
+		{ text: [] },
+	]);
+	await ui.type("Which coffee filters did I buy?");
+	await ui.click("Send");
+	await ui.settle(150);
+	const steps = ui.container.querySelector("[data-ask-steps]");
+	const outside = [
+		...(ui.container.querySelector("[data-ask-answer]")?.children ?? []),
+	]
+		.filter((child) => child !== steps)
+		.map((child) => child.textContent)
+		.join(" ");
+	assert.match(outside, /You bought two things\./);
+	await ui.unmount();
+});
+
+test("a finish with no text anywhere says the answer came back empty", async () => {
+	const ui = await mount([{ text: [] }]);
+	await ui.type("Anything?");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.match(
+		ui.container.querySelector("[role=status]")?.textContent ?? "",
+		/came back empty/i,
+	);
+	await ui.unmount();
+});
+
+test("a tool and then a finish with no text says the answer came back empty", async () => {
+	const ui = await mount([
+		{ calls: [{ arguments: { q: "filters" }, name: "search" }] },
+		{ text: [] },
+	]);
+	await ui.type("Anything?");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.match(
+		ui.container.querySelector("[role=status]")?.textContent ?? "",
+		/came back empty/i,
+	);
+	await ui.unmount();
+});
+
 test("a question shows the steps, the records, the answer and the details", async () => {
 	const ui = await mount([
 		{ calls: [{ arguments: { q: "filters" }, name: "search" }] },
