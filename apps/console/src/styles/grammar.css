@@ -430,6 +430,40 @@ button.rr-g-row:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
 }
 }
+.rr-g-row.rr-g-row--split {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  column-gap: var(--row-gap);
+  padding-block: 0;
+}
+.rr-g-row--split > .rr-g-row {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+.rr-g-row--split > .rr-g-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.rr-g-row__action {
+  position: relative;
+  pointer-events: none;
+  flex: none;
+  padding-block: var(--row-pad);
+}
+.rr-g-row__action > * {
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-row--split:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+.rr-g-row--split > .rr-g-row:hover {
+  background: transparent;
+}
+}
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
 }
