@@ -60,6 +60,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			qty: "2",
 			tags: "a, b",
 		},
+		dateChecked: true,
 		displayAt: null,
 		note: null,
 	});
@@ -150,4 +151,47 @@ test("zero-shaped dates are not a date", () => {
 		buildRecordView({ text: JSON.stringify({ played_at: "0001-01-01T00:00:00Z" }) }, 6000, "played_at").displayAt,
 		null,
 	);
+});
+
+function recordHarness(schemaWorks: boolean) {
+	const rsFetch = (async (input: string | URL | Request) => {
+		const url = new URL(input.toString());
+		if (!url.pathname.startsWith("/v1/streams/orders/records/")) {
+			return schemaWorks
+				? new Response(
+						JSON.stringify({ name: "orders", record_count: 1 }),
+						{ headers: { "content-type": "application/json" } },
+					)
+				: new Response("down", { status: 500 });
+		}
+		return new Response(
+			JSON.stringify({
+				connection_id: "cin_a",
+				data: { item: "Melitta No. 4" },
+				id: "o1",
+				stream: "orders",
+			}),
+			{ headers: { "content-type": "application/json" } },
+		);
+	}) as typeof fetch;
+	return createAskHarness({
+		model: createScriptedModel([{ text: ["x"] }]).model,
+		settings: () => ({ thinking: false }),
+		transport: { fetch: realServerTransport(rsFetch), url: "/mcp" },
+	});
+}
+
+test("when the stream's schema cannot be read the view says the date was not checked; when it reads and declares no time field, it was checked", async () => {
+	const failed = await readRecord(recordHarness(false), ref);
+	assert.equal(failed.status, "ok");
+	if (failed.status === "ok") {
+		assert.equal(failed.view.dateChecked, false);
+		assert.equal(failed.view.displayAt, null);
+	}
+	const undeclared = await readRecord(recordHarness(true), ref);
+	assert.equal(undeclared.status, "ok");
+	if (undeclared.status === "ok") {
+		assert.equal(undeclared.view.dateChecked, true);
+		assert.equal(undeclared.view.displayAt, null);
+	}
 });

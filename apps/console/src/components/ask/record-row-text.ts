@@ -15,6 +15,8 @@ import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
 export function recordRowText(
 	record: RecordRef,
 	displayAt?: string | null,
+	/** `dateKnown: false` when the stream's date field could not be checked: the line says so where the date would be. */
+	options: { dateKnown?: boolean } = {},
 ): {
 	line: string;
 	title: string;
@@ -32,7 +34,14 @@ export function recordRowText(
 		true,
 	);
 	return {
-		line: [row.source, row.kind, row.time].filter(Boolean).join(" · "),
+		line: [
+			row.source,
+			row.kind,
+			row.time,
+			options.dateKnown === false ? "Date not known" : "",
+		]
+			.filter(Boolean)
+			.join(" · "),
 		title: row.title,
 	};
 }

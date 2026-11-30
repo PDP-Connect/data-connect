@@ -12,6 +12,8 @@ import type { RecordRef } from "./record-refs.ts";
  * aware code kept out of the harness.
  */
 export interface RecordView {
+	/** False when the stream's schema could not be read, so its declared time field is unknown and no date is shown; true when it was read (a stream that declares no time field has none). */
+	dateChecked: boolean;
 	/** The readable fields by name, for Explore's record body to label and lay out. */
 	data: Record<string, string>;
 	/** The record's own time as the server wrote it (ISO), when `fetch` returned one. */
@@ -52,11 +54,14 @@ export async function readRecord(
 		case "ok":
 			return {
 				status: "ok",
-				view: buildRecordView(
-					result.structured,
-					harness.limits.maxResultChars,
-					schema.status === "ok" ? declaredTimeField(schema.structured) : null,
-				),
+				view: {
+					...buildRecordView(
+						result.structured,
+						harness.limits.maxResultChars,
+						schema.status === "ok" ? declaredTimeField(schema.structured) : null,
+					),
+					dateChecked: schema.status === "ok",
+				},
 			};
 		case "error":
 			return { message: "This record could not be opened.", status: "error" };
@@ -198,7 +203,7 @@ function capFields(
 ): RecordView {
 	const total = Object.values(data).reduce((sum, v) => sum + v.length, 0);
 	if (total <= limit) {
-		return { data, displayAt, note: null };
+		return { data, dateChecked: true, displayAt, note: null };
 	}
 	const kept: Record<string, string> = {};
 	let remaining = limit;
@@ -221,6 +226,7 @@ function capFields(
 	}
 	return {
 		data: kept,
+		dateChecked: true,
 		displayAt,
 		note: `Shortened: ${limit} of ${total} characters shown. Open in Explore to see all of it.`,
 	};

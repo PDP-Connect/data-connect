@@ -64,6 +64,7 @@ export function RecordSheet({
 	const { line, title } = recordRowText(
 		record,
 		loaded.status === "ok" ? loaded.view.displayAt : null,
+		{ dateKnown: loaded.status !== "ok" || loaded.view.dateChecked },
 	);
 
 	useEffect(() => {
