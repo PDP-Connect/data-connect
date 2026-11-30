@@ -25,10 +25,16 @@ export default async function ApprovalReviewPage({
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   let detail: ApprovalReviewData;
-  // A damaged request has no review to fetch; the page offers only to dismiss it.
+  // One read of the approvals list says who is asking and whether the request can be read at all.
+  // If that read fails the page still decides on what it has.
+  let clientUnreadable = false;
   const listed = await listPendingApprovals()
     .then((list) => list.data.find((approval) => approval.approval_id === approvalId) ?? null)
-    .catch(() => null);
+    .catch(() => {
+      clientUnreadable = true;
+      return null;
+    });
+  // A damaged request has no review to fetch; the page offers only to dismiss it.
   if (listed?.kind === "consent" && listed.damaged) {
     return (
       <RecordroomShellWithPalette>
@@ -51,14 +57,7 @@ export default async function ApprovalReviewPage({
     }
     throw err;
   }
-  // Who is asking comes from the approvals list; if that read fails the page still decides on what it has.
-  let clientUnreadable = false;
-  const client = await listPendingApprovals()
-    .then((list) => list.data.find((approval) => approval.approval_id === approvalId)?.client ?? null)
-    .catch(() => {
-      clientUnreadable = true;
-      return null;
-    });
+  const client = listed?.client ?? null;
   return (
     <RecordroomShellWithPalette>
       <ApprovalReview

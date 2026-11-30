@@ -183,13 +183,30 @@ test("only a client that proved its domain gets a verified domain", () => {
 // A pending request whose stored payload is damaged must not hide the other waiting requests, must
 // be dismissable, and must never be approvable. PostgreSQL stores the payload as JSONB, so only
 // well-formed JSON of the wrong shape can reach it there.
-const WRONG_SHAPE_PAYLOADS = ["null", "[]", '"text"', "{}", '{"client":null}'];
+const KIND_AND_CLIENT = { client: { client_id: "named_client" }, request_version: "reference.v1" };
+const WRONG_SHAPE_PAYLOADS = [
+  "null",
+  "[]",
+  '"text"',
+  "{}",
+  '{"client":null}',
+  // Right kind and client, but display and deny would reject them.
+  JSON.stringify({ ...KIND_AND_CLIENT, request_kind: "pdpp_selection_request" }),
+  JSON.stringify({ ...KIND_AND_CLIENT, request_kind: "pdpp_selection_request", selection: { streams: "oops" } }),
+  JSON.stringify({ client: KIND_AND_CLIENT.client, request_kind: "pdpp_selection_request_batch", entries: [] }),
+];
 const UNPARSEABLE_PAYLOADS = ["{not json", ""];
 const GOOD_PAYLOAD = JSON.stringify({
   client: { client_id: "named_client" },
   request_kind: "pdpp_selection_request",
   request_version: "reference.v1",
-  selection: { access_mode: "read", streams: [] },
+  selection: {
+    access_mode: "single_use",
+    streams: [{ name: "saved_tracks" }],
+    type: "https://pdpp.dev/data-access",
+  },
+  source_binding: { id: "spotify", kind: "connector" },
+  storage_binding: { connector_id: "spotify" },
 });
 const ROW_DATA = /not json|USER-|dev_|appr_|text/;
 const QUESTION_MARK = /\?/g;
@@ -291,6 +308,8 @@ async function assertDamagedRowCanBeDeniedNotApproved(damagedPayloads: string[])
     denied.every((event) => event.client_id === "unknown" && event.status === "denied"),
     "the record says the client is unknown"
   );
+  const recorded = await sql("SELECT data_json FROM spine_events WHERE event_type = 'consent.denied'");
+  assert.ok(!JSON.stringify(recorded).includes("USER-"), "the record carries no user code");
 }
 
 function inSqliteAndPostgres(
