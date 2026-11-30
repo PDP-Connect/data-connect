@@ -746,7 +746,7 @@ export function buildManifest({
   }
 }
 
-function verifyVendoredPackages(stageRoot, nodeBinary) {
+function verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs) {
   const packageJson = JSON.parse(
     readFileSync(join(stageRoot, "package.json"), "utf8")
   )
@@ -774,7 +774,7 @@ function verifyVendoredPackages(stageRoot, nodeBinary) {
     const result = spawnSync(
       resolve(nodeBinary),
       ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`],
-      { cwd: stageRoot, encoding: "utf8" }
+      { cwd: stageRoot, encoding: "utf8", timeout: importTimeoutMs }
     )
     const detail = (
       result.stderr ||
@@ -782,6 +782,11 @@ function verifyVendoredPackages(stageRoot, nodeBinary) {
       result.error?.message ||
       ""
     ).trim()
+    if (result.error?.code === "ETIMEDOUT") {
+      fail(
+        `vendored dependency ${name} timed out while importing after ${importTimeoutMs} ms (signal ${result.signal || "unknown"})`
+      )
+    }
     if (result.error || result.status !== 0) {
       fail(
         `vendored dependency ${name} failed to import${detail ? `: ${detail}` : ` with status ${result.status}`}`
@@ -792,7 +797,8 @@ function verifyVendoredPackages(stageRoot, nodeBinary) {
 
 export function verifyReferenceStackRoot(
   stageRoot,
-  nodeBinary = process.execPath
+  nodeBinary = process.execPath,
+  importTimeoutMs = 60_000
 ) {
   const requiredPaths = [
     "package.json",
@@ -818,7 +824,7 @@ export function verifyReferenceStackRoot(
   if (JSON.stringify(manifest.files) !== JSON.stringify(actualFiles)) {
     fail("manifest file hashes do not match the staged root")
   }
-  verifyVendoredPackages(stageRoot, nodeBinary)
+  verifyVendoredPackages(stageRoot, nodeBinary, importTimeoutMs)
   return manifest
 }
 

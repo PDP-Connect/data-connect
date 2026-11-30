@@ -233,6 +233,17 @@ describe("reference stack staging contract", () => {
     ).toThrow(/vendored dependency x/)
   })
 
+  it("fails verification when a vendored package import times out", () => {
+    const root = vendoredPackageFixture({
+      present: true,
+      source: "await new Promise(() => setInterval(() => {}, 1000))\n",
+    })
+
+    expect(() => verifyReferenceStackRoot(root, process.execPath, 100)).toThrow(
+      /vendored dependency x.*timed out.*SIGTERM/
+    )
+  })
+
   it("passes verification when a vendored package imports", () => {
     const root = vendoredPackageFixture({
       present: true,
