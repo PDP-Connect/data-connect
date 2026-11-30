@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 .rr-home-records {
+  display: block;
   min-height: calc(8 * var(--row-min) + 2 * var(--row-mark) + var(--row-gap));
 }
 .rr-home-records .rr-g-row__second {
