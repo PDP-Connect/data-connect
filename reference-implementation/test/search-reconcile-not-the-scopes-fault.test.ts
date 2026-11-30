@@ -24,7 +24,7 @@ import { LocalTransformerExecutorError } from "../server/local-transformer-execu
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { __setRecordIndexFaultHookForTest, ingestRecord } from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
-import { configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { configureSemanticBackend, makeStubBackend, SemanticWorkAdmissionError } from "../server/search-semantic.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -207,6 +207,28 @@ async function scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure(): Prom
   assert.equal(retry.succeeded, 1, "once the holder is gone the scope converges");
 }
 
+async function scenarioBusyEmbeddingSlotIsNotTheScopesFailure(refusal: () => Error): Promise<void> {
+  await registerConnector(manifest());
+  configureSemanticBackend(makeStubBackend());
+  await ingestDirty("cin_slot_a", "alpha");
+  await ingestDirty("cin_slot_b", "beta");
+
+  const stub = makeStubBackend();
+  configureSemanticBackend({ ...stub, embedDocument: () => Promise.reject(refusal()) });
+  const round = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 5000, pageSize: 10 });
+  assert.equal(round.failed, 0, "a busy embedding slot is not a failed scope");
+  for (const id of ["cin_slot_a", "cin_slot_b"]) {
+    const row = await readRow(id);
+    assert.equal(row.dirty, 1, "the scope stays dirty");
+    assert.equal(row.attempts, 0, "a busy slot does not climb attempts");
+    assert.equal(row.next_attempt_at, null, "a busy slot does not push the retry time out");
+  }
+
+  configureSemanticBackend(stub);
+  const retry = await runSearchIndexDirtyReconcileRound({ maxDurationMs: 5000, pageSize: 10 });
+  assert.equal(retry.succeeded, 2, "once the slot frees the next round converges both scopes");
+}
+
 async function withSqlite(scenario: () => Promise<void>): Promise<void> {
   initDb(":memory:");
   try {
@@ -247,3 +269,13 @@ test("a wait that times out behind a slow holder does not count against the scop
   withSqlite(scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure));
 test("a wait that times out behind a slow holder does not count against the scope (PostgreSQL)", { skip: POSTGRES_SKIP }, () =>
   withPostgres(scenarioWaitTimeoutBehindASlowHolderIsNotTheScopesFailure));
+const SLOT_REFUSALS: readonly [string, () => Error][] = [
+  ["the shared embedding slot", () => new SemanticWorkAdmissionError()],
+  ["the transformer queue", () => new LocalTransformerExecutorError("transformer_work_busy")],
+];
+for (const [what, refusal] of SLOT_REFUSALS) {
+  test(`a busy ${what} during reconcile does not count against the scope (SQLite)`, () =>
+    withSqlite(() => scenarioBusyEmbeddingSlotIsNotTheScopesFailure(refusal)));
+  test(`a busy ${what} during reconcile does not count against the scope (PostgreSQL)`, { skip: POSTGRES_SKIP }, () =>
+    withPostgres(() => scenarioBusyEmbeddingSlotIsNotTheScopesFailure(refusal)));
+}

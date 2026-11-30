@@ -41,6 +41,7 @@ import {
   getSemanticBackend,
   hasSemanticIndexState,
   SemanticBackfillIncompleteError,
+  SemanticWorkAdmissionError,
   semanticIndexBackfillForManifest,
 } from "./search-semantic.ts";
 import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
@@ -368,7 +369,10 @@ export async function reconcileConnectorSearchIndexScopes(connectorId: string): 
 function neverRanThisScopesWork(err: unknown): boolean {
   return (
     err instanceof ConnectorInstanceAdmissionError ||
-    (err instanceof LocalTransformerExecutorError && err.code === "transformer_session_restarted")
+    // Refused before any embedding started: the shared embedding slot was full.
+    err instanceof SemanticWorkAdmissionError ||
+    (err instanceof LocalTransformerExecutorError &&
+      (err.code === "transformer_session_restarted" || err.code === "transformer_work_busy"))
   );
 }
 
@@ -406,8 +410,8 @@ async function reconcileSearchIndexDirtyScopeOnce(
     const message = err instanceof Error ? err.message : String(err);
     if (neverRanThisScopesWork(err)) {
       // The scope's own work did not get its turn (its connection's writer
-      // queue was full, or the embedding child was torn down for another
-      // job's deadline). That is not evidence about the scope: leave attempts
+      // queue was full, the embedding slot was full, or the embedding child was
+      // torn down for another job's deadline). That is not evidence about the scope: leave attempts
       // and the retry time alone and let the next round try it again. One
       // attempt per scope per round, and rounds are paced by the sweep.
       await recordSearchIndexDirtyEvidence({ connectorInstanceId, stream }, message).catch(() => {
