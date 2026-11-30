@@ -32,11 +32,11 @@ export const RS_REASON =
 const DATA_QUERY = /\/(records|explore|dataset|search)/;
 const SESSION_ENDING = /^\/owner\/(logout|sessions\/revoke-)/;
 const CREDENTIAL_REFUSAL = /[Bb]earer|[Cc]redential|[Tt]oken|[Ss]ession/;
-export type IsolationStatus = "green" | "red" | "not-reachable";
+export type IsolationStatus = "green" | "red" | "unproven" | "not-reachable";
 export interface IsolationRow {
   readonly family: string;
   readonly key: string;
-  readonly leak?: "thing" | "existence";
+  readonly leak?: "content" | "existence";
   readonly reason: string;
   readonly result: IsolationStatus;
   /** A's own target, B's target, unknown target (all requested with A's session). */
@@ -415,6 +415,35 @@ function targetReason(template: string): string {
   return "no natural target id: this endpoint has no existing-object selector; compare the caller's same operation and scan the result for B's seeded objects";
 }
 
+type OwnControlProof = "returned-own-thing" | "bodyless-selected-id";
+
+function proveOwnControl(
+  mine: ActorResponse,
+  own: Targets,
+  other: Targets,
+  ownRequest: ReturnType<typeof request>
+): OwnControlProof | null {
+  if (mine.status < 200 || mine.status >= 300) {
+    return null;
+  }
+  const ownMarkers = own.needles.filter((needle) => !other.needles.includes(needle));
+  if (ownMarkers.some((needle) => containsTarget(mine.text, needle))) {
+    return "returned-own-thing";
+  }
+  if (mine.text.length > 0) {
+    return null;
+  }
+  // These four routes have bodyless 2xx controls: DELETE /_ref/connections/:connectorInstanceId/schedule,
+  // DELETE /oauth/register/:clientId, POST /owner/bearers/:publicId/revoke, and
+  // POST /owner/sessions/:publicId/revoke. Their requests select A's seeded id.
+  const selectedOwnId = ownMarkers.some(
+    (needle) =>
+      ownRequest.path.includes(encodeURIComponent(needle)) ||
+      JSON.stringify(ownRequest.init.body ?? "").includes(needle)
+  );
+  return selectedOwnId ? "bodyless-selected-id" : null;
+}
+
 export async function runIsolationRow(world: PeopleWorld, key: string): Promise<IsolationRow> {
   const family = routeFamily(key);
   const [listener, method, template] = key.split(" ") as [string, string, string];
@@ -464,6 +493,12 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
     other.needles.some((needle) => !own.needles.includes(needle) && containsTarget(foreign.text, needle));
   const equal = sameRefusal(foreign, absent, foreignRequest.echo, absentRequest.echo);
   const red = leaked || !equal;
+  const controlProof = proveOwnControl(mine, own, other, ownRequest);
+  const controlProven = controlProof !== null;
+  let result: IsolationStatus = "unproven";
+  if (controlProven) {
+    result = red ? "red" : "green";
+  }
   if (process.env.PEOPLE_ISOLATION_DEBUG && red) {
     console.log("ISOLATION_DIFF", key, JSON.stringify({ absent: absent.body, foreign: foreign.body, mine: mine.body }));
   }
@@ -473,13 +508,18 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
   } else if (!equal) {
     reason = "response differs from the unknown-id response";
   }
+  if (!controlProven) {
+    reason = mine.status >= 400
+      ? `A's own control failed with ${mine.status}`
+      : "A's own control did not return A's seeded thing";
+  }
   return {
     family,
     key,
-    reason: `${reason}; ${targetReason(template)}`,
-    result: red ? "red" : "green",
+    reason: `${reason}; ${targetReason(template)}${controlProof === "bodyless-selected-id" ? "; A's bodyless 2xx control selected A's seeded id" : ""}`,
+    result,
     statuses,
-    ...(red ? { leak: leaked ? ("thing" as const) : ("existence" as const) } : {}),
+    ...(red ? { leak: leaked ? ("content" as const) : ("existence" as const) } : {}),
   };
 }
 

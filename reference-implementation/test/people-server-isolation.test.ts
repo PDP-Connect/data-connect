@@ -28,9 +28,14 @@ const serverKeys = Object.keys(manifest.entries)
   .sort();
 const expectedRed = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-expected-red.json", import.meta.url), "utf8")
-) as { both: string[]; postgres: string[]; sqlite: string[] };
+) as {
+  both: { key: string; kind: "content" | "existence" }[];
+  postgres: { key: string; kind: "content" | "existence" }[];
+  sqlite: { key: string; kind: "content" | "existence" }[];
+};
 const postgresUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
-const expected = [...expectedRed.both, ...expectedRed[postgresUrl ? "postgres" : "sqlite"]];
+const expectedRows = [...expectedRed.both, ...expectedRed[postgresUrl ? "postgres" : "sqlite"]];
+const expected = expectedRows.map(({ key }) => key);
 
 async function freshWorld(body: (world: PeopleWorld) => Promise<void>): Promise<void> {
   async function run() {
@@ -66,6 +71,7 @@ test("person session cannot reach the resource server (lane 1 tripwire)", async 
 
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {
   assert.deepEqual(Object.keys(expectedRed).sort(), ["both", "postgres", "sqlite"]);
+  assert.ok(expectedRows.every(({ kind }) => kind === "content" || kind === "existence"));
   assert.equal(new Set(expected).size, expected.length, "no duplicate expected-red lines");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {
@@ -80,9 +86,9 @@ test("every server manifest entry has a person-isolation outcome and red can onl
       }
     });
   }
-  const counts: Record<string, { green: number; red: number; "not-reachable": number }> = {};
+  const counts: Record<string, { green: number; red: number; unproven: number; "not-reachable": number }> = {};
   for (const row of rows) {
-    const count = counts[row.family] ?? { green: 0, "not-reachable": 0, red: 0 };
+    const count = counts[row.family] ?? { green: 0, "not-reachable": 0, red: 0, unproven: 0 };
     count[row.result] += 1;
     counts[row.family] = count;
   }
@@ -110,4 +116,9 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     { newRed: [], noLongerRed: [] },
     "new red rows are regressions; delete expected-red lines when their routes become green"
   );
+  for (const expectedRow of expectedRows) {
+    const observed = rows.find((row) => row.key === expectedRow.key);
+    assert.equal(observed?.result, "red", `${expectedRow.key}: expected-red row must remain proven RED`);
+    assert.equal(observed?.leak, expectedRow.kind, `${expectedRow.key}: observed RED kind changed`);
+  }
 });

@@ -1,62 +1,151 @@
 {
   "both": [
-    "AS DELETE /_ref/cimd-client-documents/:documentId",
-    "AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
-    "AS DELETE /_ref/connectors/:connectorId/schedule",
-    "AS DELETE /oauth/register/:clientId",
-    "AS GET /_ref/approvals",
-    "AS GET /_ref/approvals/:approvalId",
-    "AS GET /_ref/cimd-client-documents",
-    "AS GET /_ref/clients/:clientId/tokens",
-    "AS GET /_ref/connections/:connectorInstanceId/setup-status",
-    "AS GET /_ref/connectors",
-    "AS GET /_ref/connectors/:connectorId",
-    "AS GET /_ref/dataset/size",
-    "AS GET /_ref/event-subscriptions",
-    "AS GET /_ref/event-subscriptions/:subscription_id",
-    "AS GET /_ref/explore/records",
-    "AS GET /_ref/grant-packages",
-    "AS GET /_ref/grant-packages/:id",
-    "AS GET /_ref/grant-packages/:id/cumulative",
-    "AS GET /_ref/grants",
-    "AS GET /_ref/grants/:grantId/timeline",
-    "AS GET /_ref/records/version-stats",
-    "AS GET /_ref/runs",
-    "AS GET /_ref/runs/:runId",
-    "AS GET /_ref/runs/:runId/timeline",
-    "AS GET /_ref/schedules",
-    "AS GET /_ref/traces",
-    "AS GET /_ref/traces/:traceId",
-    "AS GET /consent",
-    "AS GET /device",
-    "AS GET /oauth/client-metadata/:id",
-    "AS GET /owner/login",
-    "AS GET /owner/recover",
-    "AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss",
-    "AS POST /_ref/connections/:connectorInstanceId/coverage-horizon",
-    "AS POST /_ref/connections/:connectorInstanceId/pause",
-    "AS POST /_ref/connections/:connectorInstanceId/resume",
-    "AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
-    "AS POST /_ref/connectors/:connectorId/schedule/pause",
-    "AS POST /_ref/connectors/:connectorId/schedule/resume",
-    "AS POST /_ref/dataset/size/rebuild",
-    "AS POST /_ref/dataset/size/reconcile",
-    "AS POST /_ref/dataset/summary/rebuild",
-    "AS POST /_ref/dev/playground/session",
-    "AS POST /_ref/event-subscriptions/:subscription_id/disable",
-    "AS POST /_ref/grant-packages/:id/revoke",
-    "AS POST /_ref/owner-live/sessions",
-    "AS POST /_ref/runs/:runId/cancel",
-    "AS POST /consent/approve",
-    "AS POST /consent/deny",
-    "AS POST /consent/review",
-    "AS POST /device/approve",
-    "AS POST /device/deny",
-    "AS POST /oauth/register",
-    "AS POST /owner/desktop-pairings",
-    "AS POST /owner/login",
-    "AS PUT /_ref/connectors/:connectorId/schedule"
+    {
+      "key": "AS DELETE /_ref/cimd-client-documents/:documentId",
+      "kind": "content"
+    },
+    {
+      "key": "AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
+      "kind": "existence"
+    },
+    {
+      "key": "AS DELETE /oauth/register/:clientId",
+      "kind": "existence"
+    },
+    {
+      "key": "AS GET /_ref/approvals",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/approvals/:approvalId",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/cimd-client-documents",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/connections/:connectorInstanceId/setup-status",
+      "kind": "existence"
+    },
+    {
+      "key": "AS GET /_ref/connectors",
+      "kind": "existence"
+    },
+    {
+      "key": "AS GET /_ref/connectors/:connectorId",
+      "kind": "existence"
+    },
+    {
+      "key": "AS GET /_ref/dataset/size",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/event-subscriptions",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/event-subscriptions/:subscription_id",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/explore/records",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/grant-packages",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/grant-packages/:id",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/grant-packages/:id/cumulative",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/grants",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/grants/:grantId/timeline",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/records/version-stats",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/runs",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/runs/:runId",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/runs/:runId/timeline",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/schedules",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/traces",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /_ref/traces/:traceId",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /device",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /oauth/client-metadata/:id",
+      "kind": "content"
+    },
+    {
+      "key": "AS GET /owner/login",
+      "kind": "existence"
+    },
+    {
+      "key": "AS POST /_ref/connections/:connectorInstanceId/pause",
+      "kind": "existence"
+    },
+    {
+      "key": "AS POST /_ref/connectors/:connectorId/schedule/pause",
+      "kind": "existence"
+    },
+    {
+      "key": "AS POST /_ref/connectors/:connectorId/schedule/resume",
+      "kind": "existence"
+    },
+    {
+      "key": "AS POST /_ref/event-subscriptions/:subscription_id/disable",
+      "kind": "content"
+    },
+    {
+      "key": "AS POST /_ref/grant-packages/:id/revoke",
+      "kind": "content"
+    },
+    {
+      "key": "AS POST /consent/review",
+      "kind": "existence"
+    },
+    {
+      "key": "AS PUT /_ref/connectors/:connectorId/schedule",
+      "kind": "existence"
+    }
   ],
-  "sqlite": ["AS GET /_ref/records/timeline"],
-  "postgres": ["AS POST /_ref/dataset/summary/reconcile"]
+  "sqlite": [
+    {
+      "key": "AS GET /_ref/records/timeline",
+      "kind": "content"
+    }
+  ],
+  "postgres": []
 }

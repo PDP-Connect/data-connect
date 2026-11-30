@@ -38,6 +38,7 @@ export function normalizeReply(reply: IsolationReply, echoedId: string): Isolati
         Object.entries(value).map(([field, item]) => [field, field === "request_id" ? "" : visit(item, field)])
       );
     }
+    // The substituted id in a message is the echoed id; other ids stay observable.
     return reply.status >= 400 && key === "message" && typeof value === "string" && echoedId.length > 0
       ? value.replaceAll(echoedId, "")
       : value;
