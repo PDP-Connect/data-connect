@@ -123,8 +123,8 @@ const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 11,
-	green_guard: 37,
+	claimed_not_tested: 35,
+	green_guard: 13,
 	not_applicable: 108,
 	refused: 97,
 };
@@ -361,7 +361,10 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 	for (const key of replayedKeys) {
 		const entry = manifest.entries[key] as Entry;
 		const seen = results.get(key);
-		if (!seen) continue;
+		if (!seen) {
+			problems.push(`${key}: replay produced no result`);
+			continue;
+		}
 		const ok2xx =
 			typeof seen.status === "number" &&
 			seen.status >= 200 &&
@@ -402,6 +405,7 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 				}
 				break;
 			case "green_guard":
+			case "claimed_not_tested":
 			case "not_applicable":
 				// A request error or a server error proves nothing, so it is not accepted.
 				if (
