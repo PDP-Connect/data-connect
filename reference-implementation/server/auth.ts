@@ -114,6 +114,8 @@ import {
 
 interface AuthError extends Error {
   code?: string;
+  /** Set when the stored pending request cannot be read; the request can be denied but never approved. */
+  pending_request_damaged?: true;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -1969,6 +1971,50 @@ function normalizeParentPackageIdInput(value: unknown): string | null {
   return value.trim();
 }
 
+/**
+ * The stored pending request as an object. Anything else is an `invalid_request` error flagged
+ * `pending_request_damaged`, so the consent route can still let the owner deny it.
+ */
+function parsePendingConsentRequest(paramsJson: unknown): Record<string, unknown> {
+  const damaged = (message: string): AuthError => {
+    const err = bindingError("invalid_request", message);
+    err.pending_request_damaged = true;
+    return err;
+  };
+  if (!isNonEmptyString(paramsJson)) {
+    throw damaged("Pending consent request payload is missing");
+  }
+  let request: unknown;
+  try {
+    request = JSON.parse(paramsJson);
+  } catch {
+    throw damaged("Pending consent request payload is not valid JSON");
+  }
+  if (!isRecord(request)) {
+    throw damaged("Pending consent request payload must be an object");
+  }
+  return request;
+}
+
+/**
+ * The stored pending request, or null when it is damaged: unreadable, or failing the same shape and
+ * binding checks that display, approve and deny apply (`describeStoredPendingRequest`). One
+ * definition of "damaged" for every reader of `pending_consents.params_json`.
+ */
+export function readPendingConsentRequest(paramsJson: unknown): Record<string, unknown> | null {
+  try {
+    const request = parsePendingConsentRequest(paramsJson);
+    describeStoredPendingRequest(request);
+    return request;
+  } catch {
+    return null;
+  }
+}
+
+export function isDamagedPendingRequestError(err: unknown): boolean {
+  return err instanceof Error && (err as AuthError).pending_request_damaged === true;
+}
+
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
   return isRecord(request) && request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries);
 }
@@ -2167,7 +2213,10 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   if (!isNonEmptyString(request.selection.access_mode)) {
     throw bindingError("invalid_request", "selection.access_mode is required");
   }
-  const selectedStreams = Array.isArray(request.selection.streams) ? request.selection.streams : [];
+  if (request.selection.streams !== undefined && !Array.isArray(request.selection.streams)) {
+    throw bindingError("invalid_request", "selection.streams must be an array");
+  }
+  const selectedStreams = request.selection.streams ?? [];
   for (const stream of selectedStreams) {
     if (!stream || typeof stream !== "object") {
       throw bindingError("invalid_request", "selection.streams entries must be objects");
@@ -7426,6 +7475,8 @@ async function resolveApprovedBatchEntries(
   opts: ApproveStagedGrantBatchOptions
 ): Promise<{ approvedEntries: BatchEntry[]; approvedIndexes: number[] }> {
   try {
+    // A damaged entry the owner did not pick still makes the request damaged: it cannot be approved.
+    describeBatchRequest(request);
     const approvedIndexes = resolveApprovedEntryIndexes(request, opts);
     const isApproveAll = opts.approvedSourceIndexes === undefined || opts.approvedSourceIndexes === null;
     if (isApproveAll) {
@@ -8154,13 +8205,23 @@ export async function getPendingConsent(
     await markPendingConsentExpired(deviceCode);
     return null;
   }
-  if (!isNonEmptyString(row.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
+  try {
+    return await displayPendingConsent(deviceCode, row, opts);
+  } catch (err) {
+    // Whatever refuses display, a request that fails the damaged check can still be denied.
+    if (err instanceof Error && readPendingConsentRequest(row.params_json) === null) {
+      (err as AuthError).pending_request_damaged = true;
+    }
+    throw err;
   }
-  const request: unknown = JSON.parse(row.params_json);
-  if (!isRecord(request)) {
-    throw bindingError("invalid_request", "Pending consent request payload must be an object");
-  }
+}
+
+async function displayPendingConsent(
+  deviceCode: string,
+  row: PendingConsentRow,
+  opts: PendingConsentDisplayOptions
+): Promise<Record<string, unknown> | null> {
+  const request = parsePendingConsentRequest(row.params_json);
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
@@ -8274,10 +8335,7 @@ export async function approveGrant(
     throw err;
   }
 
-  if (!isNonEmptyString(pending.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
-  }
-  const request: unknown = JSON.parse(pending.params_json);
+  const request = parsePendingConsentRequest(pending.params_json);
   if (isStagedBatchRequest(request)) {
     return approveStagedGrantBatch(deviceCode, pending, request, opts);
   }
@@ -11970,31 +12028,30 @@ export async function consumeConsentExchangeCode(
 /**
  * Deny and clear a pending grant request
  */
-function buildPendingConsentDeniedEventContext(
-  request: unknown,
-  userCode: string | null | undefined
-): { clientId: string; data: Record<string, unknown> } {
+/**
+ * The one check of a staged batch request: a named client and, for every entry (approved or not),
+ * a valid slice and bindings. Listing, deny and approval all use it, so they cannot disagree.
+ */
+function describeBatchRequest(request: StagedBatchRequest): { clientId: string; data: Record<string, unknown> } {
+  if (!(isRecord(request.client) && isNonEmptyString(request.client.client_id)) || request.entries.length === 0) {
+    throw bindingError("invalid_request", "Batch pending request is malformed");
+  }
+  const sources = request.entries.map((entry) => {
+    const slice = asSingleEntryRequestSlice(request, entry);
+    requireStructuredPendingRequestShape(slice);
+    return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
+  });
+  return { clientId: request.client.client_id, data: { sources } };
+}
+
+function describeStoredPendingRequest(request: unknown): { clientId: string; data: Record<string, unknown> } {
   if (isStagedBatchRequest(request)) {
-    if (!isNonEmptyString(request.client.client_id) || request.entries.length === 0) {
-      throw bindingError("invalid_request", "Batch pending request is malformed");
-    }
-    const sources = request.entries.map((entry) => {
-      const slice = asSingleEntryRequestSlice(request, entry);
-      requireStructuredPendingRequestShape(slice);
-      return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
-    });
-    return {
-      clientId: request.client.client_id,
-      data: { sources, user_code: userCode },
-    };
+    return describeBatchRequest(request);
   }
   requireStructuredPendingRequestShape(request);
   return {
     clientId: request.client.client_id,
-    data: {
-      source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding),
-      user_code: userCode,
-    },
+    data: { source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding) },
   };
 }
 
@@ -12010,9 +12067,16 @@ export async function denyGrant(
     await markPendingConsentExpired(deviceCode);
     return false;
   }
-  const request: unknown = JSON.parse(pending.params_json);
-  const traceContext = requirePersistedPendingTraceContext(pending);
-  const deniedContext = buildPendingConsentDeniedEventContext(request, pending.user_code);
+  // Denying needs nothing from the request body. A damaged request is denied with what is known:
+  // the client is "unknown" and the record carries no request data.
+  const request = readPendingConsentRequest(pending.params_json);
+  const traceContext = request
+    ? requirePersistedPendingTraceContext(pending)
+    : (getPersistedPendingTraceContext(pending) ?? createTraceContext({}));
+  const described = request ? describeStoredPendingRequest(request) : null;
+  const deniedContext = described
+    ? { clientId: described.clientId, data: { ...described.data, user_code: pending.user_code } }
+    : { clientId: "unknown", data: {} };
   const deniedEvent: AuthSpineEventInput = {
     actor_id: pending.subject_id || "owner_local",
     actor_type: "subject",

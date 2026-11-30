@@ -32,6 +32,7 @@ import type {
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
 import type { AsConsentExchangeConsumeResult } from "../../operations/as-consent-exchange/index.ts";
 import { executeAsConsentExchange } from "../../operations/as-consent-exchange/index.ts";
+import { isDamagedPendingRequestError } from "../auth.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { applyCredentialResponseNoStoreHeaders } from "../credential-response-cache.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
@@ -616,11 +617,22 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       getPendingConsentByApprovalId: (id) => ctx.consentStore.getPendingConsentByApprovalId(id),
       // PendingGrant is structurally richer than AsConsentDecisionPending; cast
       // is safe because the operation only reads trace_context from the pending row.
-      getPendingFromRequestUri: (uri) =>
-        getPendingGrantFromRequestUri(uri, { baseUrl }) as Promise<{
-          deviceCode: string | null;
-          pending: AsConsentDecisionPending | null;
-        }>,
+      getPendingFromRequestUri: async (uri) => {
+        try {
+          return (await getPendingGrantFromRequestUri(uri, { baseUrl })) as {
+            deviceCode: string | null;
+            pending: AsConsentDecisionPending | null;
+          };
+        } catch (err) {
+          // A damaged request cannot be displayed, but the decision must still reach it: deny
+          // needs nothing from the body and approve is refused by the store.
+          const deviceCode = ctx.consentStore.parseRequestUri(uri);
+          if (deviceCode && isDamagedPendingRequestError(err)) {
+            return { deviceCode, pending: null };
+          }
+          throw err;
+        }
+      },
     };
   }
 

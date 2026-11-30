@@ -3022,6 +3022,8 @@ export interface PendingConsentApproval {
   client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never allowed. */
+  damaged?: boolean;
   grant_preview?: {
     source?: SourceObject | null;
     streams?: Array<{ name?: string } | string>;
