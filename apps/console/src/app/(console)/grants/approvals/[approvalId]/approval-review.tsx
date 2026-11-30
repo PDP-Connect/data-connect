@@ -176,8 +176,6 @@ function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleCon
           <dd>{artifact.purpose_description ?? artifact.purpose_code}</dd>
           <dt className="text-muted-foreground">Access mode</dt>
           <dd>{artifact.access_mode}</dd>
-          <dt className="text-muted-foreground">AI training decision</dt>
-          <dd>{artifact.ai_training_consented === null ? "Not applicable" : String(artifact.ai_training_consented)}</dd>
           <dt className="text-muted-foreground">Retention</dt>
           <dd>{jsonLabel(artifact.retention as ApprovalReviewJson | null)}</dd>
           <dt className="text-muted-foreground">Access ends</dt>

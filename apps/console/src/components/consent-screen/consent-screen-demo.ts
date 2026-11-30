@@ -3,10 +3,10 @@
 
 import type { ConsentScreenModel } from "./consent-screen-model.ts";
 
-export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open";
+export type ConsentDemoState = "normal" | "verified" | "not-verified" | "many" | "one" | "some" | "empty" | "kinds-open" | "picker" | "picker-error";
 export type ConsentDemoPageState = ConsentDemoState | "expired" | "error" | "answered" | "allowed" | "denied";
 
-const DEMO_STATES: readonly ConsentDemoPageState[] = ["normal", "verified", "not-verified", "many", "one", "some", "empty", "kinds-open", "expired", "error", "answered", "allowed", "denied"];
+const DEMO_STATES: readonly ConsentDemoPageState[] = ["normal", "verified", "not-verified", "many", "one", "some", "empty", "kinds-open", "expired", "error", "answered", "allowed", "denied", "picker", "picker-error"];
 
 export function resolveConsentDemoState(value: unknown, environment: string): ConsentDemoPageState | null {
   if (environment === "production" || typeof value !== "string") return null;
@@ -84,9 +84,10 @@ function sourceModel(name: string, index: number): ConsentScreenModel["sources"]
 
 export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenModel {
   const many = state === "many";
+  const picker = state === "picker" || state === "picker-error";
   const clientDomain = "chatgpt.com";
   return {
-    accessMode: { supported: ["offline"], value: "offline" },
+    accessMode: { supported: ["continuous", "single_use"], value: "continuous" },
     challenge: "demo-only",
     client: {
       domain: clientDomain,
@@ -112,6 +113,6 @@ export function buildConsentDemoModel(state: ConsentDemoState): ConsentScreenMod
     purpose: { code: "personal-assistant", description: "Read your records to answer questions you ask." },
     retention: "This app keeps the data it reads only as long as needed to answer you.",
     reviewDigest: "demo-only",
-    sources: (state === "empty" ? [] : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" ? 1 : 2)).map(sourceModel).map((source, index) => state === "some" && index === 0 ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
+    sources: (state === "empty" ? [] : picker ? Array.from({length:32}, (_, index) => DATA_SOURCES[Math.floor(index / 2) % DATA_SOURCES.length]!) : many ? DATA_SOURCES : DATA_SOURCES.slice(0, state === "one" ? 1 : 2)).map(sourceModel).map((source, index) => state === "some" && index === 0 ? { ...source, streams: source.streams.map((stream) => ({ ...stream, selected: true })) } : source),
   };
 }

@@ -1,3 +1,4 @@
+import { navTrail } from "../../components/navigation-trail.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -246,12 +247,7 @@ export default async function RunDetailPage({
   return (
     <RecordroomShellWithPalette>
       <RunDetailPoller enabled={active} />
-      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={[
-          { href: dashboardRoutes.section.runs, label: "Sync history" },
-          ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []),
-          { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` },
-          { label: "Technical details" },
-        ]} intro={
+      <TechnicalPage mark={connectorId ? <ConnectorMark connectorId={connectorId} icon={connectorManifest?.icon} name={connectorName} /> : undefined} title="Technical details for this sync" trail={navTrail("/syncs", ...(sourceHref ? [{ href: sourceHref, label: connectorName }] : []), { href: `/syncs/${encodeURIComponent(runId)}`, label: `${connectorName} sync` }, { label: "Technical details" })} intro={
           <>
             {stateSentence} Started {startedAt ? formatRelative(new Date(startedAt), Date.now()) : "at an unknown time"}.
           </>

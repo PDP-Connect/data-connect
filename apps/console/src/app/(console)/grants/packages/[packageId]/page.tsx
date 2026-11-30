@@ -15,6 +15,7 @@
  *       specs/reference-implementation-architecture/spec.md
  */
 
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import { formatRelative } from "@pdpp/display";
@@ -128,7 +129,7 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title={appName} trail={[{ href: "/grants", label: "Apps" }, { label: appName }]}>
+      <ThingPage title={appName} trail={navTrail("/grants", { label: appName })}>
 
       {sp.revoke_error ? (
         <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>

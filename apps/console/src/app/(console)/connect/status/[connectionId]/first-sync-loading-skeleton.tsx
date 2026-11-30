@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { PageHeader } from "@pdpp/operator-ui/components/primitives";
-import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { LoadingRegion } from "../../../components/route-loading.tsx";
 
 function Bar({ className }: { className: string }) {
@@ -19,10 +19,7 @@ export function FirstSyncLoadingSkeleton() {
   return (
     <LoadingRegion className="[&>header]:mb-0" label="your first sync">
       <PageHeader
-        breadcrumbs={[
-          { href: dashboardRoutes.section.overview, label: "Home" },
-          { href: dashboardRoutes.section.records, label: "Data sources" },
-        ]}
+        breadcrumbs={navTrail("/sources")}
         title={<span className="inline-flex items-center gap-2"><Bar className="h-8 w-8 shrink-0 rounded-md" /><Bar className="h-7 w-56 max-w-[70%]" /></span>}
       />
       <div aria-hidden="true" className="grid max-w-xl gap-4 pb-4 pt-6">

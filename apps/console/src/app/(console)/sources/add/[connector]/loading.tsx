@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { TitledDetailLoadingSkeleton } from "../../../components/titled-detail-loading.tsx";
 
@@ -9,7 +10,7 @@ export default function ConnectServiceLoading() {
   return (
     <RecordroomShellWithPalette>
       <TitledDetailLoadingSkeleton
-        breadcrumbs={[{ href: "/", label: "Home" }, { href: "/sources", label: "Data sources" }, { href: "/sources/add", label: "Add a data source" }]}
+        breadcrumbs={navTrail("/sources", { href: "/sources/add", label: "Add a data source" })}
         label="the connection page"
         mark
       />
