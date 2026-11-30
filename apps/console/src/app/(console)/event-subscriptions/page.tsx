@@ -19,7 +19,7 @@ import {
   type ClientEventSubscriptionDetail,
 } from "../lib/ref-client.ts"
 import { WebhookList } from "./webhook-view.tsx"
-import { type WebhookScope, buildWebhookPractice, practiceWebhookScope } from "./webhook-model.ts"
+import { type WebhookScope, buildWebhookPractice, practiceWebhookScope, webhookState } from "./webhook-model.ts"
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Webhooks" }
 export default async function WebhooksPage({
@@ -126,7 +126,7 @@ export default async function WebhooksPage({
               Waiting for the app to confirm its address
             </option>
             <option value="disabled">Stopped</option>
-            <option value="disabled_failure">The last message did not arrive</option>
+            <option value="disabled_failure">{webhookState({ status: "disabled_failure", last_attempt_ok: null })}</option>
           </select>
           <PendingButton tone="outlined" pendingLabel="Working…">
             Apply
