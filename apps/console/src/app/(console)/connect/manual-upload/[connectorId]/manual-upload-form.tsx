@@ -581,6 +581,7 @@ async function importManualUploads(
 ): Promise<string> {
   let { connectionId } = target;
   let shouldRun = false;
+  let skippedDuplicate = false;
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index] as File;
     // Sequential by necessity: the connectionId resolved from staging file N
@@ -604,12 +605,21 @@ async function importManualUploads(
       if (connectionId && artifact.connection_id !== connectionId) {
         throw new Error("The import response names a different data source. Try again.");
       }
+      if (!connectionId && artifact.status === "duplicate") {
+        // A new source was chosen: a copy already held by another source must not become the destination.
+        skippedDuplicate = true;
+        continue;
+      }
       connectionId = connectionId ?? artifact.connection_id;
       shouldRun = shouldRun || artifact.status === "staged";
     }
   }
   if (!connectionId) {
-    throw new Error("Manual upload did not return a connection id.");
+    throw new Error(
+      skippedDuplicate
+        ? "These files were already imported into another source, so nothing was added to a new one."
+        : "Manual upload did not return a connection id."
+    );
   }
   if (!shouldRun) {
     return statusHref(connectionId, null);

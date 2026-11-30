@@ -74,10 +74,20 @@ for (const fileCount of [1, 3]) {
     assert.equal(result.href, "/connect/status/account-1?run_id=run-1");
   });
 }
-test("several new files keep the first receipt's source from staging through the run", async () => {
-  const result = await importFiles([{ status: "duplicate", connectionId: "account-1" }, { status: "staged", connectionId: "account-1" }, { status: "staged", connectionId: "account-1" }], false);
-  assert.equal(result.uploads[0]!.searchParams.get("connection_id"), null);
-  assert.deepEqual(result.uploads.slice(1).map(url => url.searchParams.get("connection_id")), ["account-1", "account-1"]);
-  assert.deepEqual(result.runs, ["/_ref/connections/account-1/run"]);
-  assert.equal(result.href, "/connect/status/account-1?run_id=run-1");
+test("a duplicate from an existing account never becomes the destination of a separate source", async () => {
+  const result = await importFiles([{ status: "duplicate", connectionId: "account-1" }, { status: "staged", connectionId: "new-source" }, { status: "staged", connectionId: "new-source" }], false);
+  assert.deepEqual(result.uploads.map(url => url.searchParams.get("connection_id")), [null, null, "new-source"]);
+  assert.deepEqual(result.runs, ["/_ref/connections/new-source/run"]);
+  assert.equal(result.href, "/connect/status/new-source?run_id=run-1");
+});
+test("a separate source with only duplicate files adds nothing and shows why", async () => {
+  const result = await importFiles([{ status: "duplicate", connectionId: "account-1" }, { status: "duplicate", connectionId: "account-1" }], false);
+  assert.equal(result.runs.length, 0);
+  assert.equal(result.href, "", "the existing account must not be opened as if the new source had been created");
+  assert.equal(result.failed, true);
+});
+test("several new files keep the first new receipt's source from staging through the run", async () => {
+  const result = await importFiles([{ status: "staged", connectionId: "new-source" }, { status: "staged", connectionId: "new-source" }], false);
+  assert.deepEqual(result.uploads.map(url => url.searchParams.get("connection_id")), [null, "new-source"]);
+  assert.deepEqual(result.runs, ["/_ref/connections/new-source/run"]);
 });
