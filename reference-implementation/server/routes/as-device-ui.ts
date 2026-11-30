@@ -406,9 +406,9 @@ ${ui.renderKeyValueList(detailRows)}
   // does, and the request the AS records for it is never pending. Same session,
   // fence and subject as /device/approve.
   const ownerBearerHandler: RouteHandler = async (req, res): Promise<void> => {
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    // The person comes from the session, never from the request: no `subject_id`
+    // is accepted, so a body naming one is refused below.
+    const subjectId = ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId;
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
@@ -416,7 +416,7 @@ ${ui.renderKeyValueList(detailRows)}
     }
     // The bearer's client, subject and lifetime are fixed server-side; a body
     // asking for anything else (a scope, another client's terms) is refused.
-    const asked = Object.keys(req.body ?? {}).filter((key) => key !== "client_id" && key !== "subject_id");
+    const asked = Object.keys(req.body ?? {}).filter((key) => key !== "client_id");
     if (asked.length > 0) {
       ctx.oauthError(res, 400, "invalid_request", `Unsupported parameter: ${asked[0]}`);
       return;

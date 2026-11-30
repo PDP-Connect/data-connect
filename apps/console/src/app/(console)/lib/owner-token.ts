@@ -261,8 +261,13 @@ async function mintOwnerToken(): Promise<string> {
     }
     throw new Error(`owner_bearer failed (${res.status}): ${body}`);
   }
-  const { access_token } = (await res.json()) as { access_token: string };
-  return access_token;
+  // A 2xx body is not trusted: a missing or empty token must fail here, not
+  // become a cached "Bearer undefined" that every RS read then sends.
+  const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
+  if (typeof body?.access_token !== "string" || body.access_token === "") {
+    throw new Error("owner_bearer answered without an access_token");
+  }
+  return body.access_token;
 }
 
 /**

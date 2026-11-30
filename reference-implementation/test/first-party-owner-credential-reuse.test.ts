@@ -164,7 +164,7 @@ async function sessionStatus(asUrl: string, cookie: string): Promise<number> {
   ).status;
 }
 
-function rowCount(table: "owner_sessions" | "tokens"): number {
+function rowCount(table: "owner_sessions" | "tokens" | "spine_events"): number {
   return getDb().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get<{ n: number }>()?.n ?? 0;
 }
 
@@ -540,7 +540,14 @@ test(
       );
 
       // Only the console, and only for a signed-in owner.
-      for (const body of [{ client_id: "pdpp_cli" }, { client_id: RUNTIME_CLIENT }, { client_id: CONSOLE_CLIENT, scope: "admin" }]) {
+      const eventsBefore = rowCount("spine_events");
+      const tokensBefore = rowCount("tokens");
+      for (const body of [
+        { client_id: "pdpp_cli" },
+        { client_id: RUNTIME_CLIENT },
+        { client_id: CONSOLE_CLIENT, scope: "admin" },
+        { client_id: CONSOLE_CLIENT, subject_id: "owner_someone_else" },
+      ]) {
         const refused = await fetch(`${asUrl}/oauth/owner_bearer`, {
           body: JSON.stringify(body),
           headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -548,6 +555,8 @@ test(
         });
         assert.equal(refused.status, 400, JSON.stringify(body));
       }
+      assert.equal(rowCount("tokens"), tokensBefore, "a refused call issues no bearer");
+      assert.equal(rowCount("spine_events"), eventsBefore, "and records no event");
       const anonymous = await fetch(`${asUrl}/oauth/owner_bearer`, {
         body: JSON.stringify({ client_id: CONSOLE_CLIENT }),
         headers: { "Content-Type": "application/json" },

@@ -231,3 +231,23 @@ test("split: owner read and mutation through the Server Actions reach the real R
   assert.equal(after.closeToTray, initial.closeToTray);
   assert.equal(after.startMinimized, !initial.startMinimized);
 });
+
+test("split: a 2xx answer without a usable access_token fails the mint and is not cached", async () => {
+  clearOwnerToken();
+  const original = globalThis.fetch;
+  for (const answer of [{}, { access_token: "" }, { access_token: 5 }]) {
+    globalThis.fetch = (input, init) =>
+      String(input instanceof Request ? input.url : input).endsWith("/oauth/owner_bearer")
+        ? Promise.resolve(Response.json(answer))
+        : original(input, init);
+    try {
+      await assert.rejects(
+        asRequest(ownerCookie, () => getOwnerToken()),
+        /owner_bearer answered without an access_token/
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+  }
+  assert.ok((await asRequest(ownerCookie, () => getOwnerToken())).length > 0, "the next request mints normally");
+});
