@@ -15,6 +15,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import ts from "typescript";
 
 import { replayRoutes } from "./helpers/people/access-replay.ts";
 import {
@@ -123,8 +124,8 @@ const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 35,
-	green_guard: 13,
+	claimed_not_tested: 36,
+	green_guard: 12,
 	not_applicable: 108,
 	refused: 97,
 };
@@ -502,7 +503,83 @@ test("a server route that reads a person's data goes through the read authority 
 	);
 });
 
-test("a green entry names a two-person test that exists", () => {
+/** Find an asserted request to this route inside the named registered test. */
+function citesRoute(source: string, name: string, route: string): boolean {
+	const file = ts.createSourceFile("evidence.ts", source, ts.ScriptTarget.Latest, true);
+	const [, method, path] = route.split(" ");
+	if (!path) return false;
+	const pattern = new RegExp(
+		path.split("/").map((part) => part.startsWith(":") ? "[^/\\s'\"`?]+" : part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "(?=[\\s'\"`?]|$)",
+	);
+	let matches = false;
+	function hasRequest(node: ts.Node): boolean {
+		let found = false;
+		function find(child: ts.Node): void {
+			if (ts.isCallExpression(child)) {
+				const fn = child.expression.getText(file);
+				const isRequest = /(?:^|\.)(?:fetch|get|post|as|rs)$/.test(fn);
+				let actualMethod = /(?:^|\.)post$/.test(fn) ? "POST" : "GET";
+				for (const arg of child.arguments) {
+					if (!ts.isObjectLiteralExpression(arg)) continue;
+					for (const property of arg.properties) {
+						if (ts.isPropertyAssignment(property) && property.name.getText(file) === "method")
+							actualMethod = ts.isStringLiteral(property.initializer) ? property.initializer.text : "unknown";
+					}
+				}
+				const hasPath = child.arguments.some((arg) =>
+					(ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg) || ts.isTemplateExpression(arg)) && pattern.test(arg.getText(file)),
+				);
+				if (isRequest && method === actualMethod && hasPath) found = true;
+			}
+			ts.forEachChild(child, find);
+		}
+		find(node);
+		return found;
+	}
+	function visit(node: ts.Node): void {
+		if (ts.isCallExpression(node) && node.expression.getText(file) === "test" && node.arguments.length === 2 &&
+			node.arguments[0] && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === name) {
+			const callback = node.arguments.find((arg) => ts.isArrowFunction(arg) || ts.isFunctionExpression(arg));
+			if (!callback) return;
+			const requests = new Set<string>();
+			const assertions: ts.CallExpression[] = [];
+			function inspect(child: ts.Node): void {
+				if (ts.isVariableDeclaration(child) && ts.isIdentifier(child.name) && child.initializer && hasRequest(child.initializer)) requests.add(child.name.text);
+				if (ts.isCallExpression(child) && child.expression.getText(file).startsWith("assert.")) assertions.push(child);
+				ts.forEachChild(child, inspect);
+			}
+			inspect(callback);
+			matches = assertions.some((assertion) => {
+				let usesResponse = false;
+				function findResponse(child: ts.Node): void {
+					if (ts.isIdentifier(child) && requests.has(child.text)) usesResponse = true;
+					ts.forEachChild(child, findResponse);
+				}
+				findResponse(assertion);
+				return hasRequest(assertion) || usesResponse;
+			});
+			return;
+		}
+		ts.forEachChild(node, visit);
+	}
+	visit(file);
+	return matches;
+}
+
+test("route citations require an assertion on the named test's request", () => {
+	const source = `test("covers", async () => { const reply = await fetch("/owner/sessions"); assert.equal(reply.status, 200); });`;
+	assert.equal(citesRoute(source, "covers", "AS GET /owner/sessions"), true);
+	assert.equal(citesRoute(source, "covers", "AS GET /owner/password"), false);
+	assert.equal(citesRoute(`test("covers", async () => { const reply = await fetch("/owner/sessions/extra"); assert.equal(reply.status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(source, "covers", "AS POST /owner/sessions"), false);
+	assert.equal(citesRoute(source, "other", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`const x = "covers"; // /owner/sessions`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", async () => { await fetch("/owner/sessions"); assert.equal(1, 1); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", async () => { const reply = await fetch(url /* /owner/sessions */); assert.equal(reply.status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+	assert.equal(citesRoute(`test("covers", { skip: true }, async () => { assert.equal((await fetch("/owner/sessions")).status, 200); });`, "covers", "AS GET /owner/sessions"), false);
+});
+
+test("a green entry names a test that asserts a request to its route", () => {
 	const problems: string[] = [];
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
@@ -518,9 +595,8 @@ test("a green entry names a two-person test that exists", () => {
 			problems.push(`${key}: names ${named.file}, which does not exist`);
 			continue;
 		}
-		const quoted = [`"${named.name}"`, `\`${named.name}\``, `'${named.name}'`];
-		if (!quoted.some((q) => text.includes(q)))
-			problems.push(`${key}: ${named.file} has no test named "${named.name}"`);
+		if (!citesRoute(text, named.name, key))
+			problems.push(`${key}: ${named.file} does not assert a request to this route in test "${named.name}"`);
 	}
 	assert.deepEqual(problems, []);
 });

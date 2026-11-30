@@ -99,7 +99,7 @@ async function list(server: TestServer) {
 	return { status: response.status, text: await response.text() };
 }
 
-test("owner auth off: one active person reads their own connections; a second person makes it refuse", async () => {
+test("owner auth off: one person reads; two people make connection routes refuse", async () => {
 	const server = await open();
 	try {
 		await connectionFor(FIRST, "cin_open_first");
@@ -128,25 +128,6 @@ test("owner auth off: one active person reads their own connections; a second pe
 		);
 		assert.ok(!both.text.includes("cin_open_first"));
 		assert.ok(!both.text.includes("cin_open_second"));
-	} finally {
-		await closeTestServer(server);
-	}
-});
-
-test("owner auth off with two people: the connector-instances list, the connector list and the connection routes answer 401 and name nobody's connection", async () => {
-	const server = await open();
-	try {
-		await connectionFor(FIRST, "cin_open_first");
-		await createPeopleStore().createPerson({
-			isAdmin: false,
-			name: "Second",
-			signInName: "second",
-			subjectId: SECOND,
-			verifier: await createOwnerPasswordVerifier(
-				"people-open-second-password",
-			),
-		});
-		await connectionFor(SECOND, "cin_open_second");
 		const base = `http://localhost:${server.asPort}`;
 		const routes: [string, string][] = [
 			["GET", "/_ref/connector-instances"],

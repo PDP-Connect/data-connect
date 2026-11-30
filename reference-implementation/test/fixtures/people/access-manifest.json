@@ -349,13 +349,9 @@
 			"class": "person",
 			"evidence": "replayed",
 			"reason": "The verdict is built from the caller's own sources and answers B with none of A's (probed). The one server-wide input is the runtime state, which names no source and gives no count.",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"status": 200,
-			"readAuthority": "function",
-			"test": {
-				"file": "test/people-fleet-health-owner.test.ts",
-				"name": "B's fleet verdict is built from B's own sources and holds nothing of A's"
-			}
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages": {
 			"class": "person",
