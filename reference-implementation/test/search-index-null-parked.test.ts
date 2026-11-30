@@ -392,3 +392,40 @@ test("an insert that omits the park flag on an upgraded SQLite table gets 0 and 
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("a database whose search queue table predates the generation and park-flag columns boots, reclassifies, and refuses NULL", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-null-parked-"));
+  const path = join(dir, "reference.sqlite");
+  try {
+    initDb(path);
+    // The table as an old build left it: a retry time, but no `revision` and no `operator_parked`.
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_insert");
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_update");
+    getDb().exec("ALTER TABLE search_index_dirty DROP COLUMN operator_parked");
+    getDb().exec("ALTER TABLE search_index_dirty DROP COLUMN revision");
+    getDb()
+      .prepare(
+        "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, attempts, next_attempt_at) VALUES ('cin_old_delay', 'slack', 'messages', 1, ?, 2, '2099-01-01T00:00:00.000Z')"
+      )
+      .run(MARKED_AT);
+    closeDb();
+
+    initDb(path);
+    const row = getDb()
+      .prepare(
+        "SELECT attempts, next_attempt_at AS next, operator_parked AS parked, revision FROM search_index_dirty WHERE connector_instance_id = 'cin_old_delay'"
+      )
+      .get() as { attempts: number; next: string | null; parked: number | null; revision: number };
+    assert.deepEqual({ ...row }, { attempts: 0, next: null, parked: 0, revision: 1 }, "the old delay is ordinary retry state");
+    assert.throws(
+      () =>
+        getDb()
+          .prepare("UPDATE search_index_dirty SET operator_parked = NULL WHERE connector_instance_id = 'cin_old_delay'")
+          .run(),
+      /operator_parked must not be NULL/
+    );
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

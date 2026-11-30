@@ -6756,6 +6756,13 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // table before these columns existed on it.
   addColumnIfMissing(raw, "search_index_dirty", "attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "search_index_dirty", "next_attempt_at", "TEXT");
+  // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
+  // a pre-existing reference DB created the table before this column
+  // existed. Pre-existing rows seed with 0; any subsequent mark-dirty write
+  // bumps it, so a reconcile that read revision=0 before this migration ran
+  // still correctly fails its clear CAS if a mark landed in between. It must
+  // exist before the park-flag step below, which updates it.
+  addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   // Before this flag existed nothing could park a scope on purpose, so every
   // delayed row from before it is an automatic failure backoff. A first boot
   // leaves such rows NULL and the reclassification below turns them into
@@ -6784,12 +6791,6 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
               BEFORE UPDATE OF operator_parked ON search_index_dirty WHEN NEW.operator_parked IS NULL
               BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
   }).immediate();
-  // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
-  // a pre-existing reference DB created the table before this column
-  // existed. Pre-existing rows seed with 0; any subsequent mark-dirty write
-  // bumps it, so a reconcile that read revision=0 before this migration ran
-  // still correctly fails its clear CAS if a mark landed in between.
-  addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   ensureRecordResetGenerationColumn(raw);
   ensureRecordIdentityGenerationColumn(raw);
   // Incremental add-source linkage: a later same-client ceremony records the
