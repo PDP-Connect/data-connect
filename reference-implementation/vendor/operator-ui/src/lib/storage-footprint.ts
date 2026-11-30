@@ -118,6 +118,9 @@ export interface DatasetSummaryProjectionStatusModel {
   // last-known value the normal delta/reconcile paths keep moving) do not
   // surface an action -- the system is already handling those on its own.
   readonly needsAttention: boolean;
+  // True when a rebuild is running and the summary has no value yet. The view
+  // shows the line as progress, with no retry action: the work is already going.
+  readonly inProgress: boolean;
   // One-line, plain-language explanation of the current state. Never
   // claims convergence the projection does not have.
   readonly statusLine: string;
@@ -138,31 +141,36 @@ export function buildDatasetSummaryProjectionStatusModel(
   projection: DatasetSummaryProjectionMetadata | null | undefined
 ): DatasetSummaryProjectionStatusModel {
   if (!projection) {
-    return { needsAttention: false, statusLine: "Projection status unavailable." };
+    return { inProgress: false, needsAttention: false, statusLine: "Projection status unavailable." };
   }
-  const { computed_at: computedAt, last_error: lastError, state } = projection;
+  const { computed_at: computedAt, last_error: lastError, rebuild_status: rebuildStatus, state } = projection;
   if (state === "failed") {
     const reason = lastError ? ` Last error: ${lastError}` : "";
     return {
+      inProgress: false,
       needsAttention: true,
       statusLine: `Rebuild failed and stopped retrying automatically.${reason}`,
     };
   }
   if (computedAt === null || computedAt === undefined) {
+    if (rebuildStatus === "running") {
+      return { inProgress: true, needsAttention: false, statusLine: "Counting now. The first count is not ready yet." };
+    }
     return {
+      inProgress: false,
       needsAttention: true,
       statusLine: "Never computed. This deployment has not rebuilt the dataset summary yet.",
     };
   }
   if (state === "fresh") {
-    return { needsAttention: false, statusLine: "Up to date." };
+    return { inProgress: false, needsAttention: false, statusLine: "Up to date." };
   }
   if (state === "refreshing" || state === "rebuilding") {
-    return { needsAttention: false, statusLine: "Rebuilding now — showing the last known value." };
+    return { inProgress: false, needsAttention: false, statusLine: "Rebuilding now — showing the last known value." };
   }
   // "stale": a last-known value exists and normal delta/reconcile traffic
   // is expected to move it forward on its own; no action needed yet.
-  return { needsAttention: false, statusLine: "Stale — catching up from recent activity." };
+  return { inProgress: false, needsAttention: false, statusLine: "Stale — catching up from recent activity." };
 }
 
 /**

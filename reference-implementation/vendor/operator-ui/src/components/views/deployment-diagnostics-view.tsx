@@ -579,7 +579,7 @@ function DatabaseSection({
 // its one rebuild route) and unrecoverable short of an API client. This
 // renders nothing when the projection is already fresh, so a healthy
 // deployment sees no change.
-function DatasetSummaryProjectionStatus({
+export function DatasetSummaryProjectionStatus({
   notice,
   rebuildAction,
   status,
@@ -593,6 +593,9 @@ function DatasetSummaryProjectionStatus({
   rebuildAction?: (() => Promise<void>) | undefined;
   status: ReturnType<typeof buildDatasetSummaryProjectionStatusModel>;
 }) {
+  if (status.inProgress) {
+    return <Callout className="mt-3" description={status.statusLine} title="Dataset summary" tone="info" />;
+  }
   if (!status.needsAttention) {
     return notice ? <Callout className="mt-3" description={notice} title="Dataset summary" tone="info" /> : null;
   }

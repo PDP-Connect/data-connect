@@ -330,12 +330,21 @@ test("fresh projection needs no attention", () => {
   assert.equal(model.needsAttention, false);
 });
 
-test("never-converged projection (computed_at null) needs attention", () => {
+test("never-converged projection with nothing running (computed_at null) needs attention", () => {
+  const model = buildDatasetSummaryProjectionStatusModel(
+    projectionMetadata({ computed_at: null, rebuild_status: "idle", state: "rebuilding" })
+  );
+  assert.equal(model.needsAttention, true);
+  assert.equal(model.inProgress, false);
+  assert.match(model.statusLine, NEVER_COMPUTED_RE);
+});
+
+test("a first rebuild already running is progress, not a thing to retry", () => {
   const model = buildDatasetSummaryProjectionStatusModel(
     projectionMetadata({ computed_at: null, rebuild_status: "running", state: "rebuilding" })
   );
-  assert.equal(model.needsAttention, true);
-  assert.match(model.statusLine, NEVER_COMPUTED_RE);
+  assert.equal(model.needsAttention, false);
+  assert.equal(model.inProgress, true);
 });
 
 test("failed projection needs attention and surfaces the last error", () => {
