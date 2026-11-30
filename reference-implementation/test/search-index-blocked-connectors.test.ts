@@ -18,6 +18,7 @@ import {
   markSearchIndexDirtyPostgres,
   markSearchIndexDirtySqlite,
   parkSearchIndexDirtyScope,
+  recordSearchIndexDirtyEvidence,
   recordSearchIndexDirtyFailure,
   SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
 } from "../server/stores/search-index-dirty-store.ts";
@@ -39,10 +40,29 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
   await mark("parked", "cin_parked");
   await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_parked", stream: "items" });
 
+  // One connector, four groups: a waiting one, two failing (the one retried
+  // later, with the longer backoff, supplies the reason), and a parked one
+  // whose reason has no retry time (it never wins).
+  const fail = (instance: string, times: number, message: string) =>
+    (async () => {
+      for (let i = 0; i < times; i++) {
+        await recordSearchIndexDirtyFailure({ connectorInstanceId: instance, stream: "items" }, 1, message);
+      }
+    })();
+  await mark("multi", "cin_multi_wait");
+  await mark("multi", "cin_multi_a");
+  await mark("multi", "cin_multi_b");
+  await mark("multi", "cin_multi_parked");
+  await fail("cin_multi_a", SEARCH_INDEX_BLOCKED_AFTER_FAILURES, "reason A");
+  await fail("cin_multi_b", SEARCH_INDEX_BLOCKED_AFTER_FAILURES + 1, "reason B");
+  await recordSearchIndexDirtyEvidence({ connectorInstanceId: "cin_multi_parked", stream: "items" }, "evidence only");
+  await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_multi_parked", stream: "items" });
+
   assert.deepEqual(await listSearchIndexBacklog(), [
     { connectorId: "failed_once", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
     { connectorId: "failing", dirtyGroups: 1, failedGroups: 1, lastError: "boom", parkedGroups: 0 },
     { connectorId: "healthy", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
+    { connectorId: "multi", dirtyGroups: 4, failedGroups: 2, lastError: "reason B", parkedGroups: 1 },
     { connectorId: "parked", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 1 },
   ]);
 }
