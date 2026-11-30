@@ -30,15 +30,22 @@ export interface RecordRef {
 }
 
 const MAX_DEPTH = 4;
-/** Fields a result or a fetched record may carry its time in, best first. */
+/**
+ * Where a record carries its own time when its stream declares none, best
+ * first. The ingest time (`emitted_at`) is not on the list: it says when
+ * DataConnect copied the record, not when it happened.
+ */
 export const RECORD_DATE_FIELDS = [
 	"display_at",
-	"emitted_at",
+	"source_created_at",
 	"timestamp",
 	"date",
 	"created_at",
+	"saved_at",
+	"played_at",
 	"updated_at",
 ];
+
 
 export function extractRecordRefs(structured: unknown): RecordRef[] {
 	const found = new Map<string, RecordRef>();

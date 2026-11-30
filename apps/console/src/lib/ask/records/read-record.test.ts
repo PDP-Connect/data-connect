@@ -7,7 +7,12 @@ import { test } from "node:test";
 import { createAskHarness } from "../harness/harness.ts";
 import { realServerTransport } from "../harness/testing/real-server.ts";
 import { createScriptedModel } from "../harness/testing/scripted-model.ts";
-import { buildRecordView, fetchHandle, readRecord } from "./read-record.ts";
+import {
+	buildRecordView,
+	declaredTimeField,
+	fetchHandle,
+	readRecord,
+} from "./read-record.ts";
 import type { RecordRef } from "./record-refs.ts";
 
 const ref: RecordRef = {
@@ -56,7 +61,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			qty: "2",
 			tags: "a, b",
 		},
-		displayAt: "2026-11-29T21:31:28.455Z",
+		displayAt: null,
 		note: null,
 	});
 });
@@ -147,4 +152,42 @@ test("metadata wins across fields: a valid metadata date beats a higher-priority
 		6000,
 	);
 	assert.equal(view.displayAt, "2026-11-01T00:00:00Z");
+});
+
+test("a reddit-shaped record shows its source date, never the ingest time", () => {
+	const structured = {
+		metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
+		text: JSON.stringify({ source_created_at: "2026-10-01T01:52:25.210Z", title: "Post" }),
+	};
+	assert.equal(
+		buildRecordView(structured, 6000).displayAt,
+		"2026-10-01T01:52:25.210Z",
+	);
+	assert.equal(
+		buildRecordView({ metadata: { emitted_at: "2026-11-30T09:44:00.000Z" }, text: "{}" }, 6000)
+			.displayAt,
+		null,
+	);
+});
+
+test("the stream's declared time field wins over the fallback list", () => {
+	const structured = {
+		text: JSON.stringify({
+			created_at: "2020-01-01T00:00:00Z",
+			listened_on: "2026-05-06T07:08:09Z",
+		}),
+	};
+	assert.equal(
+		buildRecordView(structured, 6000, "listened_on").displayAt,
+		"2026-05-06T07:08:09Z",
+	);
+});
+
+test("the declared time field comes from the stream's schema", () => {
+	assert.equal(
+		declaredTimeField({ streams: [{ cursor_field: "source_created_at", name: "posts" }] }),
+		"source_created_at",
+	);
+	assert.equal(declaredTimeField({ streams: [{ name: "posts" }] }), null);
+	assert.equal(declaredTimeField(null), null);
 });

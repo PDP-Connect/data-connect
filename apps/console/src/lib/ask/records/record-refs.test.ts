@@ -59,7 +59,7 @@ test("rows carry the date when the record has one and skip things that are not r
 					connection_id: "c",
 					connector_key: "k",
 					data: { title: "T" },
-					emitted_at: "2026-11-12T10:00:00Z",
+					created_at: "2026-11-12T10:00:00Z",
 					record_key: "r1",
 					stream: "s",
 				},

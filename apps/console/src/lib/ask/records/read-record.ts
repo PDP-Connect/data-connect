@@ -36,16 +36,26 @@ export async function readRecord(
 	ref: RecordRef,
 	signal?: AbortSignal,
 ): Promise<RecordRead> {
-	const result = await harness.readTool(
-		"fetch",
-		{ id: fetchHandle(ref) },
-		signal,
-	);
+	const [result, schema] = await Promise.all([
+		harness.readTool("fetch", { id: fetchHandle(ref) }, signal),
+		harness.readTool(
+			"schema",
+			{
+				stream: ref.stream,
+				...(ref.connectionId ? { connection_id: ref.connectionId } : {}),
+			},
+			signal,
+		),
+	]);
 	switch (result.status) {
 		case "ok":
 			return {
 				status: "ok",
-				view: buildRecordView(result.structured, harness.limits.maxResultChars),
+				view: buildRecordView(
+					result.structured,
+					harness.limits.maxResultChars,
+					schema.status === "ok" ? declaredTimeField(schema.structured) : null,
+				),
 			};
 		case "error":
 			return { message: "This record could not be opened.", status: "error" };
@@ -77,7 +87,37 @@ const IDENTIFIER_FIELD = /(?:^|[_\s-])id$|Id$/;
  * Explore reads them (lists joined, numbers grouped), everything is data shown
  * as plain text, and the whole is held to `limit` characters.
  */
-export function buildRecordView(structured: unknown, limit: number): RecordView {
+/** The time field the stream declares (its cursor field), as Explore reads it from the manifest. */
+export function declaredTimeField(schema: unknown): string | null {
+	const found = findField(schema, 0);
+	return found;
+}
+
+function findField(value: unknown, depth: number): string | null {
+	if (depth > 4 || value === null || typeof value !== "object") {
+		return null;
+	}
+	const object = value as Record<string, unknown>;
+	for (const key of ["consent_time_field", "cursor_field"]) {
+		const field = object[key];
+		if (typeof field === "string" && field.length > 0) {
+			return field;
+		}
+	}
+	for (const child of Object.values(object)) {
+		const found = findField(child, depth + 1);
+		if (found) {
+			return found;
+		}
+	}
+	return null;
+}
+
+export function buildRecordView(
+	structured: unknown,
+	limit: number,
+	declaredField: string | null = null,
+): RecordView {
 	const document = asObject(structured) ?? {};
 	const data: Record<string, string> = {};
 	const text = typeof document.text === "string" ? document.text : "";
@@ -91,7 +131,7 @@ export function buildRecordView(structured: unknown, limit: number): RecordView 
 	if (metadata) {
 		addFields(data, metadata);
 	}
-	return capFields(data, limit, recordTime(metadata, parsed));
+	return capFields(data, limit, recordTime(declaredField, metadata, parsed));
 }
 
 function addFields(into: Record<string, string>, source: Record<string, unknown>) {
@@ -142,12 +182,16 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-/** The first valid time: the metadata's, then the record's own text, each by RECORD_DATE_FIELDS order. */
+/** The first valid time: the stream's declared field, then RECORD_DATE_FIELDS; the metadata's before the record's own text. */
 function recordTime(
+	declaredField: string | null,
 	...sources: (Record<string, unknown> | null)[]
 ): string | null {
+	const fields = declaredField
+		? [declaredField, ...RECORD_DATE_FIELDS]
+		: RECORD_DATE_FIELDS;
 	for (const source of sources) {
-		for (const field of RECORD_DATE_FIELDS) {
+		for (const field of fields) {
 			const value = source?.[field];
 			if (typeof value === "string" && isDateText(value)) {
 				return value;
