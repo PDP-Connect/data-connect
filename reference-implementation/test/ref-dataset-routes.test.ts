@@ -15,6 +15,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { startServer } from "../server/index.ts";
+import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { getRetainedSizeGlobal } from "../server/retained-size-read-model.ts";
 import {
   __resetRetainedSizeAutoReconcileThrottleForTest,
   __setRetainedSizeAutoReconcileNowForTest,
@@ -376,6 +378,49 @@ for (const [rebuildStatus, expectedState] of [
     assert.equal(body.projection.computed_at, null);
     assert.equal(body.projection.state, expectedState);
     assert.equal(body.record_count, 0);
+  });
+}
+
+// Same rule as the stubbed tests above, against a real retained_size_global
+// row in PostgreSQL: a stored "fresh" with a NULL computed_at is not fresh.
+const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+if (POSTGRES_URL) {
+  test("GET /_ref/dataset/summary on a real never-computed PostgreSQL row is not fresh", async () => {
+    __resetRetainedSizeAutoReconcileThrottleForTest();
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await postgresQuery("DELETE FROM retained_size_global WHERE projection_key = 'global'");
+      await postgresQuery(
+        `INSERT INTO retained_size_global(projection_key, dirty, computed_at, metadata_json)
+         VALUES('global', 0, NULL, $1::jsonb)`,
+        [JSON.stringify({ last_error: null, rebuild_status: "idle", stale_since: null, state: "fresh" })]
+      );
+      const { ctx } = retainedSizeRouteContext({
+        getRetainedSizeGlobal: getRetainedSizeGlobal as unknown as MountRefDatasetContext["getRetainedSizeGlobal"],
+        // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
+        reconcileDirtyRetainedSize: async () => {
+          throw new Error("simulated reconcile failure");
+        },
+      });
+      const handler = captureDatasetSummaryHandler(ctx);
+      const captured: { body: DatasetSummaryEnvelope | null } = { body: null };
+      await handler(
+        {},
+        {
+          json(value: unknown) {
+            captured.body = value as DatasetSummaryEnvelope;
+          },
+        }
+      );
+      const { body } = captured;
+      assert.ok(body);
+      assert.equal(body.projection.computed_at, null);
+      assert.equal(body.projection.state, "stale");
+      assert.equal(body.record_count, 0);
+    } finally {
+      await postgresQuery("DELETE FROM retained_size_global WHERE projection_key = 'global'");
+      await closePostgresStorage();
+    }
   });
 }
 
