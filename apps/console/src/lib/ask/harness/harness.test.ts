@@ -353,7 +353,10 @@ test("a synchronous failure starting the final turn reaches the step-cap fallbac
 	});
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
-	assert.match(buildReport(exchange), /provider failed to start/);
+	assert.match(
+		buildReport(exchange),
+		/provider_error\): The model provider failed while generating an answer\./,
+	);
 });
 
 test("an invalid call counts against the step cap", async () => {
@@ -631,19 +634,23 @@ test("a server that does not answer is an error, never an empty answer", async (
 	assert.match(exchange.message ?? "", /did not answer/);
 });
 
-test("a model error ends the run with its message and keeps what was shown", async () => {
+test("Copy report uses our provider diagnostic and never includes the provider error text", async () => {
+	const providerError = "PROVIDER-SECRET-7f3c9a";
 	const fake = createFakeMcp({ tools: [] });
 	const { harness } = harnessFor(
-		[{ error: "out of memory", text: ["So far"] }],
+		[{ error: providerError, text: ["So far"] }],
 		fake.fetch,
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.equal(exchange.message, "out of memory");
+	const report = buildReport(exchange);
+	assert.doesNotMatch(report, new RegExp(providerError));
+	assert.equal(exchange.message, "The model provider failed while generating an answer.");
 	assert.equal(
 		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
 		"So far",
 	);
+	assert.match(report, /provider_error: The model provider failed while generating an answer\./);
 });
 
 test("one question at a time", async () => {

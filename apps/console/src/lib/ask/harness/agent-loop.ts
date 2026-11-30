@@ -26,6 +26,8 @@ import type {
 
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
+const PROVIDER_ERROR_CODE = "provider_error";
+const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an answer.";
 
 /** Said to the model on the one turn after the last step, when it may not call tools. */
 export const FINAL_TURN_NUDGE =
@@ -51,7 +53,7 @@ export interface AgentRun {
 
 interface TurnResult {
 	calls: ToolCall[];
-	failure?: string;
+	failure?: { code: string; message: string };
 	text: string;
 }
 
@@ -130,7 +132,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				yield finish("error", turn.failure);
+				exchange.diagnostic = `${turn.failure.code}: ${turn.failure.message}`;
+				yield finish("error", turn.failure.message);
 				return;
 			}
 			if (signal.aborted) {
@@ -184,7 +187,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		exchange.parts.splice(finalStart);
 		exchange.diagnostic = last.failure
-			? `Final answer failed: ${last.failure}`
+			? `Final answer failed (${last.failure.code}): ${last.failure.message}`
 			: last.calls.length ? "Final answer requested a tool when none were available." : "Final answer was empty.";
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
@@ -255,7 +258,13 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					textPart = null;
 					yield snapshot();
 				} else if (event.type === "error") {
-					return { calls, failure: event.message, text };
+					return {
+						calls,
+						failure: event.source === "provider"
+							? { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE }
+							: { code: "model_error", message: event.message },
+						text,
+					};
 				} else {
 					Object.assign(usage, event.usage);
 				}
@@ -266,10 +275,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			}
 			return {
 				calls,
-				failure:
-					error instanceof Error
-						? error.message
-						: "The model stopped unexpectedly.",
+				failure: { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE },
 				text,
 			};
 		}

@@ -64,7 +64,7 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 				});
 			}
 			if (turn.error) {
-				yield { message: turn.error, type: "error" } satisfies ModelEvent;
+				yield { message: turn.error, source: "provider", type: "error" } satisfies ModelEvent;
 				return;
 			}
 			for (const call of turn.calls ?? []) {

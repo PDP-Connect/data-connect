@@ -39,37 +39,50 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 	};
 
 	/** Resolves to a reason when the model will not become ready. */
-	function untilOnDevice(signal: AbortSignal): Promise<string | undefined> {
+	function untilOnDevice(
+		signal: AbortSignal,
+	): Promise<{ message: string; source: "diagnostic" | "provider" } | undefined> {
 		return new Promise((resolve) => {
 			let started = false;
-			const finish = (reason?: string) => {
+		const finish = (reason?: { message: string; source: "diagnostic" | "provider" }) => {
 				off();
 				signal.removeEventListener("abort", onAbort);
 				decline = undefined;
 				resolve(reason);
 			};
-			const onAbort = () => finish("Stopped.");
+		const onAbort = () => finish({ message: "Stopped.", source: "diagnostic" });
 			const check = () => {
 				const s = status();
 				if (s.kind === "downloading" || s.kind === "verifying") started = true;
 				if (s.kind === "on-device" || s.kind === "ready") finish();
-				else if (started && s.kind === "error") finish(s.message);
+				else if (started && s.kind === "error") {
+					finish({ message: s.message, source: "provider" });
+				}
 				else if (started && (s.kind === "paused" || s.kind === "absent")) {
-					finish("The download stopped. Send your question again to continue.");
+					finish({
+						message: "The download stopped. Send your question again to continue.",
+						source: "diagnostic",
+					});
 				}
 			};
 			const off = provider.subscribe(check);
 			signal.addEventListener("abort", onAbort, { once: true });
-			decline = () => finish(DOWNLOAD_DECLINED_MESSAGE);
+			decline = () =>
+				finish({ message: DOWNLOAD_DECLINED_MESSAGE, source: "diagnostic" });
 			check();
 		});
 	}
 
-	async function ensureReady(signal: AbortSignal): Promise<string | undefined> {
+	async function ensureReady(
+		signal: AbortSignal,
+	): Promise<{ message: string; source: "diagnostic" | "provider" } | undefined> {
 		if (!provider.getSnapshot().device) await provider.refresh();
 		const report = provider.getSnapshot().device?.report;
 		if (report?.verdict === "will-not-run") {
-			return `This device can't work out answers. ${report.reason}`;
+			return {
+				message: `This device can't work out answers. ${report.reason}`,
+				source: "diagnostic",
+			};
 		}
 		const kind = status().kind;
 		if (kind !== "on-device" && kind !== "ready") {
@@ -83,10 +96,15 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		}
 		await provider.load();
 		const current = status();
-		if (current.kind === "error") return current.message;
+			if (current.kind === "error") {
+				return { message: current.message, source: "provider" };
+			}
 		return provider.getModel().status === "ready"
 			? undefined
-			: "Chat's model is still getting ready. Try again in a moment.";
+			: {
+					message: "Chat's model is still getting ready. Try again in a moment.",
+					source: "diagnostic",
+				};
 	}
 
 	return {
@@ -97,7 +115,11 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 				const reason = await ensureReady(input.signal);
 				const state = provider.getModel();
 				if (reason || state.status !== "ready") {
-					yield { message: reason ?? "Chat has no model.", type: "error" };
+					yield {
+						message: reason?.message ?? "Chat has no model.",
+						source: reason?.source ?? "diagnostic",
+						type: "error",
+					};
 					return;
 				}
 				yield* state.model.generate(input);

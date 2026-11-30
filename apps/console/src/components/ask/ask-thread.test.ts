@@ -531,6 +531,7 @@ test("a question that ended for lack of the download says so and offers Download
 					if (replies === 1) {
 						yield {
 							message: "Chat needs the download to answer.",
+							source: "diagnostic" as const,
 							type: "error" as const,
 						};
 						return;

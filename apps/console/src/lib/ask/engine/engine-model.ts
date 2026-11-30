@@ -148,7 +148,7 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				);
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), type: "error" };
+				yield { message: plainEngineError(error), source: "provider", type: "error" };
 				return;
 			}
 			const calls = new Map<number, PendingCall>();
@@ -177,7 +177,7 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				}
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), type: "error" };
+				yield { message: plainEngineError(error), source: "provider", type: "error" };
 				return;
 			}
 			const ordered = [...calls.entries()]
@@ -187,6 +187,7 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				if (!call.name) {
 					yield {
 						message: "The model started a tool call without naming a tool.",
+						source: "diagnostic",
 						type: "error",
 					};
 					return;
@@ -202,6 +203,7 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				yield {
 					message:
 						"The answer was cut off at the token limit. Raise the limit in the model settings.",
+					source: "diagnostic",
 					type: "error",
 				};
 				return;
