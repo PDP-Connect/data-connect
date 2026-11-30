@@ -22,6 +22,8 @@ test("support copy includes only the displayed delivery facts", async () => {
   try {
     await act(async () => root.render(React.createElement(WebhookDetail, { row })));
     assert.doesNotMatch(container.textContent ?? "", /extra-fixture-diagnostic/);
+    assert.match(container.textContent ?? "", /Delivery failed/);
+    assert.doesNotMatch(container.textContent ?? "", /did not arrive/);
     const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy details for support");
     assert.ok(copy);
     await act(async () => copy.click());
@@ -33,4 +35,15 @@ test("support copy includes only the displayed delivery facts", async () => {
     await act(async () => root.unmount());
     dom.window.close();
   }
+});
+
+
+test("stopped deliveries do not promise an address fix or a retry", async () => {
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { WebhookDetail } = await import("./webhook-view.tsx");
+  const row = { ...buildWebhookPractice("states")![2]!, callback_url: "https://updates.example/hook", scope: null, subject_id: "owner", recent_attempts: [] };
+  const html = renderToStaticMarkup(React.createElement(WebhookDetail, { row }));
+  assert.match(html, /Ask the app to check its webhook setup/);
+  assert.doesNotMatch(html, /fixing its address|turn them back on after/);
 });

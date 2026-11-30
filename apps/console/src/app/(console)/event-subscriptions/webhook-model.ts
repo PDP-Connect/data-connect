@@ -6,11 +6,9 @@ export function webhookState(
 ) {
   if (row.status === "pending_verification")
     return "Waiting for the app to confirm its address"
-  if (
-    row.status === "disabled_failure" ||
-    (row.last_attempt_ok === false && row.status === "active")
-  )
-    return "The last message did not arrive"
+  if (row.status === "disabled_failure") return "Messages stopped after repeated delivery failures"
+  if (row.last_attempt_ok === false && row.status === "active")
+    return "The last delivery failed"
   if (row.status !== "active") return "Stopped"
   return "Working"
 }
