@@ -1,261 +1,309 @@
 {
-	"about": "Live references to the old owner resolvers in server code, by file and source line (comments excluded). Each must move to server/read-authority.ts in its S2 lane; any change needs a reviewer.",
+	"about": "Live references to the old owner resolvers in server code, by file, containing handler and source line (comments excluded). Each must move to server/read-authority.ts in its S2 lane; any change needs a reviewer.",
 	"legacyResolvers": {
 		"server/index.ts": {
-			"import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"function getOwnerTokenSubjectId(req: ReqLike) {": 1,
-			"return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"const ownerSubjectId = options.ownerSubjectId || getOwnerTokenSubjectId(req);": 1,
-			"owner_subject_id: getOwnerTokenSubjectId(req),": 1,
-			"const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
-			"function ownerSubjectIdForBindings(tokenInfo: TokenInfo | null | undefined) {": 1,
-			"OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
-			"ownerSubjectId: (ownerScope.owner_subject_id as string | undefined) || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
-			"ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),": 1,
-			"function getOwnerSubjectId(req: ReqLike): string {": 1,
-			"ownerAuth.subjectId ||": 1,
-			"ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 2,
-			"ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
-			"ownerSubjectId: ownerAuth.subjectId,": 1,
-			"getOwnerSubjectId,": 3,
-			"const subjectId = getOwnerSubjectId(req as ReqLike);": 1,
-			"const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"getOwnerTokenSubjectId,": 2,
-			"ownerSubjectIdForBindings,": 1,
-			"ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn getOwnerTokenSubjectId | function getOwnerTokenSubjectId(req: ReqLike) {": 1,
+			"fn getOwnerTokenSubjectId | return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn resolveOwnerConnectorNamespace | const ownerSubjectId = options.ownerSubjectId || getOwnerTokenSubjectId(req);": 1,
+			"fn resolveOwnerReadScope | owner_subject_id: getOwnerTokenSubjectId(req),": 1,
+			"fn resolveOwnerReadScope | const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
+			"fn ownerSubjectIdForBindings | function ownerSubjectIdForBindings(tokenInfo: TokenInfo | null | undefined) {": 1,
+			"fn ownerSubjectIdForBindings | OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+			"fn resolveOwnerManifestFromScope | ownerSubjectId: (ownerScope.owner_subject_id as string | undefined) || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"fn getVisibleStreamFreshness | ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId(req: ReqLike): string {": 1,
+			"fn buildAsApp > fn getOwnerSubjectId | ownerAuth.subjectId ||": 1,
+			"fn buildAsApp > fn getOwnerSubjectId | OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
+			"fn buildAsApp | ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 2,
+			"fn buildAsApp | ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"fn buildAsApp | ownerSubjectId: ownerAuth.subjectId,": 1,
+			"fn buildAsApp | getOwnerSubjectId,": 3,
+			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | const subjectId = getOwnerSubjectId(req as ReqLike);": 1,
+			"fn buildRsApp | const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn buildRsApp | getOwnerTokenSubjectId,": 2,
+			"fn buildRsApp | ownerSubjectIdForBindings,": 1,
+			"fn createReferenceSchedulerManager | ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/manifest-resolution.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"ownerSubjectId: ownerScope.owner_subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn resolveOwnerManifestFromScope | ownerSubjectId: ownerScope.owner_subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/owner-auth.ts": {
-			"export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
+			"<top level> | export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
 		},
 		"server/owner-session-constants.ts": {
-			"export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
+			"<top level> | export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
 		},
 		"server/owner-session.ts": {
-			"OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/postgres-search.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		},
 		"server/records.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId),": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn resolveReadRequestBindings | makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId),": 1
 		},
 		"server/ref-control.ts": {
-			"export const REFERENCE_OWNER_SUBJECT_ID = \"owner_local\";": 1,
-			"const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
-			"const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
-			"if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {": 1,
-			"? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)": 1,
-			": loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);": 1,
-			"canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&": 1,
-			"const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {": 1,
-			"getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])": 2
+			"<top level> | export const REFERENCE_OWNER_SUBJECT_ID = \"owner_local\";": 1,
+			"fn connectorSummariesCacheKey | const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
+			"fn listAllConnectorSummariesByPaging | const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
+			"fn resolveOwnerVisibleConnectionForRoute | if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {": 1,
+			"fn resolveOwnerVisibleConnectionForRoute | ? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)": 1,
+			"fn resolveOwnerVisibleConnectionForRoute | : loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);": 1,
+			"fn resolveOwnerVisibleConnectionForRoute | canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&": 1,
+			"fn resolveOwnerVisibleConnectionForRoute | const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {": 1,
+			"fn getConnectorSummaryForRoute | getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])": 1,
+			"fn getConnectorDetail | getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])": 1
 		},
 		"server/routes/as-consent.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
-			"? ctx.ownerAuth.subjectId": 2,
-			"OWNER_AUTH_DEFAULT_SUBJECT_ID;": 2,
-			"...(ctx.ownerAuth.enabled ? { subjectId: ctx.ownerAuth.subjectId } : {}),": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"fn mountAsConsent > fn resolveSubjectId | ? ctx.ownerAuth.subjectId": 1,
+			"fn mountAsConsent > fn resolveSubjectId | OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn mountAsConsent > app.get(\"/consent\") > fn <anonymous> | ...(ctx.ownerAuth.enabled ? { subjectId: ctx.ownerAuth.subjectId } : {}),": 1,
+			"fn mountAsConsent > app.post(\"/consent/deny\") > fn <anonymous> | ? ctx.ownerAuth.subjectId": 1,
+			"fn mountAsConsent > app.post(\"/consent/deny\") > fn <anonymous> | OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1
 		},
 		"server/routes/owner-connection-collection-scope.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 3
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildGetHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildPutHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildDeleteHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-config.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 5
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildGetActiveHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildListRevisionsHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildProposeHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildConfirmHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildRejectHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-delete.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildDeleteHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-diagnostics.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildDiagnosticsHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-intent.ts": {
-			"ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 2,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"fn mountOwnerConnectionIntent > app.post(\"/v1/owner/connections/intents\") > fn <anonymous> | ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 2,
+			"fn mountOwnerConnectionIntent > app.post(\"/v1/owner/connections/intents\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-pause.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildPauseHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-reactivate.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildReactivateHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-reset-state.ts": {
-			"readonly getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"fn mountOwnerConnectionResetState | readonly getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountOwnerConnectionResetState > app.post(\"/v1/owner/connections/:connectorInstanceId/reset-state\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-resume.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildResumeHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-revoke.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildRevokeHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-run.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildRunHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connection-schedule.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn buildScheduleHandler > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/owner-connections.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 2,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 2
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn validateOwnerConnectionRename | ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 1,
+			"fn performOwnerConnectionRename | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn mountOwnerConnectionsList > app.get(\"/v1/owner/connections\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn mountOwnerConnectionRename > app.patch(\"/v1/owner/connections/:connectionId\") > fn <anonymous> | ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 1
 		},
 		"server/routes/owner-connector-templates.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"fn mountOwnerConnectorTemplates > app.get(\"/v1/owner/connector-templates\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
 		},
 		"server/routes/ref-admin.ts": {
-			"readonly getOwnerSubjectId: (req: RouteRequest) => string;": 1,
-			"const subjectId = ctx.getOwnerSubjectId(req);": 3
+			"<top level> | readonly getOwnerSubjectId: (req: RouteRequest) => string;": 1,
+			"fn mountRefClients > app.get(\"/_ref/clients\") > fn <anonymous> | const subjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefClientTokens > app.get(\"/_ref/clients/:clientId/tokens\") > fn <anonymous> | const subjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefClientTokenRevoke > app.delete(\"/_ref/clients/:clientId/tokens/:tokenIdPublic\") > fn <anonymous> | const subjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-browser-enrollment-shell.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 2
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefBrowserEnrollmentShell > app.post(\"/_ref/connectors/:connectorId/browser-enrollment-shell\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefBrowserEnrollmentShell > app.post(\"/_ref/connections/:connectorInstanceId/abandon-enrollment\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-connection-acknowledge-loss.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefConnectionAcknowledgeLoss > app.post(\"/_ref/connections/:connectorInstanceId/acknowledge-loss\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-connection-confirm-coverage-horizon.ts": {
-			"readonly getOwnerSubjectId: (req: RouteRequest) => string | null;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | readonly getOwnerSubjectId: (req: RouteRequest) => string | null;": 1,
+			"fn mountRefConnectionConfirmCoverageHorizon > app.post(\"/_ref/connections/:connectorInstanceId/coverage-horizon\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-connection-pause.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefConnectionPause > app.post(\"/_ref/connections/:connectorInstanceId/pause\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-connection-resume.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefConnectionResume > app.post(\"/_ref/connections/:connectorInstanceId/resume\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-connectors.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId: ctx.getOwnerSubjectId(req),": 2,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 10
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn resolveRefConnectorNamespace | ownerSubjectId: ctx.getOwnerSubjectId(req),": 1,
+			"fn resolveRefConnectionNamespace | ownerSubjectId: ctx.getOwnerSubjectId(req),": 1,
+			"fn mountRefConnectorsList > app.get(\"/_ref/connectors\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectorInstancesList > app.get(\"/_ref/connector-instances\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionSetDisplayName > app.patch(\"/_ref/connections/:connectorInstanceId\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectorRun > app.post(\"/_ref/connectors/:connectorId/run\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionRun > app.post(\"/_ref/connections/:connectorInstanceId/run\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionRevoke > app.post(\"/_ref/connections/:connectorInstanceId/revoke\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionBrowserProfilePurge > app.post(\"/_ref/connections/:connectorInstanceId/browser-profile/purge\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionResetState > app.post(\"/_ref/connections/:connectorInstanceId/reset-state\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionDelete > app.delete(\"/_ref/connections/:connectorInstanceId\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefConnectionReactivate > app.post(\"/_ref/connections/:connectorInstanceId/reactivate\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-device-exporters.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
-			"ownerSubjectId: ctx.getOwnerSubjectId(req),": 1,
-			"data: await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req)),": 2,
-			"const diagnostics = await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req));": 1,
-			"if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn resolveEnrollmentTargetConnection | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefDeviceExporterEnrollmentCodes > app.post(\"/_ref/device-exporters/enrollment-codes\") > fn <anonymous> | ownerSubjectId: ctx.getOwnerSubjectId(req),": 1,
+			"fn mountRefDeviceExportersList > app.get(\"/_ref/device-exporters\") > fn <anonymous> | data: await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req)),": 1,
+			"fn mountRefDeviceExporterSourceInstances > app.get(\"/_ref/device-exporters/source-instances\") > fn <anonymous> | const diagnostics = await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req));": 1,
+			"fn mountRefDeviceExporterDiagnostics > app.get(\"/_ref/device-exporters/diagnostics\") > fn <anonymous> | data: await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req)),": 1,
+			"fn mountRefDeviceExporterRevoke > app.post(\"/_ref/device-exporters/:deviceId/revoke\") > fn <anonymous> | if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {": 1
 		},
 		"server/routes/ref-manual-upload-draft-connection.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 4
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountPostValidationPreview > app.post(\"/_ref/connectors/:connectorId/manual-upload-validation-preview\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountGetStagedArtifact > app.get(\"/_ref/manual-upload/artifacts/:artifactId\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountPostStagedArtifact > app.post(\"/_ref/connectors/:connectorId/manual-upload-staged-artifact\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountPostDraftConnection > app.post(\"/_ref/connectors/:connectorId/manual-upload-draft-connection\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-provider-auth.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefProviderAuthInitiate > app.post(\"/_ref/connectors/:connectorId/provider-auth-initiate\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-record-rejections.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn resolveOwnedConnection | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-run-observations.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefRunObservations > app.get(\"/_ref/runs/:runId/observations\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-static-secret-credentials.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn runStaticSecretCredentialCapture | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-static-secret-draft-connection.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefStaticSecretDraftConnection > app.post(\"/_ref/connectors/:connectorId/draft-connection\") > fn <anonymous> | ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/ref-static-secret-setup-status.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn resolveSetupStatusInstance | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/routes/rs-mutation.ts": {
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;": 2
+			"fn insertHostedRejectionReceipt | const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;": 1,
+			"fn mountRsRecordsIngest > app.post(\"/v1/ingest/:stream\") > fn <anonymous> > fn markAcceptedRecordRejectionsStale | const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;": 1
 		},
 		"server/routes/rs-read.ts": {
-			"getOwnerTokenSubjectId: (req: unknown) => string | null;": 1,
-			"ownerSubjectIdForBindings: (tokenInfo: TokenInfo) => string | null;": 1,
-			"ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 9,
-			"const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);": 3,
-			"owner_subject_id: ctx.getOwnerTokenSubjectId(req),": 2,
-			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 2,
-			"getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),": 1
+			"<top level> | getOwnerTokenSubjectId: (req: unknown) => string | null;": 1,
+			"<top level> | ownerSubjectIdForBindings: (tokenInfo: TokenInfo) => string | null;": 1,
+			"fn mountRsConnectors > app.get(\"/v1/connectors\") > fn <anonymous> > fn listConnectorItems | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 2,
+			"fn mountRsConnectors > app.get(\"/v1/connectors\") > fn <anonymous> > fn listConnectorItems > fn <anonymous> | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn buildOwnerSchemaGetPlan | const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);": 1,
+			"fn buildClientSchemaGetPlan | const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);": 1,
+			"fn buildPolyfillOwnerScope | owner_subject_id: ctx.getOwnerTokenSubjectId(req),": 1,
+			"fn listOwnerStreamsForConnector | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn listExplicitPolyfillOwnerStreams | const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1,
+			"fn buildStreamsListClientPlan | const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);": 1,
+			"fn buildStreamAggregateDeps > fn aggregate | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn buildRecordsListDeps > fn queryRecords | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn mountRsRecordDetail > app.get(\"/v1/streams/:stream/records/:id\") > fn <anonymous> > fn getRecord | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn mountRsRecordFieldWindow > app.get(\"/v1/streams/:stream/records/:id/field-window\") > fn <anonymous> | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn buildSearchHelpers | getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),": 1,
+			"fn buildSearchHelpers > fn resolveOwnerScopeForConnector | owner_subject_id: ctx.getOwnerTokenSubjectId(req),": 1,
+			"fn scanBlobBindingMatches > fn resolveAddressableForStream | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1,
+			"fn mountRsBlobRead > app.get(\"/v1/blobs/:blob_id\") > fn <anonymous> | ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 1
 		},
 		"server/routes/web-push.ts": {
-			"getOwnerSubjectId: (req: unknown) => string;": 1,
-			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 4
+			"<top level> | getOwnerSubjectId: (req: unknown) => string;": 1,
+			"fn mountRefWebPushListSubscriptions > app.get(\"/_ref/web-push/subscriptions\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefWebPushCreateSubscription > app.post(\"/_ref/web-push/subscriptions\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefWebPushDeleteSubscription > app.delete(\"/_ref/web-push/subscriptions\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"fn mountRefWebPushTest > app.post(\"/_ref/web-push/test\") > fn <anonymous> | const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
 		},
 		"server/scheduler-manager-factory.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn createReferenceSchedulerManager | ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/search-hybrid.ts": {
-			"getOwnerSubjectId: args.getOwnerSubjectId,": 1,
-			"getOwnerSubjectId,": 2
+			"fn buildSemanticSearchArgs | getOwnerSubjectId: args.getOwnerSubjectId,": 1,
+			"fn runHybridSearch | getOwnerSubjectId,": 1,
+			"fn runHybridSearch > fn runLexical | getOwnerSubjectId,": 1
 		},
 		"server/search-semantic.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"getOwnerSubjectId?: () => string | null;": 1,
-			"getOwnerSubjectId,": 1,
-			"ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"(tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"<top level> | getOwnerSubjectId?: () => string | null;": 1,
+			"fn runSemanticSearch | getOwnerSubjectId,": 1,
+			"fn runSemanticSearch | ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn runSemanticSearch > fn resolveClientBindings | (tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn canonicalizeSemanticHitConnectorInstanceIds | ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/search.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"getOwnerSubjectId: () => string | null;": 2,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1,
-			"ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 2,
-			"getOwnerSubjectId,": 3,
-			"const ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
-			"ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"<top level> | getOwnerSubjectId: () => string | null;": 1,
+			"fn resolveLexicalConnectorInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1,
+			"fn resolveLexicalBackfillConnectorInstanceIds | ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"fn deriveLexicalSearchInvocationContext | getOwnerSubjectId,": 1,
+			"fn deriveLexicalSearchInvocationContext | getOwnerSubjectId: () => string | null;": 1,
+			"fn deriveLexicalSearchInvocationContext | const ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn createLexicalSearchNativeDependencies > fn resolveClientBindings | tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"fn runLexicalSearch | getOwnerSubjectId,": 2,
+			"fn runLexicalSearch | ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"fn buildSnapshot | ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
 		},
 		"server/source-descriptor.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"owner_subject_id: getOwnerTokenSubjectId(req),": 1,
-			"const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
-			"export function getOwnerTokenSubjectId(req: { tokenInfo?: { subject_id?: string } }): string {": 1,
-			"return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn resolveOwnerReadScope | owner_subject_id: getOwnerTokenSubjectId(req),": 1,
+			"fn resolveOwnerReadScope | const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
+			"fn getOwnerTokenSubjectId | export function getOwnerTokenSubjectId(req: { tokenInfo?: { subject_id?: string } }): string {": 1,
+			"fn getOwnerTokenSubjectId | return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1
 		},
 		"server/storage-utils.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"fn resolveStorageConnectorInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		},
 		"server/stores/connector-attention-store.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		},
 		"server/stores/connector-detail-gap-store.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		},
 		"server/stores/device-silence-stage.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
-			"connectorInstanceId ?? makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, instance.connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"fn buildSilenceAttention | connectorInstanceId ?? makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, instance.connectorId);": 1
 		},
 		"server/stores/run-history-backfill-stage.ts": {
-			"REFERENCE_OWNER_SUBJECT_ID,": 1,
-			"getConnectorInstanceStore().resolveActiveByConnector(REFERENCE_OWNER_SUBJECT_ID, connectorId)": 1
+			"<top level> | REFERENCE_OWNER_SUBJECT_ID,": 1,
+			"fn resolveLegacyConnectorWideInstanceId | getConnectorInstanceStore().resolveActiveByConnector(REFERENCE_OWNER_SUBJECT_ID, connectorId)": 1
 		},
 		"server/stores/scheduler-store.ts": {
-			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
-			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"fn legacySchedulerDefaultInstanceId | return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		}
 	}
 }

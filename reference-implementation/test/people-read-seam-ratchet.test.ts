@@ -15,7 +15,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { legacyResolverReferences } from "./helpers/people/read-seam.ts";
+import {
+	legacyResolverReferences,
+	referencesInSource,
+} from "./helpers/people/read-seam.ts";
 
 const expected = JSON.parse(
 	readFileSync(
@@ -29,6 +32,43 @@ test("live references to the old owner resolvers are exactly the listed call sit
 		legacyResolverReferences(),
 		expected.legacyResolvers,
 		"a call site of the old owner resolvers was added, edited or moved: new reads must use server/read-authority.ts; a converted route removes its lines from fixtures/people/read-seam-ratchet.json",
+	);
+});
+
+test("moving an unchanged call into another handler of the same file changes the listing", () => {
+	const call = "const owner = getOwnerSubjectId(req);";
+	const before = `
+app.get("/_ref/a", (req, res) => {
+	${call}
+});
+app.get("/_ref/b", (req, res) => {
+	res.end();
+});
+`;
+	const after = `
+app.get("/_ref/a", (req, res) => {
+	res.end();
+});
+app.get("/_ref/b", (req, res) => {
+	${call}
+});
+`;
+	const was = referencesInSource("server/x.ts", before);
+	const now = referencesInSource("server/x.ts", after);
+	assert.deepEqual(Object.values(was), [1]);
+	assert.deepEqual(Object.values(now), [1]);
+	assert.notDeepEqual(was, now);
+	assert.match(Object.keys(was)[0] ?? "", /get\("\/_ref\/a"\)/u);
+	assert.match(Object.keys(now)[0] ?? "", /get\("\/_ref\/b"\)/u);
+});
+
+test("a legacy name inside a comment is not a reference", () => {
+	assert.deepEqual(
+		referencesInSource(
+			"server/x.ts",
+			"// getOwnerSubjectId(req)\n/* getOwnerSubjectId */\nconst a = 1;\n",
+		),
+		{},
 	);
 });
 
