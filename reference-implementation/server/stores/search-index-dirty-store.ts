@@ -355,7 +355,8 @@ export async function listBlockedSearchIndexConnectorIds(): Promise<string[]> {
     const result = await postgresQuery<{ connector_id: string }>(
       `SELECT DISTINCT connector_id FROM search_index_dirty
        WHERE dirty <> 0 AND (operator_parked IS NULL OR operator_parked <> 0 OR attempts >= $1)
-       ORDER BY connector_id ASC`,
+       ORDER BY connector_id ASC
+       LIMIT 1024`,
       [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
     );
     return result.rows.map((row) => row.connector_id);

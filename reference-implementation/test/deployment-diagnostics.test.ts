@@ -1276,7 +1276,36 @@ test("index health names the stuck sources by display name and never by id", () 
     indexState: "stale",
     manifests: [{ manifest: manifestWithSemantic(), provenance: "polyfill-registered" }],
   });
-  assert.deepEqual(report.semantic.index.health, { behind_sources: ["A"], cause: null, kind: "behind" });
+  // A source with no display name is still named, by its connector's name, never by the stored id.
+  assert.deepEqual(report.semantic.index.health, { behind_sources: ["A", "unknown"], cause: null, kind: "behind" });
+});
+
+test("index health lists each stuck source once and always names a blocked source", () => {
+  const base = {
+    backend: fakeBackend(),
+    db: { vectorIndexKind: "sqlite-vec" as const },
+    dbPath: "/tmp/test.sqlite",
+    env: {},
+    indexState: "stale" as const,
+  };
+  const twice = buildDeploymentDiagnostics({
+    ...base,
+    indexHealth: {
+      connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/a2"],
+      kind: "behind",
+    },
+    manifests: [
+      { manifest: manifestWithSemantic(), provenance: "polyfill-registered" },
+      { manifest: { ...manifestWithSemantic(), connector_id: "https://test.pdpp.dev/connectors/a2" }, provenance: "polyfill-registered" },
+    ],
+  });
+  assert.deepEqual(twice.semantic.index.health?.behind_sources, ["A"]);
+  const noManifest = buildDeploymentDiagnostics({
+    ...base,
+    indexHealth: { connector_ids: ["https://test.pdpp.dev/connectors/slack"], kind: "behind" },
+    manifests: [],
+  });
+  assert.deepEqual(noManifest.semantic.index.health?.behind_sources, ["slack"]);
 });
 
 test("index health carries the cause when the setup is broken, and is absent when not computed", () => {

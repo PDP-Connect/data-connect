@@ -14,16 +14,17 @@ export const BACKFILL_PROGRESS_FRESH_MS = 15 * 60 * 1000;
 
 export type SearchIndexHealth =
   | { readonly kind: "ok" }
-  /** A rebuild is running, or ran a moment ago. Nothing to do. */
+  /** A rebuild is running and moving, or ran a moment ago. Nothing to do. */
   | { readonly kind: "catching_up" }
-  /** Some sources' records are not reaching search. `connector_ids` is empty when only an interrupted rebuild explains it. */
+  /** Some sources' records are not reaching search. `connector_ids` is empty when only a rebuild that stopped moving explains it. */
   | { readonly kind: "behind"; readonly connector_ids: readonly string[] }
   /** The search setup itself does not match: no embedding backend, or the stored index was built by another model. */
   | { readonly kind: "broken"; readonly cause: "no_backend" | "profile_mismatch" };
 
 export interface SearchIndexHealthFacts {
   readonly backendConfigured: boolean;
-  readonly backfillActive: boolean;
+  /** Last movement of a rebuild running in this process, ISO; null when none is running here. */
+  readonly backfillUpdatedAt: string | null;
   /** Connector ids with a dirty scope that is parked, legacy-delayed or failing repeatedly. */
   readonly blockedConnectorIds: readonly string[];
   readonly now: Date;
@@ -37,15 +38,22 @@ function storedInstantMs(value: string): number {
   return Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? `${value.replace(" ", "T")}Z` : value);
 }
 
+/** Written within the window and not ahead of the clock: a future stamp (clock skew) is not movement. */
+function movedRecently(value: string | null, now: Date): boolean {
+  if (value === null) return false;
+  const age = now.getTime() - storedInstantMs(value);
+  return Number.isFinite(age) && age >= 0 && age <= BACKFILL_PROGRESS_FRESH_MS;
+}
+
 export function classifySearchIndexHealth(facts: SearchIndexHealthFacts): SearchIndexHealth {
   if (!facts.backendConfigured) return { cause: "no_backend", kind: "broken" };
-  if (facts.backfillActive) return { kind: "catching_up" };
+  const moving = movedRecently(facts.backfillUpdatedAt, facts.now) || movedRecently(facts.progressUpdatedAt, facts.now);
+  // A job admitted here that stopped moving is not catching up: it falls through to "behind".
+  if (facts.backfillUpdatedAt !== null && moving) return { kind: "catching_up" };
   if (facts.profileMismatch) return { cause: "profile_mismatch", kind: "broken" };
-  const progressAge = facts.progressUpdatedAt === null ? null : facts.now.getTime() - storedInstantMs(facts.progressUpdatedAt);
-  const rebuildMoving = progressAge !== null && Number.isFinite(progressAge) && progressAge <= BACKFILL_PROGRESS_FRESH_MS;
   if (facts.blockedConnectorIds.length > 0) return { connector_ids: facts.blockedConnectorIds, kind: "behind" };
-  if (facts.progressUpdatedAt !== null) {
-    return rebuildMoving ? { kind: "catching_up" } : { connector_ids: [], kind: "behind" };
+  if (facts.backfillUpdatedAt !== null || facts.progressUpdatedAt !== null) {
+    return moving ? { kind: "catching_up" } : { connector_ids: [], kind: "behind" };
   }
   return { kind: "ok" };
 }

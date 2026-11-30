@@ -12,3 +12,4 @@ FROM search_index_dirty
 WHERE dirty <> 0
   AND (operator_parked IS NULL OR operator_parked <> 0 OR attempts >= ?)
 ORDER BY connector_id ASC
+LIMIT 1024

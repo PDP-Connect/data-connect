@@ -19,7 +19,7 @@ import {
 const NOW = new Date("2026-11-29T12:00:00.000Z");
 const healthy: SearchIndexHealthFacts = {
   backendConfigured: true,
-  backfillActive: false,
+  backfillUpdatedAt: null,
   blockedConnectorIds: [],
   now: NOW,
   profileMismatch: false,
@@ -31,10 +31,29 @@ test("nothing pending and nothing blocked is ok", () => {
   assert.deepEqual(classifySearchIndexHealth(healthy), { kind: "ok" });
 });
 
-test("a rebuild running in this process is catching up", () => {
-  assert.deepEqual(classifySearchIndexHealth({ ...healthy, backfillActive: true, progressUpdatedAt: minutesAgo(60) }), {
-    kind: "catching_up",
+test("a rebuild running in this process that moved a moment ago is catching up", () => {
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(1), progressUpdatedAt: minutesAgo(600) }),
+    { kind: "catching_up" }
+  );
+  assert.deepEqual(classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(1) }), { kind: "catching_up" });
+});
+
+test("a rebuild admitted in this process but not moving for hours is behind, not catching up forever", () => {
+  assert.deepEqual(
+    classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(180), progressUpdatedAt: minutesAgo(180) }),
+    { connector_ids: [], kind: "behind" }
+  );
+  assert.deepEqual(classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(180) }), {
+    connector_ids: [],
+    kind: "behind",
   });
+});
+
+test("a timestamp from the future never counts as movement", () => {
+  const future = new Date(NOW.getTime() + 3 * 60 * 60_000).toISOString();
+  assert.deepEqual(classifySearchIndexHealth({ ...healthy, progressUpdatedAt: future }), { connector_ids: [], kind: "behind" });
+  assert.deepEqual(classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: future }), { connector_ids: [], kind: "behind" });
 });
 
 test("progress written a moment ago is catching up even with no job in this process", () => {
@@ -58,7 +77,7 @@ test("blocked sources are behind and named", () => {
 });
 
 test("a model mismatch is broken with its cause, not catching up", () => {
-  assert.deepEqual(classifySearchIndexHealth({ ...healthy, backfillActive: false, profileMismatch: true, progressUpdatedAt: minutesAgo(1) }), {
+  assert.deepEqual(classifySearchIndexHealth({ ...healthy, profileMismatch: true, progressUpdatedAt: minutesAgo(1) }), {
     cause: "profile_mismatch",
     kind: "broken",
   });

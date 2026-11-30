@@ -4501,6 +4501,11 @@ function metaDiffersFromBackend(rows: readonly SemanticDbRow[]): boolean {
   );
 }
 
+/** When the rebuild running in this process last moved; null when none runs here. */
+function runningBackfillUpdatedAt(): string | null {
+  return isSemanticIndexBackfillActive() ? (latestBackfillJob()?.updatedAt ?? null) : null;
+}
+
 /**
  * The owner-facing reading of the search index: ok, catching up, behind (with
  * the connectors that are stuck) or broken (with the cause). Same facts as
@@ -4511,11 +4516,24 @@ export async function computeSearchIndexHealth(
   deps: {
     now?: () => Date;
     isPostgresStorageBackend?: () => boolean;
+    backfillUpdatedAt?: () => string | null;
     listBlockedConnectorIds?: () => Promise<readonly string[]>;
     readMetaIdentities?: () => Promise<SemanticDbRow[]>;
     readProgressUpdatedAt?: () => Promise<string | null>;
   } = {}
 ): Promise<SearchIndexHealth> {
+  const now = (deps.now ?? (() => new Date()))();
+  if (backend === null) {
+    // Broken whatever else is true: skip the reads.
+    return classifySearchIndexHealth({
+      backendConfigured: false,
+      backfillUpdatedAt: null,
+      blockedConnectorIds: [],
+      now,
+      profileMismatch: false,
+      progressUpdatedAt: null,
+    });
+  }
   const usePostgres = deps.isPostgresStorageBackend ? deps.isPostgresStorageBackend() : isPostgresStorageBackend();
   const readProgressUpdatedAt =
     deps.readProgressUpdatedAt ??
@@ -4535,11 +4553,11 @@ export async function computeSearchIndexHealth(
             allowUnboundedReadAcknowledged(referenceQueries.searchSemanticMetaListAllIdentities, []) as SemanticDbRow[]
           ));
   return classifySearchIndexHealth({
-    backendConfigured: backend !== null,
-    backfillActive: isSemanticIndexBackfillActive(),
+    backendConfigured: true,
+    backfillUpdatedAt: (deps.backfillUpdatedAt ?? runningBackfillUpdatedAt)(),
     blockedConnectorIds: await (deps.listBlockedConnectorIds ?? listBlockedSearchIndexConnectorIds)(),
-    now: (deps.now ?? (() => new Date()))(),
-    profileMismatch: backend !== null && metaDiffersFromBackend(await readMetaIdentities()),
+    now,
+    profileMismatch: metaDiffersFromBackend(await readMetaIdentities()),
     progressUpdatedAt: await readProgressUpdatedAt(),
   });
 }

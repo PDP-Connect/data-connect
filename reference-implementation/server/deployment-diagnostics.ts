@@ -22,6 +22,7 @@
  */
 
 import { statfs } from "node:fs/promises";
+import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
 import type { SearchIndexHealth } from "./search-index-health.ts";
@@ -71,8 +72,9 @@ export type SemanticIndexState = "built" | "building" | "stale";
 
 /**
  * Owner-facing reading of the search index (see search-index-health.ts):
- * connector ids are turned into the display names the owner knows.
- * `behind_sources` lists only connectors whose manifest has a display name.
+ * connector ids are turned into names the owner knows. `behind_sources`
+ * lists every stuck source once: its manifest display name, else a name made
+ * from its connector id; never a stored connection id.
  */
 export interface SemanticIndexHealthReport {
   readonly behind_sources: readonly string[];
@@ -1170,18 +1172,18 @@ function indexHealthReport(
   health: SearchIndexHealth,
   manifests: readonly DiagnosticsManifestEntry[]
 ): SemanticIndexHealthReport {
-  const names = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
-  return {
-    behind_sources:
-      health.kind === "behind"
-        ? health.connector_ids.flatMap((connectorId) => {
-            const name = names.get(connectorId);
-            return name ? [name] : [];
-          })
-        : [],
-    cause: health.kind === "broken" ? health.cause : null,
-    kind: health.kind,
-  };
+  const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
+  const behindSources =
+    health.kind === "behind"
+      ? [
+          ...new Set(
+            health.connector_ids.map((connectorId) =>
+              formatConnectorNameForDisplay({ connectorId, displayName: displayNames.get(connectorId) ?? null })
+            )
+          ),
+        ]
+      : [];
+  return { behind_sources: behindSources, cause: health.kind === "broken" ? health.cause : null, kind: health.kind };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {

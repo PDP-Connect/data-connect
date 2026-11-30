@@ -129,6 +129,13 @@ test("search broken keeps the true cause", () => {
   assert.equal(row.status, "warn")
 })
 
+test("search with no search model states that cause and offers no restart that cannot fix it", () => {
+  const row = storageRow({ behind_sources: [], cause: "no_backend", kind: "broken" })
+  assert.match(row.sentence, /no search model is set up/)
+  assert.equal(row.status, "ok")
+  assert.equal(row.action, undefined)
+})
+
 test("a healthy index and an older server without health read as before", () => {
   assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored and indexed.")
   const model = buildServerPractice("fine")!

@@ -45,15 +45,22 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
               action: "Restart DataConnect.",
             }
       case "broken":
-        return {
-          name: "Storage",
-          status: "warn",
-          sentence:
-            health.cause === "profile_mismatch"
-              ? "The search index needs attention. It was built with a different search model than the one now in use."
-              : "The search index needs attention. Search may miss recent records.",
-          action: "Restart DataConnect.",
-        }
+        // A restart re-runs the startup rebuild, which fixes a model mismatch;
+        // it cannot set up a search model that is not there, and no model
+        // means search by meaning is off, which the Search row already says
+        // is a normal state. So it is stated, not flagged.
+        return health.cause === "profile_mismatch"
+          ? {
+              name: "Storage",
+              status: "warn",
+              sentence: "The search index needs attention. It was built with a different search model than the one now in use.",
+              action: "Restart DataConnect.",
+            }
+          : {
+              name: "Storage",
+              status: "ok",
+              sentence: "Search by meaning is off because no search model is set up, so its index is not being updated.",
+            }
       case "ok":
         break
     }
