@@ -2010,6 +2010,7 @@ function attachMediaLayoutListeners(signal: AbortSignal): void {
     mediaEl.addEventListener("resize", refresh, { signal });
     mediaEl.addEventListener("loadedmetadata", refresh, { signal });
     mediaEl.addEventListener("loadeddata", refresh, { signal });
+    mediaEl.addEventListener("emptied", refresh, { signal });
     mediaEl.addEventListener("load", refresh, { signal });
     emitNekoDebug("neko.client.layout.media-observe", {
       intrinsic: getMediaIntrinsicSize(mediaEl),
@@ -2121,7 +2122,7 @@ export function watchNekoVideoFrames(onSignal: (signal: "frame" | "stopped") => 
       return;
     }
     onSignal("frame");
-    handle = media.requestVideoFrameCallback(onFrame);
+    if (!stopped) handle = media.requestVideoFrameCallback(onFrame);
   };
   handle = media.requestVideoFrameCallback(onFrame);
   const onMute = () => onSignal("stopped");

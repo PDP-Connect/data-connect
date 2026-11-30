@@ -9,6 +9,26 @@
  */
 export const FROZEN_AFTER_MS = 4000;
 
+/** A callback belongs to one mounted media epoch, even if it fires after cancellation. */
+export function createPictureFrameEpoch(setLive: (live: boolean) => void) {
+  let epoch = 0;
+  return {
+    close: () => setLive(false),
+    reset() {
+      epoch += 1;
+      setLive(false);
+      const current = epoch;
+      return (signal: "frame" | "stopped") => {
+        if (epoch === current) {
+          setLive(signal === "frame");
+          return true;
+        }
+        return false;
+      };
+    },
+  };
+}
+
 export function framesGoneQuiet({
   lastFrameAtMs,
   nowMs,

@@ -77,9 +77,10 @@ test("a clipboard read that started in one live period is dropped when it finish
   assert.equal(gate.startLivePeriodGuard()(), true);
 });
 
-test("the viewer opens the gate only from remoteInputAllowed, closes it on unmount, and gates the clipboard sheet's paste", () => {
+test("the viewer gates the clipboard sheet's paste and closes input on unmount", () => {
   assert.match(viewer, /const inputAllowed = remoteInputAllowed\(\{ pictureIsLive, streamDisplay: status\.display \}\);/);
-  assert.match(viewer, /setNekoRemoteInputBlocked\(!inputAllowed\);\s*return \(\) => setNekoRemoteInputBlocked\(true\);/);
+  assert.match(viewer, /setNekoRemoteInputBlocked\(!next\)/);
+  assert.match(viewer, /active = false;\s*setNekoRemoteInputBlocked\(true\)/);
   assert.match(viewer, /getPasteText=\{\(\) => \{\s*if \(!inputAllowed\) \{\s*return null;/);
   const read = client.slice(client.indexOf("export async function pasteLocalClipboardIntoNeko"));
   assert.match(read, /startLivePeriodGuard\(\);\s*const text = await readNavigatorClipboard\(\);\s*[^]*?if \(!stillSameLivePeriod\(\)\) \{\s*return false;/);

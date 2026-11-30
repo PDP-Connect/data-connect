@@ -83,6 +83,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -144,7 +145,7 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
-import { FROZEN_AFTER_MS, framesGoneQuiet, remoteInputAllowed } from "./stream-liveness.ts";
+import { createPictureFrameEpoch, FROZEN_AFTER_MS, framesGoneQuiet, remoteInputAllowed } from "./stream-liveness.ts";
 import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
@@ -3502,13 +3503,10 @@ function StreamStage({
 
   // The one liveness state: the Live dot shows it, the veil follows it, and input is open only while it is live.
   // Connecting, reconnecting, lost and frozen all keep input closed.
-  const pictureIsLive = usePictureIsLive(status.display === "live");
+  const nekoPictureIsLive = usePictureIsLive(status.display === "live", nekoSession);
+  const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
   const pictureStalled = status.display === "live" && !pictureIsLive;
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
-  useEffect(() => {
-    setNekoRemoteInputBlocked(!inputAllowed);
-    return () => setNekoRemoteInputBlocked(true);
-  }, [inputAllowed]);
 
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
   const nekoLocalSurfaceViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, localSurfaceViewportInfo);
@@ -5841,62 +5839,85 @@ function visibleStatusLabel(state: ShownState): string {
  * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-function usePictureIsLive(streamSaysLive: boolean): boolean {
-  const [live, setLive] = useState(true);
-  useEffect(() => {
-    if (!streamSaysLive) {
-      setLive(true);
+function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): boolean {
+  const [live, setLive] = useState(false);
+  useLayoutEffect(() => {
+    setNekoRemoteInputBlocked(true);
+    setLive(false);
+    if (!streamSaysLive || !session) {
       return;
     }
+    let active = true;
+    const epoch = createPictureFrameEpoch((next) => {
+      if (active) {
+        setNekoRemoteInputBlocked(!next);
+        setLive(next);
+      }
+    });
     let lastFrameAtMs = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unwatch: (() => void) | null = null;
-    let watchedVideo: HTMLElement | null = null;
+    let watchedVideo: HTMLVideoElement | null = null;
+    let watchedStream: MediaProvider | null = null;
     const checkQuiet = () => {
       timer = null;
       const quiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
       if (quiet.quiet) {
-        setLive(false);
+        epoch.close();
         return;
       }
       timer = setTimeout(checkQuiet, quiet.recheckInMs);
     };
-    const onSignal = (signal: "frame" | "stopped") => {
-      if (signal === "stopped") {
-        setLive(false);
-        return;
-      }
-      lastFrameAtMs = Date.now();
-      setLive(true);
-      if (timer === null) {
-        timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
-      }
-    };
     const watch = () => {
-      const video = document.querySelector<HTMLElement>(".neko-container video");
-      if (video === watchedVideo && unwatch) {
+      const video = document.querySelector<HTMLVideoElement>(".neko-container video");
+      if (video === watchedVideo && video?.srcObject === watchedStream && unwatch) {
         return;
       }
       unwatch?.();
       watchedVideo = video;
-      unwatch = watchNekoVideoFrames(onSignal);
-      if (unwatch) {
-        onSignal("frame");
-      }
+      watchedStream = video?.srcObject ?? null;
+      const onEpochSignal = epoch.reset();
+      unwatch = watchNekoVideoFrames((signal) => {
+        if (video?.srcObject !== watchedStream) {
+          watch();
+          return;
+        }
+        if (document.hidden || !navigator.onLine) return;
+        if (!onEpochSignal(signal)) return;
+        if (signal === "frame") {
+          lastFrameAtMs = Date.now();
+          if (timer === null) timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
+        }
+      });
     };
-    const onOffline = () => setLive(false);
+    const restart = () => {
+      unwatch?.();
+      unwatch = null;
+      watchedVideo = null;
+      watchedStream = null;
+      epoch.reset();
+      if (!document.hidden && navigator.onLine) watch();
+    };
+    const onOffline = () => restart();
     watch();
     window.addEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("online", restart);
+    document.addEventListener("visibilitychange", restart);
     return () => {
+      active = false;
+      setNekoRemoteInputBlocked(true);
+      epoch.reset();
       if (timer !== null) {
         clearTimeout(timer);
       }
       unwatch?.();
       window.removeEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", restart);
+      document.removeEventListener("visibilitychange", restart);
     };
-  }, [streamSaysLive]);
+  }, [streamSaysLive, session]);
   return live;
 }
 
