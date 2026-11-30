@@ -13,7 +13,7 @@ Object.assign(globalThis, { React });
 test("the first-sync loading screen has the trail and a title block, and names its page", () => {
   const html = renderToStaticMarkup(createElement(FirstSyncLoadingSkeleton));
   assert.match(html, /aria-label="Breadcrumb"/);
-  assert.match(html, /href="\/">Home<\/a>|>Home</);
+  assert.match(html, /href="\/sources">Data sources<\/a>/);
   assert.match(html, />Data sources</);
   assert.match(html, /<h1[^>]*>/, "a title block where the page's title lands");
   assert.match(html, /aria-busy="true"/);

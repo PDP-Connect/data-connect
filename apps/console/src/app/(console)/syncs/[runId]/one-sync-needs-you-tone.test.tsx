@@ -24,5 +24,5 @@ test("a run that needs the person says what the source page says, in the same to
   assert.match(html, /Venmo is waiting for a security code\./);
   assert.doesNotMatch(html, /Needs you to finish signing in/);
   assert.doesNotMatch(html, /text-destructive/);
-  assert.match(html, /text-attention/);
+  assert.match(html, /data-tone="attention"/);
 });
