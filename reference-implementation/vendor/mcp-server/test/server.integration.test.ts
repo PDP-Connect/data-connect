@@ -16,7 +16,7 @@ const STREAM_NAME_CONVERSATIONS = /stream name="conversations"/;
 const CONNECTOR_KEY_CLAUDE_CODE = /connector_key="claude-code"/;
 const DISPLAY_NAME_CLAUDE_CODE = /display_name="Claude Code"/;
 const CONNECTIONS_CONNECTION_ID_CONN_WORK = /connections=\{connection_id:conn_work,display_name:Work_Claude\}/;
-const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema\(stream, connection_id\?\) for per-field capability flags/;
+const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema with stream \(and connection_id when/;
 const ID_T_STRING_EQ = /id\[t=string,eq\]/;
 const T_STRING = /t=string/;
 const EQ = /(^|,)eq(,|$)/;
@@ -663,6 +663,8 @@ test("discovery tools include parseable stream and schema facts in text content"
   assert.match(schemaText, DISPLAY_NAME_CLAUDE_CODE);
   assert.match(schemaText, CONNECTIONS_CONNECTION_ID_CONN_WORK);
   assert.match(schemaText, CALL_SCHEMA_STREAM_CONNECTION_ID);
+  // A parameter written as `name?` taught a small model to put `sort?`, `expand?` into "fields".
+  assert.doesNotMatch(schemaText, /\w\?[,)\s]/);
   assert.doesNotMatch(schemaText, ID_T_STRING_EQ);
 
   const scopedSchema = await client.callTool({ name: "schema", arguments: { stream: "conversations" } });

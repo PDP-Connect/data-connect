@@ -2291,7 +2291,7 @@ function summarizeSchemaDiscovery(
   }
   const hint = withFields
     ? ""
-    : "\ncall schema(stream, connection_id?) for per-field capability flags (filter/sort/expand/fields/count/aggregate)";
+    : "\nfor one stream's field names and what each field supports, call schema with stream (and connection_id when the stream appears under more than one source)";
   return `${label}: connectors=${connectorCount} streams=${streamRefs.length}\n${[
     ...legendLines,
     ...scopedLines,
