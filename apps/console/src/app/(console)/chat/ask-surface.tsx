@@ -17,6 +17,7 @@ import {
 	type EngineModelProvider,
 	releaseWhenHiddenLong,
 } from "@/lib/ask/engine/index.ts";
+import { runsOn } from "@/lib/ask/engine/device-check.ts";
 import { createModelGate } from "@/lib/ask/engine/model-gate.ts";
 import { createAskHarness } from "@/lib/ask/harness/harness.ts";
 import { createMcpClient } from "@/lib/ask/harness/mcp-client.ts";
@@ -82,6 +83,11 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		const kind = provider.getSnapshot().statuses[provider.getSnapshot().selectedId]?.kind;
 		return kind === "on-device" || kind === "ready";
 	}, [provider]);
+	const snapshot = useSyncExternalStore(
+		provider.subscribe,
+		provider.getSnapshot,
+		provider.getSnapshot,
+	);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const toolTokenCounts = useToolTokenCounts(settingsOpen);
 
@@ -108,6 +114,7 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 				</button>
 			}
 			onDownload={downloadForQuestion}
+			runsOn={runsOn(snapshot.device?.facts)}
 			panel={
 				settingsOpen ? (
 					<AskModelSettings

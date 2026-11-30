@@ -8,7 +8,7 @@ import type { Exchange } from "./exchange.ts";
  * the numbers under the answer. Built only from the exchange's text, never its
  * display payloads, requests or headers, so no credential can appear in it.
  */
-export function buildReport(exchange: Exchange): string {
+export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 	const { details } = exchange;
 	const seconds = (ms: number | null) =>
 		ms === null ? "n/a" : `${(ms / 1000).toFixed(1)} s`;
@@ -22,6 +22,8 @@ export function buildReport(exchange: Exchange): string {
 	for (const part of exchange.parts) {
 		if (part.type === "text") {
 			lines.push("", "Answer text:", part.text);
+		} else if (part.type === "reasoning") {
+			lines.push("", "Reasoning:", part.text);
 		} else {
 			lines.push(
 				"",
@@ -33,7 +35,7 @@ export function buildReport(exchange: Exchange): string {
 	}
 	lines.push(
 		"",
-		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${details.promptTokens} prompt tokens over all steps, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}`,
+		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${details.promptTokens} prompt tokens over all steps, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}, runs on ${runsOn}`,
 		`Limits: ${details.limits.maxSteps} steps, ${details.limits.maxResultChars} characters per result, ${details.limits.requestTimeoutMs / 1000} s per request`,
 	);
 	return lines.join("\n");

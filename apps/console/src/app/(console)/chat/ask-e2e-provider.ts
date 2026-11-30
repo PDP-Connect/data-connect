@@ -15,10 +15,17 @@ export function scriptedProvider(): EngineModelProvider {
 	const model = createScriptedModel((input) => {
 		const last = input.messages.at(-1);
 		if (last?.role === "tool") {
-			return { text: ["I found these in your records."] };
+			return {
+				reasoning: ["The search came back with records. ", "I can answer from them."],
+				text: ["I found these in your records."],
+			};
 		}
 		return {
-			calls: [{ arguments: { query: "coffee filters" }, name: "search" }],
+			calls: [{ arguments: { q: "coffee filters" }, name: "search" }],
+			reasoning: [
+				"The person asks about coffee filters. ",
+				"A word search for the product name is the quickest way to find the orders, so I will search first and read what comes back before I answer.",
+			],
 			text: ["Searching your records."],
 		};
 	}).model;

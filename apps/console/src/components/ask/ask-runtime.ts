@@ -46,8 +46,8 @@ function lastUserText(
 
 export function toContent(exchange: Exchange): Content {
 	return exchange.parts.map((part) =>
-		part.type === "text"
-			? { text: part.text, type: "text" as const }
+		part.type === "text" || part.type === "reasoning"
+			? { text: part.text, type: part.type }
 			: {
 					args: toArgs(part.arguments),
 					argsText: part.argumentsText,

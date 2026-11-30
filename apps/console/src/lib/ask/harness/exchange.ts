@@ -23,6 +23,8 @@ export interface ToolStep {
 
 export type ExchangePart =
 	| { text: string; type: "text" }
+	/** What the model thought, in the order it thought it. Not part of the answer, the conversation it is sent, or the counts. */
+	| { text: string; type: "reasoning" }
 	| ({ type: "tool" } & ToolStep);
 
 export type ExchangeStatus =

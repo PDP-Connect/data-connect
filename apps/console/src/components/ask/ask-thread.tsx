@@ -24,6 +24,7 @@ import { DOWNLOAD_DECLINED_MESSAGE } from "../../lib/ask/engine/model-gate.ts";
 import { AnswerFooter } from "./answer-footer.tsx";
 import { AnswerMarkdown } from "./answer-markdown.tsx";
 import { AnswerRecords, recordsFromSteps } from "./ask-record-row.tsx";
+import { recencyNote } from "../../lib/ask/records/recency-note.ts";
 import { EMPTY_ANSWER_MESSAGE } from "../../lib/ask/harness/agent-loop.ts";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
@@ -44,6 +45,7 @@ export function AskThread({
 	headerAction,
 	onDownload,
 	panel,
+	runsOn,
 }: {
 	/** Shown directly above the composer: the model download prompt and its progress. */
 	aboveComposer?: ReactNode;
@@ -58,6 +60,8 @@ export function AskThread({
 	onDownload?: () => Promise<boolean>;
 	/** Replaces the thread while it is set; the conversation underneath is kept. */
 	panel?: ReactNode;
+	/** The graphics the model runs on, as the device check read it; "unknown" when it has not. */
+	runsOn?: string;
 }) {
 	const adapter = useMemo(() => createAskChatAdapter(harness), [harness]);
 	const runtime = useLocalRuntime(adapter);
@@ -77,6 +81,7 @@ export function AskThread({
 					headerAction={headerAction}
 					onDownload={onDownload}
 					panel={panel}
+					runsOn={runsOn}
 				/>
 			</div>
 		</AssistantRuntimeProvider>
@@ -91,6 +96,7 @@ function ThreadBody({
 	headerAction,
 	onDownload,
 	panel,
+	runsOn,
 }: {
 	aboveComposer: ReactNode;
 	awaitingDownload: boolean;
@@ -99,6 +105,7 @@ function ThreadBody({
 	headerAction: ReactNode;
 	onDownload: (() => Promise<boolean>) | undefined;
 	panel: ReactNode;
+	runsOn: string | undefined;
 }) {
 	const aui = useAui();
 	const epoch = useSyncExternalStore(
@@ -149,11 +156,12 @@ function ThreadBody({
 					awaitingDownload={awaitingDownload}
 					harness={harness}
 					onDownload={onDownload}
+					runsOn={runsOn}
 				/>
 			),
 			UserMessage,
 		}),
-		[awaitingDownload, harness, onDownload],
+		[awaitingDownload, harness, onDownload, runsOn],
 	);
 
 	return (
@@ -257,10 +265,12 @@ function AssistantMessage({
 	awaitingDownload,
 	harness,
 	onDownload,
+	runsOn,
 }: {
 	awaitingDownload: boolean;
 	harness: AskHarness;
 	onDownload: (() => Promise<boolean>) | undefined;
+	runsOn: string | undefined;
 }) {
 	const aui = useAui();
 	const exchangeId = useAuiState(
@@ -295,6 +305,7 @@ function AssistantMessage({
 					}
 					onMark={(marked) => harness.mark(exchange.id, marked)}
 					onRetry={() => resend(exchange.question)}
+					runsOn={runsOn}
 				/>
 			) : null}
 		</MessagePrimitive.Root>
@@ -307,37 +318,47 @@ function ExchangeView({
 	onDownload,
 	onMark,
 	onRetry,
+	runsOn,
 }: {
 	awaitingDownload: boolean;
 	exchange: Exchange;
 	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
 	onRetry: () => void;
+	runsOn: string | undefined;
 }) {
 	const steps = exchange.parts.filter(
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
 	);
 	const records = recordsFromSteps(steps);
-	// What the model wrote before its last tool call ("Searching your records.") is part of the steps; the answer is what follows them.
+	// What the model wrote before its last tool call ("Searching your records.") is part of the trace, and so is all its thinking; the answer is the words that follow the last call.
 	const lastStep = exchange.parts.findLastIndex((part) => part.type === "tool");
-	const lead = exchange.parts.slice(0, lastStep + 1);
-	const answer = exchange.parts.slice(lastStep + 1);
+	const lead = exchange.parts.filter(
+		(part, index) => index <= lastStep || part.type === "reasoning",
+	);
+	const answer = exchange.parts.filter(
+		(part, index) => index > lastStep && part.type === "text",
+	);
 	const running = exchange.status === "running";
 	const emptyAnswer =
 		exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE;
+	const note = recencyNote(exchange);
 	const words =
 		emptyAnswer && records.length > 0
 			? `${EMPTY_ANSWER_MESSAGE} Here's what I found:`
 			: notice(exchange, records.length > 0);
 	return (
 		<>
-			{steps.length > 0 ? <StepsView
+			{lead.length > 0 ? (
+				<StepsView
 					answering={answer.some(
 						(part) => part.type === "text" && part.text.trim().length > 0,
 					)}
+					folded={exchange.status === "answered"}
 					parts={lead}
 					running={running}
-				/> : null}
+				/>
+			) : null}
 			{answer.map((part, index) =>
 				part.type === "text" ? (
 					<AnswerMarkdown
@@ -350,12 +371,19 @@ function ExchangeView({
 			{running && exchange.parts.length === 0 && !awaitingDownload ? (
 				<p className="text-muted-foreground text-sm">Working…</p>
 			) : null}
-			{words ? (
+			{words || note ? (
 				<p className="mb-3 text-sm" role="status">
 					{words}
+					{note ? (
+						<span className="block text-muted-foreground" data-ask-note="">
+							{note}
+						</span>
+					) : null}
 				</p>
 			) : null}
-			{exchange.status === "step-cap" || (emptyAnswer && steps.length > 0) ? (
+			{exchange.status === "step-cap" ||
+			(exchange.status === "error" &&
+				exchange.message !== DOWNLOAD_DECLINED_MESSAGE) ? (
 				<>
 					<AnswerRecords records={records} />
 					<button
@@ -380,7 +408,7 @@ function ExchangeView({
 					Download
 				</button>
 			) : null}
-			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} />}
+			{running ? null : <AnswerFooter exchange={exchange} onMark={onMark} runsOn={runsOn} />}
 		</>
 	);
 }

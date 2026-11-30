@@ -37,19 +37,28 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 	return seconds;
 }
 
+/** What the model wrote, between the tool calls. Reasoning is the same column in italics, quieter. */
+const TRACE_TEXT = "my-2 text-muted-foreground";
+
 /**
- * An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s".
- * Tap to see each step, and what the model wrote between them.
+ * The run itself, as one block: the model's thinking and words in order, each
+ * tool call as a row with what it asked and what came back. Open while the
+ * question runs and when it ends without an answer, since the trace is what
+ * explains that; folded to one line, "Looked in your records · 7 steps · 0.4 s",
+ * once answered, and open again on tap.
  */
 export function StepsView({
 	answering = false,
 	clock = realClock,
+	folded = false,
 	parts,
 	running,
 }: {
 	/** The answer's own text has started to arrive after the last step. */
 	answering?: boolean;
 	clock?: StepClock;
+	/** The question was answered: show the one line. A stopped or failed run is not folded. */
+	folded?: boolean;
 	parts: readonly ExchangePart[];
 	running: boolean;
 }) {
@@ -59,21 +68,46 @@ export function StepsView({
 	);
 	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
+	const [tapped, setTapped] = useState<boolean | null>(null);
+	const open = tapped ?? !folded;
 	return (
-		<details className="my-2 text-sm" data-ask-steps="">
+		<details
+			className="my-2 text-sm"
+			data-ask-steps=""
+			onToggle={(event) => {
+				if (event.currentTarget.open !== open) {
+					setTapped(event.currentTarget.open);
+				}
+			}}
+			open={open}
+		>
 			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
-				{running && answering
-					? `Looked in your records · ${count}`
-					: running
-						? `Looking in your records · ${count} · ${seconds} s`
-					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
+				{steps.length === 0
+					? running
+						? `Thinking · ${seconds} s`
+						: "What it was thinking"
+					: running && answering
+						? `Looked in your records · ${count}`
+						: running
+							? `Looking in your records · ${count} · ${seconds} s`
+							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>
 				part.type === "tool" ? (
-					<ToolStepView key={part.id} step={part} />
+					<ToolStepView key={part.id} seconds={seconds} step={part} />
+				) : part.type === "reasoning" ? (
+					<p
+						className={`${TRACE_TEXT} whitespace-pre-wrap break-words italic opacity-75 [overflow-wrap:anywhere]`}
+						data-ask-reasoning=""
+						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
+						key={`r${index}`}
+					>
+						{part.text}
+					</p>
 				) : (
 					<p
-						className="my-2 text-muted-foreground"
+						className={TRACE_TEXT}
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
 						key={`t${index}`}
 					>
@@ -85,9 +119,9 @@ export function StepsView({
 	);
 }
 
-/** One tool call: what was called, what came back, how long it took. */
-function ToolStepView({ step }: { step: ToolStep }) {
-	const seconds =
+/** One tool call: what was asked, the clock while it runs, what came back. Open, so the run can be followed. */
+function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
+	const took =
 		step.durationMs === undefined
 			? null
 			: `${(step.durationMs / 1000).toFixed(1)} s`;
@@ -99,7 +133,7 @@ function ToolStepView({ step }: { step: ToolStep }) {
 			: null;
 	return (
 		<div className="my-2" data-ask-step={step.name}>
-			<details className="rounded-md border border-border bg-secondary/40">
+			<details className="rounded-md border border-border bg-secondary/40" open>
 				<summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm">
 					<span className="font-mono text-xs">{step.name}</span>
 					<span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
@@ -107,10 +141,10 @@ function ToolStepView({ step }: { step: ToolStep }) {
 					</span>
 					<span className="shrink-0 text-muted-foreground text-xs">
 						{step.status === "running"
-							? "Running…"
+							? `Running… ${seconds} s`
 							: step.isError
-								? `Failed${seconds ? `, ${seconds}` : ""}`
-								: (seconds ?? "")}
+								? `Failed${took ? `, ${took}` : ""}`
+								: (took ?? "")}
 					</span>
 				</summary>
 				<div className="space-y-2 border-border border-t px-3 py-2 text-xs">
@@ -123,15 +157,21 @@ function ToolStepView({ step }: { step: ToolStep }) {
 					{step.text === undefined ? null : (
 						<div>
 							<div className="text-muted-foreground">
-								Came back{shortened ? ` (${shortened})` : ""}
+								{step.isError ? "Failed. It came back with" : "Came back"}
+								{shortened ? ` (${shortened})` : ""}
 							</div>
 							<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono">
-								{step.text}
+								{step.text.length > 0
+									? step.text
+									: step.isError
+										? "No reason came back."
+										: "Nothing came back."}
 							</pre>
 						</div>
 					)}
 				</div>
-			</details>		</div>
+			</details>
+		</div>
 	);
 }
 

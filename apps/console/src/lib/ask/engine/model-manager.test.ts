@@ -254,6 +254,24 @@ test("load makes the model ready for the harness with the saved settings; releas
 	assert.deepEqual(m.getModel(), { status: "none" });
 });
 
+test("a model released after a long hide is shown as loading again on the next question, not loaded silently", async () => {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	r.deps.settings.markVerified(stock.id, {
+		bytes: stock.sizeBytes,
+		sha256: stock.sha256 ?? "",
+	});
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	await m.load();
+	await m.release();
+	const seen: string[] = [];
+	m.subscribe(() => seen.push(m.getSnapshot().statuses[stock.id]?.kind ?? ""));
+	await m.load();
+	assert.ok(seen.includes("loading"), seen.join(","));
+	assert.equal(m.getModel().status, "ready");
+});
+
 test("loading a file that was never hash-checked checks it first", async () => {
 	const r = rig();
 	r.present.add(stock.engineModel);

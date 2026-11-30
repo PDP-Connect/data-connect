@@ -12,15 +12,18 @@ const seconds = (ms: number | null) =>
 export function AnswerFooter({
 	exchange,
 	onMark,
+	runsOn = "unknown",
 }: {
 	exchange: Exchange;
 	onMark: (marked: boolean) => void;
+	/** What the model ran on, as the page's device check read it. */
+	runsOn?: string;
 }) {
 	const [copied, setCopied] = useState(false);
 	const { details } = exchange;
 	const copy = async () => {
 		try {
-			await navigator.clipboard.writeText(buildReport(exchange));
+			await navigator.clipboard.writeText(buildReport(exchange, runsOn));
 			setCopied(true);
 		} catch {
 			setCopied(false);
@@ -37,7 +40,7 @@ export function AnswerFooter({
 						{details.steps} steps · {details.toolCalls} tool calls ·{" "}
 						{details.promptTokens} prompt tokens over all steps ·{" "}
 						{details.completionTokens} completion tokens · first word {seconds(details.timeToFirstTokenMs)}{" "}
-						· total {seconds(details.totalMs)} · AI: {details.modelName}
+						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
 						<br />
 						Limits: {details.limits.maxSteps} steps per question,{" "}
 						{details.limits.maxResultChars} characters per result

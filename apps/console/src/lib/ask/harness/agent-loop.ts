@@ -182,7 +182,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	async function* takeTurn(step: number): AsyncGenerator<Snapshot, TurnResult> {
 		const calls: ToolCall[] = [];
 		let text = "";
-		let textPart: (ExchangePart & { type: "text" }) | null = null;
+		/** The part now being written: a run of reasoning or of words, closed when the other kind or a tool call comes. */
+		let open: { text: string; type: "reasoning" | "text" } | null = null;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
@@ -204,13 +205,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				) {
 					exchange.details.timeToFirstTokenMs = run.now() - startedAt;
 				}
-				if (event.type === "text") {
-					text += event.delta;
-					if (!textPart) {
-						textPart = { text: "", type: "text" };
-						exchange.parts.push(textPart);
+				if (event.type === "text" || event.type === "reasoning") {
+					if (event.type === "text") {
+						text += event.delta;
 					}
-					textPart.text += event.delta;
+					if (open?.type !== event.type) {
+						const part: ExchangePart =
+							event.type === "text"
+								? { text: "", type: "text" }
+								: { text: "", type: "reasoning" };
+						exchange.parts.push(part);
+						open = part as { text: string; type: "reasoning" | "text" };
+					}
+					open.text += event.delta;
 					yield snapshot();
 				} else if (event.type === "tool_call") {
 					const call: ToolCall = {
@@ -220,7 +227,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					};
 					calls.push(call);
 					exchange.parts.push(runningStep(call));
-					textPart = null;
+					open = null;
 					yield snapshot();
 				} else if (event.type === "error") {
 					return { calls, failure: event.message, text };
@@ -274,7 +281,10 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				} catch (error) {
 					settle(part, began, {
 						isError: true,
-						text: "The request did not complete.",
+						text:
+							isAbortError(error) || !(error instanceof Error)
+								? "The request did not complete."
+								: error.message,
 					});
 					throw error;
 				}

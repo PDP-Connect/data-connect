@@ -68,6 +68,9 @@ export interface DiscoveredTool extends ToolSpec {
 		| undefined;
 }
 
+/** How much of an HTTP error body is shown. */
+const SERVER_WORDS_CHARS = 200;
+
 export function createMcpClient(options: {
 	fetch: McpFetch;
 	requestTimeoutMs?: number;
@@ -91,6 +94,9 @@ export function createMcpClient(options: {
 			headers["mcp-session-id"] = sessionId;
 		}
 		const timeout = AbortSignal.timeout(timeoutMs);
+		const began = Date.now();
+		const call = describeCall(message);
+		const elapsed = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
 		try {
 			const response = await options.fetch(options.url, {
 				body: JSON.stringify(message),
@@ -103,7 +109,13 @@ export function createMcpClient(options: {
 				throw new McpAccessEndedError(response.status);
 			}
 			if (!response.ok && response.status !== 202) {
-				throw new McpTransportError(`The server answered ${response.status}.`);
+				const said = await response
+					.text()
+					.then((body) => body.trim().slice(0, SERVER_WORDS_CHARS))
+					.catch(() => "");
+				throw new McpTransportError(
+					`The server answered ${response.status} to the ${call} (${elapsed()})${said ? `: ${said}` : "."}`,
+				);
 			}
 			return response;
 		} catch (error) {
@@ -118,8 +130,8 @@ export function createMcpClient(options: {
 			}
 			throw new McpTransportError(
 				timeout.aborted
-					? "The server took too long to answer."
-					: "The server did not answer.",
+					? `The server took too long to answer the ${call} (${elapsed()}).`
+					: `The server did not answer the ${call}: the connection failed before any reply (${elapsed()}).`,
 			);
 		}
 	}
@@ -226,6 +238,14 @@ export function createMcpClient(options: {
 			}
 		},
 	};
+}
+
+/** What the person reads about a request in a failure: "search call" for a tool call, "initialize request" otherwise. */
+function describeCall(message: JsonObject): string {
+	const params = message.params as JsonObject | undefined;
+	return message.method === "tools/call" && typeof params?.name === "string"
+		? `${params.name} call`
+		: `${String(message.method)} request`;
 }
 
 function toDiscoveredTool(raw: unknown): DiscoveredTool | null {
