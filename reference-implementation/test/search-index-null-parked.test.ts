@@ -176,6 +176,7 @@ test(
   }
 );
 
+const MARKED_NEW = "2026-11-29T00:00:00.000Z";
 const PARKED_KEY = { connectorId: "slack", connectorInstanceId: "cin_parked_keeps_state", stream: "messages" };
 const PARKED_STATE = {
   attempts: 3,
@@ -188,8 +189,8 @@ const PARKED_STATE = {
 };
 
 /**
- * A scope the operator parked keeps its failure history and generation while
- * ingest marks it dirty again or a write path notes an index failure: the park
+ * A scope the operator parked keeps its park, attempts and delay while
+ * ingest marks it dirty again (the new work is still recorded), and a write path's failure note does not rewrite it: the park
  * is the operator's decision, and only rearm may change it. A scope that is
  * not dirty or not parked takes the failure note.
  */
@@ -200,9 +201,14 @@ async function assertParkedScopeIsLeftAlone(backend: {
 }): Promise<void> {
   await backend.seed(PARKED_KEY.connectorInstanceId, PARKED_STATE);
   await backend.mark(PARKED_KEY.connectorInstanceId);
-  assert.deepEqual(await backend.read(PARKED_KEY.connectorInstanceId), PARKED_STATE, "mark-dirty leaves a parked scope as it was");
+  const parkedNow = { ...PARKED_STATE, marked_at: MARKED_NEW, revision: PARKED_STATE.revision + 1 };
+  assert.deepEqual(
+    await backend.read(PARKED_KEY.connectorInstanceId),
+    parkedNow,
+    "mark-dirty keeps the park, attempts and delay, and still records the new work (dirty, marked_at, revision)"
+  );
   await recordSearchIndexDirtyEvidence(PARKED_KEY, "a later write-path failure");
-  assert.deepEqual(await backend.read(PARKED_KEY.connectorInstanceId), PARKED_STATE, "a failure note does not rewrite a parked scope");
+  assert.deepEqual(await backend.read(PARKED_KEY.connectorInstanceId), parkedNow, "a failure note does not rewrite a parked scope");
 
   const clean = { ...PARKED_STATE, attempts: 0, dirty: 0, last_error: null, next_attempt_at: null, operator_parked: 0 };
   await backend.seed("cin_clean_keeps_state", clean);
@@ -241,7 +247,7 @@ test("a boot leaves SQLite unable to hold a NULL park flag, and parked scopes ke
     db.prepare("DELETE FROM search_index_dirty WHERE connector_instance_id = 'cin_update_target'").run();
 
     await assertParkedScopeIsLeftAlone({
-      mark: async (instance) => markSearchIndexDirtySqlite({ ...PARKED_KEY, connectorInstanceId: instance }, "2026-11-29T00:00:00.000Z"),
+      mark: async (instance) => markSearchIndexDirtySqlite({ ...PARKED_KEY, connectorInstanceId: instance }, MARKED_NEW),
       read: async (instance) =>
         ({ ...(db.prepare(`SELECT ${ROW_COLUMNS} FROM search_index_dirty WHERE connector_instance_id = ?`).get(instance) as object) }),
       seed: async (instance, state) => {
@@ -269,7 +275,7 @@ test(
           const pool = getPostgresPool();
           await assertParkedScopeIsLeftAlone({
             mark: async (instance) =>
-              markSearchIndexDirtyPostgres(pool, { ...PARKED_KEY, connectorInstanceId: instance }, "2026-11-29T00:00:00.000Z"),
+              markSearchIndexDirtyPostgres(pool, { ...PARKED_KEY, connectorInstanceId: instance }, MARKED_NEW),
             read: async (instance) => {
               const row = (
                 await pool.query(`SELECT ${ROW_COLUMNS.replace("revision", "revision::int AS revision")} FROM search_index_dirty WHERE connector_instance_id = $1`, [instance])
@@ -355,3 +361,34 @@ test(
     );
   }
 );
+
+test("an insert that omits the park flag on an upgraded SQLite table gets 0 and is not refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-null-parked-"));
+  const path = join(dir, "reference.sqlite");
+  try {
+    initDb(path);
+    // A database from before the flag: the older migration adds the column (nullable, DEFAULT 0), no triggers.
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_insert");
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_update");
+    getDb().exec("ALTER TABLE search_index_dirty DROP COLUMN operator_parked");
+    closeDb();
+
+    initDb(path);
+    getDb()
+      .prepare(
+        "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision) VALUES ('cin_omits_flag', 'slack', 'messages', 1, ?, 1)"
+      )
+      .run(MARKED_AT);
+    markSearchIndexDirtySqlite({ connectorId: "slack", connectorInstanceId: "cin_marked", stream: "messages" }, MARKED_AT);
+    const flags = getDb()
+      .prepare("SELECT connector_instance_id AS id, operator_parked AS parked FROM search_index_dirty ORDER BY id")
+      .all() as Array<{ id: string; parked: number | null }>;
+    assert.deepEqual(flags.map((row) => ({ ...row })), [
+      { id: "cin_marked", parked: 0 },
+      { id: "cin_omits_flag", parked: 0 },
+    ]);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});

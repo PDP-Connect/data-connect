@@ -79,10 +79,9 @@ export async function markSearchIndexDirtyPostgres(
        connector_id = excluded.connector_id,
        dirty = 1,
        marked_at = excluded.marked_at,
-       attempts = 0,
-       next_attempt_at = NULL,
-       revision = search_index_dirty.revision + 1
-     WHERE search_index_dirty.operator_parked = 0`,
+       attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
+       next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
+       revision = search_index_dirty.revision + 1`,
     [key.connectorInstanceId, key.connectorId, key.stream, nowIso]
   );
 }
