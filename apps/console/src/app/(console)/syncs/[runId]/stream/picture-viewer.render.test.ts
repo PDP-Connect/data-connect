@@ -5,151 +5,250 @@ import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
 
-const dom = new JSDOM("<!doctype html><html><body><div id='viewer'></div><div id='react'></div></body></html>", { url: "http://localhost/", pretendToBeVisual: true });
-for (const key of ["window", "document", "navigator", "HTMLElement", "HTMLImageElement", "HTMLVideoElement", "HTMLInputElement", "HTMLTextAreaElement", "Element", "Node", "Event", "MutationObserver", "AbortController", "CustomEvent", "getComputedStyle"] as const) {
-  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+function must<T>(value: T | null | undefined): T {
+	assert.ok(value != null);
+	return value;
 }
-Object.assign(globalThis, { React, self: dom.window, IS_REACT_ACT_ENVIRONMENT: true, requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(() => fn(0), 0), cancelAnimationFrame: clearTimeout });
-dom.window.matchMedia = (media: string) => ({ media, matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }) as unknown as MediaQueryList;
+
+const dom = new JSDOM(
+	"<!doctype html><html><body><div id='viewer'></div><div id='react'></div></body></html>",
+	{ url: "http://localhost/", pretendToBeVisual: true },
+);
+for (const key of [
+	"window",
+	"document",
+	"navigator",
+	"HTMLElement",
+	"HTMLImageElement",
+	"HTMLVideoElement",
+	"HTMLInputElement",
+	"HTMLTextAreaElement",
+	"Element",
+	"Node",
+	"Event",
+	"MutationObserver",
+	"AbortController",
+	"CustomEvent",
+	"getComputedStyle",
+] as const) {
+	Object.defineProperty(globalThis, key, {
+		configurable: true,
+		value: dom.window[key],
+	});
+}
+Object.assign(globalThis, {
+	React,
+	self: dom.window,
+	IS_REACT_ACT_ENVIRONMENT: true,
+	requestAnimationFrame: (fn: FrameRequestCallback) =>
+		setTimeout(() => fn(0), 0),
+	cancelAnimationFrame: clearTimeout,
+});
+dom.window.matchMedia = (media: string) =>
+	({
+		media,
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+		addListener() {},
+		removeListener() {},
+	}) as unknown as MediaQueryList;
 const sent: number[] = [];
 let image: HTMLImageElement;
 class FakeNeko {
-  $el = document.createElement("div");
-  control = { keyDown: (key: number) => sent.push(key), keyUp: () => {}, request: () => {} };
-  state = { connection: {} };
-  $mount(node: Element) {
-    this.$el.className = "neko-container";
-    image = document.createElement("img");
-    image.src = "A";
-    installDecode(image);
-    this.$el.append(image);
-    node.append(this.$el);
-  }
-  async setUrl() {}
-  async login() {}
-  connect() {}
-  $destroy() {}
+	$el = document.createElement("div");
+	control = {
+		keyDown: (key: number) => sent.push(key),
+		keyUp: () => {},
+		request: () => {},
+	};
+	state = { connection: {} };
+	$mount(node: Element) {
+		this.$el.className = "neko-container";
+		image = document.createElement("img");
+		image.src = "A";
+		installDecode(image);
+		this.$el.append(image);
+		node.append(this.$el);
+	}
+	async setUrl() {}
+	async login() {}
+	connect() {}
+	$destroy() {}
 }
 mock.module("@demodesk/neko", { defaultExport: FakeNeko });
 mock.module("server-only", { namedExports: {} });
 let client: typeof import("./neko-client.ts");
 let viewer: typeof import("./stream-viewer.tsx");
 let root: import("react-dom/client").Root;
-let session = {} as Parameters<typeof import("./stream-viewer.tsx").usePictureIsLive>[1];
+let session = {} as Parameters<
+	typeof import("./stream-viewer.tsx").usePictureIsLive
+>[1];
 function Notice() {
-  const { live, unsupported } = viewer.usePictureIsLive(true, session);
-  return React.createElement(viewer.PictureStalledNotice, { error: null, pictureStalled: !live, pictureUnsupported: unsupported, onStop() {} });
+	const { live, unsupported } = viewer.usePictureIsLive(true, session);
+	return React.createElement(viewer.PictureStalledNotice, {
+		error: null,
+		pictureStalled: !live,
+		pictureUnsupported: unsupported,
+		onStop() {},
+	});
 }
-const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
-let pending: { at: number; resolve: () => void; image: HTMLImageElement }[] = [];
+const flush = async () => {
+	await Promise.resolve();
+	await Promise.resolve();
+};
+let pending: { at: number; resolve: () => void; image: HTMLImageElement }[] =
+	[];
 let now = 0;
 function installDecode(img: HTMLImageElement) {
-  img.decode = () => new Promise<void>(resolve => pending.push({ at: now + 80, resolve, image: img }));
+	img.decode = () =>
+		new Promise<void>((resolve) =>
+			pending.push({ at: now + 80, resolve, image: img }),
+		);
 }
 async function advance(ms: number) {
-  now += ms;
-  const due = pending.filter(job => job.at <= now);
-  pending = pending.filter(job => job.at > now);
-  for (const job of due) job.resolve();
-  await React.act(flush);
+	now += ms;
+	const due = pending.filter((job) => job.at <= now);
+	pending = pending.filter((job) => job.at > now);
+	for (const job of due) job.resolve();
+	await React.act(flush);
 }
-const waiting = () => dom.window.document.querySelector('[data-slot="stalled-veil"]')?.textContent ?? "";
+const waiting = () =>
+	dom.window.document.querySelector('[data-slot="stalled-veil"]')
+		?.textContent ?? "";
 const key = () => client.dispatchNekoKeysymForAdapter(65);
 
 test.before(async () => {
-  const { createRoot } = await import("react-dom/client");
-  client = await import("./neko-client.ts");
-  viewer = await import("./stream-viewer.tsx");
-  root = createRoot(document.getElementById("react")!);
+	const { createRoot } = await import("react-dom/client");
+	client = await import("./neko-client.ts");
+	viewer = await import("./stream-viewer.tsx");
+	root = createRoot(must(document.getElementById("react")));
 });
 test.beforeEach(async () => {
-  pending = [];
-  now = 0;
-  sent.length = 0;
-  session = {} as typeof session;
-  Object.defineProperty(document, "hidden", { configurable: true, value: false });
-  await client.startNeko(document.getElementById("viewer")!, { serverPath: "/", statusPath: null });
-  await React.act(async () => { root.render(React.createElement(Notice)); });
+	pending = [];
+	now = 0;
+	sent.length = 0;
+	session = {} as typeof session;
+	Object.defineProperty(document, "hidden", {
+		configurable: true,
+		value: false,
+	});
+	await client.startNeko(must(document.getElementById("viewer")), {
+		serverPath: "/",
+		statusPath: null,
+	});
+	await React.act(async () => {
+		root.render(React.createElement(Notice));
+	});
 });
 test.afterEach(async () => {
-  await React.act(async () => { root.render(null); });
-  client.stopNeko(document.getElementById("viewer")!);
+	await React.act(async () => {
+		root.render(null);
+	});
+	client.stopNeko(must(document.getElementById("viewer")));
 });
-test.after(async () => { await React.act(async () => root.unmount()); dom.window.close(); });
+test.after(async () => {
+	await React.act(async () => root.unmount());
+	dom.window.close();
+});
 
 test("fast source changes keep the real waiting notice visible and typing closed", async () => {
-  await advance(80);
-  assert.equal(key(), true);
-  for (let frame = 0; frame < 5; frame++) {
-    await React.act(async () => { image.src = `frame-${frame}`; await flush(); });
-    assert.equal(key(), false);
-    assert.match(waiting(), /Reconnecting. Nothing you type is sent until this is live again/);
-    await advance(50);
-    assert.equal(key(), false);
-    assert.match(waiting(), /Reconnecting. Nothing you type is sent until this is live again/);
-  }
+	await advance(80);
+	assert.equal(key(), true);
+	for (let frame = 0; frame < 5; frame++) {
+		await React.act(async () => {
+			image.src = `frame-${frame}`;
+			await flush();
+		});
+		assert.equal(key(), false);
+		assert.match(
+			waiting(),
+			/Reconnecting. Nothing you type is sent until this is live again/,
+		);
+		await advance(50);
+		assert.equal(key(), false);
+		assert.match(
+			waiting(),
+			/Reconnecting. Nothing you type is sent until this is live again/,
+		);
+	}
 });
 
 test("child-list replacement closes input until the new image decodes", async () => {
-  await advance(80);
-  assert.equal(key(), true);
-  const replacement = document.createElement("img");
-  replacement.src = "B";
-  installDecode(replacement);
-  await React.act(async () => { image.replaceWith(replacement); await flush(); });
-  assert.equal(key(), false);
-  assert.match(waiting(), /Reconnecting/);
-  await advance(80);
-  assert.equal(key(), true);
-  assert.equal(waiting(), "");
+	await advance(80);
+	assert.equal(key(), true);
+	const replacement = document.createElement("img");
+	replacement.src = "B";
+	installDecode(replacement);
+	await React.act(async () => {
+		image.replaceWith(replacement);
+		await flush();
+	});
+	assert.equal(key(), false);
+	assert.match(waiting(), /Reconnecting/);
+	await advance(80);
+	assert.equal(key(), true);
+	assert.equal(waiting(), "");
 });
 
 test("attaching the picture keeps typing closed until its first decode", async () => {
-  assert.equal(key(), false);
-  assert.match(waiting(), /Reconnecting/);
-  await advance(80);
-  assert.equal(key(), true);
-  assert.equal(waiting(), "");
+	assert.equal(key(), false);
+	assert.match(waiting(), /Reconnecting/);
+	await advance(80);
+	assert.equal(key(), true);
+	assert.equal(waiting(), "");
 });
 
 test("a new session closes input until its own picture decodes", async () => {
-  await advance(80);
-  assert.equal(key(), true);
-  image.dispatchEvent(new Event("load"));
-  const oldDecode = pending[0]!;
-  await React.act(async () => {
-    session = {} as typeof session;
-    root.render(React.createElement(Notice));
-    await flush();
-  });
-  assert.equal(key(), false);
-  assert.match(waiting(), /Reconnecting/);
-  await React.act(async () => { oldDecode.resolve(); await flush(); });
-  assert.equal(key(), false);
-  await advance(80);
-  assert.equal(key(), true);
+	await advance(80);
+	assert.equal(key(), true);
+	image.dispatchEvent(new Event("load"));
+	const oldDecode = must(pending[0]);
+	await React.act(async () => {
+		session = {} as typeof session;
+		root.render(React.createElement(Notice));
+		await flush();
+	});
+	assert.equal(key(), false);
+	assert.match(waiting(), /Reconnecting/);
+	await React.act(async () => {
+		oldDecode.resolve();
+		await flush();
+	});
+	assert.equal(key(), false);
+	await advance(80);
+	assert.equal(key(), true);
 });
 
 test("returning to the page waits for a new picture before typing", async () => {
-  await advance(80);
-  assert.equal(key(), true);
-  image.dispatchEvent(new Event("load"));
-  const oldDecode = pending[0]!;
-  await React.act(async () => {
-    Object.defineProperty(document, "hidden", { configurable: true, value: true });
-    document.dispatchEvent(new Event("visibilitychange"));
-    await flush();
-  });
-  assert.equal(key(), false);
-  await React.act(async () => {
-    Object.defineProperty(document, "hidden", { configurable: true, value: false });
-    document.dispatchEvent(new Event("visibilitychange"));
-    await flush();
-  });
-  assert.equal(key(), false);
-  assert.match(waiting(), /Reconnecting/);
-  await React.act(async () => { oldDecode.resolve(); await flush(); });
-  assert.equal(key(), false);
-  await advance(80);
-  assert.equal(key(), true);
+	await advance(80);
+	assert.equal(key(), true);
+	image.dispatchEvent(new Event("load"));
+	const oldDecode = must(pending[0]);
+	await React.act(async () => {
+		Object.defineProperty(document, "hidden", {
+			configurable: true,
+			value: true,
+		});
+		document.dispatchEvent(new Event("visibilitychange"));
+		await flush();
+	});
+	assert.equal(key(), false);
+	await React.act(async () => {
+		Object.defineProperty(document, "hidden", {
+			configurable: true,
+			value: false,
+		});
+		document.dispatchEvent(new Event("visibilitychange"));
+		await flush();
+	});
+	assert.equal(key(), false);
+	assert.match(waiting(), /Reconnecting/);
+	await React.act(async () => {
+		oldDecode.resolve();
+		await flush();
+	});
+	assert.equal(key(), false);
+	await advance(80);
+	assert.equal(key(), true);
 });
