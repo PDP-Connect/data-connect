@@ -89,6 +89,20 @@ export function deriveGrantLifecycle(
 }
 
 /**
+ * May this grant be used right now? The one predicate every "is this grant
+ * live" decision calls: introspection, refresh, token issuance, consent-code
+ * redemption and package member access. Anything but 'active' (revoked, expired,
+ * or an unreadable end date) is not live.
+ */
+export function isGrantLive(
+	persistedStatus: string,
+	expiresAt: string | null | undefined,
+	nowMs: number,
+): boolean {
+	return deriveGrantLifecycle(persistedStatus, expiresAt, nowMs) === "active";
+}
+
+/**
  * Has this deadline passed as of `nowMs`?
  *
  * The boundary is EXCLUSIVE: a grant is expired once `nowMs` is strictly past

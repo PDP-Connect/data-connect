@@ -23,10 +23,14 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+	consumeConsentExchangeCode,
+	createConsentExchangeCode,
 	exchangeOAuthAuthorizationCode,
 	exchangeOAuthRefreshToken,
+	getGrantPackageAccess,
 	introspect,
 	issueOAuthAuthorizationCodeForDeviceCode,
+	issueToken,
 } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
 import {
@@ -35,6 +39,7 @@ import {
 } from "../server/postgres-storage.ts";
 import {
 	approveAndStageOAuthRequest,
+	approveReviewedConsent,
 	closeStorage,
 	OAUTH_CLIENT_ID,
 	OAUTH_REDIRECT_URI,
@@ -43,6 +48,7 @@ import {
 	seedBase,
 	type StorageSpec,
 } from "./helpers/auth-kill-fixture.ts";
+import { packageWithRefreshToken } from "./helpers/auth-kill-scenarios.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
@@ -191,6 +197,81 @@ for (const backend of ["sqlite", "postgres"] as const) {
 					(error: unknown) =>
 						(error as { code?: string }).code === "invalid_grant" ||
 						/invalid_grant/.test(String(error)),
+				);
+			}),
+	);
+}
+
+const pastDate = () => new Date(Date.now() - 1000).toISOString();
+
+for (const backend of ["sqlite", "postgres"] as const) {
+	const skip =
+		backend === "postgres" && !POSTGRES_URL
+			? "PDPP_TEST_POSTGRES_URL unset"
+			: false;
+
+	test(
+		`no new access token is issued for a grant past its end date [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const app = await appWithRefreshToken(spec);
+				const endDate = pastDate();
+				await setGrantEndDate(spec, app.grantId, endDate);
+				await assert.rejects(
+					() =>
+						issueToken(app.grantId, "owner_local", OAUTH_CLIENT_ID, endDate),
+					/expired/,
+				);
+			}),
+	);
+
+	test(
+		`an approval code for a grant past its end date is not redeemed [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const approved = await approveReviewedConsent(spec);
+				const code = await createConsentExchangeCode({
+					grant: approved.grant,
+					grantId: approved.grantId,
+					token: approved.token,
+				});
+				await setGrantEndDate(spec, approved.grantId, pastDate());
+				assert.equal((await consumeConsentExchangeCode(code)).ok, false);
+			}),
+	);
+
+	test(
+		`a package refreshes while one member grant is live, and stops when every member grant is past its end date [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const pkg = await packageWithRefreshToken(spec);
+				const [first, second, last] = pkg.childGrantIds;
+				assert.ok(first && second && last);
+				await setGrantEndDate(spec, first, pastDate());
+				await setGrantEndDate(spec, second, pastDate());
+
+				const refreshed = await refresh(pkg.refreshToken);
+				assert.equal((await introspect(refreshed.access_token)).active, true);
+				const access = await getGrantPackageAccess(pkg.packageId);
+				assert.equal(
+					(access?.members as unknown[] | undefined)?.length,
+					1,
+					"only the live member grant is readable",
+				);
+
+				await setGrantEndDate(spec, last, pastDate());
+				await assert.rejects(
+					() => refresh(refreshed.refresh_token as string),
+					(error: unknown) => (error as { code?: string }).code === "invalid_grant",
+				);
+				const none = await getGrantPackageAccess(pkg.packageId);
+				assert.equal(
+					(none?.members as unknown[] | undefined)?.length ?? 0,
+					0,
+					"no member grant is readable",
 				);
 			}),
 	);
