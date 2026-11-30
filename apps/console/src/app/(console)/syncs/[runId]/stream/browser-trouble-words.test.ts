@@ -67,7 +67,7 @@ test("a failed remote-browser mount reaches the parent, hides Done, and Try agai
   const src = await readFile(VIEWER, "utf8");
   assert.match(src, /onMountFailure=\{\(message\) => onStatus\(\{ cause: "network", display: "trouble", troubleMessage: message \}\)\}/);
   assert.match(src, /onMountFailureRef\.current\?\.\(plainBrowserTrouble\(error\)\)/);
-  assert.match(src, /onClick=\{\(\) => \{\s*if \(retryPlan\(errorKind\) === "new-session" && onRetry\) \{\s*onRetry\(\);\s*return;/);
+  assert.match(src, /onClick: \(\) => \{\s*if \(retryPlan\(errorKind\) === "new-session" && onRetry\) \{\s*onRetry\(\);\s*return;/);
   assert.match(src, /function submitInteraction\(data\?: Record<string, string>\) \{\s*if \(browserLost\) return;/);
 });
 

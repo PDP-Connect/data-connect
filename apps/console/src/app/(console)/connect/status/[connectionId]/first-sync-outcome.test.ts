@@ -508,5 +508,5 @@ test("a browser sign-in still open is step 1 of 2, and step 2 is said only once 
   const running = status({ running: true, setup_state: "first_sync_running" });
   assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: false })), "Step 1 of 2: sign in");
   assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: true })), "Step 2 of 2: copy your data");
-  assert.equal(stepLabelFor(firstSyncOutcome(status({ setup_kind: "api_key", running: true, setup_state: "first_sync_running" }), "Amazon", withOrders)), undefined);
+  assert.equal(stepLabelFor(firstSyncOutcome(status({ setup_kind: "static_secret", running: true, setup_state: "first_sync_running" }), "Amazon", withOrders)), undefined);
 });
