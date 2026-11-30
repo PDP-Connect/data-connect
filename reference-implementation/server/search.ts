@@ -406,38 +406,33 @@ async function withLexicalBackfillWrite(
   postgresWrite: (client: PostgresTransactionClient) => Promise<unknown>
 ): Promise<void> {
   const manifest = { connector_id: connectorId, streams: [expected] };
-  await withConnectorInstanceWrite(
-    connectorInstanceId,
-    async () => {
-      if (isPostgresStorageBackend()) {
-        await withPostgresBulkTransaction(
-          async (client) => {
-            if ("absentStream" in expected) {
-              await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
-            } else {
-              await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
-            }
-            await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
-            assertCurrentStorageGeneration(generation);
-            await postgresWrite(client);
-          },
-          { lockConnectorInstanceId: connectorInstanceId }
-        );
-      } else {
-        transaction(() => {
-          assertCurrentStorageGeneration(generation);
+  await withConnectorInstanceWrite(connectorInstanceId, async () => {
+    if (isPostgresStorageBackend()) {
+      await withPostgresBulkTransaction(
+        async (client) => {
           if ("absentStream" in expected) {
-            assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
+            await assertConnectorManifestStreamAbsentWithClient(client, connectorId, expected.absentStream);
           } else {
-            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+            await assertConnectorManifestStreamSubsetWithClient(client, connectorId, manifest);
           }
-          sqliteWrite();
-        });
-      }
-    },
-    undefined,
-    { phase: "lexical-backfill" }
-  );
+          await maybeLexicalBackfillPhaseForTest("before-derived-dml", { connectorId, connectorInstanceId });
+          assertCurrentStorageGeneration(generation);
+          await postgresWrite(client);
+        },
+        { lockConnectorInstanceId: connectorInstanceId }
+      );
+    } else {
+      transaction(() => {
+        assertCurrentStorageGeneration(generation);
+        if ("absentStream" in expected) {
+          assertConnectorManifestStreamAbsentSync(connectorId, expected.absentStream);
+        } else {
+          assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+        }
+        sqliteWrite();
+      });
+    }
+  });
 }
 
 const lexicalBackfillJobs = new Map<string, LexicalBackfillJob>();

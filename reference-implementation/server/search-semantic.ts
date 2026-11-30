@@ -589,7 +589,6 @@ const DEFAULT_SEMANTIC_WORK_QUEUE_LIMIT = 16;
 const DEFAULT_SEMANTIC_WORK_ACQUIRE_DEADLINE_MS = 30_000;
 const TRANSIENT_LOCAL_EXECUTOR_CODES = new Set([
   "transformer_deadline",
-  "transformer_session_restarted",
   "transformer_child_exited",
   "transformer_child_io_failed",
   "transformer_terminating",
@@ -2839,24 +2838,16 @@ async function rebuildSemanticIndexForStream({
               },
               { lockConnectorInstanceId: connectorInstanceId }
             )
-          ,
-            undefined,
-            { phase: "semantic-backfill" }
           )
         );
       } else {
-        await withConnectorInstanceWrite(
-          connectorInstanceId,
-          async () => {
-            transaction(() => {
-              assertConnectorManifestStreamSubsetSync(connectorId, manifest);
-              assertSemanticRepairBackend(repairScope);
-              vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
-            });
-          },
-          undefined,
-          { phase: "semantic-backfill" }
-        );
+        await withConnectorInstanceWrite(connectorInstanceId, async () => {
+          transaction(() => {
+            assertConnectorManifestStreamSubsetSync(connectorId, manifest);
+            assertSemanticRepairBackend(repairScope);
+            vectorIndex.upsertMany(liveEntriesOnly(entries, connectorInstanceId, stream));
+          });
+        });
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
     }

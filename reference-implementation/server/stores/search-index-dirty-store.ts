@@ -132,8 +132,7 @@ export function clearSearchIndexDirtySync(key: SearchIndexScopeKey, expectedRevi
 // Starvation-avoidance backoff schedule (I5/review): each successive
 // failure pushes next_attempt_at further out, reaching a 24-hour bound for
 // persistent failures. New changed automatic input resets this state; explicit
-// parks survive changed ingest. The flag is never NULL: boot reclassifies an old
-// delay as automatic (nothing could park a scope before the flag existed).
+// parks and unclassified legacy delays survive changed ingest.
 // Values are whole seconds (never sub-second) because SQLite's relative
 // date modifiers ('+N seconds') only support whole-second granularity --
 // the SAME schedule is baked into both queries/search/index-dirty/
@@ -214,13 +213,12 @@ export async function recordSearchIndexDirtyFailure(
  * Diagnostic-only failure message for write-path (non-reconcile) index
  * maintenance failures. Touches `last_error` only: attempts/backoff belong to
  * reconcile attempts, which are fenced on the dirty `revision`. The write path
- * has no revision for its mark, so it must not advance retry state. A scope
- * with nothing dirty, or one the operator parked, keeps its message.
+ * has no revision for its mark, so it must not advance retry state.
  */
 export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, error: string): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND operator_parked = 0",
+      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2",
       [key.connectorInstanceId, key.stream, error]
     );
     return;

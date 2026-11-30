@@ -230,7 +230,7 @@ async function seedStaleLocalDeviceIdentity(
 }
 
 if (POSTGRES_URL) {
-  test("pre-column upgrade keeps new, local-device and delayed repair scopes eligible", async () => {
+  test("pre-column upgrade keeps new and local-device repair scopes eligible", async () => {
     await withTempDb(POSTGRES_URL, async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
       const pool = getPostgresPool();
@@ -254,13 +254,13 @@ if (POSTGRES_URL) {
       assert.deepEqual(states.rows, [
         { connector_instance_id: "cin_boot_pre_column", operator_parked: 0 },
         { connector_instance_id: "cin_future_enqueue", operator_parked: 0 },
-        { connector_instance_id: "cin_legacy_delayed", operator_parked: 0 },
+        { connector_instance_id: "cin_legacy_delayed", operator_parked: null },
       ]);
       const { listDirtySearchIndexScopes } = await import("../server/stores/search-index-dirty-store.ts");
       assert.deepEqual(
         (await listDirtySearchIndexScopes(100)).map((scope) => scope.connectorInstanceId).sort(),
-        ["cin_boot_pre_column", "cin_future_enqueue", "cin_legacy_delayed"],
-        "migration, future enqueues and a pre-column delay (an automatic backoff, nothing could park yet) must all be automatically repairable after upgrade"
+        ["cin_boot_pre_column", "cin_future_enqueue"],
+        "both migration and future enqueues must be automatically repairable after upgrade"
       );
     });
   });
