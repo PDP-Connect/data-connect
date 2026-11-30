@@ -6,6 +6,7 @@ import { RecordroomShellWithPalette } from "../../../components/recordroom-shell
 import {
   type ApprovalReview as ApprovalReviewData,
   getPendingApprovalReview,
+  listPendingApprovals,
   RefNotFoundError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
@@ -38,10 +39,20 @@ export default async function ApprovalReviewPage({
     }
     throw err;
   }
+  // Who is asking comes from the approvals list; if that read fails the page still decides on what it has.
+  let clientUnreadable = false;
+  const client = await listPendingApprovals()
+    .then((list) => list.data.find((approval) => approval.approval_id === approvalId)?.client ?? null)
+    .catch(() => {
+      clientUnreadable = true;
+      return null;
+    });
   return (
     <RecordroomShellWithPalette>
       <ApprovalReview
         approveAction={approveReviewedPendingApprovalAction}
+        client={client}
+        clientUnreadable={clientUnreadable}
         confirm={!query.approval_error && query.confirm === "1"}
         connectorIcons={connectorIcons}
         denyAction={denyPendingApprovalAction}

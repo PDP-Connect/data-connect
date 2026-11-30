@@ -2997,10 +2997,23 @@ export async function refSearch(query: string): Promise<{
   };
 }
 
+/** Who is asking, as the server projects it: no redirect path or query, ever. */
+export interface PendingApprovalClient {
+  /** The name the app gave, or null when it gave none. */
+  display_name: string | null;
+  /** When the app registered with this server. */
+  registered_at: string | null;
+  /** The host the app sends the owner back to. */
+  return_host: string | null;
+  /** Set only when this server verified the app's domain. */
+  verified_domain: string | null;
+}
+
 export interface PendingConsentApproval {
   approval_id: string;
   /** Batch requests require the hosted per-source review ceremony. */
   batch: boolean;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
   grant_preview?: {
@@ -3014,6 +3027,7 @@ export interface PendingConsentApproval {
 
 export interface PendingOwnerDeviceApproval {
   approval_id: string;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
   grant_preview?: null;

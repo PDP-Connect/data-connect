@@ -32,6 +32,7 @@ function makeConsent(
   return {
     approval_id: approvalId,
     batch: false,
+    client: null,
     client_id: "client_x",
     created_at: createdAt,
     grant_preview: {
@@ -57,6 +58,7 @@ function makeOwnerDevice(
 ): RefApprovalOwnerDevice {
   return {
     approval_id: approvalId,
+    client: null,
     client_id: "client_y",
     created_at: createdAt,
     grant_preview: null,
@@ -171,4 +173,13 @@ test("ref.approvals.list preserves the non-secret batch ceremony discriminator",
   });
   assert.equal(envelope.data[0]?.kind, "consent");
   assert.equal(envelope.data[0]?.batch, true);
+});
+
+test("ref.approvals.list is not paginated: every pending request comes back, however many", async () => {
+  const inputs = Array.from({ length: 250 }, (_, index) =>
+    makeConsent(`many_${index}`, new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString())
+  );
+  const envelope = await executeRefApprovalsList({ listPendingApprovals: () => inputs });
+  assert.deepEqual(Object.keys(envelope).sort(), ["data", "object"], "no cursor or has_more to follow");
+  assert.equal(envelope.data.length, 250);
 });
