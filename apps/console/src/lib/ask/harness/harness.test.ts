@@ -738,3 +738,26 @@ test("the instructions say the records are the person's own and a question about
 	assert.match(DEFAULT_SYSTEM_PROMPT, /answer it by looking/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /never refuse/);
 });
+
+test("at the step limit, a last turn that fails for lack of model memory shows the step-limit message, not a crash", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 12
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: {
+						error:
+							"This session is too long for the model: 33027 tokens, and it can read 32768 at most.",
+					},
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(received.length, 13);
+	assert.equal(exchange.status, "step-cap");
+	assert.match(
+		exchange.message ?? "",
+		/I ran out of steps before I could answer/,
+	);
+});
