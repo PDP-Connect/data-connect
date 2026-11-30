@@ -10,6 +10,10 @@
  * too. Entries marked `evidence: "replayed"` are also replayed against the
  * running two-person world, so a `known_red` route that stops leaking, or a
  * `refused` route that stops refusing, fails until its entry is updated.
+ * Evidence binder limits: it trusts an identifier anywhere in an assertion,
+ * does not prove the assertion checks the response, misses runtime template
+ * interpolation, does not treat string concatenation as one route, and DOES
+ * walk into nested helper statements.
  */
 
 import assert from "node:assert/strict";
@@ -124,8 +128,8 @@ const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 36,
-	green_guard: 12,
+	claimed_not_tested: 47,
+	green_guard: 1,
 	not_applicable: 108,
 	refused: 97,
 };

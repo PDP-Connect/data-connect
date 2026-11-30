@@ -141,14 +141,9 @@
 		"AS GET /_ref/connections": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "function",
-			"test": {
-				"file": "test/people-read-authority.test.ts",
-				"name": "the connections list over HTTP holds exactly each person's own connections"
-			}
+			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
@@ -178,14 +173,9 @@
 		"AS GET /_ref/connector-instances": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "function",
-			"test": {
-				"file": "test/people-read-authority.test.ts",
-				"name": "the connector-instances list over HTTP holds exactly each person's own connections"
-			}
+			"reason": "The list test shows each person's own connections and no other person's connection id, but does not request a foreign connection and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connector-instances/:connectorInstanceId": {
 			"evidence": "replayed",
@@ -197,14 +187,9 @@
 		"AS GET /_ref/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A). The one-connection form answers an id that is not the caller's like an unknown id (people-connector-summary-owner.test.ts).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "function",
-			"test": {
-				"file": "test/people-read-authority.test.ts",
-				"name": "the connector list holds exactly each person's own connectors"
-			}
+			"reason": "The list test shows each person's own connectors and no other person's connection id, but does not request a foreign connection and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId": {
 			"evidence": "replayed",
@@ -212,7 +197,7 @@
 			"readAuthority": "function",
 			"class": "person",
 			"status": 200,
-			"reason": "Answers B about a connector only A uses exactly as it answers a connector nobody uses, and B's own connector with B's own connection (people-connector-routes-owner.test.ts).",
+			"reason": "B's request about a connector only A uses has the same status and response as a connector nobody uses, with no A connection id (people-connector-routes-owner.test.ts:121-126).",
 			"test": {
 				"file": "test/people-connector-routes-owner.test.ts",
 				"name": "GET /_ref/connectors/<connector>: B is answered about a connector only A uses like one nobody uses"
@@ -228,14 +213,9 @@
 		"AS GET /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "function",
-			"test": {
-				"file": "test/people-connector-routes-owner.test.ts",
-				"name": "GET /_ref/connectors/<connector>/schedule: B reads their own schedule, never A's"
-			}
+			"reason": "The schedule test checks that B's answer omits A's connection id, but does not assert the status of B's request for A's schedule.",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId/static-secret-setup": {
 			"evidence": "replayed",
@@ -626,14 +606,9 @@
 		"AS GET /owner/password": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Answers about the caller's own sign-in (probed: no needle of A); B reading it gets B's own answer and A's is unchanged (people-own-sign-in.test.ts).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-own-sign-in.test.ts",
-				"name": "B reading the password answer gets B's own, with nothing of A's in it"
-			}
+			"reason": "The test reads each person's own password answer but does not request another person's answer and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS GET /owner/people/first-invite": {
 			"class": "admin",
@@ -1261,24 +1236,16 @@
 		"AS POST /owner/logout": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps. B logging out leaves A's sessions and list unchanged (people-own-sign-in.test.ts).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-own-sign-in.test.ts",
-				"name": "B logging out ends only B's session; A's sessions are untouched"
-			}
+			"reason": "The test logs B out of B's session and checks A remains signed in; it does not request A's session and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
 			"evidence": "test",
-			"reason": "Changes only the caller's own password; B cannot change A's, A's password and sessions are unchanged afterwards, and B's own change works (people-own-sign-in.test.ts).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-own-sign-in.test.ts",
-				"name": "B's password change changes B's password only; A's password and sessions are unchanged"
-			}
+			"reason": "The test rejects A's password as B's current password, but does not request a password change targeting A and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
@@ -1295,13 +1262,9 @@
 		"AS POST /owner/recovery-code": {
 			"class": "person",
 			"evidence": "test",
-			"reason": "Makes a recovery code for the signed-in person only, found by the subject on their session; using B's code changes only B's password and ends only B's sessions, A's stay valid (people-sign-in.test.ts).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-sign-in.test.ts",
-				"name": "a recovery code is shown once, works once, replaces itself and ends that person's sessions"
-			}
+			"reason": "The test creates B's code and checks a wrong-name recovery request on /owner/recover; it does not request B's recovery code through this route as A and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
@@ -1314,24 +1277,16 @@
 		"AS POST /owner/sessions/revoke-all": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject). B signing out everywhere leaves A's devices working (people-own-sign-in.test.ts).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-own-sign-in.test.ts",
-				"name": "B signing out everywhere ends only B's devices"
-			}
+			"reason": "The test revokes B's own sessions and checks A's remain active; it does not request A's sessions and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject). B signing out other devices leaves A's devices working (people-own-sign-in.test.ts).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-own-sign-in.test.ts",
-				"name": "B signing out other devices ends only B's other devices"
-			}
+			"reason": "The test revokes B's other sessions and checks A's remain active; it does not request A's sessions and assert refusal.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
@@ -1566,14 +1521,9 @@
 		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Answers the caller with the diagnostics of the caller's own connection for that connector, never A's (probed: none of A's objects appear in the answer).",
-			"result": "green_guard",
-			"status": 200,
-			"readAuthority": "pending:S2",
-			"test": {
-				"file": "test/people-owner-diagnostics-owner.test.ts",
-				"name": "a person reads the diagnostics of their own connector by connector id"
-			}
+			"reason": "The test requests diagnostics by a shared connector id and returns B's connection; it does not assert refusal of a request targeting A's connection.",
+			"result": "claimed_not_tested",
+			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/control": {
 			"evidence": "read",
