@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { startSceneServer } from "../../reference-implementation/test/helpers/world-seams.ts"
 
 // SCENE_CODE_ROOT runs another checkout's server (calibration on old code).
 const here = dirname(fileURLToPath(import.meta.url))
@@ -51,7 +52,8 @@ function sceneConnectorPath(connectorId: string): string | null {
 // The world directory: dials, the call log, the published registry.
 const worldDir = process.env.SCENE_WORLD_DIR ?? join(dirname(dbPath), "world")
 // Older checkouts (`--code`, calibration) have no world seams: keep the fixture install service there.
-const worldSeamsAvailable = existsSync(join(codeRoot, "reference-implementation/server/world-seams.ts"))
+const injectedRegistryAvailable = existsSync(join(codeRoot, "reference-implementation/test/helpers/world-seams.ts"))
+const legacyWorldSeamsAvailable = existsSync(join(codeRoot, "reference-implementation/server/world-seams.ts"))
 
 // The live prober would contact the provider. Keep the product's own decision
 // (which connectors probe at all) and replace only the network call: a probed
@@ -72,15 +74,20 @@ const catalogFile = join(dirname(dbPath), "scene-catalog.json")
 const { createSceneInstallService } = await import(join(here, "scene-catalog.ts"))
 const { createWorldRegistry } = await import(join(here, "world/registry.ts"))
 
-const server = await startServer({
-  ...(worldSeamsAvailable
+const options = {
+  ...(injectedRegistryAvailable
+    ? {}
+    : legacyWorldSeamsAvailable
     ? { worldSeams: { connectorRegistry: createWorldRegistry(worldDir, codeRoot, sceneProgram) } }
     : { connectorInstallService: createSceneInstallService(catalogFile, join(codeRoot, "reference-implementation/test/fixtures/shipped-manifests/connectors")) }),
   ...(process.env.PDPP_BIND_HOST ? { bindHost: process.env.PDPP_BIND_HOST } : {}),
   connectorPathResolver: sceneConnectorPath,
   staticSecretCredentialProber: sceneProber,
-  reachabilityProfile: "server",
-})
+  reachabilityProfile: "server" as const,
+}
+const server = await (injectedRegistryAvailable
+  ? startSceneServer(startServer, options, { connectorRegistry: createWorldRegistry(worldDir, codeRoot, sceneProgram) })
+  : startServer(options))
 const stop = () => {
   server.asServer?.close()
   server.rsServer?.close()

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SCENE_WORLD_ENV, type WorldSeams, worldConnectorRegistrySeams } from "../server/world-seams.ts";
+import { SCENE_WORLD_ENV, startSceneServer, type WorldSeams, worldConnectorRegistrySeams } from "./helpers/world-seams.ts";
 
 const seams: WorldSeams = {
   connectorRegistry: {
@@ -31,7 +31,7 @@ test("world seams reach the install service only in a scene world", () => {
   assert.equal(options.fetchCatalogManifest, seams.connectorRegistry?.fetchCatalogManifest);
 });
 
-test("production start refuses world seams before initializing the server", async () => {
+test("scene entry refuses production world seams before initializing the server", async () => {
   const { startServer } = await import("../server/index.ts");
   const previous = process.env[SCENE_WORLD_ENV];
   const previousNodeEnv = process.env.NODE_ENV;
@@ -41,10 +41,9 @@ test("production start refuses world seams before initializing the server", asyn
     for (const sceneFlag of [undefined, "1"]) {
       if (sceneFlag === undefined) delete process.env[SCENE_WORLD_ENV];
       else process.env[SCENE_WORLD_ENV] = sceneFlag;
-      await assert.rejects(startServer({
-        worldSeams: seams,
+      assert.throws(() => startSceneServer(startServer, {
         get logger(): never { throw new Error("server initialization reached"); },
-      }), /World seams are refused/);
+      }, seams), /World seams are refused/);
     }
   } finally {
     if (previous === undefined) delete process.env[SCENE_WORLD_ENV];

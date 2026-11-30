@@ -7,7 +7,7 @@
  * its dependency folders linked, never written to), and the console and workspace packages are
  * built in the copy. The copy then serves as the code root, as `--code` does.
  *
- * Without the world seams (reference-implementation/server/world-seams.ts) on that branch, the
+ * Without the world seams (reference-implementation/test/helpers/world-seams.ts, or the legacy server seam) on that branch, the
  * scene server falls back to the fixture install service (scene-server.ts): worlds start, but the
  * catalogue cannot install, update or uninstall, and the registry dials do nothing.
  */
@@ -152,7 +152,7 @@ export function prepareProduct(product: string, log: (line: string) => void, reb
     if (result.status !== 0) throw new Error(`The console build failed in the copy; see ${join(build, "console-build.log")}`)
     consoleBuildSeconds = Math.round((Date.now() - started) / 1000)
   }
-  const report: ProductReport = { alignedPackages, build, builtPackages, consoleBuildSeconds, head: headOf(source), product: source, worldSeams: existsSync(join(build, "reference-implementation/server/world-seams.ts")) }
+  const report: ProductReport = { alignedPackages, build, builtPackages, consoleBuildSeconds, head: headOf(source), product: source, worldSeams: (existsSync(join(build, "reference-implementation/test/helpers/world-seams.ts")) || existsSync(join(build, "reference-implementation/server/world-seams.ts"))) }
   writeFileSync(join(build, "product.json"), `${JSON.stringify(report, null, 2)}\n`)
   return report
 }

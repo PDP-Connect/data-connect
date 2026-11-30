@@ -97,7 +97,6 @@ import {
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
-import { type WorldSeams, worldConnectorRegistrySeams } from "./world-seams.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -876,8 +875,6 @@ interface ServerOpts {
   agentConnectTtlMs?: number;
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
-  /** The scene world only (e2e/scenes); refused in production or unless PDPP_SCENE_WORLD=1. See world-seams.ts. */
-  worldSeams?: WorldSeams;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -6991,6 +6988,11 @@ function buildOwnerAgentOnboardingMetadata({
   };
 }
 
+type ConnectorRegistryDependencies = Pick<
+  Parameters<typeof createConnectorInstallService>[0],
+  "catalogLoader" | "installArtifact" | "fetchCatalogManifest"
+>;
+
 /**
  * The install service every production server uses. Its uninstall hooks remove
  * the connector's activation and refuse while a run is active or a source still
@@ -6998,11 +7000,11 @@ function buildOwnerAgentOnboardingMetadata({
  * unavailable.", so every server path builds the service here.
  */
 function createOwnerConnectorInstallService(
-  registrySeams: ReturnType<typeof worldConnectorRegistrySeams> = {}
+  registryDependencies: ConnectorRegistryDependencies = {}
 ): ReturnType<typeof createConnectorInstallService> {
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
-    ...registrySeams,
+    ...registryDependencies,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -8299,8 +8301,10 @@ function buildRsApp(opts: ServerOpts = {}) {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-export async function startServer(opts: ServerOpts = {}) {
-  const registrySeams = worldConnectorRegistrySeams(opts.worldSeams);
+export async function startServer(
+  opts: ServerOpts = {},
+  dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
+) {
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -9012,7 +9016,7 @@ export async function startServer(opts: ServerOpts = {}) {
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(registrySeams);
+  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,

@@ -6,7 +6,7 @@
  * install service. The server's real install service runs (catalog checks,
  * rollback floor, locks, staging, on-disk layout, activation, manifest
  * registration, uninstall); this module answers only the three registry calls
- * it makes (see reference-implementation/server/world-seams.ts):
+ * it makes (see reference-implementation/test/helpers/world-seams.ts):
  *
  * - the catalog: every shipped manifest, at the versions the world publishes;
  * - an artifact download: writes the verified layout the pinned installer core
@@ -172,7 +172,7 @@ function manifestOf(manifests: Map<string, Manifest>, connectorKey: string): [st
 }
 
 /**
- * The three registry calls, for `startServer({ worldSeams: { connectorRegistry } })`.
+ * The three registry calls, for the scene entry’s explicit registry dependencies.
  * `program(connectorKey)` is the text of the artifact's entrypoint: the server runs an
  * installed connector's own entrypoint, so in a world it is the scene connector.
  */

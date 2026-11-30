@@ -10,11 +10,14 @@
  * and manifest registration; the world replaces only the three calls that
  * reach the registry.
  *
- * Off by default. Accepted only when `PDPP_SCENE_WORLD=1` is in the server's
- * environment and NODE_ENV is not production. A production start always refuses it.
+ * Used by the scenes entry and tests, never imported by the shipped server.
+ * The entry passes these dependencies explicitly; the shipped entry supplies none.
+ * As an extra tool guard, accepted only when `PDPP_SCENE_WORLD=1` is in the server's
+ * environment and NODE_ENV is not production. The scene entry refuses production
+ * even when that flag is set.
  */
 
-import type { ConnectorCatalogEntry, ConnectorCatalogSnapshot, InstallArtifact } from "./connector-install/index.ts";
+import type { ConnectorCatalogEntry, ConnectorCatalogSnapshot, InstallArtifact } from "../../server/connector-install/index.ts";
 
 export const SCENE_WORLD_ENV = "PDPP_SCENE_WORLD";
 
@@ -39,4 +42,14 @@ export function worldConnectorRegistrySeams(
     throw new Error(`World seams are refused: ${SCENE_WORLD_ENV}=1 is not set or NODE_ENV is production. They are for the scene world only.`);
   }
   return seams.connectorRegistry;
+}
+
+/** Test-only startup: validate the world before any server initialization. */
+export function startSceneServer(
+  startServer: typeof import("../../server/index.ts")["startServer"],
+  options: Parameters<typeof startServer>[0],
+  seams: WorldSeams
+) {
+  const connectorRegistry = worldConnectorRegistrySeams(seams);
+  return startServer(options, { connectorRegistry });
 }
