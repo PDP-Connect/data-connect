@@ -569,6 +569,8 @@ interface GrantIssuanceRow extends DbRow {
   client_id: string;
   consumed: boolean | number;
   expires_at: string | null;
+  /** `grants.expires_at` under the alias the issuance queries select. */
+  grant_expires_at?: string | null;
   grant_id: string;
   grant_json: string;
   scenario_id: string | null;
@@ -593,6 +595,8 @@ interface GrantRevocationRow extends DbRow {
 interface TokenIntrospectionRow extends DbRow {
   client_id: string | null;
   expires_at: string | null;
+  /** `grants.expires_at`; null means no expiry. */
+  grant_expires_at: string | null;
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
@@ -11148,7 +11152,10 @@ function requireRefreshGrantRow(
   candidate: GrantIssuanceRow | null | undefined,
   refreshRow: RefreshTokenRow
 ): GrantIssuanceRow {
-  if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
+  if (
+    !refreshAuthorizationRowMatches(candidate, refreshRow) ||
+    deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now()) !== "active"
+  ) {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
   return candidate;
@@ -12897,13 +12904,18 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     };
   }
 
-  // Check grant still active (for client tokens)
-  if (row.token_kind === "client" && row.grant_status !== "active") {
+  // Check grant still live (for client tokens). A grant past its end date is
+  // inactive even though its stored status still says 'active'.
+  const grantLifecycle =
+    row.token_kind === "client"
+      ? deriveGrantLifecycle(row.grant_status ?? "", row.grant_expires_at, Date.now())
+      : "active";
+  if (grantLifecycle !== "active") {
     return {
       active: false,
       client_id: row.client_id,
       grant_id: row.grant_id,
-      inactive_reason: "grant_revoked",
+      inactive_reason: grantLifecycle === "expired" ? "grant_expired" : "grant_revoked",
       scenario_id: row.scenario_id,
       subject_id: row.subject_id,
       trace_id: row.trace_id,

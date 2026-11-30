@@ -1,0 +1,197 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A grant with an end date must stop working on that date, including the
+ * ability to ask for a new access token.
+ *
+ * The access token an app holds is short-lived, but the app can trade its
+ * refresh token for a new one. Before this fix the refresh path checked only
+ * the stored grant status, so an app could keep refreshing after the end date
+ * the person chose. Introspection of an access token minted before the end
+ * date had the same blind spot.
+ *
+ * Both backends run the real OAuth code and refresh exchange; the end date is
+ * moved by rewriting the stored grant (column and grant document together, as
+ * the AS writes them).
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+	exchangeOAuthAuthorizationCode,
+	exchangeOAuthRefreshToken,
+	introspect,
+	issueOAuthAuthorizationCodeForDeviceCode,
+} from "../server/auth.ts";
+import { getDb } from "../server/db.ts";
+import {
+	closePostgresStorage,
+	postgresQuery,
+} from "../server/postgres-storage.ts";
+import {
+	approveAndStageOAuthRequest,
+	closeStorage,
+	OAUTH_CLIENT_ID,
+	OAUTH_REDIRECT_URI,
+	openStorage,
+	rows,
+	seedBase,
+	type StorageSpec,
+} from "./helpers/auth-kill-fixture.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+
+const POSTGRES_URL = dedicatedPostgresTestUrl(
+	process.env.PDPP_TEST_POSTGRES_URL,
+);
+const HOUR_MS = 60 * 60 * 1000;
+
+async function withStorage(
+	backend: "postgres" | "sqlite",
+	run: (spec: StorageSpec) => Promise<void>,
+): Promise<void> {
+	const dir = mkdtempSync(join(tmpdir(), "pdpp-grant-expiry-"));
+	const body = async (spec: StorageSpec): Promise<void> => {
+		await openStorage(spec);
+		try {
+			await seedBase();
+			await run(spec);
+		} finally {
+			await closeStorage(spec);
+		}
+	};
+	try {
+		if (backend === "sqlite") {
+			await body({ backend, sqlitePath: join(dir, "auth.sqlite") });
+			return;
+		}
+		await withTemporaryPostgresDatabase(
+			{
+				closeConnections: closePostgresStorage,
+				connectionString: POSTGRES_URL as string,
+				databaseName: `pdpp_test_grant_expiry_${process.pid}`,
+			},
+			(pgUrl) => body({ backend, pgUrl, sqlitePath: ":memory:" }),
+		);
+	} finally {
+		rmSync(dir, { force: true, recursive: true });
+	}
+}
+
+/** An OAuth app holding an access token and a refresh token for a fresh grant. */
+async function appWithRefreshToken(spec: StorageSpec) {
+	const approved = await approveAndStageOAuthRequest(spec);
+	const delivery = await issueOAuthAuthorizationCodeForDeviceCode(
+		approved.deviceCode,
+		{
+			grantId: approved.grantId,
+			token: approved.token,
+		},
+	);
+	const exchanged = await exchangeOAuthAuthorizationCode({
+		clientId: OAUTH_CLIENT_ID,
+		code: delivery?.code,
+		codeVerifier: approved.pkce.verifier,
+		redirectUri: OAUTH_REDIRECT_URI,
+	});
+	return {
+		accessToken: exchanged.access_token as string,
+		grantId: approved.grantId,
+		refreshToken: exchanged.refresh_token as string,
+	};
+}
+
+/** Give the grant an end date, in the column and in the stored grant document. */
+async function setGrantEndDate(
+	spec: StorageSpec,
+	grantId: string,
+	endDate: string,
+): Promise<void> {
+	const [row] = await rows<{ grant_json: string }>(
+		spec,
+		spec.backend === "postgres"
+			? "SELECT grant_json::text AS grant_json FROM grants WHERE grant_id = ?"
+			: "SELECT grant_json FROM grants WHERE grant_id = ?",
+		[grantId],
+	);
+	assert.ok(row, "grant row exists");
+	const document = JSON.stringify({
+		...JSON.parse(row.grant_json),
+		expires_at: endDate,
+	});
+	if (spec.backend === "postgres") {
+		await postgresQuery(
+			"UPDATE grants SET expires_at = $1, grant_json = $2::jsonb WHERE grant_id = $3",
+			[endDate, document, grantId],
+		);
+	} else {
+		getDb()
+			.prepare(
+				"UPDATE grants SET expires_at = ?, grant_json = ? WHERE grant_id = ?",
+			)
+			.run(endDate, document, grantId);
+	}
+	const [stored] = await rows<{ expires_at: string }>(
+		spec,
+		"SELECT expires_at FROM grants WHERE grant_id = ?",
+		[grantId],
+	);
+	assert.equal(stored?.expires_at, endDate, "the end date was stored");
+}
+
+const refresh = (refreshToken: string) =>
+	exchangeOAuthRefreshToken({ clientId: OAUTH_CLIENT_ID, refreshToken });
+
+for (const backend of ["sqlite", "postgres"] as const) {
+	const skip =
+		backend === "postgres" && !POSTGRES_URL
+			? "PDPP_TEST_POSTGRES_URL unset"
+			: false;
+
+	test(
+		`an app can refresh before its grant's end date [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const app = await appWithRefreshToken(spec);
+				await setGrantEndDate(
+					spec,
+					app.grantId,
+					new Date(Date.now() + HOUR_MS).toISOString(),
+				);
+
+				const refreshed = await refresh(app.refreshToken);
+				assert.equal((await introspect(refreshed.access_token)).active, true);
+				assert.equal((await introspect(app.accessToken)).active, true);
+			}),
+	);
+
+	test(
+		`an app cannot refresh, and its access token is inactive, after its grant's end date [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const app = await appWithRefreshToken(spec);
+				await setGrantEndDate(
+					spec,
+					app.grantId,
+					new Date(Date.now() - 1000).toISOString(),
+				);
+
+				const introspected = await introspect(app.accessToken);
+				assert.equal(introspected.active, false);
+				assert.equal(introspected.inactive_reason, "grant_expired");
+				await assert.rejects(
+					() => refresh(app.refreshToken),
+					(error: unknown) =>
+						(error as { code?: string }).code === "invalid_grant" ||
+						/invalid_grant/.test(String(error)),
+				);
+			}),
+	);
+}
