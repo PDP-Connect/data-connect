@@ -41,6 +41,12 @@ interface Root {
 	readonly live?: string;
 	/** Count distinct values of this column instead of rows. */
 	readonly distinct?: string;
+	/**
+	 * Rows that may have no subject yet because nobody has claimed them. A row
+	 * with no subject that this condition does not cover counts as unowned:
+	 * the check fails closed on NULL.
+	 */
+	readonly ownerlessOk?: string;
 }
 
 export const ROOTS: readonly Root[] = [
@@ -55,14 +61,17 @@ export const ROOTS: readonly Root[] = [
 			pg: "(metadata_json::jsonb)->>'issuer_subject_id'",
 			sqlite: "json_extract(metadata_json, '$.issuer_subject_id')",
 		},
+		// A registration nobody has used has no issuer and no authority; what an app
+		// is granted is counted through its grants and tokens.
+		ownerlessOk: "1 = 1",
 		table: "oauth_clients",
 	},
 	{ live: "revoked = FALSE", noun: "tokens", subject: "subject_id", table: "tokens" },
 	{ live: "status = 'active'", noun: "refresh tokens", subject: "subject_id", table: "oauth_refresh_tokens" },
 	{ live: "revoked_at IS NULL", noun: "sign-ins", subject: "subject_id", table: "owner_sessions" },
-	{ noun: "device approvals", subject: "subject_id", table: "owner_device_auth" },
+	{ noun: "device approvals", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "owner_device_auth" },
 	{ live: "status = 'pending'", noun: "consent requests", subject: "owner_subject_id", table: "consent_challenges" },
-	{ live: "status = 'pending'", noun: "pending consents", subject: "subject_id", table: "pending_consents" },
+	{ live: "status = 'pending'", noun: "pending consents", ownerlessOk: "status = 'pending'", subject: "subject_id", table: "pending_consents" },
 	{ live: "revoked_at IS NULL", noun: "collectors", subject: "owner_subject_id", table: "device_exporters" },
 	{ live: "status = 'pending'", noun: "collector enrollments", subject: "owner_subject_id", table: "device_enrollment_codes" },
 	{ noun: "webhooks", subject: "subject_id", table: "client_event_subscriptions" },
@@ -142,7 +151,9 @@ function subjectExpression(root: Root): string {
 
 function rootCount(root: Root, owned: boolean): string {
 	const subject = subjectExpression(root);
-	const who = owned ? `${subject} = ?` : `${subject} IS NOT NULL AND ${subject} <> ?`;
+	const who = owned
+		? `${subject} = ?`
+		: `((${subject} IS NULL AND NOT (${root.ownerlessOk ?? "1 = 0"})) OR ${subject} <> ?)`;
 	const what = root.distinct ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
 }
