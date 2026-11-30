@@ -209,6 +209,12 @@ describe("planEngineRun", () => {
     expect(planEngineRun("whole_cohort")).toEqual({ run: true })
   })
 
+  it.each(["no_traceable_test", "no_candidate_fits_bound"])("does not start the engine for %s", (reason) => {
+    const plan = planEngineRun(reason)
+    expect(plan).toMatchObject({ run: false, engineExit: "not_run" })
+    expect(plan.run === false && plan.reason).toContain("whole suite was not run instead")
+  })
+
   it("refuses an outcome nobody classified, rather than defaulting to running everything", () => {
     expect(() => planEngineRun("")).toThrow(/unrecognised/)
     expect(() => planEngineRun("whatever")).toThrow(/unrecognised/)
@@ -448,6 +454,16 @@ describe("the workflow", () => {
     expect(workflow).toMatch(
       /- name: Run mutation testing on the changed files\n\s+if: steps\.plan\.outputs\.run == 'true'/
     )
+  })
+
+  it("keeps the projection and summary steps running for an attempt whose engine did not start", () => {
+    // The projection step prints `Not applicable: <reason>` and exits 0 for a
+    // `not_attempted` intent, and the summary step prints the receipt's own text.
+    // Both must still run when the observe step was skipped.
+    expect(workflow).toMatch(
+      /- name: Project observations and write the attempt receipt\n\s+if: always\(\) && steps\.intent\.outputs\.applicability == 'applicable'/
+    )
+    expect(workflow).toContain("scripts/mutation-falsification/summarize-receipt.ts")
   })
 
   it("hands the projection step the engine exit the plan recorded when Stryker did not start", () => {

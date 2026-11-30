@@ -29,6 +29,7 @@
 
 import { createHash } from "node:crypto"
 import ts from "typescript"
+import type { NotAttempted } from "./selection-outcome.ts"
 
 /**
  * A production source entry selected for mutation, relative to the cohort root.
@@ -164,6 +165,7 @@ export interface AttemptBound {
 
 export type Completeness =
   | { readonly kind: "complete" }
+  | NotAttempted
   | {
       readonly kind: "partial"
       readonly bound: AttemptBound
@@ -1147,6 +1149,10 @@ export function exercisedCandidates(
  * A file no candidate test exercises is never sampled: every mutant in it would
  * survive a selection that does not reach it, which is a false survivor rather
  * than evidence.
+ *
+ * When no file can be taken the result is `not_attempted`, and says which of two
+ * facts left it empty: no changed file has a statically traced test, or traced
+ * tests exist and none fits both limits.
  */
 export function sampleAttempt(input: {
   readonly scope: IntentPacket["scope"]
@@ -1165,7 +1171,8 @@ export function sampleAttempt(input: {
       readonly paths: ReadonlySet<SelectedFile>
       readonly tests: readonly SelectedFile[]
       readonly completeness: Extract<Completeness, { kind: "partial" }>
-    } {
+    }
+  | { readonly kind: "not_attempted"; readonly completeness: NotAttempted } {
   const linesOf = (entry: IntentPacket["scope"][number]): number =>
     entry.kind === "whole_file"
       ? input.wholeFileLines(entry.path)
@@ -1176,9 +1183,11 @@ export function sampleAttempt(input: {
   }
 
   const testsOf = new Map<SelectedFile, SelectedFile[]>()
+  const tracedTests = new Set<SelectedFile>()
   for (const test of input.tests) {
     for (const path of input.exercisedBy(test)) {
       testsOf.set(path, [...(testsOf.get(path) ?? []), test])
+      tracedTests.add(test)
     }
   }
 
@@ -1204,6 +1213,20 @@ export function sampleAttempt(input: {
       tests.add(test)
     }
     sampledLines += lines
+  }
+
+  if (paths.size === 0) {
+    return {
+      kind: "not_attempted",
+      completeness: {
+        kind: "not_attempted",
+        reason: tracedTests.size === 0 ? "no_traceable_test" : "no_candidate_fits_bound",
+        bound: input.bound,
+        files: { total: input.scope.length },
+        changedLines: { total: totalLines },
+        tests: { selected: input.tests.length, traced: tracedTests.size },
+      },
+    }
   }
 
   return {
@@ -1278,7 +1301,7 @@ export function freezeIntent(input: {
    */
   readonly sample?: {
     readonly paths: ReadonlySet<SelectedFile>
-    readonly completeness: Extract<Completeness, { kind: "partial" }>
+    readonly completeness: Extract<Completeness, { kind: "partial" | "not_attempted" }>
   }
 }): IntentPacket {
   const selectedPaths: string[] = []
@@ -1391,7 +1414,12 @@ export function freezeIntent(input: {
     scope,
     excluded,
     executionInputs: input.executionInputs,
-    applicability: (mutate.length === 0 ? "not_applicable" : "applicable") as
+    // A `not_attempted` packet has files to mutate and defers every one of them:
+    // it is applicable, and the engine is not run. Reading its empty `mutate` as
+    // "nothing changed" would print the wrong sentence for it.
+    applicability: (mutate.length === 0 && input.sample?.completeness.kind !== "not_attempted"
+      ? "not_applicable"
+      : "applicable") as
       | "applicable"
       | "not_applicable",
     completeness: (input.sample?.completeness ?? { kind: "complete" }) as Completeness,

@@ -149,6 +149,33 @@ describe("run-projection exit surface", () => {
     expect(result.stderr).toContain("the engine wrote no report")
   })
 
+  it("passes a valid survivor unchanged: no survived gate was added", () => {
+    const report = join(workdir, "mutation.json")
+    writeFileSync(
+      report,
+      `${JSON.stringify({
+        schemaVersion: "1",
+        files: {
+          "src/available-sources-list.tsx": {
+            mutants: [
+              {
+                id: "1",
+                mutatorName: "ConditionalExpression",
+                status: "Survived",
+                location: { start: { line: 12, column: 1 }, end: { line: 12, column: 5 } },
+                testsCompleted: 3,
+              },
+            ],
+          },
+        },
+      })}\n`
+    )
+    const result = runProjection({ intent: applicableIntentPath(), report, strykerExit: "0" })
+    expect(result.stdout).toContain("survived=1")
+    expect(result.stdout).not.toContain("Not applicable")
+    expect(result.status).toBe(0)
+  })
+
   it("fails an applicable attempt whose baseline was rejected", () => {
     // A non-zero engine exit makes every mutant inconclusive, so the run
     // established nothing about the suite even though a report exists.

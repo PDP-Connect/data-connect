@@ -13,6 +13,49 @@
 // the source they assert on. The distinction is therefore written down beside the
 // file, by the step that knows it, and read back by the step that acts on it.
 
+/**
+ * Why a bounded attempt could sample no changed file at all. Both are facts about
+ * the revision and the bound, not about the tests' quality, so neither is a
+ * failure.
+ */
+export type NotAttemptedReason = "no_traceable_test" | "no_candidate_fits_bound"
+
+/**
+ * The completeness an intent records when the attempt bound left nothing to
+ * mutate: every changed production file is deferred, and the reason says why.
+ * The counts are the denominator a reader needs to read "0 attempted".
+ */
+export interface NotAttempted {
+  readonly kind: "not_attempted"
+  readonly reason: NotAttemptedReason
+  readonly bound: { readonly maxChangedLines: number; readonly maxTests: number }
+  readonly files: { readonly total: number }
+  readonly changedLines: { readonly total: number }
+  /** `selected` runnable tests offered to the sample; `traced` of them exercise a changed file. */
+  readonly tests: { readonly selected: number; readonly traced: number }
+}
+
+const NOT_ATTEMPTED_TEXT: Record<NotAttemptedReason, string> = {
+  no_traceable_test:
+    "no test file selected for this revision statically imports a changed production file, " +
+    "so no test can inform a mutant in it",
+  no_candidate_fits_bound:
+    "tests that exercise the changed production files exist, but no changed file fits the " +
+    "attempt bound together with the tests that exercise it",
+}
+
+/** The one sentence a reader sees, in the log and in the job summary. */
+export function describeNotAttempted(completeness: NotAttempted): string {
+  const { bound, files, changedLines, tests } = completeness
+  return (
+    `Not applicable: ${NOT_ATTEMPTED_TEXT[completeness.reason]}. ` +
+    `0 of ${files.total} changed production files (0 of ${changedLines.total} changed lines) ` +
+    `attempted; ${tests.selected} selected test files, ${tests.traced} of them tracing to a ` +
+    `changed file; bound ${bound.maxChangedLines} changed lines and ${bound.maxTests} test ` +
+    `files per trial. This is not a pass and not a failure; no mutation evidence exists for it.`
+  )
+}
+
 export type SelectionOutcome =
   /** One or more tests are listed; the runner runs exactly those. */
   | "selected"
@@ -28,11 +71,18 @@ export type SelectionOutcome =
    * would run the withheld tests, so no engine run is attempted.
    */
   | "none_runnable"
+  /**
+   * The attempt bound left no changed file with a test that fits (see
+   * {@link NotAttemptedReason}). No suite fallback, for the reason above.
+   */
+  | NotAttemptedReason
 
 const OUTCOMES: readonly SelectionOutcome[] = [
   "selected",
   "whole_cohort",
   "none_runnable",
+  "no_traceable_test",
+  "no_candidate_fits_bound",
 ]
 
 /**
@@ -81,6 +131,13 @@ export function planEngineRun(outcome: string): EnginePlan {
         "every test selected for this revision was withheld from the mutation baseline, so no " +
         "test can inform a mutant and the engine was not started. Running the cohort's whole " +
         "suite instead would run the withheld tests.",
+    }
+  }
+  if (outcome === "no_traceable_test" || outcome === "no_candidate_fits_bound") {
+    return {
+      run: false,
+      engineExit: ENGINE_NOT_RUN,
+      reason: `${NOT_ATTEMPTED_TEXT[outcome]}, so the engine was not started and the cohort's whole suite was not run instead.`,
     }
   }
   return { run: true }
