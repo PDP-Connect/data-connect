@@ -36,6 +36,7 @@ type StartedServer = Awaited<ReturnType<typeof startServer>>;
 interface DatasetSummaryEnvelope {
   object: "dataset_summary";
   projection: {
+    computed_at?: string | null;
     state: string;
     last_error: string | null;
   };
@@ -158,7 +159,7 @@ function captureDatasetSummaryHandler(
 // shared type without per-field casts.
 interface RetainedGlobal {
   blob_bytes: number;
-  computed_at: string;
+  computed_at: string | null;
   current_record_json_bytes: number;
   dirty: boolean;
   metadata: {
@@ -337,6 +338,46 @@ test("GET /_ref/dataset/summary leaves retained-size projection stale when auto-
   assert.equal(body.projection.state, "stale");
   assert.equal(body.projection.last_error, "bulk write on unknown connection");
 });
+
+for (const [rebuildStatus, expectedState] of [
+  ["idle", "stale"],
+  ["running", "rebuilding"],
+] as const) {
+  test(`GET /_ref/dataset/summary never reports a never-computed projection as fresh (rebuild ${rebuildStatus})`, async () => {
+    __resetRetainedSizeAutoReconcileThrottleForTest();
+    const { ctx, state } = retainedSizeRouteContext();
+    state.global = {
+      ...state.global,
+      computed_at: null,
+      current_record_json_bytes: 0,
+      dirty: false,
+      metadata: { ...state.global.metadata, rebuild_status: rebuildStatus, state: "fresh" },
+      record_count: 0,
+      record_history_json_bytes: 0,
+    };
+    // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
+    ctx.reconcileDirtyRetainedSize = async () => {
+      throw new Error("simulated reconcile failure");
+    };
+    const handler = captureDatasetSummaryHandler(ctx);
+    const captured: { body: DatasetSummaryEnvelope | null } = { body: null };
+
+    await handler(
+      {},
+      {
+        json(value: unknown) {
+          captured.body = value as DatasetSummaryEnvelope;
+        },
+      }
+    );
+
+    const { body } = captured;
+    assert.ok(body);
+    assert.equal(body.projection.computed_at, null);
+    assert.equal(body.projection.state, expectedState);
+    assert.equal(body.record_count, 0);
+  });
+}
 
 test("GET /_ref/dataset/summary throttles repeated retained-size auto-reconcile failures", async () => {
   __resetRetainedSizeAutoReconcileThrottleForTest();

@@ -535,7 +535,7 @@ function DatabaseSection({
   // is already declared `| undefined`.
   retainedBytes?: number | null | undefined;
 }) {
-  const footprint = buildStorageFootprintModel(database, retainedBytes);
+  const footprint = buildStorageFootprintModel(database, retainedBytes, projection);
   const projectionStatus = buildDatasetSummaryProjectionStatusModel(projection);
   return (
     <Section
@@ -546,7 +546,7 @@ function DatabaseSection({
         <Field label="Path" value={database.path} />
         <Field label="Vector index kind" value={indexKind ?? "—"} />
         <Field label="On disk (physical)" value={footprint.physicalLabel} />
-        <Field label="Retained payload (logical)" value={footprint.retainedLabel ?? "—"} />
+        <Field label="Retained payload (logical)" value={footprint.retainedLabel ?? footprint.retainedPlaceholder} />
       </dl>
 
       {footprint.measured ? (
