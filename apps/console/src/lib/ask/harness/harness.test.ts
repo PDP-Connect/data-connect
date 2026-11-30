@@ -546,10 +546,11 @@ test("a server that does not answer is an error, never an empty answer", async (
 	assert.equal(exchange.status, "error");
 	assert.equal(
 		exchange.message,
-		"DataConnect could not reach your records. The connection failed before any reply.",
+		"Couldn't read your records: DataConnect could not be reached.",
 	);
 	assert.match(exchange.detail ?? "", /did not answer the initialize request/);
-	assert.match(buildReport(exchange), /Detail: The server did not answer the initialize request/);
+	assert.match(buildReport(exchange), /Detail: could_not_connect/);
+	assert.doesNotMatch(buildReport(exchange), /did not answer the initialize request/);
 });
 
 test("the model's reasoning is kept in order as reasoning parts, apart from the answer, the model's history and the details", async () => {
@@ -608,7 +609,7 @@ test("a stopped run keeps the reasoning it had written", async () => {
 	assert.deepEqual(last?.parts, [{ text: "Thinking about it", type: "reasoning" }]);
 });
 
-test("a tool call that fails to reach the server shows the exact failure in the step and the report, and says what was lost in the message", async () => {
+test("a tool call that cannot connect keeps technical details out of its message and report", async () => {
 	const base = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
 	const flaky: McpFetch = (url, init) =>
 		(JSON.parse(init.body) as { method?: string }).method === "tools/call"
@@ -623,13 +624,37 @@ test("a tool call that fails to reach the server shows the exact failure in the 
 	const step = exchange.parts.find((p) => p.type === "tool");
 	assert.ok(step?.type === "tool");
 	assert.equal(step.isError, true);
-	assert.match(step.text ?? "", /search/);
+	assert.match(step.text ?? "", /search call/);
 	assert.match(step.text ?? "", /connection failed before any reply/);
-	assert.equal(step.text, exchange.detail);
+	assert.equal(step.failureCode, "could_not_connect");
 	assert.equal(
 		exchange.message,
-		"DataConnect could not reach your records. The connection failed before any reply.",
+		"Couldn't read your records: DataConnect could not be reached.",
 	);
+	const report = buildReport(exchange);
+	assert.match(report, /Detail: could_not_connect/);
+	assert.doesNotMatch(report, /search call|connection failed before any reply/);
+});
+
+test("a server error keeps its technical text in the step and copies only its code and status", async () => {
+	const base = createFakeMcp({ tools: [lookupTool("query_records", { readOnlyHint: true })] });
+	const flaky: McpFetch = (url, init) =>
+		(JSON.parse(init.body) as { method?: string }).method === "tools/call"
+			? Promise.resolve(new Response('{"error":"PRIVATE_BODY_SENTINEL"}', { status: 500 }))
+			: base.fetch(url, init);
+	const { harness } = harnessFor(
+		[{ calls: [{ arguments: { q: "x" }, name: "query_records" }] }],
+		flaky,
+	);
+	const exchange = await ask(harness, "q");
+	const step = exchange.parts.find((p) => p.type === "tool");
+	assert.ok(step?.type === "tool");
+	assert.equal(step.failureCode, "server_error");
+	assert.equal(step.failureStatus, 500);
+	assert.match(step.text ?? "", /query_records call.*PRIVATE_BODY_SENTINEL/);
+	const report = buildReport(exchange);
+	assert.match(report, /Detail: server_error, HTTP 500/);
+	assert.doesNotMatch(report, /PRIVATE_BODY_SENTINEL|query_records call/);
 });
 
 test("a model error ends the run with its message and keeps what was shown", async () => {
@@ -640,7 +665,11 @@ test("a model error ends the run with its message and keeps what was shown", asy
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.equal(exchange.message, "out of memory");
+	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
+	assert.equal(exchange.failureCode, "unknown");
+	assert.equal(exchange.detail, "out of memory");
+	assert.match(buildReport(exchange), /Detail: unknown/);
+	assert.doesNotMatch(buildReport(exchange), /out of memory/);
 	assert.equal(
 		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
 		"So far",

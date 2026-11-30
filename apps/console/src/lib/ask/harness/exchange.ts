@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { HarnessLimits } from "./types.ts";
+import type { FailureCode } from "./failure-words.ts";
 
 /** One tool call in the thread, with what came back. */
 export interface ToolStep {
 	arguments: unknown;
 	argumentsText: string;
 	durationMs?: number;
+	failureCode?: FailureCode;
+	failureStatus?: number;
 	id: string;
 	isError: boolean;
 	name: string;
@@ -57,8 +60,10 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
-	/** The exact technical line behind `message`, for the report only; the page never shows it. */
+	/** Technical failure text, shown only in Details and never copied into the report. */
 	detail?: string;
+	failureCode?: FailureCode;
+	failureStatus?: number;
 	id: string;
 	/** Set when the run ended without an answer: what the person should read. */
 	message?: string;

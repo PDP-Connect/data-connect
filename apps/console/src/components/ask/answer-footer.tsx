@@ -41,6 +41,11 @@ export function AnswerFooter({
 						{details.completionTokens} completion tokens · first word {seconds(details.timeToFirstTokenMs)}{" "}
 						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
 					</p>
+					{exchange.detail ? (
+						<p className="pb-2 text-muted-foreground" data-ask-detail="">
+							Detail: {exchange.detail}
+						</p>
+					) : null}
 				</details>
 				<button
 					aria-pressed={exchange.marked}

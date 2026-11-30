@@ -139,7 +139,7 @@ const mount = async (parts: unknown[], running: boolean) => {
 	return { container, unmount: () => React.act(async () => root.unmount()) };
 };
 
-test("a failed call gives its reason in the row and keeps the raw call and reply behind a tap; the row does not open itself", async () => {
+test("a failed call uses the fixed sentence and keeps raw details behind a tap; the row does not open itself", async () => {
 	const failed = {
 		...step("f"),
 		arguments: { stream: "nope" },
@@ -156,11 +156,12 @@ test("a failed call gives its reason in the row and keeps the raw call and reply
 	assert.equal(row.open, false);
 	assert.equal(
 		container.querySelector("[data-ask-step-outcome]")?.textContent,
-		"Failed: No source has a stream named 'nope'.",
+		"Couldn't read your records: something went wrong.",
 	);
+	assert.doesNotMatch(row.querySelector("summary")?.textContent ?? "", /query_records|not_found/);
 	// Closed rows still hold the raw call and reply for the tap.
 	assert.match(row.textContent ?? "", /"stream": "nope"/);
-	assert.match(row.textContent ?? "", /"code":"not_found"/);
+	assert.match(row.textContent ?? "", /Detail.*"code":"not_found"/);
 	await unmount();
 });
 

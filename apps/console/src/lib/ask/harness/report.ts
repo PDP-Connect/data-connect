@@ -2,6 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type Exchange, promptTokensWords } from "./exchange.ts";
+import { stepWords } from "../records/step-words.ts";
+
+function failureLabel(code: string, status?: number): string {
+	return `Detail: ${code}${status === undefined ? "" : `, HTTP ${status}`}`;
+}
+
+function stepStatus(
+	part: Extract<Exchange["parts"][number], { type: "tool" }>,
+	seconds: (ms: number | null) => string,
+): string {
+	if (part.status === "running") {
+		return "  still running";
+	}
+	if (part.isError) {
+		return `  ${failureLabel(part.failureCode ?? "unknown", part.failureStatus)}`;
+	}
+	return `  ok, ${seconds(part.durationMs ?? null)}, ${part.shownChars ?? 0} of ${part.totalChars ?? 0} characters shown`;
+}
 
 /**
  * Plain text for "Copy report": the question, what was shown, each step and
@@ -16,8 +34,11 @@ export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 		`Question: ${exchange.question}`,
 		`Result: ${exchange.status}${exchange.message ? ` - ${exchange.message}` : ""}`,
 	];
-	if (exchange.detail) {
-		lines.push(`Detail: ${exchange.detail}`);
+	const hasFailedStep = exchange.parts.some(
+		(part) => part.type === "tool" && part.isError,
+	);
+	if (exchange.failureCode && !hasFailedStep) {
+		lines.push(failureLabel(exchange.failureCode, exchange.failureStatus));
 	}
 	if (exchange.marked) {
 		lines.push("Marked: not right");
@@ -30,9 +51,9 @@ export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 		} else {
 			lines.push(
 				"",
-				`Step: ${part.name} ${part.argumentsText}`,
-				`  ${part.status === "running" ? "still running" : `${part.isError ? "error" : "ok"}, ${seconds(part.durationMs ?? null)}, ${part.shownChars ?? 0} of ${part.totalChars ?? 0} characters shown`}`,
-				part.text ? `  Result: ${part.text}` : "",
+				`Step: ${stepWords(part)}`,
+				stepStatus(part, seconds),
+				part.text && !part.isError ? `  Result: ${part.text}` : "",
 			);
 		}
 	}

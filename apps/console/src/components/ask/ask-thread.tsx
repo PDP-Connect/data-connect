@@ -435,7 +435,7 @@ function ExchangeView({
 function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	switch (exchange.status) {
 		case "access-ended":
-			return "Chat's access ended. Sign in again to keep going.";
+			return exchange.message ?? "Chat's access ended. Sign in again to keep going.";
 		case "step-cap":
 			return foundRecords
 				? `${exchange.message} Here's what I found:`

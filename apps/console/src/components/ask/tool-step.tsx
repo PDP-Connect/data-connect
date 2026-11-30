@@ -222,7 +222,7 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 					{step.text === undefined ? null : (
 						<div>
 							<div className="text-muted-foreground">
-								{step.isError ? "Failed. It came back with" : "Came back"}
+								{step.isError ? "Detail" : "Came back"}
 								{shortened ? ` (${shortened})` : ""}
 							</div>
 							<pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono">

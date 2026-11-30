@@ -3,6 +3,8 @@
 
 import type { Exchange, ExchangePart, ToolStep } from "./exchange.ts";
 import { STEP_CAP_MESSAGE } from "./exchange.ts";
+import { DOWNLOAD_DECLINED_MESSAGE } from "../engine/model-gate.ts";
+import { failureSentence, type FailureCode } from "./failure-words.ts";
 import {
 	isAbortError,
 	McpAccessEndedError,
@@ -101,6 +103,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		status: Exchange["status"],
 		message?: string,
 		detail?: string,
+		failureCode?: FailureCode,
+		failureStatus?: number,
 	): Snapshot => {
 		closeOpenCalls();
 		exchange.status = status;
@@ -109,6 +113,12 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		if (detail !== undefined) {
 			exchange.detail = detail;
+		}
+		if (failureCode !== undefined) {
+			exchange.failureCode = failureCode;
+		}
+		if (failureStatus !== undefined) {
+			exchange.failureStatus = failureStatus;
 		}
 		exchange.details.totalMs = run.now() - startedAt;
 		return snapshot();
@@ -135,7 +145,9 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				yield finish("error", turn.failure);
+				yield turn.failure === DOWNLOAD_DECLINED_MESSAGE
+					? finish("error", turn.failure)
+					: finish("error", failureSentence("unknown"), turn.failure, "unknown");
 				return;
 			}
 			if (signal.aborted) {
@@ -178,13 +190,34 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (signal.aborted || isAbortError(error)) {
 			yield finish("stopped");
 		} else if (error instanceof McpAccessEndedError) {
-			yield finish("access-ended");
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
+			yield finish(
+				"access-ended",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
 		} else if (error instanceof McpTransportError) {
-			yield finish("error", error.plain, error.message);
-		} else {
+			const stepHasDetail = exchange.parts.some(
+				(part) => part.type === "tool" && part.isError,
+			);
 			yield finish(
 				"error",
-				error instanceof Error ? error.message : "Something went wrong.",
+				failureSentence(error.failureCode),
+				stepHasDetail ? undefined : error.message,
+				error.failureCode,
+				error.status,
+			);
+		} else {
+			const detail = error instanceof Error ? error.message : "Something went wrong.";
+			yield finish(
+				"error",
+				failureSentence("unknown"),
+				detail,
+				"unknown",
 			);
 		}
 	}
@@ -294,7 +327,9 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
 				} catch (error) {
+					const failure = mcpFailure(error);
 					settle(part, began, {
+						...failure,
 						isError: true,
 						text:
 							isAbortError(error) || !(error instanceof Error)
@@ -326,6 +361,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		began: number,
 		outcome: {
 			isError: boolean;
+			failureCode?: FailureCode;
+			failureStatus?: number;
 			shownChars?: number;
 			structured?: unknown;
 			text: string;
@@ -338,6 +375,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		part.status = "done";
 		part.durationMs = run.now() - began;
 		part.isError = outcome.isError;
+		part.failureCode = outcome.failureCode;
+		part.failureStatus = outcome.failureStatus;
 		part.text = outcome.text;
 		part.structured = outcome.structured;
 		part.shownChars = outcome.shownChars ?? outcome.text.length;
@@ -378,6 +417,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			messages.push({ content: text, role: "assistant" });
 		}
 	}
+}
+
+function mcpFailure(error: unknown): {
+	failureCode: FailureCode;
+	failureStatus?: number;
+} {
+	if (error instanceof McpTransportError) {
+		return {
+			failureCode: error.failureCode,
+			...(error.status === undefined ? {} : { failureStatus: error.status }),
+		};
+	}
+	if (error instanceof McpAccessEndedError) {
+		return { failureCode: error.failureCode, failureStatus: error.status };
+	}
+	return { failureCode: "unknown" };
 }
 
 function runningStep(call: ToolCall): ExchangePart & { type: "tool" } {

@@ -86,12 +86,23 @@ test("other HTTP failures and network errors are transport errors", async () => 
 		fetch: transport(() => new Response("oops", { status: 502 })),
 		url: "/mcp",
 	});
-	await assert.rejects(() => bad.listTools(signal()), McpTransportError);
+	await assert.rejects(
+		() => bad.listTools(signal()),
+		(error) =>
+			error instanceof McpTransportError &&
+			error.failureCode === "server_error" &&
+			error.status === 502,
+	);
 	const down = createMcpClient({
 		fetch: () => Promise.reject(new TypeError("offline")),
 		url: "/mcp",
 	});
-	await assert.rejects(() => down.listTools(signal()), McpTransportError);
+	await assert.rejects(
+		() => down.listTools(signal()),
+		(error) =>
+			error instanceof McpTransportError &&
+			error.failureCode === "could_not_connect",
+	);
 });
 
 test("a request that takes too long is a transport error that says so", async () => {
@@ -106,7 +117,13 @@ test("a request that takes too long is a transport error that says so", async ()
 		requestTimeoutMs: 10,
 		url: "/mcp",
 	});
-	await assert.rejects(() => client.listTools(signal()), /took too long/);
+	await assert.rejects(
+		() => client.listTools(signal()),
+		(error) =>
+			error instanceof McpTransportError &&
+			error.failureCode === "timed_out" &&
+			/took too long/.test(error.message),
+	);
 });
 
 test("a JSON-RPC error from tools/call becomes an error result the model can read", async () => {

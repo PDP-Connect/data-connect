@@ -634,7 +634,7 @@ test("Not right marks the answer and Copy report copies it without anything secr
 	await ui.click("Copy report");
 	assert.equal(copied.length, 1);
 	assert.match(copied[0] ?? "", /Question: How many\?/);
-	assert.match(copied[0] ?? "", /Step: search/);
+	assert.match(copied[0] ?? "", /Step: Searching for "filters"/);
 	assert.match(copied[0] ?? "", /AI test-engine/);
 	assert.doesNotMatch(copied[0] ?? "", /structured|cin_a\/orders/i);
 	await ui.unmount();
@@ -653,14 +653,17 @@ test("an ended session says so in the thread", async () => {
 	await ui.type("go");
 	await ui.click("Send");
 	await ui.settle(100);
-	assert.match(ui.text(), /Chat's access ended/);
+	assert.match(ui.text(), /your access ended; sign in again/);
 	await ui.unmount();
 });
 
 // --- the live trace -------------------------------------------------------
 
 /** A question whose tool call stays in flight until `release()`; `fail()` makes the connection drop instead. */
-async function mountTraced(plan: Plan, options: { failCall?: boolean } = {}) {
+async function mountTraced(
+	plan: Plan,
+	options: { failCall?: boolean; failBody?: string } = {},
+) {
 	let release: () => void = () => undefined;
 	const held = new Promise<void>((resolve) => {
 		release = resolve;
@@ -674,11 +677,17 @@ async function mountTraced(plan: Plan, options: { failCall?: boolean } = {}) {
 			},
 			tools: [lookup],
 		});
-		const failing: typeof fake.fetch = (url, init) =>
-			options.failCall &&
-			(JSON.parse(init.body) as { method?: string }).method === "tools/call"
+		const failing: typeof fake.fetch = (url, init) => {
+			if ((JSON.parse(init.body) as { method?: string }).method !== "tools/call") {
+				return fake.fetch(url, init);
+			}
+			if (options.failBody !== undefined) {
+				return Promise.resolve(new Response(options.failBody, { status: 500 }));
+			}
+			return options.failCall
 				? Promise.reject(new TypeError("Failed to fetch"))
 				: fake.fetch(url, init);
+		};
 		return m.createAskHarness({
 			model: scripted.model,
 			settings: () => ({ thinking: true }),
@@ -799,13 +808,15 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	const trace = ui.trace();
 	assert.equal(trace?.open, true);
 	const step = trace?.querySelector('[data-ask-step="search"]');
-	assert.match(step?.textContent ?? "", /Failed/);
-	assert.match(step?.textContent ?? "", /search call: the connection failed before any reply \(\d+\.\d s\)/);
+	assert.equal(
+		step?.querySelector("[data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.match(step?.textContent ?? "", /search call: the connection failed before any reply/);
 	assert.doesNotMatch(step?.textContent ?? "", /Running/);
-	// The page says what was lost; the exact technical line is for Copy report, not the page.
 	assert.equal(
 		ui.container.querySelector("[role=status]")?.textContent,
-		"DataConnect could not reach your records. The connection failed before any reply.",
+		"Couldn't read your records: DataConnect could not be reached.",
 	);
 	assert.doesNotMatch(ui.container.textContent ?? "", /did not answer the initialize/);
 	assert.ok(
@@ -816,7 +827,25 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	await ui.unmount();
 });
 
-test("Copy report on a failed run carries the exact technical line of the failure", async () => {
+test("a 500 row stays plain and keeps the technical reply in its Detail", async () => {
+	const ui = await mountTraced(
+		[{ calls: [{ arguments: { q: "filters" }, name: "search" }] }],
+		{ failBody: '{"error":"PRIVATE_BODY_SENTINEL"}' },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(100);
+	const step = ui.trace()?.querySelector('[data-ask-step="search"]');
+	assert.equal(
+		step?.querySelector("summary [data-ask-step-outcome]")?.textContent,
+		"Couldn't read your records: the server had a problem.",
+	);
+	assert.doesNotMatch(step?.querySelector("summary")?.textContent ?? "", /search call|PRIVATE_BODY_SENTINEL/);
+	assert.match(step?.textContent ?? "", /search call.*PRIVATE_BODY_SENTINEL/);
+	await ui.unmount();
+});
+
+test("Copy report on a failed run carries only our failure code", async () => {
 	const copied: string[] = [];
 	Object.defineProperty(win.navigator, "clipboard", {
 		configurable: true,
@@ -829,12 +858,28 @@ test("Copy report on a failed run carries the exact technical line of the failur
 	await ui.type("q");
 	await ui.click("Send");
 	await ui.settle(120);
-	const detail = ui.harness.exchanges[0]?.detail;
-	assert.ok(detail && detail.length > 0);
+	const detail = ui.harness.exchanges[0]?.parts.find((part) => part.type === "tool");
+	assert.ok(detail?.type === "tool" && detail.text?.length);
 	await ui.click("Not right");
 	await ui.click("Copy report");
 	assert.equal(copied.length, 1);
-	assert.ok((copied[0] ?? "").split("\n").includes(`Detail: ${detail}`));
+	assert.match(copied[0] ?? "", /Detail: could_not_connect/);
+	assert.doesNotMatch(copied[0] ?? "", /search call|connection failed before any reply/);
+	assert.ok(detail.type === "tool" && detail.text?.includes("search call"));
+	await ui.unmount();
+});
+
+test("an unknown model failure shows a plain sentence and keeps its detail in Details", async () => {
+	const ui = await mountTraced([{ error: "provider-private failure text" }]);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(80);
+	assert.equal(
+		ui.container.querySelector("[role=status]")?.textContent,
+		"Couldn't read your records: something went wrong.",
+	);
+	assert.match(ui.container.querySelector("[data-ask-detail]")?.textContent ?? "", /Detail: provider-private failure text/);
+	assert.doesNotMatch(ui.container.querySelector("[role=status]")?.textContent ?? "", /provider-private/);
 	await ui.unmount();
 });
 
@@ -866,7 +911,10 @@ test("a tool result that is empty is shown as empty, a failed one as failed", as
 	];
 	assert.match(first?.textContent ?? "", /Nothing came back/);
 	assert.doesNotMatch(first?.textContent ?? "", /Failed/);
-	assert.match(second?.textContent ?? "", /Failed/);
+	assert.match(
+		second?.querySelector("[data-ask-step-outcome]")?.textContent ?? "",
+		/Couldn't read your records: something went wrong\./,
+	);
 	assert.match(second?.textContent ?? "", /no such stream/);
 	await ui.unmount();
 });

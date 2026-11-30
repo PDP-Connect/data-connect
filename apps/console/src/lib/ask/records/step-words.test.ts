@@ -25,7 +25,7 @@ test("a call is said in plain words, with what it asked for", () => {
 		stepWords(step({ arguments: { stream: "orders" }, name: "query_records" })),
 		"Listing orders records",
 	);
-	assert.equal(stepWords(step({ name: "mystery" })), "Using mystery");
+	assert.equal(stepWords(step({ name: "mystery" })), "Reading your records");
 	assert.equal(stepWords(step({ arguments: "not json" })), "Searching your records");
 });
 
@@ -40,24 +40,22 @@ test("what came back is said as found, empty or failed, never as ok for an error
 		"2 records found",
 	);
 	assert.equal(resultWords(step({ text: "" })), "Nothing came back");
-	assert.equal(resultWords(step({ isError: true, text: "boom" })), "Failed: boom");
-	assert.equal(resultWords(step({ isError: true, text: "" })), "Failed");
+	assert.equal(
+		resultWords(step({ failureCode: "unknown", isError: true, text: "boom" })),
+		"Couldn't read your records: something went wrong.",
+	);
+	assert.equal(
+		resultWords(step({ failureCode: "unknown", isError: true, text: "" })),
+		"Couldn't read your records: something went wrong.",
+	);
 	assert.equal(resultWords(step({ status: "running" })), null);
 });
 
-test("a failed call says the error's own reason in one sentence, from its message field, else its code", () => {
-	const failed = (text: string) => resultWords(step({ isError: true, text }));
+test("a failed call uses the closed failure wording and never exposes the error text", () => {
 	assert.equal(
-		failed(
-			JSON.stringify({
-				code: "not_found",
-				message:
-					"No source has a stream named 'nope'. Call schema to see what is available.",
-				type: "not_found",
-			}),
+		resultWords(
+			step({ failureCode: "server_error", failureStatus: 500, isError: true, text: "private body" }),
 		),
-		"Failed: No source has a stream named 'nope'.",
+		"Couldn't read your records: the server had a problem.",
 	);
-	assert.equal(failed(JSON.stringify({ code: "rate_limited" })), "Failed: rate_limited");
-	assert.equal(failed(JSON.stringify({ ok: false })), "Failed");
 });

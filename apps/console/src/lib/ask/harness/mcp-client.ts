@@ -3,6 +3,7 @@
 
 import type { JsonObject, McpFetch, ToolSpec } from "./types.ts";
 import { REQUEST_TIMEOUT_MS } from "./types.ts";
+import type { FailureCode } from "./failure-words.ts";
 
 /**
  * A small MCP client over Streamable HTTP: `initialize`, `tools/list`,
@@ -23,18 +24,20 @@ import { REQUEST_TIMEOUT_MS } from "./types.ts";
 const PROTOCOL_VERSION = "2025-06-18";
 
 export class McpAccessEndedError extends Error {
+	readonly failureCode = "refused" as const;
 	constructor(readonly status: number) {
 		super(`The server refused the request (${status}).`);
 		this.name = "McpAccessEndedError";
 	}
 }
 export class McpTransportError extends Error {
-	/** What the person lost, in their words; `message` stays the exact technical line, for the report. */
-	readonly plain: string;
-	constructor(message: string, because: string) {
+	constructor(
+		message: string,
+		readonly failureCode: FailureCode,
+		readonly status?: number,
+	) {
 		super(message);
 		this.name = "McpTransportError";
-		this.plain = `DataConnect could not reach your records. ${because}`;
 	}
 }
 export class McpProtocolError extends Error {
@@ -118,7 +121,8 @@ export function createMcpClient(options: {
 					.catch(() => "");
 				throw new McpTransportError(
 					`The server answered ${response.status} to the ${call} (${elapsed()})${said ? `: ${said}` : "."}`,
-					"The server answered with an error.",
+					"server_error",
+					response.status,
 				);
 			}
 			return response;
@@ -136,9 +140,7 @@ export function createMcpClient(options: {
 				timeout.aborted
 					? `The server took too long to answer the ${call} (${elapsed()}).`
 					: `The server did not answer the ${call}: the connection failed before any reply (${elapsed()}).`,
-				timeout.aborted
-					? "It took too long to answer."
-					: "The connection failed before any reply.",
+				timeout.aborted ? "timed_out" : "could_not_connect",
 			);
 		}
 	}
@@ -162,7 +164,7 @@ export function createMcpClient(options: {
 			}
 			throw new McpTransportError(
 				"The reply was cut off.",
-				"The reply was cut off.",
+				"unknown",
 			);
 		}
 		const reply = pickReply(
@@ -173,7 +175,7 @@ export function createMcpClient(options: {
 		if (!reply) {
 			throw new McpTransportError(
 				"The server's reply was not understood.",
-				"Its reply could not be read.",
+				"unknown",
 			);
 		}
 		if (reply.error && typeof reply.error === "object") {
@@ -253,7 +255,7 @@ export function createMcpClient(options: {
 	};
 }
 
-/** What the person reads about a request in a failure: "search call" for a tool call, "initialize request" otherwise. */
+/** Technical label for a request failure: "search call" or "initialize request". */
 function describeCall(message: JsonObject): string {
 	const params = message.params as JsonObject | undefined;
 	return message.method === "tools/call" && typeof params?.name === "string"
