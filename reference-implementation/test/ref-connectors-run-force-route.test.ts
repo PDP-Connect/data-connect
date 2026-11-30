@@ -10,6 +10,7 @@ const DRAFT_NOT_ADMITTED = /draft connection not admitted/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunAdmission } from "../runtime/controller.ts";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import type { MountOwnerConnectionRunContext } from "../server/routes/owner-connection-run.ts";
 import { mountOwnerConnectionRun } from "../server/routes/owner-connection-run.ts";
 import type { MountRefConnectorsContext } from "../server/routes/ref-connectors.ts";
@@ -22,6 +23,7 @@ import { mountRefConnectionRun, mountRefConnectorRun } from "../server/routes/re
 // signatures without pulling in the transport's ambient (untyped) types.
 interface FakeRequest {
   readonly body?: Readonly<Record<string, unknown>> | null;
+  readonly readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>>;
   readonly params: Readonly<Record<string, string>>;
   readonly query: Readonly<Record<string, unknown>>;
   readonly tokenInfo?: {
@@ -134,7 +136,6 @@ function buildHarness(
     getFleetHealthVerdict: () => {
       throw new Error("getFleetHealthVerdict is not used by the run route");
     },
-    getOwnerSubjectId: () => "owner_local",
     getRuntimeStatus: () => {
       throw new Error("getRuntimeStatus is not used by the run route");
     },
@@ -243,7 +244,8 @@ function buildHarness(
         },
         statusCode: null,
       };
-      await handler({ body, params, query: {} }, res);
+      const readAuthority = await mintReadAuthority("person_session", "owner_local");
+      await handler({ body, params, query: {}, readAuthority }, res);
       return res;
     },
   };

@@ -9326,8 +9326,12 @@ function buildUnresolvedConnectorDetail(
 
 export async function getConnectorDetail(
   connectorId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<ConnectorDetail> {
+  // The person whose connection this is; a caller without a request keeps the
+  // install owner it always read.
+  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
   const manifest = (await getConnectorManifest(connectorId)) as ConnectorManifest | null;
   if (!manifest) {
     throw new RefControlError(`Unknown connector: ${connectorId}`, "not_found");
@@ -9339,7 +9343,7 @@ export async function getConnectorDetail(
   // resolver rather than a divergent connector-wide read — bounded to a
   // point lookup plus (at most) one connector_id-filtered page, never the
   // full owner fleet.
-  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, REFERENCE_OWNER_SUBJECT_ID);
+  const { match, matchCount } = await resolveOwnerVisibleConnectionForRoute(connectorId, ownerSubjectId);
   if (match === null) {
     return buildUnresolvedConnectorDetail(connectorId, manifest, matchCount === 0 ? "unresolved" : "ambiguous");
   }
@@ -9354,7 +9358,7 @@ export async function getConnectorDetail(
   // `status === "active"` sibling cardinality, which is exactly what this store
   // aggregate counts. Never a fleet-wide in-memory count.
   const activeVisibleConnectionCounts = await Promise.resolve(
-    getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])
+    getConnectorInstanceStore().countActiveByOwnerConnectorIds(ownerSubjectId, [match.connectorId])
   );
   const summary = await projectConnectorSummaryForInstance(match, deps, {
     activeVisibleConnectionCount: activeVisibleConnectionCounts.get(match.connectorId) ?? 0,

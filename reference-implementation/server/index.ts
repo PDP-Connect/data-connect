@@ -5938,7 +5938,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string) => getConnectorDetail(id, controller),
+    getConnectorDetail: (id: string, options: { readonly ownerSubjectId: string }) =>
+      getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
     getFleetHealthVerdict: async () => {
@@ -5963,7 +5964,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
         summaries,
       });
     },
-    getOwnerSubjectId,
     getRuntimeStatus,
     getSchedule: async (connectorId: string, options: unknown) =>
       controller

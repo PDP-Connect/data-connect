@@ -49,6 +49,7 @@ import {
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ConnectorInstanceResolutionError } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -64,6 +65,8 @@ interface RouteRequest {
   readonly query: Readonly<Record<string, unknown>>;
   /** The request as received on the wire; absent when a handler is called without a transport. */
   readonly raw?: WireRequest;
+  /** Attached by `requireReadAuthority`; names whose data this request may read. */
+  readonly readAuthority?: ReadAuthority;
 }
 
 interface RouteResponse {
@@ -190,13 +193,12 @@ export interface MountRefConnectorsContext {
   deleteSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<boolean>;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getConnectorDetail: (connectorId: string) => Promise<Record<string, unknown> | null>;
+  getConnectorDetail: (connectorId: string, options: { readonly ownerSubjectId: string }) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
     options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
   ) => Promise<unknown | null> | unknown | null;
   getFleetHealthVerdict: () => Promise<FleetHealthVerdict> | FleetHealthVerdict;
-  getOwnerSubjectId: (req: unknown) => string;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
   getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
   handleError: (res: unknown, err: unknown) => void;
@@ -308,26 +310,40 @@ export interface MountRefConnectorsContext {
 // single implementation.
 function resolveRefConnectorNamespace(
   ctx: MountRefConnectorsContext,
-  req: unknown,
+  req: RouteRequest,
   connectorId: string
 ): Promise<ConnectorNamespace> {
   return ctx.resolveOwnerConnectorNamespace(req, connectorId, {
-    ownerSubjectId: ctx.getOwnerSubjectId(req),
+    ownerSubjectId: ownDataOwner(req),
   });
 }
 
-function resolveRefConnectionNamespace(
+// Another person's connection answers exactly as an id nobody has, so a
+// request cannot learn which ids exist. The store's own message for an
+// unknown id is the one reused here.
+async function resolveRefConnectionNamespace(
   ctx: MountRefConnectorsContext,
-  req: unknown,
+  req: RouteRequest,
   connectorInstanceId: string,
   options: { allowStatuses?: readonly string[] } = {}
 ): Promise<ConnectorNamespace> {
-  return ctx.resolveOwnerConnectorNamespace(req, null, {
-    allowDefaultAccount: false,
-    connectorInstanceId,
-    ownerSubjectId: ctx.getOwnerSubjectId(req),
-    ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
-  });
+  try {
+    return await ctx.resolveOwnerConnectorNamespace(req, null, {
+      allowDefaultAccount: false,
+      connectorInstanceId,
+      ownerSubjectId: ownDataOwner(req),
+      ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
+    });
+  } catch (err) {
+    if (err instanceof ConnectorInstanceResolutionError && err.code === "connector_instance_owner_mismatch") {
+      throw new ConnectorInstanceResolutionError(
+        "connector_instance_not_found",
+        `Connector instance '${connectorInstanceId}' does not exist.`,
+        { connectorInstanceId }
+      );
+    }
+    throw err;
+  }
 }
 
 // Moved from the `buildAsApp` closure in `server/index.js`. Owner-facing
@@ -374,7 +390,7 @@ function connectorIdMatchesFilter(
 // identical between them.
 async function sendRefConnectionDetail(
   ctx: MountRefConnectorsContext,
-  req: unknown,
+  req: RouteRequest,
   res: RouteResponse,
   connectorInstanceId: string
 ): Promise<void> {
@@ -457,7 +473,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
     { contract: "refListConnectors" },
     ctx.requireOwnerSession,
     ctx.requireReadAuthority,
-    async (req: RouteRequest & { readAuthority?: ReadAuthority }, res: RouteResponse) => {
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
         const ownerSubjectId = ownDataOwner(req);
         // No route-owned barrier call here (Sol P1.2): `listConnectorSummaries`/
@@ -563,6 +579,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
     "/_ref/connectors/:connectorId",
     { contract: "refGetConnector" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         // No route-owned barrier call here (Sol P1.2) — `getConnectorDetail`
@@ -574,7 +591,7 @@ export function mountRefConnectorDetail(app: AppLike, ctx: MountRefConnectorsCon
           {
             getConnectorDetail: async (id) => {
               try {
-                const detail = await ctx.getConnectorDetail(id);
+                const detail = await ctx.getConnectorDetail(id, { ownerSubjectId: ownDataOwner(req) });
                 if (!detail) {
                   return null;
                 }
@@ -613,6 +630,7 @@ export function mountRefConnectorScheduleGet(app: AppLike, ctx: MountRefConnecto
   app.get(
     "/_ref/connectors/:connectorId/schedule",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorId = decodeURIComponent(req.params.connectorId as string);
       try {
@@ -646,7 +664,7 @@ export function mountRefConnectionsList(app: AppLike, ctx: MountRefConnectorsCon
     { contract: "refListConnections" },
     ctx.requireOwnerSession,
     ctx.requireReadAuthority,
-    async (req: RouteRequest & { readAuthority?: ReadAuthority }, res: RouteResponse) => {
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
         const ownerSubjectId = ownDataOwner(req);
         const rawConnectorId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id);
@@ -686,9 +704,10 @@ export function mountRefConnectorInstancesList(app: AppLike, ctx: MountRefConnec
     "/_ref/connector-instances",
     { contract: "refListConnectorInstances" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
+        const ownerSubjectId = ownDataOwner(req);
         const rawConnectorId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id);
         // Canonicalize the connector_id filter so URL-shaped or legacy-alias
         // values match the canonical key instances are stored under. See
@@ -716,6 +735,7 @@ export function mountRefConnectionDetail(app: AppLike, ctx: MountRefConnectorsCo
     "/_ref/connections/:connectorInstanceId",
     { contract: "refGetConnection" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -732,6 +752,7 @@ export function mountRefConnectorInstanceDetail(app: AppLike, ctx: MountRefConne
     "/_ref/connector-instances/:connectorInstanceId",
     { contract: "refGetConnectorInstance" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -756,6 +777,7 @@ export function mountRefConnectionSetDisplayName(app: AppLike, ctx: MountRefConn
     "/_ref/connections/:connectorInstanceId",
     { contract: "refSetConnectionDisplayName" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -765,7 +787,7 @@ export function mountRefConnectionSetDisplayName(app: AppLike, ctx: MountRefConn
           ctx.pdppError(res, 400, "invalid_request", "display_name must be a non-empty string", "display_name");
           return;
         }
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
+        const ownerSubjectId = ownDataOwner(req);
         // Confirm the instance belongs to this owner before mutating; the
         // store also enforces this in its WHERE clause so a stolen id
         // cannot cross owners even if this preflight is skipped.
@@ -958,8 +980,9 @@ export function mountRefConnectorRun(app: AppLike, ctx: MountRefConnectorsContex
     "/_ref/connectors/:connectorId/run",
     { contract: "refRunConnector" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       const force = readExplicitRunForce(req);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
@@ -1008,8 +1031,9 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
     "/_ref/connections/:connectorInstanceId/run",
     { contract: "refRunConnection" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       const force = readExplicitRunForce(req);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
@@ -1077,6 +1101,7 @@ export function mountRefConnectorScheduleUpsert(app: AppLike, ctx: MountRefConne
     "/_ref/connectors/:connectorId/schedule",
     { contract: "refPutConnectorSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
@@ -1112,6 +1137,7 @@ export function mountRefConnectionScheduleUpsert(app: AppLike, ctx: MountRefConn
     "/_ref/connections/:connectorInstanceId/schedule",
     { contract: "refPutConnectionSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -1165,6 +1191,7 @@ export function mountRefConnectorSchedulePause(app: AppLike, ctx: MountRefConnec
     "/_ref/connectors/:connectorId/schedule/pause",
     { contract: "refPauseConnectorSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
@@ -1188,6 +1215,7 @@ export function mountRefConnectionSchedulePause(app: AppLike, ctx: MountRefConne
     "/_ref/connections/:connectorInstanceId/schedule/pause",
     { contract: "refPauseConnectionSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -1211,6 +1239,7 @@ export function mountRefConnectorScheduleResume(app: AppLike, ctx: MountRefConne
     "/_ref/connectors/:connectorId/schedule/resume",
     { contract: "refResumeConnectorSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
@@ -1234,6 +1263,7 @@ export function mountRefConnectionScheduleResume(app: AppLike, ctx: MountRefConn
     "/_ref/connections/:connectorInstanceId/schedule/resume",
     { contract: "refResumeConnectionSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -1282,6 +1312,7 @@ export function mountRefConnectorScheduleDelete(app: AppLike, ctx: MountRefConne
     "/_ref/connectors/:connectorId/schedule",
     { contract: "refDeleteConnectorSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorId = decodeURIComponent(req.params.connectorId as string);
@@ -1299,6 +1330,7 @@ export function mountRefConnectionScheduleDelete(app: AppLike, ctx: MountRefConn
     "/_ref/connections/:connectorInstanceId/schedule",
     { contract: "refDeleteConnectionSchedule" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -1426,8 +1458,9 @@ export function mountRefConnectionRevoke(app: AppLike, ctx: MountRefConnectorsCo
     "/_ref/connections/:connectorInstanceId/revoke",
     { contract: "refRevokeConnection" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
@@ -1510,8 +1543,9 @@ export function mountRefConnectionBrowserProfilePurge(app: AppLike, ctx: MountRe
   app.post(
     "/_ref/connections/:connectorInstanceId/browser-profile/purge",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {
@@ -1579,12 +1613,13 @@ export function mountRefConnectionResetState(app: AppLike, ctx: MountRefConnecto
   app.post(
     "/_ref/connections/:connectorInstanceId/reset-state",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         if (!ctx.resetConnectionState) throw new Error("Connection state reset is unavailable.");
         const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
-        const namespace = await ctx.resolveOwnerConnectorNamespace(req, null, { connectorInstanceId });
+        const ownerSubjectId = ownDataOwner(req);
+        const namespace = await resolveRefConnectionNamespace(ctx, req, connectorInstanceId);
         const started = (await ctx.resetConnectionState({
           connectorInstanceId: namespace.connectorInstanceId,
           ownerSubjectId,
@@ -1615,6 +1650,7 @@ export function mountRefConnectionSearchIndexControl(app: AppLike, ctx: MountRef
     app.post(
       `/_ref/connections/:connectorInstanceId/search-index/:stream/${action}`,
       ctx.requireOwnerSession,
+      ctx.requireReadAuthority,
       async (req: RouteRequest, res: RouteResponse) => {
         try {
           const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
@@ -1665,8 +1701,9 @@ export function mountRefConnectionDelete(app: AppLike, ctx: MountRefConnectorsCo
     "/_ref/connections/:connectorInstanceId",
     { contract: "refDeleteConnection" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       let connectionId: string | null = decodeURIComponent(req.params.connectorInstanceId as string);
       let connectorKey: string | null = null;
       try {
@@ -1739,8 +1776,9 @@ export function mountRefConnectionReactivate(app: AppLike, ctx: MountRefConnecto
     "/_ref/connections/:connectorInstanceId/reactivate",
     { contract: "refReactivateConnection" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const ownerSubjectId = ctx.getOwnerSubjectId(req);
+      const ownerSubjectId = ownDataOwner(req);
       let connectionId: string | null = null;
       let connectorKey: string | null = null;
       try {

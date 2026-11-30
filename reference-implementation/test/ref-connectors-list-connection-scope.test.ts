@@ -150,7 +150,6 @@ function buildHarness({
       return summaryForRoute(routeId);
     },
     getFleetHealthVerdict: () => unusedByThisRoute("getFleetHealthVerdict"),
-    getOwnerSubjectId: () => "owner_test",
     // Unlike the other stubs above, this route DOES call getRuntimeStatus —
     // executeRefConnectorsList reads it unconditionally to build the optional
     // `runtime` envelope field. A steady "ok" verdict keeps every test's

@@ -356,6 +356,52 @@ test("the connections list over HTTP holds exactly each person's own connections
 	);
 });
 
+test("the connector-instances list over HTTP holds exactly each person's own connections", async () => {
+	const idsFor = async (person: "A" | "B") => {
+		const response = await actAs(world, personActor(world, person)).as(
+			"/_ref/connector-instances",
+		);
+		assert.equal(response.status, 200);
+		const data = (
+			response.body as {
+				data: { connector_instance_id?: string; id?: string }[];
+			}
+		).data;
+		return {
+			ids: data.map((item) => item.connector_instance_id ?? item.id).sort(),
+			text: response.text,
+		};
+	};
+	const a = await idsFor("A");
+	const b = await idsFor("B");
+	const rows = async (subject: string) =>
+		(await listOwnerVisibleConnectorInstances(subject))
+			.map((row) => row.connectorInstanceId)
+			.sort();
+	assert.deepEqual(a.ids, await rows(A().subject));
+	assert.deepEqual(b.ids, await rows(B().subject));
+	assert.ok(a.ids.includes(A().connectionId) && b.ids.includes(B().connectionId));
+	assert.ok(!a.text.includes(B().connectionId), "A's list holds B's connection");
+	assert.ok(!b.text.includes(A().connectionId), "B's list holds A's connection");
+});
+
+test("the connector list holds exactly each person's own connectors", async () => {
+	for (const [who, other] of [
+		["A", "B"],
+		["B", "A"],
+	] as const) {
+		const response = await actAs(world, personActor(world, who)).as(
+			"/_ref/connectors?limit=50",
+		);
+		assert.equal(response.status, 200);
+		assert.ok(response.text.includes(world.people[who].connectionId));
+		assert.ok(
+			!response.text.includes(world.people[other].connectionId),
+			`${who}'s list holds ${other}'s connection`,
+		);
+	}
+});
+
 // Last: it removes B, and the other tests need B.
 test("a removed person's session, token and approval read nothing, and their list answers 401", async () => {
 	// Two active people: with owner auth off nobody can be chosen.

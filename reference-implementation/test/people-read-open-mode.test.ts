@@ -133,6 +133,60 @@ test("owner auth off: one active person reads their own connections; a second pe
 	}
 });
 
+test("owner auth off with two people: the connector-instances list, the connector list and the connection routes answer 401 and name nobody's connection", async () => {
+	const server = await open();
+	try {
+		await connectionFor(FIRST, "cin_open_first");
+		await createPeopleStore().createPerson({
+			isAdmin: false,
+			name: "Second",
+			signInName: "second",
+			subjectId: SECOND,
+			verifier: await createOwnerPasswordVerifier(
+				"people-open-second-password",
+			),
+		});
+		await connectionFor(SECOND, "cin_open_second");
+		const base = `http://localhost:${server.asPort}`;
+		const routes: [string, string][] = [
+			["GET", "/_ref/connector-instances"],
+			["GET", "/_ref/connector-instances/cin_open_first"],
+			["GET", "/_ref/connectors?limit=50"],
+			["GET", "/_ref/connectors/gmail"],
+			["GET", "/_ref/connectors/gmail/schedule"],
+			["GET", "/_ref/connections/cin_open_first"],
+			["PATCH", "/_ref/connections/cin_open_first"],
+			["POST", "/_ref/connectors/gmail/run"],
+			["POST", "/_ref/connections/cin_open_first/run"],
+			["PUT", "/_ref/connections/cin_open_first/schedule"],
+			["POST", "/_ref/connections/cin_open_first/schedule/pause"],
+			["POST", "/_ref/connections/cin_open_first/revoke"],
+			["POST", "/_ref/connections/cin_open_first/reset-state"],
+			["DELETE", "/_ref/connections/cin_open_first"],
+			["POST", "/_ref/connections/cin_open_first/reactivate"],
+		];
+		for (const [method, path] of routes) {
+			const response = await fetch(`${base}${path}`, {
+				...(method === "GET" || method === "DELETE" ? {} : { body: "{}" }),
+				headers: { Accept: "application/json", "Content-Type": "application/json" },
+				method,
+				redirect: "manual",
+			});
+			const text = await response.text();
+			assert.equal(response.status, 401, `${method} ${path}`);
+			assert.ok(
+				!text.includes("cin_open_first") || path.includes("cin_open_first"),
+				`${method} ${path} names a connection`,
+			);
+			assert.ok(!text.includes("cin_open_second"), `${method} ${path}`);
+		}
+		const kept = await createRequestConnectorInstanceStore().get("cin_open_first");
+		assert.equal(kept?.status, "active", "the first person's connection is untouched");
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
 test("a posture that forbids an open owner surface refuses before the read authority is asked", async () => {
 	const before = process.env.PDPP_OWNER_AUTH_REQUIRED;
 	process.env.PDPP_OWNER_AUTH_REQUIRED = "1";

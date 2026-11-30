@@ -23,7 +23,6 @@
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
 			"fn buildAsApp | ownerSubjectId : ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ mountRefRunCancel ( app , { cancelRun : async": 2,
 			"fn buildAsApp > fn getFleetHealthVerdict | ownerSubjectId = ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
-			"fn buildAsApp | getOwnerSubjectId @ refConnectorsContext = { requireReadAuthority , canonicalConnectorKey , resetConnectionState": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRecordRejections ( app , { createRequestConnectorInstanceStore , createRequestRecordRejectionStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretCredentialCapture ( app , { autoResumeSatisfiedActions : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionResume ( app , { canonicalConnectorKey , createTraceContext": 1,
@@ -86,8 +85,7 @@
 			"fn connectorSummariesCacheKey | listedOwner = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn listAllConnectorSummariesByPaging | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn getConnectorDetail | { match , matchCount } = await resolveOwnerVisibleConnectionForRoute ( connectorId , REFERENCE_OWNER_SUBJECT_ID )": 1,
-			"fn getConnectorDetail | activeVisibleConnectionCounts = await Promise . resolve ( getConnectorInstanceStore (  ) . countActiveByOwnerConnectorIds ( REFERENCE_OWNER_SUBJECT_ID , [ match . connectorId ] ) )": 1
+			"fn getConnectorDetail | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1
 		},
 		"server/routes/as-authorize.ts": {
 			"fn ownerSubjectIdFromRequest | return req . ownerAuth ?. subjectId || \"owner_local\"": 1,
@@ -193,20 +191,6 @@
 		"server/routes/ref-connection-resume.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefConnectionResume > app.post(\"/_ref/connections/:connectorInstanceId/resume\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-connectors.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn resolveRefConnectorNamespace | ownerSubjectId : ctx . getOwnerSubjectId ( req ) @ return ctx . resolveOwnerConnectorNamespace ( req , connectorId": 1,
-			"fn resolveRefConnectionNamespace | ownerSubjectId : ctx . getOwnerSubjectId ( req ) @ return ctx . resolveOwnerConnectorNamespace ( req , null": 1,
-			"fn mountRefConnectorInstancesList > app.get(\"/_ref/connector-instances\") > fn <arg 3 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionSetDisplayName > app.patch(\"/_ref/connections/:connectorInstanceId\") > fn <arg 3 of app.patch> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectorRun > app.post(\"/_ref/connectors/:connectorId/run\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionRun > app.post(\"/_ref/connections/:connectorInstanceId/run\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionRevoke > app.post(\"/_ref/connections/:connectorInstanceId/revoke\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionBrowserProfilePurge > app.post(\"/_ref/connections/:connectorInstanceId/browser-profile/purge\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionResetState > app.post(\"/_ref/connections/:connectorInstanceId/reset-state\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionDelete > app.delete(\"/_ref/connections/:connectorInstanceId\") > fn <arg 3 of app.delete> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefConnectionReactivate > app.post(\"/_ref/connections/:connectorInstanceId/reactivate\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/ref-device-exporters.ts": {
 			"<top level> | getOwnerSubjectId": 1,

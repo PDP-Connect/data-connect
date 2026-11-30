@@ -47,7 +47,6 @@ function fleetHealthTestContext(
     ensureRequestId: unusedContextMember("ensureRequestId"),
     getConnectorDetail: unusedContextMember("getConnectorDetail"),
     getConnectorSummaryForRoute: unusedContextMember("getConnectorSummaryForRoute"),
-    getOwnerSubjectId: unusedContextMember("getOwnerSubjectId"),
     getRuntimeStatus: unusedContextMember("getRuntimeStatus"),
     getSchedule: unusedContextMember("getSchedule"),
     listSchedules: unusedContextMember("listSchedules"),
