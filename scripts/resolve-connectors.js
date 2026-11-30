@@ -45,7 +45,10 @@ import { isMainModule } from "./is-main-module.js"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(__dirname, "..")
 const CONNECTORS_DIR = join(ROOT, "connectors")
-const CONNECTOR_BUNDLE_CACHE_DIR = join(ROOT, ".connector-bundle-cache")
+const CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR = join(
+  ROOT,
+  ".connector-release-cache"
+)
 const DEPENDENCIES_PATH = join(CONNECTORS_DIR, "connector-dependencies.json")
 const LOCK_PATH = join(CONNECTORS_DIR, "lock.json")
 const PDP_CONNECT_ARTIFACT_IDENTITY =
@@ -61,6 +64,7 @@ const VANA_LEGACY_ARTIFACT_URLS = new Set([
   "https://github.com/vana-com/data-connectors/releases/download/connectors-3f944c668395/youtube-playwright-1.0.0.tgz",
 ])
 const RELEASE_FETCH_ATTEMPTS = 3
+const RELEASE_ASSET_HOST = "release-assets.githubusercontent.com"
 const NON_CONNECTOR_FILES = new Set([
   "connector-dependencies.json",
   "connector-dependencies.schema.json",
@@ -83,16 +87,33 @@ function isLegacyReleaseArtifactUrl(value) {
   return VANA_LEGACY_ARTIFACT_URLS.has(artifactUrl)
 }
 
-function isRedirectedAssetResponse(url, response) {
-  if (!response.url) return false
+function isGithubReleaseArtifactUrl(value) {
   try {
+    const url = new URL(value instanceof Request ? value.url : String(value))
     return (
-      new URL(url instanceof Request ? url.url : String(url)).hostname ===
-        "github.com" && new URL(response.url).hostname !== "github.com"
+      url.hostname === "github.com" &&
+      url.pathname.includes("/releases/download/")
     )
   } catch {
     return false
   }
+}
+
+function releaseResponseHost(url, response) {
+  if (!response.url) return null
+  const requestedHost = new URL(url instanceof Request ? url.url : String(url))
+    .hostname
+  if (requestedHost !== "github.com") return null
+  let responseHost
+  try {
+    responseHost = new URL(response.url).hostname
+  } catch {
+    throw new Error(`Refusing invalid release asset URL "${response.url}"`)
+  }
+  if (responseHost !== "github.com" && responseHost !== RELEASE_ASSET_HOST) {
+    throw new Error(`Refusing untrusted release asset host "${responseHost}"`)
+  }
+  return responseHost
 }
 
 export function createRetryingReleaseFetch({
@@ -101,14 +122,20 @@ export function createRetryingReleaseFetch({
     console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
-    if (!isLegacyReleaseArtifactUrl(url)) return fetchImpl(url, options)
+    if (!isLegacyReleaseArtifactUrl(url)) {
+      const response = await fetchImpl(url, options)
+      if (isGithubReleaseArtifactUrl(url)) releaseResponseHost(url, response)
+      return response
+    }
 
     const requestedUrl = url instanceof Request ? url.url : String(url)
     for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
       const response = await fetchImpl(url, options)
+      const finalHost = releaseResponseHost(url, response)
+      const redirectedToReleaseAsset = finalHost === RELEASE_ASSET_HOST
       if (
         response.ok ||
-        !isRedirectedAssetResponse(url, response) ||
+        !redirectedToReleaseAsset ||
         response.status === 429 ||
         (response.status >= 500 && response.status <= 599) ||
         attempt === RELEASE_FETCH_ATTEMPTS
@@ -367,51 +394,162 @@ function assertInstalled(result) {
     )
 }
 
-function installedBundleRoots(entry) {
-  if (entry.artifactKind === "pdpp-collection-profile") {
-    return [`collection-profiles/${entry.connectorId}`]
-  }
-  return [entry.sourceFiles?.metadata, entry.sourceFiles?.script]
-    .filter(Boolean)
-    .map(dirname)
-    .filter(root => root !== ".")
-}
-
-function copyInstalledBundles(sourceRoot, destinationRoot, entries) {
-  const roots = new Set(entries.flatMap(installedBundleRoots))
-  for (const root of roots) {
-    const sourcePath = join(sourceRoot, root)
-    if (!existsSync(sourcePath) || lstatSync(sourcePath).isSymbolicLink())
-      continue
-    cpSync(sourcePath, join(destinationRoot, root), {
-      recursive: true,
-      filter: path => {
-        try {
-          return !lstatSync(path).isSymbolicLink()
-        } catch (error) {
-          if (error.code === "ENOENT") return false
-          throw error
-        }
-      },
+function releaseArchiveCacheEntries(lock, cacheRoot) {
+  const cachedEntries = []
+  for (const entry of lock.connectors) {
+    if (entry.oci || !entry.artifactUrl) continue
+    const artifactUrl = new URL(entry.artifactUrl)
+    if (!artifactUrl.pathname.endsWith(".tgz")) continue
+    const artifactName = basename(artifactUrl.pathname)
+    const artifactPath = join(cacheRoot, entry.connectorId, artifactName)
+    let bundleUrl = entry.artifactSignature?.bundleUrl
+    if (!bundleUrl && entry.artifactSignature?.bundlePath) {
+      bundleUrl = new URL(
+        entry.artifactSignature.bundlePath,
+        entry.artifactUrl
+      ).toString()
+    }
+    bundleUrl ??= `${entry.artifactUrl}.sigstore.json`
+    const bundle = new URL(bundleUrl)
+    if (!bundle.pathname.endsWith(".sigstore.json")) continue
+    const bundleName = basename(bundle.pathname)
+    const bundlePath = join(cacheRoot, entry.connectorId, bundleName)
+    cachedEntries.push({
+      entry,
+      cacheRoot,
+      artifactUrl: entry.artifactUrl,
+      artifactPath,
+      bundleUrl,
+      bundlePath,
     })
   }
+  return cachedEntries
 }
 
-function isBundleCacheHit(lock, entry, installRoot) {
-  try {
-    return checkInstalledLock({
-      lock: { ...lock, connectors: [entry] },
-      installRoot,
-    }).ok
-  } catch {
-    return false
+function cachedReleaseFileExists(path, cacheRoot) {
+  const relativePath = relative(cacheRoot, path)
+  if (
+    !relativePath ||
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`)
+  ) {
+    throw new Error(`Invalid connector release cache path: ${path}`)
   }
+  let current = cacheRoot
+  try {
+    const rootStat = lstatSync(current)
+    if (rootStat.isSymbolicLink())
+      throw new Error(`Refusing connector release cache symlink: ${cacheRoot}`)
+    if (!rootStat.isDirectory()) return false
+  } catch (error) {
+    if (error.code === "ENOENT") return false
+    throw error
+  }
+  const parts = relativePath.split(sep)
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part)
+    try {
+      const stat = lstatSync(current)
+      if (stat.isSymbolicLink())
+        throw new Error(`Refusing cached connector release symlink: ${current}`)
+      const isLast = index === parts.length - 1
+      if (isLast) return stat.isFile()
+      if (!stat.isDirectory()) return false
+    } catch (error) {
+      if (error.code === "ENOENT") return false
+      throw error
+    }
+  }
+  return false
 }
 
-function refreshBundleCache(cacheRoot, installRoot, entries) {
-  rmSync(cacheRoot, { recursive: true, force: true })
-  mkdirSync(cacheRoot, { recursive: true })
-  copyInstalledBundles(installRoot, cacheRoot, entries)
+function releaseArchiveCacheFetch({
+  fetchImpl,
+  cachedEntries,
+  readCache,
+  writeCache = true,
+}) {
+  const files = new Map()
+  const completeCacheUrls = new Set()
+  for (const entry of cachedEntries) {
+    files.set(entry.artifactUrl, entry.artifactPath)
+    files.set(entry.bundleUrl, entry.bundlePath)
+    if (
+      cachedReleaseFileExists(entry.artifactPath, entry.cacheRoot) &&
+      cachedReleaseFileExists(entry.bundlePath, entry.cacheRoot)
+    ) {
+      completeCacheUrls.add(entry.artifactUrl)
+      completeCacheUrls.add(entry.bundleUrl)
+    }
+  }
+  let readFailed = false
+  const fetch = async (url, options) => {
+    const requestUrl = url instanceof Request ? url.url : String(url)
+    const cachePath = files.get(requestUrl)
+    if (cachePath && readCache && completeCacheUrls.has(requestUrl)) {
+      try {
+        return new Response(readFileSync(cachePath), { status: 200 })
+      } catch (error) {
+        readFailed = true
+        throw error
+      }
+    }
+    const response = await fetchImpl(url, options)
+    if (writeCache && cachePath && response.ok) {
+      try {
+        mkdirSync(dirname(cachePath), { recursive: true })
+        writeFileSync(
+          cachePath,
+          Buffer.from(await response.clone().arrayBuffer())
+        )
+      } catch (error) {
+        console.warn(
+          `[resolve-connectors] fetched release asset; could not cache ${requestUrl}: ${error.message}`
+        )
+      }
+    }
+    return response
+  }
+  return { fetch, readFailed: () => readFailed }
+}
+
+async function verifyCachedReleaseArchives({
+  source,
+  cachedEntries,
+  fetchImpl,
+  sigstoreVerifier,
+}) {
+  for (const cachedEntry of cachedEntries) {
+    if (
+      !cachedReleaseFileExists(
+        cachedEntry.artifactPath,
+        cachedEntry.cacheRoot
+      ) ||
+      !cachedReleaseFileExists(cachedEntry.bundlePath, cachedEntry.cacheRoot)
+    ) {
+      continue
+    }
+    const cachedFetch = releaseArchiveCacheFetch({
+      fetchImpl,
+      cachedEntries: [cachedEntry],
+      readCache: true,
+      writeCache: false,
+    })
+    try {
+      await legacyFetchResolvedArtifact(source, cachedEntry.entry, {
+        fetchImpl: cachedFetch.fetch,
+        artifactCertificateIdentityResolver,
+        sigstoreVerifier,
+      })
+    } catch (error) {
+      if (cachedFetch.readFailed()) throw error
+      console.warn(
+        `[resolve-connectors] cached release archive failed verification; downloading again: ${error.message}`
+      )
+      rmSync(cachedEntry.artifactPath, { force: true })
+      rmSync(cachedEntry.bundlePath, { force: true })
+    }
+  }
 }
 
 function reportInstalledCheck(result, { checkForInstall }) {
@@ -482,7 +620,7 @@ export async function installConnectorsAtomically({
   source = LOCKED_ARTIFACT_SOURCE,
   installRoot,
   install = installLockedConnectors,
-  bundleCacheRoot = null,
+  releaseArchiveCacheRoot = null,
   ...options
 }) {
   recoverInterruptedInstall(installRoot)
@@ -515,44 +653,44 @@ export async function installConnectorsAtomically({
         },
       })
     else mkdirSync(staged)
-    const useBundleCache =
-      install === installLockedConnectors && bundleCacheRoot !== null
-    const cacheSource = useBundleCache
-      ? existsSync(bundleCacheRoot)
-        ? bundleCacheRoot
-        : hadPrevious
-          ? installRoot
-          : null
-      : null
-    const cachedEntries = cacheSource
-      ? lock.connectors.filter(entry =>
-          isBundleCacheHit(lock, entry, cacheSource)
-        )
-      : []
-    const entriesToInstall = useBundleCache
-      ? lock.connectors.filter(entry => !cachedEntries.includes(entry))
-      : lock.connectors
-    if (cacheSource) copyInstalledBundles(cacheSource, staged, cachedEntries)
-
-    const installed =
-      entriesToInstall.length > 0 || !useBundleCache
-        ? await install({
-            lock: { ...lock, connectors: entriesToInstall },
-            source,
-            installRoot: staged,
-            layout: "source",
-            artifactCertificateIdentityResolver,
-            ociCertificateIdentityResolver,
-            ...options,
-          })
-        : { connectorCount: 0, filesWritten: 0 }
-    const result = useBundleCache
-      ? {
-          ...installed,
-          connectorCount:
-            cachedEntries.length + (installed.connectorCount ?? 0),
-        }
-      : installed
+    const useReleaseArchiveCache =
+      install === installLockedConnectors &&
+      releaseArchiveCacheRoot !== null &&
+      source?.mode !== "local"
+    const installOptions = {
+      lock,
+      source,
+      installRoot: staged,
+      layout: "source",
+      artifactCertificateIdentityResolver,
+      ociCertificateIdentityResolver,
+      ...options,
+    }
+    let installed
+    if (useReleaseArchiveCache) {
+      const cachedEntries = releaseArchiveCacheEntries(
+        lock,
+        releaseArchiveCacheRoot
+      )
+      const fetchImpl = options.fetchImpl ?? fetch
+      await verifyCachedReleaseArchives({
+        source,
+        cachedEntries,
+        fetchImpl,
+        sigstoreVerifier: options.sigstoreVerifier,
+      })
+      const cachedFetch = releaseArchiveCacheFetch({
+        fetchImpl,
+        cachedEntries,
+        readCache: true,
+      })
+      installed = await install({
+        ...installOptions,
+        fetchImpl: cachedFetch.fetch,
+      })
+    } else {
+      installed = await install(installOptions)
+    }
     assertInstalled(checkInstalledLock({ lock, installRoot: staged }))
     writeFileSync(
       join(staged, "lock.json"),
@@ -565,15 +703,6 @@ export async function installConnectorsAtomically({
     try {
       renameSync(staged, installRoot)
       published = true
-      if (useBundleCache) {
-        try {
-          refreshBundleCache(bundleCacheRoot, installRoot, lock.connectors)
-        } catch (error) {
-          console.warn(
-            `[resolve-connectors] installed bundle is valid; could not refresh connector cache ${bundleCacheRoot}: ${error.message}`
-          )
-        }
-      }
     } catch (error) {
       if (moved) {
         try {
@@ -588,7 +717,7 @@ export async function installConnectorsAtomically({
       moved = false
       throw error
     }
-    return { ...result, installRoot }
+    return { ...installed, installRoot }
   } finally {
     // Keep the recovery copy if restoring it also failed.
     if (!moved || published) {
@@ -818,7 +947,7 @@ async function main() {
       artifactCertificateIdentityResolver,
       installRoot: CONNECTORS_DIR,
       layout: "source",
-      bundleCacheRoot: CONNECTOR_BUNDLE_CACHE_DIR,
+      releaseArchiveCacheRoot: CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR,
       fetchImpl: createRetryingReleaseFetch(),
     })
     console.log(
@@ -901,7 +1030,7 @@ async function main() {
     artifactCertificateIdentityResolver,
     installRoot: CONNECTORS_DIR,
     layout: "source",
-    bundleCacheRoot: CONNECTOR_BUNDLE_CACHE_DIR,
+    releaseArchiveCacheRoot: CONNECTOR_RELEASE_ARCHIVE_CACHE_DIR,
     fetchImpl: createRetryingReleaseFetch(),
   })
 

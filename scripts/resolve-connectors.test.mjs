@@ -89,7 +89,17 @@ describe("legacy connector release downloads", () => {
       async localUrl => {
         const bytes = await legacyFetchBinary(releaseUrl, {
           fetchImpl: createRetryingReleaseFetch({
-            fetchImpl: () => fetch(`${localUrl}`),
+            fetchImpl: async () => {
+              const response = await fetch(localUrl)
+              return {
+                ok: response.ok,
+                status: response.status,
+                statusText: response.statusText,
+                url: "https://release-assets.githubusercontent.com/release.tgz",
+                body: response.body,
+                arrayBuffer: () => response.arrayBuffer(),
+              }
+            },
           }),
           jitter: false,
           baseDelayMs: 0,
@@ -130,7 +140,17 @@ describe("legacy connector release downloads", () => {
         await expect(
           legacyFetchBinary(releaseUrl, {
             fetchImpl: createRetryingReleaseFetch({
-              fetchImpl: () => fetch(localUrl),
+              fetchImpl: async () => {
+                const response = await fetch(localUrl)
+                return {
+                  ok: response.ok,
+                  status: response.status,
+                  statusText: response.statusText,
+                  url: "https://release-assets.githubusercontent.com/release.tgz",
+                  body: response.body,
+                  arrayBuffer: () => response.arrayBuffer(),
+                }
+              },
             }),
             jitter: false,
             baseDelayMs: 0,
@@ -181,6 +201,22 @@ describe("legacy connector release downloads", () => {
     )
 
     expect(releases).toBe(1)
+  })
+
+  it("refuses a release redirect to a host outside GitHub's release asset host", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        url: "https://attacker.invalid/archive",
+      }),
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(
+      /untrusted release asset host/
+    )
   })
 })
 
@@ -330,6 +366,141 @@ async function temporary(run) {
     rmSync(root, { recursive: true, force: true })
   }
 }
+
+function releaseCacheFixture(root) {
+  const connectorId = "fixture-tarball"
+  const version = "1.0.0"
+  const artifactUrl = legacyArtifacts[0].artifactUrl
+  const bundleUrl = `${artifactUrl}.sigstore.json`
+  const manifest = json({
+    connector_id: connectorId,
+    version,
+    name: "Fixture",
+  })
+  const script = Buffer.from("export const run = () => 'verified';\n")
+  const artifact = archive(root, "fixture-release", {
+    "manifest.json": manifest,
+    "script.js": script,
+  })
+  const entry = {
+    connectorId,
+    company: "fixture",
+    version,
+    resolvedFrom: version,
+    sourceFiles: {
+      metadata: "fixture/fixture-tarball.json",
+      script: "fixture/fixture-tarball.js",
+    },
+    artifactUrl,
+    artifactSha256: digest(artifact),
+    artifactSignature: {
+      type: "sigstoreBundle",
+      bundleUrl,
+    },
+    manifestSha256: digest(manifest),
+    scriptSha256: digest(script),
+  }
+  const lock = {
+    lockVersion: "1.0",
+    dependencies: { [connectorId]: version },
+    connectors: [entry],
+  }
+  const fetchImpl = vi.fn(async url => {
+    if (String(url) === artifactUrl)
+      return new Response(artifact, { status: 200 })
+    if (String(url) === bundleUrl)
+      return new Response(JSON.stringify({ bundle: "fixture" }), {
+        status: 200,
+      })
+    throw new Error(`Unexpected release request: ${url}`)
+  })
+  const sigstoreVerifier = vi.fn(async (_bundle, bytes) => {
+    if (!bytes.equals(artifact)) throw new Error("fixture signature mismatch")
+  })
+  return {
+    artifact,
+    artifactUrl,
+    bundleUrl,
+    fetchImpl,
+    lock,
+    sigstoreVerifier,
+  }
+}
+
+describe("signed release archive cache", () => {
+  it("reuses a clean cached archive without network and verifies its signature", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      const installRoot = join(root, "initial")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockClear()
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).not.toHaveBeenCalled()
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier.mock.calls[0][1]).toEqual(
+        fixture.artifact
+      )
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+
+  it("downloads again when a cached archive fails signature verification", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedArchive = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".tgz")
+      )
+      expect(cachedArchive).toBeDefined()
+      const cachedArchivePath = join(cacheRoot, cachedArchive)
+      const bytes = readFileSync(cachedArchivePath)
+      bytes[0] ^= 1
+      writeFileSync(cachedArchivePath, bytes)
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockClear()
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(2)
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+})
 
 describe("resolved connector-installer archive acceptance", () => {
   it("requires package and lock commits to be a data-connectors-main ancestor without git ls-remote", () => {
@@ -661,80 +832,6 @@ function fixture(root, { key = "ynab", withDeclaration = true } = {}) {
 }
 
 describe("OCI consumer acceptance", () => {
-  it("reuses matching restored bundles without making registry requests", async () =>
-    temporary(async root => {
-      const f = fixture(root)
-      const cacheRoot = join(root, "bundle-cache")
-      const initialFetch = vi.fn(f.options.fetchImpl)
-      await installConnectorsAtomically({
-        lock: f.lockFor(f.oci),
-        installRoot: join(root, "initial"),
-        bundleCacheRoot: cacheRoot,
-        ...f.options,
-        fetchImpl: initialFetch,
-      })
-      expect(initialFetch).toHaveBeenCalled()
-      expect(existsSync(join(cacheRoot, "lock.json"))).toBe(false)
-
-      const restoredFetch = vi.fn(() => {
-        throw new Error("matching cache should not fetch")
-      })
-      const restoredRoot = join(root, "restored")
-      const result = await installConnectorsAtomically({
-        lock: f.lockFor(f.oci),
-        installRoot: restoredRoot,
-        bundleCacheRoot: cacheRoot,
-        ...f.options,
-        fetchImpl: restoredFetch,
-      })
-
-      expect(restoredFetch).not.toHaveBeenCalled()
-      expect(result.connectorCount).toBe(1)
-      expect(
-        checkInstalledLock({
-          lock: f.lockFor(f.oci),
-          installRoot: restoredRoot,
-        }).ok
-      ).toBe(true)
-    }))
-
-  it("downloads a restored bundle again when its locked bytes fail verification", async () =>
-    temporary(async root => {
-      const f = fixture(root)
-      const cacheRoot = join(root, "bundle-cache")
-      await installConnectorsAtomically({
-        lock: f.lockFor(f.oci),
-        installRoot: join(root, "initial"),
-        bundleCacheRoot: cacheRoot,
-        ...f.options,
-      })
-      writeFileSync(
-        join(
-          cacheRoot,
-          "collection-profiles/ynab-pdpp/dist/collection-profile.mjs"
-        ),
-        "corrupt cache bytes"
-      )
-
-      const fetchSpy = vi.fn(f.options.fetchImpl)
-      const restoredRoot = join(root, "restored")
-      await installConnectorsAtomically({
-        lock: f.lockFor(f.oci),
-        installRoot: restoredRoot,
-        bundleCacheRoot: cacheRoot,
-        ...f.options,
-        fetchImpl: fetchSpy,
-      })
-
-      expect(fetchSpy).toHaveBeenCalled()
-      expect(
-        checkInstalledLock({
-          lock: f.lockFor(f.oci),
-          installRoot: restoredRoot,
-        }).ok
-      ).toBe(true)
-    }))
-
   it("does not reintroduce OCI entries that are absent from requested dependencies", async () =>
     temporary(async root => {
       const legacy = legacyArtifacts[0]
