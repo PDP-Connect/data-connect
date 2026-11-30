@@ -2085,10 +2085,13 @@ function coverSize({
   };
 }
 
-/** A number that rises while the remote picture plays; null when there is no video element to read. */
+/**
+ * A number that rises while new frames arrive; null when there is no video element to read. Frames, not
+ * `currentTime`: a live video's clock keeps running after the sender freezes, but its frame count stops.
+ */
 export function readNekoVideoPulse(): number | null {
   const media = getPrimaryNekoMediaElement();
-  return media instanceof HTMLVideoElement ? media.currentTime : null;
+  return media instanceof HTMLVideoElement ? media.getVideoPlaybackQuality().totalVideoFrames : null;
 }
 
 export function readNekoMediaSettleSample(requested: NekoMediaSettleSample["requested"]): NekoMediaSettleSample | null {

@@ -1480,7 +1480,9 @@ function LiveStreamSurface({
       return;
     }
     if (previewState) return;
-    const id = setInterval(() => router.refresh(), RESOLUTION_POLL_MS);
+    // router.refresh() hard-navigates when its fetch fails, which drops the
+    // stream onto the browser's offline page; skip the poll while offline.
+    const id = setInterval(() => { if (navigator.onLine) router.refresh(); }, RESOLUTION_POLL_MS);
     return () => clearInterval(id);
   }, [pollForResolution, previewState, router]);
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createDefaultStreamingCompanionFactory as createStreamingBackendCompanionFactory } from "../server/streaming/companion-factory.ts";
@@ -1158,6 +1159,35 @@ test("n.eko strict mode leaves a desktop 1440x900 client on the 1440x900 screen"
     PHONE_SHAPE_CONFIGS
   );
   assert.deepEqual(applied, { height: 900, rate: 30, width: 1440 });
+});
+
+test("n.eko image screens fit a phone held sideways within the crop limit, so the stream is never stretched", async () => {
+  const xorg = await readFile(new URL("../../docker/neko/xorg.conf", import.meta.url), "utf8");
+  const shippedScreens = [...xorg.matchAll(/Modeline "(\d+)x(\d+)_30\.00"/g)].map((m) => ({
+    height: Number(m[2]),
+    rate: 30,
+    width: Number(m[1]),
+  }));
+  // The stage a phone offers sideways: the full width, the height under the app header.
+  for (const stage of [
+    { height: 357, width: 844 },
+    { height: 360, width: 852 },
+    { height: 379, width: 915 },
+  ]) {
+    const applied = await postedScreenFor(
+      {
+        ...stage,
+        deviceScaleFactor: 1,
+        hasTouch: true,
+        mobile: true,
+        screenHeight: stage.height,
+        screenWidth: stage.width,
+      },
+      shippedScreens
+    );
+    const drift = Math.abs(applied.width / applied.height / (stage.width / stage.height) - 1);
+    assert.ok(drift <= 0.02, `${stage.width}x${stage.height} got ${applied.width}x${applied.height}, ${drift} off the stage shape`);
+  }
 });
 
 test("n.eko adapter emits explicit screen-configuration telemetry for mobile viewport updates", async () => {
