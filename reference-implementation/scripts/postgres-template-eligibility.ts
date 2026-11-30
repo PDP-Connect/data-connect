@@ -243,6 +243,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
  * inventory test for the fail-closed check.
  */
 export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
+  // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
+  "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
   "test/backup-table-inventory-postgres.test.ts",
   "test/browser-surface-lease-store.test.ts",

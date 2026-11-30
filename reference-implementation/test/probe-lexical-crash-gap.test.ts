@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { ingestRecord, ingestRecords } from "../server/records.ts";
 import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
-import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
-import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { currentStorageGeneration } from "../server/storage-generation.ts";
+import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import {
+  markSearchIndexDirtySqlite,
+  markStartupSearchIndexFailure,
+} from "../server/stores/search-index-dirty-store.ts";
 // Probe: does startup LEXICAL backfill detect a record that was durably
 // written but never got its index maintenance run (crash-abandoned)?
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 function target(connectorInstanceId: string) {
   return { connector_id: "crash-gap-lex", connector_instance_id: connectorInstanceId };
@@ -71,45 +74,71 @@ const baseManifest = withFixtureSourceDeclaration(
 const backfillManifest = { ...baseManifest, storage_binding: { connector_instance_id: "cin_crash_gap_lex_a" } };
 const LATER_PAGE_FAILURE = /injected later-page failure/;
 
-test("dirty-mark writers declare whether a full check is needed", () => {
-  const server = new URL("../server/", import.meta.url).pathname;
-  const files = readdirSync(server, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.(ts|sql)$/.test(entry.name))
-    .map((entry) => join(entry.parentPath, entry.name));
-  const writers = files
-    .filter((file) => /INSERT INTO search_index_dirty/i.test(readFileSync(file, "utf8")))
-    .map((file) => file.slice(server.length)).sort();
-  assert.deepEqual(writers, [
-    "postgres-storage.ts",
-    "queries/search/index-dirty/mark-dirty.sql",
-    "queries/search/index-dirty/mark-startup-failure.sql",
-    "stores/search-index-dirty-store.ts",
-  ]);
-  for (const writer of writers) assert.match(readFileSync(join(server, writer), "utf8"), /needs_full_check/);
-  assert.deepEqual(files.filter((file) => /\bmarkSearchIndexDirty(?:Sqlite|Postgres)\(/.test(readFileSync(file, "utf8")))
-    .map((file) => file.slice(server.length)).sort(), ["auth.ts", "postgres-records.ts", "records.ts", "stores/search-index-dirty-store.ts"]);
-  assert.deepEqual(files.filter((file) => /UPDATE\s+search_index_dirty\s+SET\s+[^;`]*?\bdirty\s*=\s*1/i.test(readFileSync(file, "utf8")))
-    .map((file) => file.slice(server.length)), []);
-  assert.equal((readFileSync(join(server, "records.ts"), "utf8").match(/markSearchIndexDirtySqlite\(/g) ?? []).length, 1);
-  assert.equal((readFileSync(join(server, "postgres-records.ts"), "utf8").match(/markSearchIndexDirtyPostgres\(/g) ?? []).length, 1);
-  assert.equal((readFileSync(join(server, "auth.ts"), "utf8").match(/markSearchIndexDirty(?:Sqlite|Postgres)\(/g) ?? []).length, 2);
-  assert.match(readFileSync(join(server, "records.ts"), "utf8"), /markSearchIndexDirtySqlite\([^\n]+false\)/);
-  assert.match(readFileSync(join(server, "postgres-records.ts"), "utf8"), /markSearchIndexDirtyPostgres\([\s\S]*?nowIso\(\),\s*false\s*\)/);
-  assert.equal((readFileSync(join(server, "auth.ts"), "utf8").match(/markSearchIndexDirty(?:Sqlite|Postgres)\([^\n]+true\)/g) ?? []).length, 2);
+test("dirty-mark production paths persist whether a full check is needed", async () => {
+  initDb(":memory:");
+  try {
+    await registerConnector(baseManifest);
+    const instance = await createSqliteConnectorInstanceStore().ensureDefaultAccountConnection({
+      connectorId: "crash-gap-lex",
+      now: new Date().toISOString(),
+      ownerSubjectId: "owner_dirty_mark_behavior",
+    });
+    const scope = target(instance.connectorInstanceId);
+    await ingestRecord(scope, record("items", "ingest", "ingest path"), { deferIndexes: true });
+    const readFlag = (connectorInstanceId: string) =>
+      getDb()
+        .prepare("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = ? AND stream = ?")
+        .get<{ needs_full_check: number }>(connectorInstanceId, "items")?.needs_full_check;
+
+    assert.equal(readFlag(scope.connector_instance_id), 0, "record ingest needs incremental checking");
+
+    await registerConnector(baseManifest, { queueDerivedRepair: true, skipDerivedRepair: true });
+    assert.equal(readFlag(scope.connector_instance_id), 1, "manifest publication queues a full check");
+
+    await markStartupSearchIndexFailure({
+      connectorId: "crash-gap-lex",
+      connectorInstanceId: scope.connector_instance_id,
+      generation: currentStorageGeneration(),
+    });
+    assert.equal(readFlag(scope.connector_instance_id), 1, "startup failure preserves full-check debt");
+
+    const explicitScope = { ...scope, connector_instance_id: "cin_dirty_mark_explicit" };
+    markSearchIndexDirtySqlite(
+      { connectorId: "crash-gap-lex", connectorInstanceId: explicitScope.connector_instance_id, stream: "items" },
+      new Date().toISOString(),
+      true
+    );
+    assert.equal(readFlag(explicitScope.connector_instance_id), 1, "explicit full-check marks set the flag");
+  } finally {
+    closeDb();
+  }
 });
 
 test("migration treats previously dirty scopes as needing a full check", () => {
   const dbPath = makeTemporaryDbPath("search-full-check-migration-");
   initDb(dbPath);
   try {
-    markSearchIndexDirtySqlite({ connectorId: "crash-gap-lex", connectorInstanceId: "old-dirty", stream: "items" }, new Date().toISOString(), false);
-    markSearchIndexDirtySqlite({ connectorId: "crash-gap-lex", connectorInstanceId: "old-clean", stream: "items" }, new Date().toISOString(), false);
+    markSearchIndexDirtySqlite(
+      { connectorId: "crash-gap-lex", connectorInstanceId: "old-dirty", stream: "items" },
+      new Date().toISOString(),
+      false
+    );
+    markSearchIndexDirtySqlite(
+      { connectorId: "crash-gap-lex", connectorInstanceId: "old-clean", stream: "items" },
+      new Date().toISOString(),
+      false
+    );
     getDb().prepare("UPDATE search_index_dirty SET dirty = 0 WHERE connector_instance_id = 'old-clean'").run();
     getDb().exec("ALTER TABLE search_index_dirty DROP COLUMN needs_full_check");
     closeDb();
     initDb(dbPath);
-    const rows = getDb().prepare("SELECT connector_instance_id, needs_full_check FROM search_index_dirty ORDER BY connector_instance_id").all();
-    assert.deepEqual(rows, [{ connector_instance_id: "old-clean", needs_full_check: 0 }, { connector_instance_id: "old-dirty", needs_full_check: 1 }]);
+    const rows = getDb()
+      .prepare("SELECT connector_instance_id, needs_full_check FROM search_index_dirty ORDER BY connector_instance_id")
+      .all();
+    assert.deepEqual(rows, [
+      { connector_instance_id: "old-clean", needs_full_check: 0 },
+      { connector_instance_id: "old-dirty", needs_full_check: 1 },
+    ]);
   } finally {
     closeDb();
   }
@@ -122,8 +151,13 @@ test("full-check debt survives an interrupted repair and database restart", asyn
     await registerConnector(baseManifest);
     await ingestRecord(target("cin_crash_gap_lex_a"), record("items", "k1", "original"), { deferIndexes: true });
     await runSearchIndexDirtyReconcileRound();
-    getDb().prepare("UPDATE lexical_search_index SET text = 'damaged' WHERE connector_instance_id = ?").run("cin_crash_gap_lex_a");
-    markSearchIndexDirtySqlite({ connectorId: "crash-gap-lex", connectorInstanceId: "cin_crash_gap_lex_a", stream: "items" }, new Date().toISOString());
+    getDb()
+      .prepare("UPDATE lexical_search_index SET text = 'damaged' WHERE connector_instance_id = ?")
+      .run("cin_crash_gap_lex_a");
+    markSearchIndexDirtySqlite(
+      { connectorId: "crash-gap-lex", connectorInstanceId: "cin_crash_gap_lex_a", stream: "items" },
+      new Date().toISOString()
+    );
     await ingestRecord(target("cin_crash_gap_lex_a"), record("items", "k2", "new"), { deferIndexes: true });
     let interrupted = false;
     __setLexicalBackfillPhaseHookForTest((phase) => {
@@ -137,13 +171,24 @@ test("full-check debt survives an interrupted repair and database restart", asyn
     __setLexicalBackfillPhaseHookForTest(null);
     closeDb();
     initDb(dbPath);
-    const debt = getDb().prepare("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = ?").get<{ needs_full_check: number }>("cin_crash_gap_lex_a");
+    const debt = getDb()
+      .prepare("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = ?")
+      .get<{ needs_full_check: number }>("cin_crash_gap_lex_a");
     assert.equal(debt?.needs_full_check, 1);
-    getDb().prepare("UPDATE search_index_dirty SET next_attempt_at = NULL WHERE connector_instance_id = ?").run("cin_crash_gap_lex_a");
+    getDb()
+      .prepare("UPDATE search_index_dirty SET next_attempt_at = NULL WHERE connector_instance_id = ?")
+      .run("cin_crash_gap_lex_a");
     assert.equal((await runSearchIndexDirtyReconcileRound()).succeeded, 1);
-    const row = getDb().prepare("SELECT text FROM lexical_search_index WHERE connector_instance_id = ? AND record_key = 'k1'").get<{ text: string }>("cin_crash_gap_lex_a");
+    const row = getDb()
+      .prepare("SELECT text FROM lexical_search_index WHERE connector_instance_id = ? AND record_key = 'k1'")
+      .get<{ text: string }>("cin_crash_gap_lex_a");
     assert.equal(row?.text, "original");
-    assert.equal(getDb().prepare("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = ?").get<{ needs_full_check: number }>("cin_crash_gap_lex_a")?.needs_full_check, 0);
+    assert.equal(
+      getDb()
+        .prepare("SELECT needs_full_check FROM search_index_dirty WHERE connector_instance_id = ?")
+        .get<{ needs_full_check: number }>("cin_crash_gap_lex_a")?.needs_full_check,
+      0
+    );
   } finally {
     __setLexicalBackfillPhaseHookForTest(null);
     closeDb();
