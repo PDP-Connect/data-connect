@@ -75,6 +75,18 @@ step() { echo "setup-ci-env: $*"; }
 die() { echo "setup-ci-env: ERROR: $*" >&2; exit 1; }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+# `npm ci` deletes and rewrites node_modules. In the main clone, or in a folder
+# whose node_modules is a symlink into another checkout, that rewrites an install
+# other worktrees share. Only a helper's own worktree or a container is safe.
+if [[ -d "${repo_root}/.git" ]]; then
+  die "${repo_root} is a main clone, and its node_modules is shared by the worktrees made from it, so running here would rewrite a shared install; run this in your own worktree (git worktree add) or in a container"
+fi
+if [[ "${skip_install}" -eq 0 ]]; then
+  linked="$(find "${repo_root}" -name node_modules -type l -not -path '*/node_modules/*' -print -quit)"
+  [[ -z "${linked}" ]] || die "${linked} is a symlink to another checkout's install, so npm ci would rewrite a shared install; remove the symlink (unlink) and run again, or pass --skip-install"
+fi
+
 workflow="${repo_root}/.github/workflows/reference-implementation.yml"
 [[ -f "${workflow}" ]] || die "missing ${workflow}"
 
