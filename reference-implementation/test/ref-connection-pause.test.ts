@@ -459,7 +459,7 @@ test("owner-session search-index controls target only an owned existing dirty sc
     assert.equal(parkedRow.next_attempt_at, "2099-01-01T00:00:00.000Z", "park preserves prior failure evidence");
 
     const foreign = await postSearchIndexControl(asUrl, foreignKey.connectorInstanceId, key.stream, "rearm", cookie);
-    assert.equal(foreign.status, 403, "cross-owner control must be rejected");
+    assert.equal(foreign.status, 404, "cross-owner control must be rejected like an unknown connection");
     const missing = await postSearchIndexControl(asUrl, key.connectorInstanceId, "missing stream/1", "rearm", cookie);
     assert.equal(missing.status, 404, "a missing scope must not be manufactured");
     markSearchIndexDirtySqlite({ ...key, stream: "clean stream/1" }, NOW);
