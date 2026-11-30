@@ -18,6 +18,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   listTraces: async () => list(), listPendingApprovals: async () => list(),
   listExploreTimeline: async (options: { limit: number }) => {
     timelineCalls++; assert.equal(options.limit, 8);
+    if (blocked === "records") await gate;
     if (timelineFails) throw new Error("timeline unavailable");
     return { data: [{ record_id: "record-1" }], has_more: false };
   },
@@ -31,7 +32,7 @@ mock.module(new URL("./history/server-day.ts", import.meta.url).href, { exports:
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example" } });
 mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, dataSourceError: false, appError: false, summaryError: false }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
-  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; assert.equal(sources[0]?.connection_id, "account-1"); return [{ recordId: "record-1" }]; },
+  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return [{ recordId: "record-1" }]; },
 } });
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records, recordsFailed }: { records: unknown[]; recordsFailed: boolean }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
@@ -77,3 +78,27 @@ test("a failed newest-records read keeps the existing unavailable result", async
     assert.match(html, /data-failed="true"/);
   } finally { timelineFails = false; }
 });
+
+for (const delayed of ["records", "presentation"]) {
+test(`pending ${delayed} cannot hold independent Home sections past 1.5 seconds`, async () => {
+  const { default: Page } = await page;
+  blocked = delayed; timelineCalls = 0; presentations = 0; timelineFails = false;
+  let release!: () => void;
+  gate = new Promise<void>(resolve => { release = resolve; });
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let settled = false;
+  const pending = Page({ searchParams: Promise.resolve({}) });
+  const completed = pending.then(value => { settled = true; return value; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    mock.timers.tick(1500);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, true, "a pending record request must not hold the rest of Home");
+    const result = await completed;
+    assert.match(renderToStaticMarkup(result), /data-failed="true"/);
+    assert.match(renderToStaticMarkup(result), /data-records="0"/);
+    release(); await new Promise(resolve => setImmediate(resolve));
+    assert.match(renderToStaticMarkup(result), /data-failed="true"/);
+  } finally { release(); await completed; await new Promise(resolve => setImmediate(resolve)); mock.timers.reset(); blocked = ""; }
+});
+}

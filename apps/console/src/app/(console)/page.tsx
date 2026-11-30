@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { ServerReadTimeoutError } from "./lib/server-read.ts";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
@@ -149,6 +150,14 @@ function stripScheme(url: string): string {
   return url.replace(/^https?:\/\//, "");
 }
 
+function withinHomeRecordsDeadline<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ServerReadTimeoutError("Newest records did not answer within 1500 ms.")), 1500);
+  });
+  return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
+}
+
 export default async function DashboardPage({
   searchParams,
 }: {
@@ -165,7 +174,13 @@ export default async function DashboardPage({
     }
     return { inputs: await loadHomeInputs(params), notice: undefined };
   })();
-  const [{ inputs, notice }, offset, origin, cookieStore, timeline] = await Promise.all([
+  const recordsRead = demo ? Promise.resolve({ value: [], issue: null }) : safeRead("recent_records", () => withinHomeRecordsDeadline((async () => {
+    const [page, { inputs }] = await Promise.all([
+      liveDashboardDataSource.listExploreTimeline({ limit: 8 }), contextRead,
+    ]);
+    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
+  })()), []);
+  const [{ inputs, notice }, offset, origin, cookieStore, records] = await Promise.all([
     contextRead,
     readPersonOffset(),
     (async () => {
@@ -177,9 +192,7 @@ export default async function DashboardPage({
       }
     })(),
     cookies(),
-    demo ? Promise.resolve({ value: null, issue: null }) : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>(
-      "recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: 8 }), null,
-    ),
+    recordsRead,
   ]);
   const data = buildHomeViewModel({...inputs,offset});
   const host = stripScheme(origin);
@@ -190,10 +203,7 @@ export default async function DashboardPage({
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recordsPage = timeline.value;
-  const recent = setup || demo ? { value: [], issue: null }
-    : recordsPage === null ? { value: [], issue: timeline.issue }
-      : await safeRead("recent_records", () => presentTimelineRecords(recordsPage.data, inputs.sourcePage.sources, liveDashboardDataSource), []);
+  const recent = setup || demo ? { value: [], issue: null } : records;
   return (
     <RecordroomShellWithPalette host={host}>
       {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
