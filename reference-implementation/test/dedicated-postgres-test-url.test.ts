@@ -57,7 +57,8 @@ test("PostgreSQL test address set but rejected: it throws and names the rule it 
 
 test("PostgreSQL test address not set: null, so the PostgreSQL tests skip", () => {
   assert.equal(dedicatedPostgresTestUrl(undefined), null);
-  assert.equal(dedicatedPostgresTestUrl(""), null);
+  assert.throws(() => dedicatedPostgresTestUrl(""), /PDPP_TEST_POSTGRES_URL is set.*address is blank/);
+  assert.throws(() => dedicatedPostgresTestUrl("  "), /address is blank/);
 });
 
 // The three cases as a PostgreSQL test file meets them: the file loads the
