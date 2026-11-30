@@ -48,6 +48,7 @@ export interface ServerInputs {
   embeddingWarmStatus?: NonNullable<DeploymentDiagnostics["semantic"]["backend"]["warm_status"]> | null;
   ownerPasswordProvenance: "absent" | "present" | "redacted";
   referenceOriginConfigured: string | null;
+  vectorIndexHealth?: DeploymentDiagnostics["semantic"]["index"]["health"];
   vectorIndexKind: DeploymentDiagnostics["semantic"]["index"]["kind"];
   vectorIndexState: DeploymentDiagnostics["semantic"]["index"]["state"];
 }
@@ -86,6 +87,7 @@ export function extractReadinessInputs(report: DeploymentDiagnostics): ServerInp
     embeddingWarmStatus: report.semantic.backend.warm_status ?? null,
     ownerPasswordProvenance: owner?.provenance ?? "absent",
     referenceOriginConfigured: origin?.provenance === "present" ? origin.value : null,
+    vectorIndexHealth: report.semantic.index.health ?? null,
     vectorIndexKind: report.semantic.index.kind,
     vectorIndexState: report.semantic.index.state,
   };
