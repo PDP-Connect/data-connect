@@ -45,7 +45,6 @@ export function RecordSheet({
 	onClose: () => void;
 	record: RecordRef;
 }) {
-	const { line, title } = recordRowText(record);
 	const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
 	const panel = useRef<HTMLElement>(null);
 	const closeButton = useRef<HTMLButtonElement>(null);
@@ -61,6 +60,11 @@ export function RecordSheet({
 		});
 		return () => controller.abort();
 	}, [harness, record]);
+
+	const { line, title } = recordRowText(
+		record,
+		loaded.status === "ok" ? loaded.view.displayAt : null,
+	);
 
 	useEffect(() => {
 		closeButton.current?.focus();

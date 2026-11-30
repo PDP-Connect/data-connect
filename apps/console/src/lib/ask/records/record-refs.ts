@@ -30,7 +30,8 @@ export interface RecordRef {
 }
 
 const MAX_DEPTH = 4;
-const DATE_FIELDS = [
+/** Fields a result or a fetched record may carry its time in, best first. */
+export const RECORD_DATE_FIELDS = [
 	"display_at",
 	"emitted_at",
 	"timestamp",
@@ -105,7 +106,7 @@ function toRef(object: Record<string, unknown>): RecordRef | null {
 		connectionId,
 		connectorId,
 		displayAt:
-			DATE_FIELDS.map((field) => text(object[field]) ?? text(data[field])).find(
+			RECORD_DATE_FIELDS.map((field) => text(object[field]) ?? text(data[field])).find(
 				Boolean,
 			) ?? null,
 		href: `/explore?${params.toString()}`,

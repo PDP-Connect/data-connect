@@ -13,7 +13,7 @@ export default async function AskPage() {
 	await verifyDashboardSession("/chat");
 	return (
 		<RecordroomShellWithPalette host="this server">
-			<ListPage title="Chat" wide>
+			<ListPage fill title="Chat">
 				<AskLazy />
 			</ListPage>
 		</RecordroomShellWithPalette>

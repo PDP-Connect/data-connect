@@ -52,6 +52,8 @@ type FrameProps = {
   id?: string;
   /** The page takes the shell's full width (Explore's rail and feed); every other part is the same. */
   wide?: boolean;
+  /** The body takes the rest of the window's height and the page does not scroll (Chat: the thread scrolls above its message box). */
+  fill?: boolean;
   children?: ReactNode;
 };
 
@@ -70,9 +72,9 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, technical, technicalFold, id, wide, fill, children }: FrameProps) {
   return (
-    <div className="rr-g-page" data-page-kind={kind} data-wide={wide ? "" : undefined} id={id}>
+    <div className="rr-g-page" data-page-kind={kind} data-fill={fill ? "" : undefined} data-wide={wide ? "" : undefined} id={id}>
       <header className="rr-g-page__head">
         {trail?.length ? <Trail items={trail} /> : null}
         <div className="rr-g-page__title-row">

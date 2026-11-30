@@ -374,6 +374,11 @@ test("a model that is not on the device waits for the person: the first question
 	assert.match(ui.text(), /Download for answers on this device · 1\.0 GB/);
 	assert.match(ui.text(), /Searches go to your DataConnect/);
 	assert.deepEqual(rig?.calls, [], "nothing was downloaded or loaded");
+	assert.doesNotMatch(ui.text(), /Working/);
+	const labels = [...ui.container.querySelectorAll("button")].map((b) => b.textContent);
+	assert.ok(!labels.includes("Stop"), "nothing is being worked out yet");
+	const send = [...ui.container.querySelectorAll("button")].find((b) => b.textContent === "Send");
+	assert.equal(send?.disabled, true, "Send waits for the choice");
 	await ui.unmount();
 });
 

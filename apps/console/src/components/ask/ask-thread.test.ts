@@ -177,7 +177,7 @@ test("an empty thread says chats are not saved; sending removes it", async () =>
 	const ui = await mount([{ text: ["Hello."] }]);
 	assert.match(ui.text(), /Chats aren't saved\./);
 	assert.match(ui.text(), /Experimental/);
-	assert.doesNotMatch(ui.text(), /Chat is new and can be wrong/);
+	assert.match(ui.text(), /Chat is new and can be wrong\./);
 	await ui.type("hi");
 	await ui.click("Send");
 	await ui.settle();
@@ -186,12 +186,12 @@ test("an empty thread says chats are not saved; sending removes it", async () =>
 	await ui.unmount();
 });
 
-test("the caution sits above the first answer only, once", async () => {
+test("the caution sits once at the top of the thread, before the first question", async () => {
 	const ui = await mount([{ text: ["One."] }, { text: ["Two."] }]);
-	await ui.type("a");
+	await ui.type("first question");
 	await ui.click("Send");
 	await ui.settle();
-	await ui.type("b");
+	await ui.type("second question");
 	await ui.click("Send");
 	await ui.settle();
 	assert.match(ui.text(), /One\./);
@@ -200,8 +200,31 @@ test("the caution sits above the first answer only, once", async () => {
 	const text = ui.text();
 	assert.ok(
 		text.indexOf("Chat is new and can be wrong. Check the records under each answer.") <
-			text.indexOf("One."),
+			text.indexOf("first question"),
 	);
+	await ui.unmount();
+});
+
+test("what the model writes before a tool call is in the steps, not in the answer", async () => {
+	const ui = await mount([
+		{
+			calls: [{ arguments: { q: "filters" }, name: "search" }],
+			text: ["Searching your records."],
+		},
+		{ text: ["You bought two things."] },
+	]);
+	await ui.type("Which coffee filters did I buy?");
+	await ui.click("Send");
+	await ui.settle(150);
+	const steps = ui.container.querySelector("[data-ask-steps]");
+	assert.match(steps?.textContent ?? "", /Searching your records\./);
+	const answer = ui.container.querySelector("[data-ask-answer]");
+	const outside = [...(answer?.children ?? [])]
+		.filter((child) => child !== steps)
+		.map((child) => child.textContent)
+		.join(" ");
+	assert.match(outside, /You bought two things\./);
+	assert.doesNotMatch(outside, /Searching your records\./);
 	await ui.unmount();
 });
 
@@ -233,6 +256,7 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	];
 	assert.equal(rows.length, 2);
 	assert.match(rows[0]?.textContent ?? "", /Melitta filters/);
+	assert.match(rows[0]?.textContent ?? "", /Amazon · Orders$/, "source and kind, no date");
 	assert.equal(ui.container.querySelectorAll("a").length, 0);
 	const details =
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";

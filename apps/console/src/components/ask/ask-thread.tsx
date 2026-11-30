@@ -34,6 +34,7 @@ import { useKeyboardInset } from "./use-keyboard-inset.ts";
  */
 export function AskThread({
 	aboveComposer,
+	awaitingDownload,
 	blocked,
 	harness,
 	headerAction,
@@ -42,6 +43,8 @@ export function AskThread({
 }: {
 	/** Shown directly above the composer: the model download prompt and its progress. */
 	aboveComposer?: ReactNode;
+	/** The question is waiting for the person to choose Download or Not now: nothing is being worked out yet, so no "Working…" and no Stop. */
+	awaitingDownload?: boolean;
 	/** Why Ask cannot take a question right now. The composer is disabled and this shows on the empty thread. */
 	blocked?: ReactNode;
 	harness: AskHarness;
@@ -58,12 +61,13 @@ export function AskThread({
 	return (
 		<AssistantRuntimeProvider runtime={runtime}>
 			<div
-				className="mx-auto flex h-full min-h-0 w-full max-w-[900px] flex-col px-4 pt-3 md:px-8 md:pt-6"
+				className="flex h-full min-h-0 w-full flex-col"
 				data-ask-thread=""
 				style={{ paddingBottom: inset }}
 			>
 				<ThreadBody
 					aboveComposer={aboveComposer}
+					awaitingDownload={Boolean(awaitingDownload)}
 					blocked={blocked}
 					harness={harness}
 					headerAction={headerAction}
@@ -77,6 +81,7 @@ export function AskThread({
 
 function ThreadBody({
 	aboveComposer,
+	awaitingDownload,
 	blocked,
 	harness,
 	headerAction,
@@ -84,6 +89,7 @@ function ThreadBody({
 	panel,
 }: {
 	aboveComposer: ReactNode;
+	awaitingDownload: boolean;
 	blocked: ReactNode;
 	harness: AskHarness;
 	headerAction: ReactNode;
@@ -135,11 +141,15 @@ function ThreadBody({
 	const messageComponents = useMemo(
 		() => ({
 			AssistantMessage: () => (
-				<AssistantMessage harness={harness} onDownload={onDownload} />
+				<AssistantMessage
+					awaitingDownload={awaitingDownload}
+					harness={harness}
+					onDownload={onDownload}
+				/>
 			),
 			UserMessage,
 		}),
-		[harness, onDownload],
+		[awaitingDownload, harness, onDownload],
 	);
 
 	return (
@@ -168,9 +178,15 @@ function ThreadBody({
 				className={`flex min-h-0 flex-1 flex-col ${panel ? "hidden" : ""}`}
 			>
 				<ThreadPrimitive.Viewport
-					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1 pb-4"
+					className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
 					autoScroll
 				>
+					<p
+						className="mb-4 text-muted-foreground text-sm"
+						data-ask-caution=""
+					>
+						Chat is new and can be wrong. Check the records under each answer.
+					</p>
 					<ThreadPrimitive.Empty>
 						<div
 							className="space-y-2 pt-12 text-muted-foreground text-sm"
@@ -189,7 +205,7 @@ function ThreadBody({
 					/>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}
-				<Composer disabled={Boolean(blocked)} />
+				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} />
 			</ThreadPrimitive.Root>
 			{open ? (
 				<RecordSheet
@@ -213,9 +229,11 @@ function UserMessage() {
 }
 
 function AssistantMessage({
+	awaitingDownload,
 	harness,
 	onDownload,
 }: {
+	awaitingDownload: boolean;
 	harness: AskHarness;
 	onDownload: (() => Promise<boolean>) | undefined;
 }) {
@@ -230,7 +248,6 @@ function AssistantMessage({
 		() => harness.exchanges.find((e) => e.id === exchangeId),
 		() => undefined,
 	);
-	const first = exchange !== undefined && harness.exchanges[0]?.id === exchange.id;
 	const resend = (question: string) =>
 		aui.thread().append({
 			content: [{ text: question, type: "text" }],
@@ -238,13 +255,9 @@ function AssistantMessage({
 		});
 	return (
 		<MessagePrimitive.Root className="mb-6" data-ask-answer="">
-			{first ? (
-				<p className="mb-3 text-muted-foreground text-sm" data-ask-caution="">
-					Chat is new and can be wrong. Check the records under each answer.
-				</p>
-			) : null}
 			{exchange ? (
 				<ExchangeView
+					awaitingDownload={awaitingDownload}
 					exchange={exchange}
 					onDownload={
 						onDownload
@@ -264,11 +277,13 @@ function AssistantMessage({
 }
 
 function ExchangeView({
+	awaitingDownload,
 	exchange,
 	onDownload,
 	onMark,
 	onRetry,
 }: {
+	awaitingDownload: boolean;
 	exchange: Exchange;
 	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
@@ -278,12 +293,16 @@ function ExchangeView({
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
 	);
 	const records = recordsFromSteps(steps);
+	// What the model wrote before its last tool call ("Searching your records.") is part of the steps; the answer is what follows them.
+	const lastStep = exchange.parts.findLastIndex((part) => part.type === "tool");
+	const lead = exchange.parts.slice(0, lastStep + 1);
+	const answer = exchange.parts.slice(lastStep + 1);
 	const running = exchange.status === "running";
 	const words = notice(exchange, records.length > 0);
 	return (
 		<>
-			{steps.length > 0 ? <StepsView running={running} steps={steps} /> : null}
-			{exchange.parts.map((part, index) =>
+			{steps.length > 0 ? <StepsView parts={lead} running={running} /> : null}
+			{answer.map((part, index) =>
 				part.type === "text" ? (
 					<AnswerMarkdown
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
@@ -292,7 +311,7 @@ function ExchangeView({
 					/>
 				) : null,
 			)}
-			{running && exchange.parts.length === 0 ? (
+			{running && exchange.parts.length === 0 && !awaitingDownload ? (
 				<p className="text-muted-foreground text-sm">Working…</p>
 			) : null}
 			{words ? (
@@ -347,7 +366,16 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	}
 }
 
-function Composer({ disabled }: { disabled: boolean }) {
+const SEND_BUTTON =
+	"min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground text-sm";
+
+function Composer({
+	awaiting,
+	disabled,
+}: {
+	awaiting: boolean;
+	disabled: boolean;
+}) {
 	return (
 		<ComposerPrimitive.Root className="flex shrink-0 items-stretch gap-2 border-border border-t bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
 			<ComposerPrimitive.Input
@@ -358,16 +386,30 @@ function Composer({ disabled }: { disabled: boolean }) {
 				placeholder="Message"
 				rows={1}
 			/>
-			<AuiIf condition={(s) => s.thread.isRunning}>
-				<ComposerPrimitive.Cancel className="min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground text-sm">
-					Stop
-				</ComposerPrimitive.Cancel>
-			</AuiIf>
-			<AuiIf condition={(s) => !s.thread.isRunning}>
-				<ComposerPrimitive.Send className="min-h-11 min-w-[68px] rounded-md bg-primary px-4 font-medium text-primary-foreground text-sm disabled:opacity-50">
+			{awaiting ? (
+				<button
+					className={`${SEND_BUTTON} disabled:opacity-50`}
+					disabled
+					type="button"
+				>
 					Send
-				</ComposerPrimitive.Send>
-			</AuiIf>
+				</button>
+			) : (
+				<>
+					<AuiIf condition={(s) => s.thread.isRunning}>
+						<ComposerPrimitive.Cancel className={SEND_BUTTON}>
+							Stop
+						</ComposerPrimitive.Cancel>
+					</AuiIf>
+					<AuiIf condition={(s) => !s.thread.isRunning}>
+						<ComposerPrimitive.Send
+							className={`${SEND_BUTTON} disabled:opacity-50`}
+						>
+							Send
+						</ComposerPrimitive.Send>
+					</AuiIf>
+				</>
+			)}
 		</ComposerPrimitive.Root>
 	);
 }

@@ -3,7 +3,7 @@
 
 import { formatRecordFieldValue } from "@pdpp/display";
 import type { AskHarness } from "../harness/harness.ts";
-import type { RecordRef } from "./record-refs.ts";
+import { RECORD_DATE_FIELDS, type RecordRef } from "./record-refs.ts";
 
 /**
  * Reads one record for the record sheet, through the harness's guarded read
@@ -13,6 +13,8 @@ import type { RecordRef } from "./record-refs.ts";
 export interface RecordView {
 	/** The readable fields by name, for Explore's record body to label and lay out. */
 	data: Record<string, string>;
+	/** The record's own time as the server wrote it (ISO), when `fetch` returned one. */
+	displayAt: string | null;
 	/** Set when a value was cut to fit the cap, saying how much is shown. */
 	note: string | null;
 }
@@ -89,7 +91,7 @@ export function buildRecordView(structured: unknown, limit: number): RecordView 
 	if (metadata) {
 		addFields(data, metadata);
 	}
-	return capFields(data, limit);
+	return capFields(data, limit, recordTime(parsed, metadata));
 }
 
 function addFields(into: Record<string, string>, source: Record<string, unknown>) {
@@ -140,10 +142,29 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-function capFields(data: Record<string, string>, limit: number): RecordView {
+/** The first time-like field the record or its metadata carries. */
+function recordTime(
+	...sources: (Record<string, unknown> | null)[]
+): string | null {
+	for (const source of sources) {
+		for (const field of RECORD_DATE_FIELDS) {
+			const value = source?.[field];
+			if (typeof value === "string" && value.length > 0) {
+				return value;
+			}
+		}
+	}
+	return null;
+}
+
+function capFields(
+	data: Record<string, string>,
+	limit: number,
+	displayAt: string | null,
+): RecordView {
 	const total = Object.values(data).reduce((sum, v) => sum + v.length, 0);
 	if (total <= limit) {
-		return { data, note: null };
+		return { data, displayAt, note: null };
 	}
 	const kept: Record<string, string> = {};
 	let remaining = limit;
@@ -166,6 +187,7 @@ function capFields(data: Record<string, string>, limit: number): RecordView {
 	}
 	return {
 		data: kept,
+		displayAt,
 		note: `Shortened: ${limit} of ${total} characters shown. Open in Explore to see all of it.`,
 	};
 }

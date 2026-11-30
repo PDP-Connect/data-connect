@@ -94,6 +94,7 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 					waiting={waiting}
 				/>
 			}
+			awaitingDownload={waiting}
 			blocked={accessEnded ? <AccessEnded /> : undefined}
 			harness={harness}
 			headerAction={

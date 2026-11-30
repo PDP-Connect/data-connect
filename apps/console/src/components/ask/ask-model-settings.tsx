@@ -6,7 +6,7 @@ import type {
 	EngineModelProvider,
 	ModelStatus,
 } from "../../lib/ask/engine/index.ts";
-import { isCustom } from "../../lib/ask/engine/models.ts";
+import { isCustom, type ModelEntry } from "../../lib/ask/engine/models.ts";
 
 const VERDICT_WORDS = {
 	"may-be-slow": "May be slow here",
@@ -60,41 +60,34 @@ export function AskModelSettings({
 				here; nothing is sent to a model provider.
 			</p>
 
-			<fieldset className="space-y-2">
-				<legend className="font-medium">Model</legend>
-				{snap.entries.map((e) => (
-					<label
-						className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2"
-						key={e.id}
-					>
-						<input
-							checked={e.id === entry.id}
-							className="mt-1 size-4"
-							disabled={working}
-							name="ask-model"
-							onChange={() => provider.select(e.id)}
-							type="radio"
-						/>
-						<span className="min-w-0 flex-1">
-							<span className="block">
-								{e.label}{" "}
-								<span className="text-muted-foreground">
-									({gb(e.sizeBytes)})
-								</span>
-								{!e.sha256 ? (
-									<span className="ml-2 text-xs">unverified</span>
-								) : null}
+			{snap.entries.length === 1 ? (
+				<div data-ask-model="">
+					<p className="font-medium">Model</p>
+					<ModelFacts entry={entry} />
+				</div>
+			) : (
+				<fieldset className="space-y-2">
+					<legend className="font-medium">Model</legend>
+					{snap.entries.map((e) => (
+						<label
+							className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2"
+							key={e.id}
+						>
+							<input
+								checked={e.id === entry.id}
+								className="mt-1 size-4"
+								disabled={working}
+								name="ask-model"
+								onChange={() => provider.select(e.id)}
+								type="radio"
+							/>
+							<span className="min-w-0 flex-1">
+								<ModelFacts entry={e} />
 							</span>
-							<span className="block text-muted-foreground text-xs">
-								{e.description}
-							</span>
-							<span className="block text-muted-foreground text-xs">
-								{source(e.engineModel)} · {e.weightsFile}
-							</span>
-						</span>
-					</label>
-				))}
-			</fieldset>
+						</label>
+					))}
+				</fieldset>
+			)}
 
 			<StatusBlock
 				entryId={entry.id}
@@ -235,6 +228,25 @@ export function AskModelSettings({
 				</p>
 			) : null}
 		</section>
+	);
+}
+
+/** A model's name and size, what it is, and where its file comes from. */
+function ModelFacts({ entry }: { entry: ModelEntry }) {
+	return (
+		<>
+			<span className="block">
+				{entry.label}{" "}
+				<span className="text-muted-foreground">({gb(entry.sizeBytes)})</span>
+				{entry.sha256 ? null : <span className="ml-2 text-xs">unverified</span>}
+			</span>
+			<span className="block text-muted-foreground text-xs">
+				{entry.description}
+			</span>
+			<span className="block text-muted-foreground text-xs">
+				{source(entry.engineModel)} · {entry.weightsFile}
+			</span>
+		</>
 	);
 }
 
@@ -416,6 +428,11 @@ function CustomModelForm({ provider }: { provider: EngineModelProvider }) {
 				<label className="block space-y-1">
 					<span className="block text-xs">
 						Address of a .gguf file (https only)
+					</span>
+					<span className="block text-muted-foreground text-xs">
+						Works with LFM2, LFM3 and Qwen 3.5 family files, with the tokenizer
+						files in the same folder as the .gguf file. Other kinds of model do
+						not load.
 					</span>
 					<input
 						className="min-h-11 w-full rounded-md border border-border bg-background px-2"

@@ -112,3 +112,12 @@ test("a model without a checksum is labelled unverified; every control is at lea
 	assert.match(html, /Not checked against a published checksum/);
 	assert.doesNotMatch(html, /<button(?![^>]*min-h-11)/);
 });
+
+test("one model shows its name and size, not a list; the address box says which files work", () => {
+	const html = render(provider({ kind: "absent" }));
+	assert.doesNotMatch(html, /type="radio" [^>]*name="ask-model"/);
+	assert.match(html, /Liquid LFM3 1\.7B/);
+	assert.match(html, /1\.05 GB/);
+	assert.match(html, /LFM2, LFM3 and Qwen 3\.5 family files/);
+	assert.match(html, /tokenizer\s+files in the same folder/);
+});

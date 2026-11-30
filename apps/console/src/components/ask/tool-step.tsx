@@ -1,28 +1,47 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ToolStep } from "../../lib/ask/harness/exchange.ts";
+import type {
+	ExchangePart,
+	ToolStep,
+} from "../../lib/ask/harness/exchange.ts";
 
-/** An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s". Tap to see each step. */
+/**
+ * An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s".
+ * Tap to see each step, and what the model wrote between them.
+ */
 export function StepsView({
+	parts,
 	running,
-	steps,
 }: {
+	parts: readonly ExchangePart[];
 	running: boolean;
-	steps: readonly ToolStep[];
 }) {
+	const steps = parts.filter(
+		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
+	);
 	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
 	return (
-		<details className="my-2" data-ask-steps="">
-			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground text-sm">
+		<details className="my-2 text-sm" data-ask-steps="">
+			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
 				{running
 					? `Looking in your records · ${count}`
 					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
-			{steps.map((step) => (
-				<ToolStepView key={step.id} step={step} />
-			))}
+			{parts.map((part, index) =>
+				part.type === "tool" ? (
+					<ToolStepView key={part.id} step={part} />
+				) : (
+					<p
+						className="my-2 text-muted-foreground"
+						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
+						key={`t${index}`}
+					>
+						{part.text}
+					</p>
+				),
+			)}
 		</details>
 	);
 }

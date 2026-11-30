@@ -56,6 +56,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			qty: "2",
 			tags: "a, b",
 		},
+		displayAt: "2026-11-29T21:31:28.455Z",
 		note: null,
 	});
 });
