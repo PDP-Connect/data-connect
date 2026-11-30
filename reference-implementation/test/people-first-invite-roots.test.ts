@@ -153,6 +153,53 @@ for (const [noun, stray] of Object.entries(STRAYS)) {
 	);
 }
 
+async function deviceApprovalWithNoSubject(status: string) {
+	const people = createPeopleStore();
+	const admin = await people.adoptInstallOwner("owner_local");
+	await exec(
+		`INSERT INTO owner_device_auth(device_code, user_code, client_id, status, subject_id, created_at, expires_at)
+     VALUES('code', 'USER-CODE', 'pdpp_cli', ?, NULL, '2026-01-01', '2026-01-02')`,
+		[status],
+	);
+	const outcome = await runFirstInviteCheck(people, admin, "ada");
+	assert.ok(outcome.kind === "ok" && outcome.ownership);
+	return { outcome, people };
+}
+
+eachBackend(
+	"a device approval nobody has answered yet has no owner and does not stop inviting",
+	async () => {
+		const { outcome } = await deviceApprovalWithNoSubject("pending");
+		assert.equal(outcome.kind === "ok" && outcome.ownership?.passed, true);
+	},
+);
+
+eachBackend(
+	"an answered device approval with no subject counts as unowned and keeps inviting off",
+	async () => {
+		const { outcome, people } = await deviceApprovalWithNoSubject("approved");
+		assert.ok(outcome.kind === "ok" && outcome.ownership);
+		assert.equal(outcome.ownership.passed, false);
+		assert.equal(outcome.ownership.unowned["device approvals"], 1);
+		assert.equal(await people.readInvitingAllowedAt(), null);
+	},
+);
+
+eachBackend(
+	"an app registration nobody has used (no issuer) does not stop inviting",
+	async () => {
+		const people = createPeopleStore();
+		const admin = await people.adoptInstallOwner("owner_local");
+		await exec(
+			`INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
+       VALUES('unused-client', 'dynamic', 'none', '{"client_name":"unused"}', '2026-01-01', '2026-01-01')`,
+		);
+		const outcome = await runFirstInviteCheck(people, admin, "ada");
+		assert.ok(outcome.kind === "ok" && outcome.ownership);
+		assert.equal(outcome.ownership.passed, true);
+	},
+);
+
 eachBackend(
 	"two requests with different names cannot overwrite each other: one wins, the other is told the name is fixed",
 	async () => {

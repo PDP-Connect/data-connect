@@ -97,6 +97,9 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
     async createSession(record, expectedCredentialRevision): Promise<boolean> {
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
+          // A session is only ever minted for a person who exists and is not removed.
+          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL", [record.sub]);
+          if (person.rows.length === 0) return false;
           if (expectedCredentialRevision !== undefined) {
             await lockOwnerPasswordVerifierRevision(client);
             const row = (
@@ -121,6 +124,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       }
       return getDb()
         .transaction(() => {
+          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL").get(record.sub)) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
               .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL")

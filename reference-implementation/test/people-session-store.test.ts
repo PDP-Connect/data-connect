@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the owner-session store refuses on its own, whatever the caller checked
+ * What the stores refuse on their own, whatever the caller checked
  * first: using a session never revives one that ended, and a removed person
- * gets neither a new session nor a longer old one. Runs on both backends.
+ * gets neither a new session nor a longer old one, and cannot change their password with an old recovery code. Runs on both backends.
  */
 
 import assert from "node:assert/strict";
@@ -116,4 +116,55 @@ eachBackend("a removed person with a password gets no new session from a pairing
 		? (await postgresQuery<{ n: string }>("SELECT COUNT(*) AS n FROM owner_sessions WHERE id_hash = $1", ["b-gone"])).rows[0]
 		: getDb().prepare("SELECT COUNT(*) AS n FROM owner_sessions WHERE id_hash = ?").get<{ n: number }>("b-gone");
 	assert.equal(Number(rows?.n), 0, "no row was written");
+});
+
+eachBackend("a removed person's recovery code does not change their password", async () => {
+	const people = createPeopleStore();
+	await people.adoptInstallOwner("owner_local");
+	const original = await createOwnerPasswordVerifier("bea has her own password");
+	const bea = await people.createPerson({
+		isAdmin: false,
+		name: "B",
+		signInName: "bea",
+		subjectId: "owner_b",
+		verifier: original,
+	});
+	await people.setRecoveryCodeHash("owner_b", "code-hash-1");
+	const attempt = async () =>
+		people.recoverPassword({
+			newRecoveryCodeHash: "code-hash-2",
+			newVerifier: await createOwnerPasswordVerifier("a password chosen with the old code"),
+			personId: bea.personId,
+			recoveryCodeHash: "code-hash-1",
+		});
+	const passwordRevision = async () => {
+		const row = isPostgresStorageBackend()
+			? (await postgresQuery<{ verifier_json: string }>("SELECT verifier_json FROM people WHERE subject_id = $1", ["owner_b"])).rows[0]
+			: getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get<{ verifier_json: string }>("owner_b");
+		assert.ok(row);
+		return ownerPasswordVerifierRevision(row.verifier_json);
+	};
+	const before = await passwordRevision();
+
+	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [SIGNED_IN + 5, "owner_b"]);
+	assert.equal(await attempt(), false, "refused for a removed person");
+	assert.equal(await passwordRevision(), before, "the password is unchanged");
+
+	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_b"]);
+	assert.equal(await attempt(), true, "the same code still works for an active person: the code was not spent");
+	assert.notEqual(await passwordRevision(), before);
+});
+
+eachBackend("a session is never minted for a subject that is not an active person, whatever the caller passed", async () => {
+	const people = createPeopleStore();
+	await people.adoptInstallOwner("owner_local");
+	const store = getOwnerSessionStore();
+	assert.equal(await store.createSession(sessionFor("nobody_here", "ghost")), false, "unknown subject");
+	await sql("UPDATE people SET removed_at = ? WHERE subject_id = ?", [SIGNED_IN + 5, "owner_local"]);
+	assert.equal(await store.createSession(sessionFor("owner_local", "removed")), false, "removed person");
+	await sql("UPDATE people SET removed_at = NULL WHERE subject_id = ?", ["owner_local"]);
+	assert.equal(await store.createSession(sessionFor("owner_local", "active")), true, "active person");
+	assert.equal(await store.readSession("ghost", SIGNED_IN), null);
+	assert.equal(await store.readSession("removed", SIGNED_IN), null);
+	assert.ok(await store.readSession("active", SIGNED_IN));
 });

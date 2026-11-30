@@ -396,3 +396,42 @@ eachBackend(
 		);
 	},
 );
+
+// An install that ran the first slice has its owner as a person but never wrote
+// down who adopted the install. Make that state by hand.
+async function forgetAdoption(): Promise<void> {
+	await exec("UPDATE people_install_state SET adopted_subject_id = NULL");
+	assert.equal(await createPeopleStore().readAdoptedSubject(), null);
+}
+
+eachBackend(
+	"an install from before adoption was recorded: the owner stays person #1 and the adoption is written down",
+	async () => {
+		await seedLegacyVerifier();
+		const people = createPeopleStore();
+		const owner = await people.adoptInstallOwner("owner_local");
+		await forgetAdoption();
+
+		const again = await people.adoptInstallOwner("owner_local");
+		assert.equal(again.personId, owner.personId, "same person, none added");
+		assert.equal(await people.count(), 1);
+		assert.equal(await people.readAdoptedSubject(), "owner_local");
+		assert.equal(again.hasVerifier, true, "their password is untouched");
+	},
+);
+
+eachBackend(
+	"an install from before adoption was recorded: a start under a subject that is not one of the people is refused",
+	async () => {
+		const people = createPeopleStore();
+		await people.adoptInstallOwner("owner_local");
+		await forgetAdoption();
+
+		await assert.rejects(
+			people.adoptInstallOwner("someone_else"),
+			InstallOwnerMismatchError,
+		);
+		assert.equal(await people.count(), 1, "no second admin was made");
+		assert.equal(await people.readAdoptedSubject(), null, "nothing was recorded");
+	},
+);
