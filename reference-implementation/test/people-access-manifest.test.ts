@@ -116,7 +116,7 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 262, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
@@ -124,9 +124,9 @@ const RED_BUDGET = { conflict: 0, known_red: 262, needs_decision: 0 };
  */
 const SETTLED_BUDGET = {
 	claimed_not_tested: 11,
-	green_guard: 35,
+	green_guard: 37,
 	not_applicable: 108,
-	refused: 98,
+	refused: 97,
 };
 
 /**
@@ -134,7 +134,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 25, "pending:S2": 126, "pending:S3": 62 };
+const READ_AUTHORITY_BUDGET = { function: 26, "pending:S2": 126, "pending:S3": 62 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -472,6 +472,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/connectors",
 		"AS GET /_ref/connectors/:connectorId",
 		"AS GET /_ref/connectors/:connectorId/schedule",
+		"AS GET /_ref/fleet-health",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
 		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge",
 		"AS POST /_ref/connections/:connectorInstanceId/reactivate",

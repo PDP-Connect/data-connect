@@ -22,7 +22,6 @@
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
 			"fn buildAsApp | ownerSubjectId : ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ mountRefRunCancel ( app , { cancelRun : async": 2,
-			"fn buildAsApp > fn getFleetHealthVerdict | ownerSubjectId = ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRecordRejections ( app , { createRequestConnectorInstanceStore , createRequestRecordRejectionStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretCredentialCapture ( app , { autoResumeSatisfiedActions : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionResume ( app , { canonicalConnectorKey , createTraceContext": 1,

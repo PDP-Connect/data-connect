@@ -49,7 +49,7 @@ import {
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
-import { ConnectorInstanceResolutionError } from "../stores/connector-instance-store.ts";
+import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -198,7 +198,7 @@ export interface MountRefConnectorsContext {
     routeId: string,
     options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
   ) => Promise<unknown | null> | unknown | null;
-  getFleetHealthVerdict: () => Promise<FleetHealthVerdict> | FleetHealthVerdict;
+  getFleetHealthVerdict: (ownerSubjectId: string) => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getRuntimeStatus: () => RefConnectorsRuntimeStatus;
   getSchedule: (connectorId: string, options: { connectorInstanceId?: string | null }) => Promise<unknown> | unknown;
   handleError: (res: unknown, err: unknown) => void;
@@ -335,14 +335,7 @@ async function resolveRefConnectionNamespace(
       ...(options.allowStatuses ? { allowStatuses: options.allowStatuses } : {}),
     });
   } catch (err) {
-    if (err instanceof ConnectorInstanceResolutionError && err.code === "connector_instance_owner_mismatch") {
-      throw new ConnectorInstanceResolutionError(
-        "connector_instance_not_found",
-        `Connector instance '${connectorInstanceId}' does not exist.`,
-        { connectorInstanceId }
-      );
-    }
-    throw err;
+    throw foreignConnectionAsUnknown(err, connectorInstanceId);
   }
 }
 
@@ -553,15 +546,20 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
   );
 }
 
-/** Owner-only fleet verdict; the console consumes this server composition. */
+/**
+ * Fleet verdict for the caller's own data sources; the console consumes this
+ * server composition. Every source name and count in it comes from the caller's
+ * own inventory and summaries; the only server-wide input is the runtime state.
+ */
 export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext): void {
   app.get(
     "/_ref/fleet-health",
     { contract: "refGetFleetHealth" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
-        res.json(await ctx.getFleetHealthVerdict());
+        res.json(await ctx.getFleetHealthVerdict(ownDataOwner(req)));
       } catch (err) {
         ctx.handleError(res, err);
       }

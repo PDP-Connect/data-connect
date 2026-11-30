@@ -366,11 +366,16 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/fleet-health": {
+			"class": "person",
 			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"reason": "The verdict is built from the caller's own sources and answers B with none of A's (probed). The one server-wide input is the runtime state, which names no source and gives no count.",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-fleet-health-owner.test.ts",
+				"name": "B's fleet verdict is built from B's own sources and holds nothing of A's"
+			}
 		},
 		"AS GET /_ref/grant-packages": {
 			"class": "person",
@@ -1580,7 +1585,7 @@
 		"RS GET /v1/owner/connections/:connectionId/diagnostics": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/owner/connector-install/catalog": {
 			"class": "admin",
@@ -1627,9 +1632,16 @@
 			}
 		},
 		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
+			"class": "person",
 			"evidence": "replayed",
-			"result": "refused",
-			"status": 404
+			"reason": "Answers the caller with the diagnostics of the caller's own connection for that connector, never A's (probed: none of A's objects appear in the answer).",
+			"result": "green_guard",
+			"status": 200,
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-owner-diagnostics-owner.test.ts",
+				"name": "a person reads the diagnostics of their own connector by connector id"
+			}
 		},
 		"RS GET /v1/owner/control": {
 			"evidence": "read",

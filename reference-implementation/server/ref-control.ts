@@ -9422,9 +9422,11 @@ export async function getConnectorDetail(
 // needs a per-connection health primitive" / "Connection-scoped vs owner-wide
 // boundary").
 //
-// It is correct-by-construction connection-scoped: it derives entirely from the
-// ONE `ConnectorSummary` whose `connector_instance_id` matches the addressed
-// `connection_id`. `listConnectorSummaries` already projects per-configured-
+// It is connection-scoped: it derives entirely from the ONE `ConnectorSummary`
+// whose `connector_instance_id` matches the addressed `connection_id`, looked up
+// among the connections of the `ownerSubjectId` the caller passes (the route has
+// already checked that person owns it; without one, the install owner's, which
+// is what a background caller reads). `listConnectorSummaries` already projects per-configured-
 // connection rows that carry no sibling-connection or device-exporter-subsystem
 // state, so selecting one row cannot leak another connection's diagnostics. This
 // is the structural distinction from `GET /_ref/device-exporters/diagnostics`,
@@ -9593,9 +9595,10 @@ function projectDiagnosticsSchedule(schedule: unknown): { enabled: boolean; inte
 
 export async function getOwnerConnectionDiagnostics(
   connectorInstanceId: string,
-  controller?: ControllerLike | null
+  controller?: ControllerLike | null,
+  options: { readonly ownerSubjectId?: string } = {}
 ): Promise<OwnerConnectionDiagnostics | null> {
-  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller);
+  const summary = await getConnectorSummaryForRoute(connectorInstanceId, controller, options);
   if (!summary) {
     return null;
   }

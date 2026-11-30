@@ -5942,11 +5942,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
       getConnectorDetail(id, controller, options),
     getConnectorSummaryForRoute: (routeId: string, options?: { readonly profile?: ConnectorSummaryPageProfile }) =>
       getConnectorSummaryForRoute(routeId, controller, options),
-    getFleetHealthVerdict: async () => {
-      const ownerSubjectId = ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
-      // Inventory and summaries consume one owner-visible snapshot. This
-      // boundary removes internal rows before reconciliation and preserves
-      // the configured owner subject instead of falling back to owner_local.
+    getFleetHealthVerdict: async (ownerSubjectId: string) => {
+      // Inventory and summaries consume one owner-visible snapshot of the
+      // requesting person's own connections. This boundary removes internal
+      // rows before reconciliation.
       const inventory = await listOwnerVisibleConnectorInstances(ownerSubjectId);
       const summaries = await listConnectorSummaries(controller, {
         includeRunSummaries: "singleton-active",
@@ -7991,8 +7990,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerConnectionDiagnostics: (connectorInstanceId: string) =>
-      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller),
+    getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) =>
+      getOwnerConnectionDiagnostics(connectorInstanceId, opts.controller, { ownerSubjectId }),
     getOwnerTokenSubjectId,
     handleError,
     listActiveBindingsForGrant,
