@@ -250,6 +250,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		// The steps are spent. Rather than hand back a list, ask once more with
 		// the tools off, so what was found becomes an answer.
+		const finalStart = exchange.parts.length;
 		const nudgeTokens = messageTokens({
 			content: FINAL_TURN_NUDGE,
 			role: "user",
@@ -274,6 +275,10 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			yield finish("answered");
 			return;
 		}
+		exchange.parts.splice(finalStart);
+		exchange.diagnostic = last.failure
+			? `Final answer failed: ${last.failure}`
+			: last.calls.length ? "Final answer requested a tool when none were available." : "Final answer was empty.";
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {
@@ -317,13 +322,13 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		if (nudge) {
 			messagesForModel.push({ content: nudge, role: "user" });
 		}
-		const stream = run.model.generate({
-			messages: messagesForModel,
-			settings: run.settings,
-			signal,
-			tools: nudge ? [] : toolsShown,
-		});
 		try {
+			const stream = run.model.generate({
+				messages: messagesForModel,
+				settings: run.settings,
+				signal,
+				tools: nudge ? [] : toolsShown,
+			});
 			for await (const event of abortable(stream, signal)) {
 				if (!run.isCurrent()) {
 					return { calls, text };

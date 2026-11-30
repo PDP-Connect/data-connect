@@ -16,6 +16,9 @@ export function buildReport(exchange: Exchange): string {
 		`Question: ${exchange.question}`,
 		`Result: ${exchange.status}${exchange.message ? ` - ${exchange.message}` : ""}`,
 	];
+	if (exchange.diagnostic) {
+		lines.push(`Diagnostic: ${exchange.diagnostic}`);
+	}
 	if (exchange.marked) {
 		lines.push("Marked: not right");
 	}

@@ -49,6 +49,7 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
+	diagnostic?: string;
 	/** The oldest questions and answers no longer fit and were left out of what the model sees (the person still sees them). */
 	droppedEarlier?: boolean;
 	id: string;
