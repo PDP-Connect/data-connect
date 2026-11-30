@@ -459,7 +459,7 @@ export function createPeopleStore(): PeopleStore {
 				return await withPostgresTransaction(async (client) => {
 					const claimed = await client.query<{ subject_id: string }>(
 						`UPDATE people SET verifier_json = $1, recovery_code_hash = $2
-              WHERE person_id = $3 AND recovery_code_hash = $4 RETURNING subject_id`,
+              WHERE person_id = $3 AND recovery_code_hash = $4 AND removed_at IS NULL RETURNING subject_id`,
 						[
 							verifierJson,
 							input.newRecoveryCodeHash,
@@ -486,7 +486,7 @@ export function createPeopleStore(): PeopleStore {
 					const claimed = database
 						.prepare(
 							`UPDATE people SET verifier_json = ?, recovery_code_hash = ?
-                WHERE person_id = ? AND recovery_code_hash = ?`,
+                WHERE person_id = ? AND recovery_code_hash = ? AND removed_at IS NULL`,
 						)
 						.run(
 							verifierJson,
