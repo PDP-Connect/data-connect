@@ -190,19 +190,19 @@ test("tool text sends the model to the schema's field names, not to parameter na
   for (const name of ["query_records", "fetch"]) {
     const tool = tools.find((candidate) => candidate.name === name);
     const fields = (tool?.inputSchema.properties?.fields as { description?: string } | undefined)?.description ?? "";
-    assert.ok(fields.startsWith('Names of this stream\'s own fields to return, for example ["id","total"].'), name);
-    assert.ok(fields.includes('printed after "fields=" for the stream in the schema result'), name);
-    assert.ok(fields.includes("parameter names (sort, expand, limit) are not fields"), name);
+    assert.ok(fields.startsWith('Field names to return, e.g. ["id","total"]'), name);
+    assert.ok(fields.includes('as printed after "fields=" in the schema result'), name);
+    assert.ok(fields.includes("Parameters like sort or expand are not fields"), name);
     assert.ok(!fields.includes("field_capabilities"), name);
   }
   const fetchTool = tools.find((candidate) => candidate.name === "fetch");
   assert.ok(
     (fetchTool?.description ?? "").startsWith(
-      "Fetch one record by id. The id is `connection_id/stream:record_id`, for example `cin_ab12/invoices:inv_123`; copy ids from `search` results unchanged"
+      "Fetch one record by id: `connection_id/stream:record_id`, e.g. `cin_ab12/invoices:inv_123`. Copy ids from `search` results unchanged."
     )
   );
   const idText = (fetchTool?.inputSchema.properties?.id as { description?: string } | undefined)?.description ?? "";
-  assert.ok(idText.includes("e.g. `cin_ab12/invoices:inv_123`: copy from a search result unchanged"));
+  assert.ok(idText.includes("e.g. `cin_ab12/invoices:inv_123`, copied from a search result"));
 
   await client.close();
   await server.close();

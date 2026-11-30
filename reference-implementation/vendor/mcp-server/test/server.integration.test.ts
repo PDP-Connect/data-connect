@@ -16,7 +16,7 @@ const STREAM_NAME_CONVERSATIONS = /stream name="conversations"/;
 const CONNECTOR_KEY_CLAUDE_CODE = /connector_key="claude-code"/;
 const DISPLAY_NAME_CLAUDE_CODE = /display_name="Claude Code"/;
 const CONNECTIONS_CONNECTION_ID_CONN_WORK = /connections=\{connection_id:conn_work,display_name:Work_Claude\}/;
-const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema with stream \(and connection_id when/;
+const CALL_SCHEMA_STREAM_CONNECTION_ID = /call schema with stream \(and connection_id if several sources/;
 const ID_T_STRING_EQ = /id\[t=string,eq\]/;
 const T_STRING = /t=string/;
 const EQ = /(^|,)eq(,|$)/;

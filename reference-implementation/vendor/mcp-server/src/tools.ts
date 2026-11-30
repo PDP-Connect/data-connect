@@ -221,7 +221,7 @@ const SEARCH_LIMIT_DESCRIPTION =
   "Hits per page. Omit for the default page of 25; the maximum is 100 — the bound the published `/v1/search`, `/v1/search/semantic`, and `/v1/search/hybrid` contract declares and every mode honors (mirrored as `capabilities.{lexical,semantic,hybrid}_retrieval.max_limit` in `/.well-known/oauth-protected-resource` and `GET /v1/schema`). Values above 100 are rejected here rather than forwarded to be silently clamped by the RS, so the page size you request is always the page size you get. Page forward with the returned `cursor` (lexical and semantic page; hybrid does not) instead of asking for a larger page.";
 
 const FIELDS_DESCRIPTION =
-  'Names of this stream\'s own fields to return, for example ["id","total"]. Use only the names printed after "fields=" for the stream in the schema result, spelled exactly; parameter names (sort, expand, limit) are not fields. Leave out to return all fields.';
+  'Field names to return, e.g. ["id","total"], as printed after "fields=" in the schema result. Parameters like sort or expand are not fields.';
 
 const VIEW_DESCRIPTION =
   "Named projection. A stream-declared view id (advertised by `GET /v1/schema` under each stream's `views`) that projects the returned records down to the view's field set. Mutually exclusive with `fields` (passing both is rejected by the RS); an unknown view id is rejected rather than silently ignored. Use `view` for a curated projection and `fields` for an ad-hoc one.";
@@ -858,14 +858,14 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "fetch",
       title: "Fetch PDPP search result",
       description:
-        "Fetch one record by id. The id is `connection_id/stream:record_id`, for example `cin_ab12/invoices:inv_123`; copy ids from `search` results unchanged (no other argument is needed). Legacy `stream:record_id` plus a `connection_id` argument also works; the text before the first `:` is the stream. Resolves to `GET /v1/streams/{stream}/records/{record_id}`. Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
+        "Fetch one record by id: `connection_id/stream:record_id`, e.g. `cin_ab12/invoices:inv_123`. Copy ids from `search` results unchanged. Legacy `stream:record_id` plus `connection_id` also works (stream = text before the first `:`). Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
           id: z
             .string()
             .min(1)
-            .describe("Record id, e.g. `cin_ab12/invoices:inv_123`: copy from a search result unchanged. Also accepted: `stream:record_id` or a `pdpp://record/...` URI."),
+            .describe("Record id, e.g. `cin_ab12/invoices:inv_123`, copied from a search result. Also `stream:record_id` or `pdpp://record/...`."),
           expand: z.array(z.string()).optional().describe(EXPAND_DESCRIPTION),
           expand_limit: z.record(z.string(), z.number().int().positive()).optional().describe(EXPAND_LIMIT_DESCRIPTION),
           fields: z.array(z.string()).optional().describe(FIELDS_DESCRIPTION),
@@ -2291,7 +2291,7 @@ function summarizeSchemaDiscovery(
   }
   const hint = withFields
     ? ""
-    : "\nfor one stream's field names and what each field supports, call schema with stream (and connection_id when the stream appears under more than one source)";
+    : "\nfor a stream's field names and what each supports, call schema with stream (and connection_id if several sources share it)";
   return `${label}: connectors=${connectorCount} streams=${streamRefs.length}\n${[
     ...legendLines,
     ...scopedLines,
