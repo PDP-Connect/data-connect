@@ -77,7 +77,7 @@ export function dedicatedPostgresTestUrlRejection(candidate: string): string | n
  * The address a PostgreSQL test may use, from the value of a test-URL
  * environment variable.
  *
- * - Not set (undefined or empty): returns null. The PostgreSQL tests skip, which
+ * - Not set (undefined): returns null. The PostgreSQL tests skip, which
  *   is right when no PostgreSQL was asked for.
  * - Set and the dedicated listener's address: returns it unchanged. The tests run.
  * - Set but rejected: throws, naming the rule it broke. A set address is a
@@ -90,10 +90,10 @@ export function dedicatedPostgresTestUrl(
   candidate: string | undefined,
   variable = "PDPP_TEST_POSTGRES_URL"
 ): string | null {
-  if (!candidate) {
+  if (candidate === undefined) {
     return null;
   }
-  const rejection = dedicatedPostgresTestUrlRejection(candidate);
+  const rejection = candidate.trim() === "" ? "the address is blank" : dedicatedPostgresTestUrlRejection(candidate);
   if (rejection) {
     throw new Error(
       `${variable} is set but is not the dedicated PostgreSQL test address: ${rejection}. ` +
