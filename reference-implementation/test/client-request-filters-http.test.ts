@@ -173,6 +173,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       // The error teaches the right names: only the grant's fields, never the stream's `secret`.
       const grantedFields = ["id", "status", "amount", "time", "opaque"];
       assert.deepEqual(listedReadableFields(fieldsDenied.body.error.message), grantedFields);
+      assert.ok(!fieldsDenied.body.error.message.includes("secret"));
       const legacyDenied = await request(`${base}/records?fields=secret`, legacy.token);
       assert.equal(legacyDenied.body.error.code, "field_not_granted", JSON.stringify(legacyDenied.body));
       assert.deepEqual(listedReadableFields(legacyDenied.body.error.message), grantedFields);
@@ -184,8 +185,9 @@ for (const backend of ["sqlite", "postgres"] as const) {
         modern.token
       );
       assert.equal(denied.status, 403);
-      assert.equal(denied.body.error.param, "filter[secret]");
-      assert.equal(denied.body.error.message, "Fields not in grant: secret, absent");
+      assert.equal(denied.body.error.param, "filter");
+      assert.equal(denied.body.error.message, "Fields are not in this grant.");
+      assert.ok(!JSON.stringify(denied.body.error).includes("secret"));
       const invalid = await request(
         `${base}/records?filter[amount][gte]=10&filter[status]=x&filter[amount][gte]=11`,
         modern.token
@@ -286,7 +288,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(aggregate.body.value, 2);
       const aggregateDenied = await request(`${base}/aggregate?metric=count&filter[secret]=x`, modern.token);
       assert.equal(aggregateDenied.status, 403);
-      assert.equal(aggregateDenied.body.error.param, "filter[secret]");
+      assert.equal(aggregateDenied.body.error.param, "filter");
+      assert.ok(!JSON.stringify(aggregateDenied.body.error).includes("secret"));
       const aggregateLegacy = await request(`${base}/aggregate?metric=count&filter[status]=active`, legacy.token);
       assert.equal(aggregateLegacy.status, 400);
       // Freeze the request capability across a current declaration replacement:

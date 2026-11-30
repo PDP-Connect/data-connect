@@ -27,6 +27,11 @@ export function grantFieldNames(streamGrant: GrantFields): string[] {
     : [];
 }
 
+/** A client without a matching stream grant has no readable field names. */
+export function clientReadableFieldNames(streamGrant: GrantFields | null | undefined): string[] {
+  return streamGrant ? grantFieldNames(streamGrant) : [];
+}
+
 /** The names the schema tool lists for this caller: grant fields, or the declared fields for the owner. */
 export function readableFieldNames(
   manifestStream: DeclaredFields | null | undefined,
@@ -66,7 +71,7 @@ export function unknownFieldMessage(unknown: readonly string[], readable: readon
   return `Unknown field: ${unknown.join(", ")}.${readableFieldsHint(readable)}`;
 }
 
-/** `Fields not in grant: a, b.` plus the readable names. */
-export function fieldsNotInGrantMessage(denied: readonly string[], readable: readonly string[]): string {
-  return `Fields not in grant: ${denied.join(", ")}.${readableFieldsHint(readable)}`;
+/** A generic refusal plus only the names the client may read. */
+export function fieldsNotInGrantMessage(readable: readonly string[]): string {
+  return `Fields are not in this grant.${readableFieldsHint(readable)}`;
 }

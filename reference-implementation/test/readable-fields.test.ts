@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { callerReadableFields } from "../server/routes/rs-read.ts";
 import {
   fieldsNotInGrantMessage,
   readableFieldNames,
@@ -27,10 +28,29 @@ test("an unknown-field error names the wrong field and then the readable ones", 
   assert.ok(message.includes('after "fields=" in the schema result'));
   assert.ok(message.includes("sort, expand or limit are not fields"));
   assert.ok(
-    fieldsNotInGrantMessage(["secret"], ["id"]).startsWith(
-      "Fields not in grant: secret. This stream's readable fields: id. "
+    fieldsNotInGrantMessage(["id"]).startsWith(
+      "Fields are not in this grant. This stream's readable fields: id. "
     )
   );
+});
+
+test("a client with no matching stream grant gets no manifest field names", () => {
+  const stream = {
+    name: "private_stream",
+    schema: { properties: { manifest_only_marker: {}, id: {} } },
+  };
+  const clientWithoutStreamGrant = {
+    pdpp_token_kind: "client",
+    grant: { streams: [] },
+  } as Parameters<typeof callerReadableFields>[0];
+  const message = fieldsNotInGrantMessage(callerReadableFields(clientWithoutStreamGrant, stream));
+  assert.equal(message, "Fields are not in this grant.");
+  assert.ok(!message.includes("manifest_only_marker"));
+  const clientWithStreamGrant = {
+    pdpp_token_kind: "client",
+    grant: { streams: [{ fields: ["id"], name: "private_stream" }] },
+  } as Parameters<typeof callerReadableFields>[0];
+  assert.deepEqual(callerReadableFields(clientWithStreamGrant, stream), ["id"]);
 });
 
 test("the list stops at 40 names and says how many more", () => {

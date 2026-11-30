@@ -5320,7 +5320,7 @@ async function validateQueryRecordsRequest(
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
     const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
     if (unauthorized.length) {
-      throw codedError(fieldsNotInGrantMessage(unauthorized, grantFieldNames(streamGrant)), "field_not_granted");
+      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
     }
   }
 

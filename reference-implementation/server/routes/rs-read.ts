@@ -86,7 +86,11 @@ import {
   parseClientFilterParameters,
 } from "../client-request-filters.ts";
 import { issueRsCursor, resolveRsCursor } from "../rs-opaque-cursors.ts";
-import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNames } from "../readable-fields.ts";
+import {
+  clientReadableFieldNames,
+  fieldsNotInGrantMessage,
+  readableFieldNames,
+} from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
@@ -100,11 +104,17 @@ function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | un
 }
 
 /** The field names the schema tool lists for this caller on a stream: a client's grant fields, or the owner's declared fields. */
-function callerReadableFields(tokenInfo: TokenInfo, manifestStream: ManifestStreamLike | null | undefined): string[] {
+export function callerReadableFields(
+  tokenInfo: TokenInfo,
+  manifestStream: ManifestStreamLike | null | undefined
+): string[] {
   const streamGrant =
     tokenInfo.pdpp_token_kind === "client"
       ? (tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name) ?? null)
       : null;
+  if (tokenInfo.pdpp_token_kind === "client") {
+    return clientReadableFieldNames(streamGrant);
+  }
   return readableFieldNames(manifestStream, streamGrant);
 }
 
@@ -143,7 +153,7 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
     }
     const denied = fields.filter((field) => !stream.fields?.includes(field));
     if (denied.length) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage([...new Set(denied)], grantFieldNames(stream))), {
+      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
         code: "field_not_granted",
         param: "fields",
       });
@@ -152,7 +162,7 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
   }
   for (const param of ["field", "group_by", "group_by_time"]) {
     if (typeof params[param] === "string" && !stream.fields?.includes(params[param] as string)) {
-      throw Object.assign(new Error(fieldsNotInGrantMessage([params[param] as string], grantFieldNames(stream))), {
+      throw Object.assign(new Error(fieldsNotInGrantMessage(clientReadableFieldNames(stream))), {
         code: "field_not_granted",
         param,
       });

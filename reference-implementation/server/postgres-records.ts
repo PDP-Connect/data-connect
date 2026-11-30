@@ -592,7 +592,7 @@ function fieldsFor(
       const grantedFields = effective;
       const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
       if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(fieldsNotInGrantMessage(unauthorized, grantFieldNames(streamGrant)));
+        const err: PgQueryError = new Error(fieldsNotInGrantMessage(grantFieldNames(streamGrant)));
         err.code = "field_not_granted";
         throw err;
       }
