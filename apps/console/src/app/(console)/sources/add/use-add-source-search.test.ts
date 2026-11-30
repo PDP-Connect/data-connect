@@ -15,7 +15,7 @@ test("search restores the URL on mount and Back without adding typing history", 
   const previous = {window: globalThis.window, document: globalThis.document};
   Object.assign(globalThis, {window: dom.window, document: dom.window.document});
   let update: (value: string) => void;
-  const model = {notAddable: [], rows: ["Gmail", "Strava"].map(displayName => ({displayName, connectorKey: displayName, href: "/", icon: null, added: false, blockedNote: null}))};
+  const model = {accountsNotInCatalog:false,notAddable: [], rows: ["Gmail", "Strava"].map(displayName => ({displayName, connectorKey: displayName, href: "/", icon: null, added: false, blockedNote: null}))};
   function Harness() {
     const [query, setQuery] = useAddSourceSearch("");
     update = setQuery;

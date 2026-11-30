@@ -27,6 +27,7 @@ export interface AddSourceRow {
 }
 
 export interface AddSourceListModel {
+  readonly accountsNotInCatalog: boolean;
   /** Names of services that exist here but cannot be connected. Used only by search. */
   readonly notAddable: readonly string[];
   readonly rows: readonly AddSourceRow[];
@@ -146,7 +147,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   }
   rows.sort(compareByName);
   notAddable.sort((a, b) => a.localeCompare(b));
-  return { notAddable, rows };
+  return { accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)), notAddable, rows };
 }
 
 export type AddSourceSearchResult =
