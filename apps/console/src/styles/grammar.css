@@ -447,6 +447,18 @@ button.rr-g-row:hover {
   background: transparent;
 }
 }
+.rr-g-row--split:has(> .rr-g-row:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.rr-g-row--split > .rr-g-row:focus-visible {
+  outline: none !important;
+}
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
 }

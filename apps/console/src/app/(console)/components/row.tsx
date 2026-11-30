@@ -82,8 +82,8 @@ const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" /
 export function Row(props: RowProps) {
   const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
-  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
+  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
@@ -92,7 +92,7 @@ export function Row(props: RowProps) {
     "data-tone": tone,
     "aria-current": props["aria-current"],
   };
-  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={independentTrail ? null : trail} />;
+  const inner = <Inner mark={mark} name={add ? <>+ {name}</> : name} second={second} trail={trail} />;
   // The row keeps one place in the tree whether or not something is open under it, so a press
   // that opens it does not remount the row (and the pressed control keeps its focus).
   let row: ReactNode;
