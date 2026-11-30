@@ -47,7 +47,11 @@ async function readFacts(
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readServerData(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    readServerData(
+      scheduleReadApplies(status)
+        ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
+        : Promise.resolve(undefined)
+    ),
     readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;

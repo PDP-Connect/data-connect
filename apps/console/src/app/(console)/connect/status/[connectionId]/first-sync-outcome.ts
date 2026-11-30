@@ -112,6 +112,11 @@ const ADD_ANOTHER: OutcomeLink = {
 	label: "Add another data source",
 };
 
+/** A connection still in setup (a draft) has no schedule yet: the server refuses to read it. */
+export function scheduleReadApplies(status: Pick<ConnectionSetupStatus, "status">): boolean {
+	return status.status === "active";
+}
+
 /** A name that starts a sentence: "this data source" becomes "This data source". */
 function atStart(name: string): string {
 	return name.charAt(0).toUpperCase() + name.slice(1);

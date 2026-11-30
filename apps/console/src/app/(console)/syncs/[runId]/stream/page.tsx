@@ -7,6 +7,7 @@ import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import {
+  getConnectionSetupStatus,
   getStaticSecretSetup,
   getRunStatus,
   getRunTimeline,
@@ -31,6 +32,7 @@ import {
 import { normalizeInteractionPrompt } from "./interaction-prompt.ts";
 import {
   selectNoAssistanceStreamState,
+  signInStillOpen,
 } from "./stream-state.ts";
 import { ResolvedSurface, StreamSurface } from "./stream-viewer.tsx";
 
@@ -106,7 +108,12 @@ async function resolveConnectorContext(
   }
 }
 
-function renderNoAssistanceSurface({
+async function signInIsStillOpen(connectorInstanceId: string, runId: string): Promise<boolean> {
+  const setup = await readServerData(optionalServerData(getConnectionSetupStatus(connectorInstanceId, runId)));
+  return setup.available && signInStillOpen(setup.data?.setup_state);
+}
+
+async function renderNoAssistanceSurface({
   connector,
   currentAssistance,
   envelope,
@@ -128,6 +135,9 @@ function renderNoAssistanceSurface({
   if (state === "ended") redirect(statusHref);
   if (currentAssistance?.ownerAction === "act_elsewhere" && currentAssistance.responseContract === "none") return <ExternalApprovalSurface connector={connector} message={currentAssistance.message} runId={runId} />;
   if (currentAssistance?.kind === "credentials") return <SignInDetailsSurface connector={connector} fields={credentialFields} interactionId={currentAssistance.id} message={currentAssistance.message} runId={runId} />;
+  if (state === "running" && connectorInstanceId && (await signInIsStillOpen(connectorInstanceId, runId))) {
+    return <PreparingBrowserSurface connector={connector} runId={runId} />;
+  }
   if (state === "resolved" || hasResolvedBrowserSurfaceAssistance(envelope.events)) return <ResolvedSurface connector={connector} runId={runId} statusHref={statusHref} />;
   if ((currentAssistance && requiresBrowserSurfaceAssistance(currentAssistance)) || hasActiveBrowserSurface(envelope.events)) return <PreparingBrowserSurface connector={connector} runId={runId} />;
   const destination = signInDestination(state, statusHref);
@@ -209,7 +219,7 @@ export default async function RunInteractionStreamPage({
     ? projectCredentialInteraction(currentAssistance.fields, credentialSetup.data).fields
     : [];
   if (!streamableAssistance) {
-    return renderNoAssistanceSurface({
+    return await renderNoAssistanceSurface({
       connector: connectorWithIcon,
       credentialFields,
       connectorInstanceId,

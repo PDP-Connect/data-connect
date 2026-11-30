@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus } from "../../../lib/ref-client.ts";
 import { resolveSyncCause } from "../../../lib/sync-cause.ts";
-import { type FirstSyncFacts, firstSyncOutcome, headlineFor, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, headlineFor, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -488,4 +488,12 @@ test("detail evidence of partial success survives an empty gap projection", () =
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [], runStatus: "succeeded_with_gaps" });
   assert.equal(outcome.kind, "partial");
   if (outcome.kind === "partial") assert.match(outcome.missing[0]!.message, /Some data may be missing/);
+});
+
+test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {
+  assert.equal(scheduleReadApplies(status({ status: "draft" })), false);
+  assert.equal(scheduleReadApplies(status({ status: "active" })), true);
+  const inSetup = status({ pending: false, running: true, setup_state: "first_sync_running", status: "draft" });
+  const outcome = firstSyncOutcome(inSetup, "Amazon", { kinds: null, schedule: undefined });
+  assert.equal(outcome.kind, "running");
 });
