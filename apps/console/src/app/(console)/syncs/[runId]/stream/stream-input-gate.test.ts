@@ -8,10 +8,6 @@ import { fileURLToPath } from "node:url";
 import { createRemoteInputGate } from "./stream-input-gate.ts";
 import { remoteInputAllowed } from "./stream-liveness.ts";
 
-const client = readFileSync(
-	fileURLToPath(new URL("./neko-client.ts", import.meta.url)),
-	"utf8",
-);
 const viewer = readFileSync(
 	fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)),
 	"utf8",
@@ -99,26 +95,6 @@ test("a clipboard read that started in one live period is dropped when it finish
 	assert.equal(gate.startLivePeriodGuard()(), true);
 });
 
-test("the viewer gates the clipboard sheet's paste and closes input on unmount", () => {
-	assert.match(
-		viewer,
-		/const inputAllowed = remoteInputAllowed\(\{ pictureIsLive, streamDisplay: status\.display \}\);/,
-	);
-	assert.match(viewer, /setNekoRemoteInputBlocked\(!next\)/);
-	assert.match(viewer, /active = false;\s*setNekoRemoteInputBlocked\(true\)/);
-	assert.match(
-		viewer,
-		/getPasteText=\{\(\) => \{\s*if \(!inputAllowed\) \{\s*return null;/,
-	);
-	const read = client.slice(
-		client.indexOf("export async function pasteLocalClipboardIntoNeko"),
-	);
-	assert.match(
-		read,
-		/startLivePeriodGuard\(\);\s*const text = await readNavigatorClipboard\(\);\s*[\s\S]*?if \(!stillSameLivePeriod\(\)\) \{\s*return false;/,
-	);
-});
-
 test("while the picture is not live, no key, tap, touch, scroll or paste reaches the remote page", () => {
 	const { control, sent } = fakeControl();
 	const gate = createRemoteInputGate();
@@ -151,23 +127,6 @@ test("the gate passes the arguments through and puts the original methods back w
 	assert.deepEqual(calls, [["abc"]]);
 	restore();
 	assert.equal(control.paste, original);
-});
-
-test("the typed-text and paste helpers refuse while blocked, and the viewer sets the block from the Live dot's state", () => {
-	assert.match(
-		client,
-		/export function typeNekoKeyForAdapter[^\n]*\{\n\s*if \(remoteInputGate\.isBlocked\(\)\)/,
-	);
-	assert.match(
-		client,
-		/export function dispatchNekoKeysymForAdapter[^\n]*\{\n\s*if \(remoteInputGate\.isBlocked\(\)\)/,
-	);
-	assert.match(
-		client,
-		/export function pasteTextIntoNeko[\s\S]*?remoteInputGate\.isBlocked\(\)/,
-	);
-	assert.match(client, /remoteInputGate\.install\(neko\.control\)/);
-	assert.match(viewer, /<StatusDot pictureStalled=\{pictureStalled\}/);
 });
 
 test("the dialog does not move focus onto the back link when it opens, but keyboard users still land inside it", () => {

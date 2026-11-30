@@ -2123,9 +2123,12 @@ export function watchMediaElementFrames(
     const image = element as HTMLImageElement;
     let stopped = false;
     let frameHandle: number | null = null;
+    let paintHandle: number | null = null;
     const cancelFrame = () => {
       if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+      if (paintHandle !== null) cancelAnimationFrame(paintHandle);
       frameHandle = null;
+      paintHandle = null;
     };
     const decode = () => {
       if (typeof image.decode !== "function") return;
@@ -2137,7 +2140,21 @@ export function watchMediaElementFrames(
           cancelFrame();
           frameHandle = requestAnimationFrame(() => {
             frameHandle = null;
-            if (!stopped && (imageGenerations.get(image) ?? 0) === current && image.getAttribute("src") === src && image.getAttribute("srcset") === srcset) onSignal("frame");
+            if (
+              stopped ||
+              (imageGenerations.get(image) ?? 0) !== current ||
+              image.getAttribute("src") !== src ||
+              image.getAttribute("srcset") !== srcset
+            ) return;
+            paintHandle = requestAnimationFrame(() => {
+              paintHandle = null;
+              if (
+                !stopped &&
+                (imageGenerations.get(image) ?? 0) === current &&
+                image.getAttribute("src") === src &&
+                image.getAttribute("srcset") === srcset
+              ) onSignal("frame");
+            });
           });
         }
       }).catch(() => {});

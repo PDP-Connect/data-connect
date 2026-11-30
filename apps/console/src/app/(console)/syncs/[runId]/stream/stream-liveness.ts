@@ -40,6 +40,12 @@ export function framesGoneQuiet({
   return sinceFrameMs >= FROZEN_AFTER_MS ? { quiet: true } : { quiet: false, recheckInMs: FROZEN_AFTER_MS - sinceFrameMs };
 }
 
+export function pictureIsStalled(
+  { streamIsLive, quiet, unsupported }: { streamIsLive: boolean; quiet: boolean; unsupported: boolean }
+): boolean {
+  return streamIsLive && (quiet || unsupported);
+}
+
 /** Input reaches the remote page only while the stream says live and the picture is moving. */
 export function remoteInputAllowed({ pictureIsLive, streamDisplay }: { pictureIsLive: boolean; streamDisplay: "connecting" | "live" | "trouble" }): boolean {
   return streamDisplay === "live" && pictureIsLive;

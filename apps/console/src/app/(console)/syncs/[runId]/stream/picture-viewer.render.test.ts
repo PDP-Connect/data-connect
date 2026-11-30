@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
+import { pictureIsStalled } from "./stream-liveness.ts";
 
 function must<T>(value: T | null | undefined): T {
 	assert.ok(value != null);
@@ -92,7 +93,11 @@ function Notice() {
 	const { quiet, unsupported } = viewer.usePictureIsLive(true, session);
 	return React.createElement(viewer.PictureStalledNotice, {
 		error: null,
-		pictureStalled: quiet || unsupported,
+		pictureStalled: pictureIsStalled({
+			streamIsLive: true,
+			quiet,
+			unsupported,
+		}),
 		pictureUnsupported: unsupported,
 		onStop() {},
 	});
@@ -116,6 +121,7 @@ async function advance(ms: number) {
 	pending = pending.filter((job) => job.at > now);
 	for (const job of due) job.resolve();
 	await React.act(flush);
+	await paint();
 	await paint();
 }
 async function paint() {
@@ -207,6 +213,16 @@ test("attaching the picture keeps typing closed until its first decode", async (
 	assert.equal(waiting(), "");
 });
 
+test("unmounting the picture viewer closes input", async () => {
+	await advance(80);
+	assert.equal(key(), true);
+	await React.act(async () => {
+		root.render(null);
+		await flush();
+	});
+	assert.equal(key(), false);
+});
+
 test("a new session closes input until its own picture decodes", async () => {
 	await advance(80);
 	assert.equal(key(), true);
@@ -261,7 +277,7 @@ test("returning to the page waits for a new picture before typing", async () => 
 	assert.equal(key(), true);
 });
 
-test("a decoded image opens input only on its paint, and a newer source cancels it", async () => {
+test("a decoded image opens input on its second paint, and a newer source cancels it", async () => {
 	await advance(80);
 	await React.act(async () => {
 		image.src = "B";
@@ -296,6 +312,26 @@ test("the notice appears when pictures have been quiet for four seconds", async 
 			await flush();
 		});
 		await advance(80);
+		await React.act(async () => {
+			clock.tick(4000);
+			await flush();
+		});
+		assert.match(waiting(), /Reconnecting/);
+	} finally {
+		clock.reset();
+	}
+});
+
+test("the notice appears four seconds after connect even when no first picture arrives", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"] });
+	try {
+		await React.act(async () => {
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		assert.equal(waiting(), "");
 		await React.act(async () => {
 			clock.tick(4000);
 			await flush();

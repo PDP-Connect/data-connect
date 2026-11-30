@@ -147,7 +147,13 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
-import { createPictureFrameEpoch, FROZEN_AFTER_MS, framesGoneQuiet, remoteInputAllowed } from "./stream-liveness.ts";
+import {
+  createPictureFrameEpoch,
+  FROZEN_AFTER_MS,
+  framesGoneQuiet,
+  pictureIsStalled,
+  remoteInputAllowed,
+} from "./stream-liveness.ts";
 import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
@@ -3506,7 +3512,11 @@ function StreamStage({
   // Input closes on each picture change; the notice appears only after pictures go quiet.
   const { live: nekoPictureIsLive, quiet: pictureQuiet, unsupported: pictureUnsupported } = usePictureIsLive(status.display === "live", nekoSession);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
-  const pictureStalled = status.display === "live" && (pictureQuiet || pictureUnsupported);
+  const pictureStalled = pictureIsStalled({
+    streamIsLive: status.display === "live",
+    quiet: pictureQuiet,
+    unsupported: pictureUnsupported,
+  });
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
@@ -5033,8 +5043,7 @@ function Spinner() {
   return (
     <span
       aria-hidden
-      className="inline-block h-6 w-6 rounded-full border-2 border-foreground/15 border-t-foreground/55"
-      style={{ animation: "spin var(--duration-spinner) var(--ease-spin) infinite" }}
+      className="pdpp-stream-spinner inline-block h-6 w-6 rounded-full border-2 border-foreground/15 border-t-foreground/55"
     />
   );
 }
@@ -5938,6 +5947,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
     };
     const onOffline = () => restart();
     watch();
+    timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
     window.addEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", restart);

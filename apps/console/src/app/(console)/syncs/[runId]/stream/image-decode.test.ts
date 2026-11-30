@@ -43,6 +43,7 @@ const flush = async () => {
 	await Promise.resolve();
 	await Promise.resolve();
 	paint();
+	paint();
 };
 
 test("source changes close input and only current decode opens it", async () => {
@@ -64,6 +65,23 @@ test("source changes close input and only current decode opens it", async () => 
 	h.img.dispatchEvent(new h.dom.window.Event("load"));
 	must(h.decodes[3]).resolve();
 	await flush();
+	assert.equal(h.live(), true);
+	h.stop?.();
+	h.dom.window.close();
+});
+
+test("input opens only after the image has reached the second animation frame", async () => {
+	const h = harness();
+	must(h.decodes[0]).resolve();
+	await Promise.resolve();
+	await Promise.resolve();
+	const firstFrame = [...callbacks.values()];
+	callbacks.clear();
+	for (const callback of firstFrame) callback(0);
+	assert.equal(h.live(), false);
+	const secondFrame = [...callbacks.values()];
+	callbacks.clear();
+	for (const callback of secondFrame) callback(0);
 	assert.equal(h.live(), true);
 	h.stop?.();
 	h.dom.window.close();
