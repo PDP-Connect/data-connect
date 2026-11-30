@@ -105,6 +105,7 @@ import {
   setNekoViewportLayout,
   watchNekoVideoFrames,
   getPrimaryNekoMediaElement,
+  getNekoMediaEpoch,
 } from "./neko-client.ts";
 import { createNekoClientApi } from "./neko-client-api-shim.ts";
 import { fetchNekoClientConfigResponse, type NekoClientConfigObservation } from "./neko-client-config.ts";
@@ -5869,7 +5870,7 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unwatch: (() => void) | null = null;
     let watchedElement: HTMLElement | null = null;
-    let watchedStream: MediaProvider | null = null;
+    let watchedSource: MediaProvider | number | null = null;
     const checkQuiet = () => {
       timer = null;
       const quiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
@@ -5882,17 +5883,19 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
     const watch = () => {
       const element = getPrimaryNekoMediaElement();
       const video = element?.tagName === "VIDEO" ? element as HTMLVideoElement : null;
-      if (element === watchedElement && (video?.srcObject ?? null) === watchedStream && unwatch) {
+      const current = getNekoMediaEpoch(element);
+      if (current.element === watchedElement && current.source === watchedSource && unwatch) {
         return;
       }
       unwatch?.();
       watchedElement = element;
-      watchedStream = video?.srcObject ?? null;
+      watchedSource = current.source;
       setPictureUnsupported(Boolean(video && typeof video.requestVideoFrameCallback !== "function"));
       const onEpochSignal = epoch.reset();
       unwatch = watchNekoVideoFrames((signal) => {
         if (!active) return;
-        if (getPrimaryNekoMediaElement() !== element || (video?.srcObject ?? null) !== watchedStream) {
+        const next = getNekoMediaEpoch(getPrimaryNekoMediaElement());
+        if (next.element !== watchedElement || next.source !== watchedSource) {
           watch();
           return;
         }
@@ -5909,7 +5912,7 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
       unwatch = null;
       watchedElement = null;
       setPictureUnsupported(false);
-      watchedStream = null;
+      watchedSource = null;
       epoch.reset();
       if (!document.hidden && navigator.onLine) watch();
     };

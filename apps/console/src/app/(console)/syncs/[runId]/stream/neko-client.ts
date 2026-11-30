@@ -2100,9 +2100,17 @@ function coverSize({
   };
 }
 
-/**
- * Signals image loads and rendered video frames. Track mute closes a video stream.
- */
+const imageGenerations = new WeakMap<HTMLElement, number>();
+
+export function getNekoMediaEpoch(element: HTMLElement | null): { element: HTMLElement | null; source: MediaProvider | number | null } {
+  return {
+    element,
+    source: element?.tagName === "VIDEO" ? (element as HTMLVideoElement).srcObject :
+      element?.tagName === "IMG" ? (imageGenerations.get(element) ?? 0) : null,
+  };
+}
+
+/** Signals decoded images and rendered video frames. Track mute closes a video stream. */
 export function watchNekoVideoFrames(onSignal: (signal: "frame" | "stopped") => void): (() => void) | null {
   return watchMediaElementFrames(getPrimaryNekoMediaElement(), onSignal);
 }
@@ -2113,9 +2121,31 @@ export function watchMediaElementFrames(
 ): (() => void) | null {
   if (element?.tagName === "IMG") {
     const image = element as HTMLImageElement;
-    const onLoad = () => onSignal("frame");
-    image.addEventListener("load", onLoad);
-    return () => image.removeEventListener("load", onLoad);
+    let stopped = false;
+    const decode = () => {
+      if (typeof image.decode !== "function") return;
+      const current = imageGenerations.get(image) ?? 0;
+      const src = image.getAttribute("src");
+      const srcset = image.getAttribute("srcset");
+      void image.decode().then(() => {
+        if (!stopped && (imageGenerations.get(image) ?? 0) === current && image.getAttribute("src") === src && image.getAttribute("srcset") === srcset) {
+          onSignal("frame");
+        }
+      }).catch(() => {});
+    };
+    const observer = new MutationObserver(() => {
+      imageGenerations.set(image, (imageGenerations.get(image) ?? 0) + 1);
+      onSignal("stopped");
+      if (!stopped) decode();
+    });
+    observer.observe(image, { attributes: true, attributeFilter: ["src", "srcset"] });
+    image.addEventListener("load", decode);
+    decode();
+    return () => {
+      stopped = true;
+      observer.disconnect();
+      image.removeEventListener("load", decode);
+    };
   }
   if (element?.tagName !== "VIDEO") {
     return null;
