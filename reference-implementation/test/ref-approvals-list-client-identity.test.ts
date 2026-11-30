@@ -123,7 +123,7 @@ function assertOnlyTheBrokenOneIsNameless({ approvals, warnings }: Awaited<Retur
   assert.equal(byClient.get("named_client")?.client?.display_name, "Acme Notes");
   assert.equal(byClient.get("broken_client")?.client, null);
   assert.equal(warnings.length, 1, "one warning for the one unreadable app");
-  assert.ok(!/broken_client|Broken|store unavailable|Acme/.test(warnings[0]), "the warning carries no client or error data");
+  assert.ok(!/broken_client|Broken|store unavailable|Acme/.test(warnings[0] ?? ""), "the warning carries no client or error data");
 }
 
 test("one client whose identity lookup fails is listed nameless; other approvals still list", async () => {
