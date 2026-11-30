@@ -6,6 +6,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 
@@ -166,6 +167,90 @@ test("local transformer executor accepts only an exact current-generation reply"
   assert.deepEqual(Array.from(await second), [4, 5, 6]);
   child.onEnd = () => child.exit();
   await executor.close();
+});
+
+/**
+ * Answers jobs the way the real child reads them (local-transformer-child.ts):
+ * one readline over stdin, so a job line is split wherever readline splits it.
+ * A line that does not parse is answered with an empty job id, as the child's
+ * rejectJob(null) does. A parsed job is answered with a vector holding its
+ * text length, so a test can tell the child saw the whole text.
+ */
+function readLikeChild(child: FakeChild) {
+  const input = new PassThrough();
+  const lines = createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input });
+  lines.on("line", (line) => {
+    try {
+      const job = JSON.parse(line) as { attempt: number; backendIdentity: string; generation: number; jobId: string; text: string };
+      child.reply({ ...job, text: undefined, vector: [job.text.length] });
+    } catch {
+      child.reply({ attempt: -1, backendIdentity: "", error: "transformer_compute_failed", generation: -1, jobId: "" });
+    }
+  });
+  child.onWrite = (value) => {
+    input.write(value);
+  };
+  child.onKill = () => child.exit(0, "SIGTERM");
+}
+
+for (const [name, text] of [
+  ["U+2028 LINE SEPARATOR", "before\u2028after"],
+  ["U+2029 PARAGRAPH SEPARATOR", "before\u2029after"],
+  ["both separators with CRLF", "a\u2028b\r\nc\u2029d\r\ne"],
+] as const) {
+  test(`a job whose text holds ${name} reaches the child whole and returns its vector`, async () => {
+    const children: FakeChild[] = [];
+    const executor = executorFor(children, { deadlineMs: 2000 });
+    const work = executor.embed(text, "backend-a", {});
+    const child = children[0];
+    assert.ok(child);
+    readLikeChild(child);
+    // The job was written before the child reader existed; replay it through the reader.
+    for (const written of child.writes) {
+      child.onWrite?.(written);
+    }
+    assert.deepEqual(Array.from(await work), [text.length]);
+    child.onEnd = () => child.exit();
+    await executor.close();
+  });
+}
+
+test("a child line the parent cannot read ends that child at once with a named reason, not a deadline", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 400, termGraceMs: 10 });
+  const first = executor.embed("first", "backend-a", {});
+  const second = executor.embed("second", "backend-a", {});
+  const outcomes = [first, second].map((job) =>
+    job.then(
+      () => "resolved",
+      (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+    )
+  );
+  const child = children[0];
+  assert.ok(child);
+  child.onKill = () => child.exit(0, "SIGTERM");
+  child.stdout.write("{not json\n");
+  await afterIo();
+  assert.deepEqual(child.signals, ["SIGTERM"], "the child is ended on the first unreadable line, not after the deadline");
+  child.exit(0, "SIGTERM");
+  assert.deepEqual(await Promise.all(outcomes), ["transformer_unmatched_reply", "transformer_unmatched_reply"]);
+});
+
+test("a child reply with no job id ends that child at once with the same named reason", async () => {
+  const children: FakeChild[] = [];
+  const executor = executorFor(children, { deadlineMs: 400, termGraceMs: 10 });
+  const work = executor.embed("input", "backend-a", {});
+  const outcome = work.then(
+    () => "resolved",
+    (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
+  );
+  const child = children[0];
+  assert.ok(child);
+  child.onKill = () => child.exit(0, "SIGTERM");
+  child.reply({ attempt: -1, backendIdentity: "", error: "transformer_compute_failed", generation: -1, jobId: "" });
+  await afterIo();
+  child.exit(0, "SIGTERM");
+  assert.equal(await outcome, "transformer_unmatched_reply");
 });
 
 test("local transformer executor bounds parent admission before writing and recovers after a reply", async () => {
