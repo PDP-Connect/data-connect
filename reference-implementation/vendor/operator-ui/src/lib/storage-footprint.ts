@@ -40,9 +40,15 @@ export interface StorageFootprintModel {
   readonly relations: readonly StorageRelationRow[];
   // The logical retained payload, formatted, or null when not supplied.
   readonly retainedLabel: string | null;
+  // What to show in place of a null `retainedLabel`: "Not counted yet" when the
+  // summary was read but never computed, "—" when it could not be read.
+  readonly retainedPlaceholder: string;
   // One-line note describing the unmeasured state, or null when measured.
   readonly unmeasuredNote: string | null;
 }
+
+/** The one sentence for a count the summary has not computed yet. It is never a zero. */
+export const NOT_COUNTED_YET = "Not counted yet";
 
 function unmeasuredNote(backend: DeploymentDiagnostics["database"]["backend"]): string {
   if (backend === "postgres") {
@@ -112,6 +118,9 @@ export interface DatasetSummaryProjectionStatusModel {
   // last-known value the normal delta/reconcile paths keep moving) do not
   // surface an action -- the system is already handling those on its own.
   readonly needsAttention: boolean;
+  // True when a rebuild is running and the summary has no value yet. The view
+  // shows the line as progress, with no retry action: the work is already going.
+  readonly inProgress: boolean;
   // One-line, plain-language explanation of the current state. Never
   // claims convergence the projection does not have.
   readonly statusLine: string;
@@ -132,31 +141,36 @@ export function buildDatasetSummaryProjectionStatusModel(
   projection: DatasetSummaryProjectionMetadata | null | undefined
 ): DatasetSummaryProjectionStatusModel {
   if (!projection) {
-    return { needsAttention: false, statusLine: "Projection status unavailable." };
+    return { inProgress: false, needsAttention: false, statusLine: "Projection status unavailable." };
   }
-  const { computed_at: computedAt, last_error: lastError, state } = projection;
-  if (state === "fresh") {
-    return { needsAttention: false, statusLine: "Up to date." };
-  }
+  const { computed_at: computedAt, last_error: lastError, rebuild_status: rebuildStatus, state } = projection;
   if (state === "failed") {
     const reason = lastError ? ` Last error: ${lastError}` : "";
     return {
+      inProgress: false,
       needsAttention: true,
       statusLine: `Rebuild failed and stopped retrying automatically.${reason}`,
     };
   }
   if (computedAt === null || computedAt === undefined) {
+    if (rebuildStatus === "running") {
+      return { inProgress: true, needsAttention: false, statusLine: "Counting now. The first count is not ready yet." };
+    }
     return {
+      inProgress: false,
       needsAttention: true,
       statusLine: "Never computed. This deployment has not rebuilt the dataset summary yet.",
     };
   }
+  if (state === "fresh") {
+    return { inProgress: false, needsAttention: false, statusLine: "Up to date." };
+  }
   if (state === "refreshing" || state === "rebuilding") {
-    return { needsAttention: false, statusLine: "Rebuilding now — showing the last known value." };
+    return { inProgress: false, needsAttention: false, statusLine: "Rebuilding now — showing the last known value." };
   }
   // "stale": a last-known value exists and normal delta/reconcile traffic
   // is expected to move it forward on its own; no action needed yet.
-  return { needsAttention: false, statusLine: "Stale — catching up from recent activity." };
+  return { inProgress: false, needsAttention: false, statusLine: "Stale — catching up from recent activity." };
 }
 
 /**
@@ -166,13 +180,18 @@ export function buildDatasetSummaryProjectionStatusModel(
  * @param retainedBytes the logical `total_retained_bytes` from the dataset
  *   summary, or null/undefined when it could not be loaded. It is rendered as
  *   a SEPARATE labeled number and is never combined with the physical size.
+ * @param projection the summary's projection metadata, or null/undefined when
+ *   the summary could not be read. Decides what stands in for a missing
+ *   retained figure: "Not counted yet" (never computed) or "—" (not read).
  */
 export function buildStorageFootprintModel(
   database: DeploymentDiagnostics["database"],
-  retainedBytes: number | null | undefined
+  retainedBytes: number | null | undefined,
+  projection?: DatasetSummaryProjectionMetadata | null
 ): StorageFootprintModel {
   const physical = database.physical_bytes;
   const retainedLabel = isFiniteNonNegative(retainedBytes) ? formatStorageBytes(retainedBytes) : null;
+  const retainedPlaceholder = projection && !projection.computed_at ? NOT_COUNTED_YET : "—";
 
   if (!isFiniteNonNegative(physical)) {
     return {
@@ -180,6 +199,7 @@ export function buildStorageFootprintModel(
       physicalLabel: "—",
       relations: [],
       retainedLabel,
+      retainedPlaceholder,
       unmeasuredNote: unmeasuredNote(database.backend ?? "unknown"),
     };
   }
@@ -197,6 +217,7 @@ export function buildStorageFootprintModel(
   return {
     measured: true,
     physicalLabel: formatStorageBytes(physical),
+    retainedPlaceholder,
     relations,
     retainedLabel,
     unmeasuredNote: null,

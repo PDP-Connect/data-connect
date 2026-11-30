@@ -18,13 +18,13 @@ import {
   type ConnectorManifest,
   type FieldHealth,
   type StreamHealth,
-  listConnectorManifests,
   streamHealth,
 } from "../../../../lib/rs-client.ts";
 import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
 } from "../../../connection-route.ts";
+import { readHealthIconCatalog } from "./health-icon-read.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../lib/relationships.ts";
 
@@ -70,13 +70,13 @@ export default async function StreamHealthPage({
       connection.connector_id
     );
     const [manifests, streamHealthResult] = await Promise.all([
-      listConnectorManifests(),
+      readHealthIconCatalog(),
       streamHealth(connectorId, streamName, {
         connectorInstanceId: connectorInstanceIdForConnection(connection),
         sampleSize,
       }),
     ]);
-    connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon ?? null;
+    connectorIcon = manifests ? findManifestForConnectorId(manifests, connectorId)?.icon ?? null : null;
     health = streamHealthResult;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {

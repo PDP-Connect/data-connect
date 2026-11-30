@@ -47,17 +47,23 @@ export async function readAddSourceCatalog({ withAccounts = true }: { withAccoun
   const existing = withAccounts
     ? await readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
     : null;
+  const accountIds = new Map<string, string[]>(
+    Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
+  );
+  for (const source of existing?.uncataloguedSources ?? []) {
+    const ids = accountIds.get(source.connectorId) ?? [];
+    ids.push(source.connectionId);
+    accountIds.set(source.connectorId, ids);
+  }
   return {
     catalog,
     catalogNotFresh: installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable: installSnapshot?.catalogUnavailableReason !== undefined,
-    existingAccountsUnavailable: withAccounts && existing === null,
+    existingAccountsUnavailable: withAccounts && (existing === null || existing.truncated),
     existingConnectionCounts: Object.fromEntries(
-      Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.length])
+      [...accountIds].map(([key, ids]) => [key, ids.length])
     ),
-    existingConnectionIds: Object.fromEntries(
-      Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
-    ),
+    existingConnectionIds: Object.fromEntries(accountIds),
     lifecycleFor: (entry) =>
       lifecycleByConnector === null
         ? null
