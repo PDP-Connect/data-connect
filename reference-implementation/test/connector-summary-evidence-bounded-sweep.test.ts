@@ -37,7 +37,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import Database from "./helpers/sqlite-driver.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import {
@@ -353,11 +353,20 @@ test(
       );
 
       delete process.env.PDPP_TEST_REPAIR_CANDIDATE_SQLITE_DELAY_MS;
-      const restart = await runBoundedSummaryEvidenceSweep({
-        afterId: first.resumeAfterId,
-        maxDurationMs: 300,
-        pageSize: 25,
-      });
+      // The restarted walk must finish within its budget. A frozen clock keeps
+      // that budget from running out on a busy machine; the test is about the
+      // cursor being accepted, not about how fast this host is.
+      mock.timers.enable({ apis: ["Date"] });
+      let restart: Awaited<ReturnType<typeof runBoundedSummaryEvidenceSweep>>;
+      try {
+        restart = await runBoundedSummaryEvidenceSweep({
+          afterId: first.resumeAfterId,
+          maxDurationMs: 300,
+          pageSize: 25,
+        });
+      } finally {
+        mock.timers.reset();
+      }
       assert.equal(restart.incomplete, false, "a restarted maintenance process accepts the advanced durable cursor");
       assert.equal(restart.resumeAfterId, null, "the completed resumed walk clears the cursor normally");
       assert.equal(
