@@ -359,15 +359,6 @@ html:has(.pdpp-stream-dialog) {
   background: var(--pdpp-stream-video-matte);
 }
 
-/*
- * Once the first frame is up, the strip the contain fit leaves beside the picture (the remote screen modes come in
- * coarse height steps) takes the page's own background, so it does not read as a dark line. Before the first frame
- * the frame carries data-pdpp-stream-loading and the matte stays dark.
- */
-.pdpp-stream-frame:not([data-pdpp-stream-loading]) [data-pdpp-neko-client] {
-  --pdpp-stream-video-matte: var(--background);
-}
-
 /* Prevent the host browser (e.g. Brave on Android) from hijacking
    long-press on the streamed video/canvas/overlay with its native
    selection / save-image / context-menu UI. Touch input must reach
@@ -475,4 +466,13 @@ html:has(.pdpp-stream-dialog) {
   display: flex;
   justify-content: center;
   gap: 0.5rem;
+}
+
+/*
+ * Once the first frame is up, the strip the contain fit leaves beside the picture (the remote screen modes come in
+ * coarse height steps) takes the page's own background, so it does not read as a dark line. Before the first frame
+ * the frame carries data-pdpp-stream-loading and the matte stays dark.
+ */
+.pdpp-stream-frame:not([data-pdpp-stream-loading]) [data-pdpp-neko-client] {
+  --pdpp-stream-video-matte: var(--background);
 }
