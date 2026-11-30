@@ -45,6 +45,22 @@ const change = (key: string, v: number) => ({
 
 if (scenario === "upsert") {
   await ingestRecord(connectorId, change("a", 2), { deferIndexes: true });
+} else if (scenario === "lexical-gap") {
+  const connectorInstanceId = process.env.PDPP_TEST_LEXICAL_CRASH_GAP_INSTANCE;
+  if (!connectorInstanceId) {
+    throw new Error("lexical-gap child requires an instance id");
+  }
+  await ingestRecord(
+    { connector_id: connectorId, connector_instance_id: connectorInstanceId },
+    {
+      data: { id: "a", subject: "survives process crash" },
+      emitted_at: EMITTED_AT,
+      key: "a",
+      op: "upsert",
+      stream: STREAM,
+    },
+    { deferIndexes: true }
+  );
 } else if (scenario === "delete") {
   await ingestRecord(
     connectorId,

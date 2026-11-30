@@ -85,15 +85,13 @@ if (POSTGRES_URL) {
           };
           assert.equal(await readFlag(connectorInstanceId), 0, "record ingest needs incremental checking");
 
-          await registerConnector(manifest, { queueDerivedRepair: true, skipDerivedRepair: true });
-          assert.equal(await readFlag(connectorInstanceId), 1, "manifest publication queues a full check");
-
+          assert.equal(await readFlag(connectorInstanceId), 0, "startup probe begins with a clean scope");
           await markStartupSearchIndexFailure({
             connectorId: "dirty-mark-behavior",
             connectorInstanceId,
             generation: currentStorageGeneration(),
           });
-          assert.equal(await readFlag(connectorInstanceId), 1, "startup failure preserves full-check debt");
+          assert.equal(await readFlag(connectorInstanceId), 1, "startup failure marks a clean scope for a full check");
 
           const explicitInstance = "cin_dirty_mark_explicit";
           await markSearchIndexDirtyPostgres(

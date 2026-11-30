@@ -18,6 +18,7 @@ import {
 // written but never got its index maintenance run (crash-abandoned)?
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { killChildAt } from "./helpers/crash-harness.ts";
 
 function target(connectorInstanceId: string) {
   return { connector_id: "crash-gap-lex", connector_instance_id: connectorInstanceId };
@@ -92,15 +93,16 @@ test("dirty-mark production paths persist whether a full check is needed", async
 
     assert.equal(readFlag(scope.connector_instance_id), 0, "record ingest needs incremental checking");
 
-    await registerConnector(baseManifest, { queueDerivedRepair: true, skipDerivedRepair: true });
-    assert.equal(readFlag(scope.connector_instance_id), 1, "manifest publication queues a full check");
-
+    // Startup must be the writer that moves this exact scope from clean to dirty.
+    // Do not let manifest publication set the flag first or a no-op startup
+    // writer would pass this assertion.
+    assert.equal(readFlag(scope.connector_instance_id), 0);
     await markStartupSearchIndexFailure({
       connectorId: "crash-gap-lex",
       connectorInstanceId: scope.connector_instance_id,
       generation: currentStorageGeneration(),
     });
-    assert.equal(readFlag(scope.connector_instance_id), 1, "startup failure preserves full-check debt");
+    assert.equal(readFlag(scope.connector_instance_id), 1, "startup failure marks a clean scope for a full check");
 
     const explicitScope = { ...scope, connector_instance_id: "cin_dirty_mark_explicit" };
     markSearchIndexDirtySqlite(
@@ -223,6 +225,41 @@ test("PROBE: startup lexical backfill catches a record whose index maintenance n
     const keys = [...new Set(rows.map((r) => r.record_key))].sort();
     console.log("lexical indexed keys after second startup backfill:", keys);
     assert.deepEqual(keys, ["k1", "k2"], "lexical startup backfill should have caught the crash-abandoned record k2");
+  } finally {
+    closeDb();
+  }
+});
+
+test("SQLite: startup catches an ingest committed before index maintenance after its process is killed", async () => {
+  const dbPath = makeTemporaryDbPath("search-index-process-crash-");
+  initDb(dbPath);
+  try {
+    await registerConnector(baseManifest);
+    closeDb();
+
+    const childPath = new URL("./fixtures/crash/ingest-kill-child.ts", import.meta.url).pathname;
+    await killChildAt(childPath, "ingest:after-commit-before-ack", {
+      args: ["sqlite", dbPath, "crash-gap-lex", "lexical-gap"],
+      env: { PDPP_TEST_LEXICAL_CRASH_GAP_INSTANCE: "cin_crash_gap_lex_a" },
+    });
+
+    initDb(dbPath);
+    const committed = getDb()
+      .prepare("SELECT COUNT(*) AS count FROM records WHERE connector_instance_id = ? AND record_key = ?")
+      .get<{ count: number }>("cin_crash_gap_lex_a", "a");
+    assert.equal(committed?.count, 1, "the killed child's committed row survives restart");
+    const dirty = getDb()
+      .prepare("SELECT dirty FROM search_index_dirty WHERE connector_instance_id = ? AND stream = ?")
+      .get<{ dirty: number }>("cin_crash_gap_lex_a", "items");
+    assert.equal(dirty?.dirty, 1, "the record write commits its dirty marker atomically");
+
+    await lexicalIndexBackfillForManifest({
+      manifest: { ...backfillManifest, storage_binding: { connector_instance_id: "cin_crash_gap_lex_a" } },
+    });
+    const indexed = getDb()
+      .prepare("SELECT COUNT(*) AS count FROM lexical_search_index WHERE connector_instance_id = ? AND record_key = ?")
+      .get<{ count: number }>("cin_crash_gap_lex_a", "a");
+    assert.equal(indexed?.count, 1, "startup catch-up indexes the killed child's committed row");
   } finally {
     closeDb();
   }
