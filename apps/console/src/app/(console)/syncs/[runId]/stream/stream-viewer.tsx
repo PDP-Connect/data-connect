@@ -78,6 +78,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Fragment,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
@@ -100,6 +101,7 @@ import {
   readNekoMediaSettleSample,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
+  setNekoRemoteInputBlocked,
   setNekoViewportLayout,
   watchNekoVideoFrames,
 } from "./neko-client.ts";
@@ -1721,7 +1723,13 @@ function StreamOverlay({
             margins. The backdrop renders regardless so base-ui's pointer
             and scroll-lock machinery behave. */}
         <IcDialogBackdrop className="pdpp-stream-dialog-backdrop" />
-        <IcDialogPopup aria-label={`${connectorName} live browser`} className="pdpp-stream-dialog">
+        <IcDialogPopup
+          aria-label={`${connectorName} live browser`}
+          className="pdpp-stream-dialog"
+          // Opening the dialog must not move focus onto the back link, where it paints a focus ring nobody asked for.
+          // Keyboard users still land inside it.
+          initialFocus={(openType) => openType === "keyboard"}
+        >
           {open && (initialSession || previewState) ? (
             <StreamStage
               wayBackHref={wayBackHref}
@@ -3493,6 +3501,15 @@ function StreamStage({
     [interactionId]
   );
 
+  // The one liveness state: the Live dot shows it and the veil follows it. While the stream says live but the
+  // picture is frozen, nothing a person types or taps is sent to the remote page.
+  const pictureIsLive = usePictureIsLive(status.display === "live");
+  const pictureStalled = status.display === "live" && !pictureIsLive;
+  useEffect(() => {
+    setNekoRemoteInputBlocked(pictureStalled);
+    return () => setNekoRemoteInputBlocked(false);
+  }, [pictureStalled]);
+
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
   const nekoLocalSurfaceViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, localSurfaceViewportInfo);
   const nekoPresentationViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, presentationViewportInfo);
@@ -3521,6 +3538,8 @@ function StreamStage({
           onMountFailure={(message) => onStatus({ cause: "network", display: "trouble", troubleMessage: message })}
           onPresentationViewportReady={handleNekoPresentationViewportReady}
           onRetry={onRetry}
+          onStop={handleCloseRequest}
+          pictureStalled={pictureStalled}
           presentationViewportInfo={nekoPresentationViewportInfo}
           session={nekoSession}
           setKeyboardAffordanceVisible={setKeyboardAffordanceVisible}
@@ -3603,6 +3622,7 @@ function StreamStage({
             ? handleMobilePaste
             : undefined
         }
+        pictureStalled={pictureStalled}
         status={status}
       />
       {closeConfirmArmed ? (
@@ -3874,6 +3894,8 @@ function NekoSurface({
   onMountFailure,
   onPresentationViewportReady,
   onRetry,
+  onStop,
+  pictureStalled,
   presentationViewportInfo,
   setKeyboardAffordanceVisible,
   session,
@@ -3896,6 +3918,10 @@ function NekoSurface({
   ) => void;
   /** Opens a fresh browser session; the same path as the toast's Try again. */
   onRetry?: (() => void) | undefined;
+  /** Ends the sign-in, the same guarded path as the corner Stop. */
+  onStop: () => void;
+  /** The stream says live but the picture is frozen. */
+  pictureStalled: boolean;
   presentationViewportInfo: StreamViewportInfo | null;
   setKeyboardAffordanceVisible: (visible: boolean) => void;
   session: NekoSessionInfo;
@@ -4744,17 +4770,11 @@ function NekoSurface({
         role="application"
       >
         {error ? (
-          <div
-            className="absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground text-sm"
-            data-pdpp-stream-ui
-          >
-            <div className="max-w-sm">
-              <p className="font-medium text-foreground">{errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}</p>
-              <p className="mt-2">{errorKind === "viewport" ? "Try again to fit the view." : LOST_BROWSER_MEANS}</p>
-              <p className="sr-only">{plainBrowserTrouble(error)}</p>
-              <button
-                className="mt-4 rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
-                onClick={() => {
+          <SurfaceNotice
+            actions={[
+              {
+                label: "Try again",
+                onClick: () => {
                   if (retryPlan(errorKind) === "new-session" && onRetry) {
                     onRetry();
                     return;
@@ -4763,13 +4783,20 @@ function NekoSurface({
                   setMediaReady(false);
                   setMediaDisplayable(false);
                   setConfigLoadRetryEpoch((epoch) => epoch + 1);
-                }}
-                type="button"
-              >
-                Try again
-              </button>
-            </div>
-          </div>
+                },
+              },
+            ]}
+            detail={errorKind === "viewport" ? "Try again to fit the view." : LOST_BROWSER_MEANS}
+            screenReaderNote={plainBrowserTrouble(error)}
+            title={errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}
+          />
+        ) : null}
+        {pictureStalled && !error ? (
+          <SurfaceNotice
+            actions={[...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
+            slot="stalled-veil"
+            title="Reconnecting. Nothing you type is sent until this is live again."
+          />
         ) : null}
         {showLoadingOverlay ? (
           <div
@@ -4800,6 +4827,49 @@ function NekoSurface({
           style={{ left: "-9999px", top: "-9999px" }}
           tabIndex={-1}
         />
+      </div>
+    </div>
+  );
+}
+
+/** A plain notice laid over the remote picture: it covers the picture, so nothing under it can be tapped. */
+function SurfaceNotice({
+  actions,
+  detail,
+  screenReaderNote,
+  slot,
+  title,
+}: {
+  actions: { label: string; onClick: () => void }[];
+  detail?: string;
+  screenReaderNote?: string;
+  slot?: string;
+  title: string;
+}) {
+  return (
+    <div
+      className="absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground text-sm"
+      data-pdpp-stream-ui
+      data-slot={slot}
+    >
+      <div className="max-w-sm">
+        <p className="font-medium text-foreground">{title}</p>
+        {detail ? <p className="mt-2">{detail}</p> : null}
+        {screenReaderNote ? <p className="sr-only">{screenReaderNote}</p> : null}
+        <div className="mt-4">
+          {actions.map((action, index) => (
+            <Fragment key={action.label}>
+              {index > 0 ? " " : null}
+              <button
+                className="rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
+                onClick={action.onClick}
+                type="button"
+              >
+                {action.label}
+              </button>
+            </Fragment>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -5499,6 +5569,7 @@ function CornerControls({
   onKeyboard,
   onMoveCard,
   onPaste,
+  pictureStalled,
   status,
 }: {
   /** Whether the sign-in card is at the top; null when there is no card to move. */
@@ -5512,6 +5583,7 @@ function CornerControls({
   onClose: () => void;
   onKeyboard?: () => void;
   onPaste?: () => void;
+  pictureStalled: boolean;
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
@@ -5525,7 +5597,7 @@ function CornerControls({
     <div className="pdpp-stream-corner-controls">
       {location ? <LocationLabel location={location} /> : null}
       <div className="pdpp-stream-control-row" ref={rowRef}>
-        <StatusDot status={status} />
+        <StatusDot pictureStalled={pictureStalled} status={status} />
         {hasSecondaryActions ? (
           <button
             aria-expanded={expanded}
@@ -5827,9 +5899,8 @@ function usePictureIsLive(streamSaysLive: boolean): boolean {
   return live;
 }
 
-function StatusDot({ status }: { status: ConnectionStatus }) {
-  const pictureIsLive = usePictureIsLive(status.display === "live");
-  const shown: ShownState = status.display === "live" && !pictureIsLive ? "stalled" : status.display;
+function StatusDot({ pictureStalled, status }: { pictureStalled: boolean; status: ConnectionStatus }) {
+  const shown: ShownState = pictureStalled ? "stalled" : status.display;
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
       <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />

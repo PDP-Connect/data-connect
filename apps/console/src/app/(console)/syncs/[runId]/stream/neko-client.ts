@@ -21,6 +21,7 @@ import {
   takeNekoTouchScrollSteps,
 } from "@opendatalabs/remote-surface/backends/neko";
 import type { RemoteSurfaceInputPayload } from "@opendatalabs/remote-surface/protocol";
+import { createRemoteInputGate } from "./stream-input-gate.ts";
 
 export interface NekoClientConfig {
   login?: {
@@ -174,6 +175,8 @@ let focusInterval: ReturnType<typeof setInterval> | null = null;
 let clipboardAbortController: AbortController | null = null;
 let clipboardWriteRestore: (() => void) | null = null;
 let controlPasteRestore: (() => void) | null = null;
+let controlInputGateRestore: (() => void) | null = null;
+const remoteInputGate = createRemoteInputGate();
 let mobileTextInputAbortController: AbortController | null = null;
 let mobileTextInputGuardRetry: ReturnType<typeof setTimeout> | null = null;
 let mobileTextInputGuardTextarea: HTMLTextAreaElement | null = null;
@@ -1056,6 +1059,9 @@ function stopMobileTextInputGuard(): void {
 export function pasteTextIntoNeko(text: string, opts: { focusKeyboardAfterPaste?: boolean } = {}): boolean {
   const focusKeyboardAfterPaste = opts.focusKeyboardAfterPaste ?? true;
   const control = nekoInstance?.control;
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
   if (!text || typeof control?.paste !== "function") {
     emitNekoDebug("neko.clipboard_local_to_remote", {
       length: text.length,
@@ -2449,6 +2455,7 @@ export async function startNeko(
     suppressNekoCursorChrome(neko);
     startClipboardWriteGuard();
     startControlPasteGuard();
+    controlInputGateRestore = neko.control ? remoteInputGate.install(neko.control) : null;
     startMobileTextInputGuard();
     startClipboardBridge();
     startVideoPlaybackBridge();
@@ -2480,6 +2487,11 @@ export async function startNeko(
     stopNeko(container);
     throw err;
   }
+}
+
+/** Nothing reaches the remote page while blocked: the picture is not live, so the person cannot see where it would land. */
+export function setNekoRemoteInputBlocked(blocked: boolean): void {
+  remoteInputGate.setBlocked(blocked);
 }
 
 export function setNekoRemoteInputFocused(focused: boolean): void {
@@ -2653,6 +2665,8 @@ export function stopNeko(container: HTMLElement): void {
   }
   stopClipboardBridge();
   stopMobileTextInputGuard();
+  controlInputGateRestore?.();
+  controlInputGateRestore = null;
   stopControlPasteGuard();
   stopClipboardWriteGuard();
   stopVideoPlaybackBridge();
@@ -2709,6 +2723,9 @@ const SHIFT_L_KEYSYM = 0xffe1;
 
 /** One typed character as a key press, with Shift held around it when the character needs it. */
 export function typeNekoKeyForAdapter({ keysym, shift }: { keysym: number; shift: boolean }): boolean {
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
   if (!shift) {
     return dispatchNekoKeysymForAdapter(keysym);
   }
@@ -2723,6 +2740,9 @@ export function typeNekoKeyForAdapter({ keysym, shift }: { keysym: number; shift
 }
 
 export function dispatchNekoKeysymForAdapter(keysym: number): boolean {
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
   const control = nekoInstance?.control;
   // Down and up travel the same channel as every other key (the WebRTC data channel when it is open), so keys
   // reach the remote in the order they were sent. `keyPress` goes over the websocket and can overtake them.
