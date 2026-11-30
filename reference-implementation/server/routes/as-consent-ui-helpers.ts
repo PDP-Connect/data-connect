@@ -2199,19 +2199,25 @@ function buildStreamsBlock(
 }
 
 function buildBatchRiskHeader(risk: PendingConsentCumulativeRisk | null | undefined, ui: ConsentUiRenderer): string {
-  const items = [
-    { label: "Sources in this request", value: risk?.source_count ?? 0 },
-    { label: "Sensitive sources", value: risk?.sensitive_source_count ?? 0 },
-    { label: "Continuous-access sources", value: risk?.continuous_access_count ?? 0 },
-    { label: "Sources with no time bound", value: risk?.no_time_bound_count ?? 0 },
-    { label: "Sources without field projection", value: risk?.no_field_projection_count ?? 0 },
-    { label: "Total types of data", value: risk?.total_stream_count ?? 0 },
+  // A count that was not calculated is "unknown", never 0: a 0 tells the person nothing sensitive is requested.
+  const counts = [
+    { label: "Sources in this request", value: risk?.source_count },
+    { label: "Sensitive sources", value: risk?.sensitive_source_count },
+    { label: "Continuous-access sources", value: risk?.continuous_access_count },
+    { label: "Sources with no time bound", value: risk?.no_time_bound_count },
+    { label: "Sources without field projection", value: risk?.no_field_projection_count },
+    { label: "Total types of data", value: risk?.total_stream_count },
   ];
+  const items = counts.flatMap(({ label, value }) => (typeof value === "number" ? [{ label, value }] : []));
+  const summary =
+    items.length === counts.length
+      ? ui.renderKeyValueList(items)
+      : `<p class="pdpp-body">The risk summary could not be calculated for this request.</p>`;
   return ui.renderSurface({
     ariaLabel: "Cumulative batch risk",
     children: `<span class="pdpp-eyebrow">Reference-experimental batch consent</span>
 <h2 class="pdpp-heading">Cumulative access across this request</h2>
-${ui.renderKeyValueList(items)}`,
+${summary}`,
     surface: "human",
   });
 }
