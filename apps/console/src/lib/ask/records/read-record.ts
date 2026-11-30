@@ -182,20 +182,44 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-/** The first valid time: the stream's declared field, then RECORD_DATE_FIELDS; the metadata's before the record's own text. */
+/** Fields that say when DataConnect copied a record, not when it happened: never a record's date. */
+const INGEST_FIELDS = new Set(["emitted_at"]);
+
+/**
+ * The first valid time: the stream's declared field in any source (the metadata's, then the record's own text), then
+ * RECORD_DATE_FIELDS in the same order. A declared ingest field is ignored.
+ */
 function recordTime(
 	declaredField: string | null,
 	...sources: (Record<string, unknown> | null)[]
 ): string | null {
-	const fields = declaredField
-		? [declaredField, ...RECORD_DATE_FIELDS]
-		: RECORD_DATE_FIELDS;
+	const declared =
+		declaredField && !INGEST_FIELDS.has(declaredField) ? [declaredField] : [];
+	for (const field of declared) {
+		const found = firstDate(sources, field);
+		if (found) {
+			return found;
+		}
+	}
 	for (const source of sources) {
-		for (const field of fields) {
-			const value = source?.[field];
-			if (typeof value === "string" && isDateText(value)) {
-				return value;
+		for (const field of RECORD_DATE_FIELDS) {
+			const found = firstDate([source], field);
+			if (found) {
+				return found;
 			}
+		}
+	}
+	return null;
+}
+
+function firstDate(
+	sources: (Record<string, unknown> | null)[],
+	field: string,
+): string | null {
+	for (const source of sources) {
+		const value = source?.[field];
+		if (typeof value === "string" && isDateText(value)) {
+			return value;
 		}
 	}
 	return null;

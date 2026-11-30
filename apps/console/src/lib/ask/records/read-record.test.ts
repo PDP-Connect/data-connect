@@ -191,3 +191,28 @@ test("the declared time field comes from the stream's schema", () => {
 	assert.equal(declaredTimeField({ streams: [{ name: "posts" }] }), null);
 	assert.equal(declaredTimeField(null), null);
 });
+
+test("a declared ingest field is never the date, and a declared field in the record beats a metadata date", () => {
+	assert.equal(
+		buildRecordView(
+			{
+				metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
+				text: JSON.stringify({ emitted_at: "2026-11-30T09:44:00.000Z" }),
+			},
+			6000,
+			"emitted_at",
+		).displayAt,
+		null,
+	);
+	assert.equal(
+		buildRecordView(
+			{
+				metadata: { date: "2026-11-01" },
+				text: JSON.stringify({ listened_on: "2026-05-06T07:08:09Z" }),
+			},
+			6000,
+			"listened_on",
+		).displayAt,
+		"2026-05-06T07:08:09Z",
+	);
+});
