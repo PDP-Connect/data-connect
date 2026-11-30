@@ -156,23 +156,19 @@ export default async function DashboardPage({
 }) {
   const params = await searchParams;
   const demoValue = typeof params.demo === "string" ? params.demo : undefined;
-  const demoAllowed = process.env.NODE_ENV !== "production";
-  let inputs: HomeInputs;
-  let notice: string | undefined;
-
-  if (demoAllowed && demoValue) {
-    const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
-    const scenario = isDemoScenario(demoValue) ? demoValue : "calm";
-    inputs = buildDemoInputs(scenario, HREFS);
-    notice = `Seeded demo · ${scenario} state · fictional data`;
-  } else {
-    inputs = await loadHomeInputs(params);
-  }
-
-  const offset = await readPersonOffset();
-  const data = buildHomeViewModel({...inputs,offset});
-  const host = stripScheme(
-    await (async () => {
+  const demo = process.env.NODE_ENV !== "production" && demoValue ? demoValue : undefined;
+  const contextRead = (async () => {
+    if (demo) {
+      const { buildDemoInputs, isDemoScenario } = await import("./components/views/standing-demo-data.ts");
+      const scenario = isDemoScenario(demo) ? demo : "calm";
+      return { inputs: buildDemoInputs(scenario, HREFS), notice: `Seeded demo · ${scenario} state · fictional data` };
+    }
+    return { inputs: await loadHomeInputs(params), notice: undefined };
+  })();
+  const [{ inputs, notice }, offset, origin, cookieStore, timeline] = await Promise.all([
+    contextRead,
+    readPersonOffset(),
+    (async () => {
       try {
         return await getReferencePublicOrigin();
       } catch (err) {
@@ -180,19 +176,24 @@ export default async function DashboardPage({
         return "this server";
       }
     })(),
-  );
-
-  const skipped = (await cookies()).get("dc-setup-skipped")?.value === "1";
+    cookies(),
+    demo ? Promise.resolve({ value: null, issue: null }) : safeRead<Awaited<ReturnType<typeof liveDashboardDataSource.listExploreTimeline>> | null>(
+      "recent_records", () => liveDashboardDataSource.listExploreTimeline({ limit: 8 }), null,
+    ),
+  ]);
+  const data = buildHomeViewModel({...inputs,offset});
+  const host = stripScheme(origin);
+  const skipped = cookieStore.get("dc-setup-skipped")?.value === "1";
   const setup = !skipped && needsHomeSetup({
     noSources: data.firstRun || data.noSources,
     everAllowed: Boolean(inputs.appRegistrations?.length || inputs.grants.length),
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 8 });
-    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
-  }, []);
+  const recordsPage = timeline.value;
+  const recent = setup || demo ? { value: [], issue: null }
+    : recordsPage === null ? { value: [], issue: timeline.issue }
+      : await safeRead("recent_records", () => presentTimelineRecords(recordsPage.data, inputs.sourcePage.sources, liveDashboardDataSource), []);
   return (
     <RecordroomShellWithPalette host={host}>
       {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
