@@ -1716,7 +1716,8 @@ export async function ingestRecord(
       }
       return ingestRecordWithinCoordinator(storageTarget, record, { ...options, coordinatorOwnership });
     },
-    options.coordinatorOwnership
+    options.coordinatorOwnership,
+    { phase: "ingest-record" }
   );
 }
 

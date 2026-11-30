@@ -68,6 +68,7 @@ import { createConsentChallengeStore, type ConsentChallengeRecord, type ConsentC
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly headers?: Record<string, string | string[] | undefined> | undefined;
   readonly body: Record<string, unknown> | null | undefined;
   ownerAuth?: { subjectId?: string };
   readonly params?: Record<string, unknown>;
@@ -1685,7 +1686,7 @@ export function mountAsAuthorize(app: AppLike, ctx: MountAsAuthorizeContext): vo
         // The compatibility form may still display validation errors without
         // a challenge, but it cannot issue. Bound requests use stored OAuth
         // parameters so the form cannot replace the client, callback, or PKCE.
-        const boundRequest = challenge ? { ...req, body: { ...req.body, ...challenge.authorizeParams } } : req;
+        const boundRequest = challenge ? { ...req, headers: req.headers, body: { ...req.body, ...challenge.authorizeParams } } : req;
         return await handleHostedMcpPackageApproval(
           boundRequest,
           res,

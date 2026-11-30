@@ -256,7 +256,7 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsFailed = false }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean }) {
+export function StandingOverview({ data, notice, records = [], recordsFailed = false, now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; now?: number; timezoneOffset?: number }) {
 
 
   return (
@@ -271,7 +271,7 @@ export function StandingOverview({ data, notice, records = [], recordsFailed = f
       <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
-          <NewRecords entries={records} failed={recordsFailed} />
+          <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
           <DataSourcesBlock data={data} />
         </div>
         <div className="min-w-0">

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { TitledDetailLoadingSkeleton } from "../../../../components/titled-detail-loading.tsx";
 
@@ -15,7 +16,7 @@ import { TitledDetailLoadingSkeleton } from "../../../../components/titled-detai
 export default function RecordDetailLoading() {
   return (
     <RecordroomShellWithPalette>
-      <TitledDetailLoadingSkeleton breadcrumbs={[{ href: "/sources", label: "Data sources" }]} label="the record" />
+      <TitledDetailLoadingSkeleton breadcrumbs={navTrail("/sources")} label="the record" />
     </RecordroomShellWithPalette>
   );
 }

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
 import { ThingPage } from "../../components/page-kinds.tsx";
@@ -41,7 +42,7 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     </div>}
     technical={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}
-    trail={[{ href: "/syncs", label: "Sync history" }, { href: m.connection ? `/sources/${encodeURIComponent(m.connection)}` : "/sources", label: m.name }]}
+    trail={navTrail("/syncs", { href: m.connection ? `/sources/${encodeURIComponent(m.connection)}` : "/sources", label: m.name })}
   >
     {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={copiedRecords(kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || m.total > 0) ? <p>{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
     {m.currentSource?.currentKinds ? <RowGroup label={hereNowTitle(m.outcome, Boolean(m.kinds?.some(kind => kind.count > 0)))}>{Object.entries(m.currentSource.currentKinds).map(([kind,value])=><Row key={kind} name={m.kindNames?.[kind] ?? recordKindName(kind)} second={value.line} />)}</RowGroup> : null}
