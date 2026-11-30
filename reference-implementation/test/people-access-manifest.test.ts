@@ -73,6 +73,16 @@ type Entry = {
 			reason: string;
 			result: "green_guard";
 			status?: number;
+			/** The two-person test that proves it: a file under test/ and a test name in that file. */
+			test: { file: string; name: string };
+	  }
+	| {
+			kind?: string;
+			evidence?: string;
+			/** Why the route is believed to act only on the caller's own rows. No two-person test names it yet. */
+			reason: string;
+			result: "claimed_not_tested";
+			status?: number;
 	  }
 	| {
 			kind?: string;
@@ -106,20 +116,25 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 263, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 262, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
-const SETTLED_BUDGET = { green_guard: 45, not_applicable: 108, refused: 98 };
+const SETTLED_BUDGET = {
+	claimed_not_tested: 11,
+	green_guard: 35,
+	not_applicable: 108,
+	refused: 98,
+};
 
 /**
  * Server routes still waiting to go through the read authority function, by the
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 2, "pending:S2": 134, "pending:S3": 62 };
+const READ_AUTHORITY_BUDGET = { function: 25, "pending:S2": 126, "pending:S3": 62 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -196,6 +211,17 @@ test("every entry states its result with the field that result requires", () => 
 				assert.ok(
 					entry.reason.length > 10,
 					`${key}: green_guard needs the reason it acts only on the caller's own rows`,
+				);
+				break;
+			case "claimed_not_tested":
+				assert.equal(
+					entry.class,
+					"person",
+					`${key}: a claimed route is a person route`,
+				);
+				assert.ok(
+					entry.reason.length > 10,
+					`${key}: claimed_not_tested needs the reason it is believed to act only on the caller's own rows`,
 				);
 				break;
 			case "needs_decision":
@@ -285,6 +311,7 @@ test("the reviewed settled counts hold", () => {
 			.length;
 	assert.deepEqual(
 		{
+			claimed_not_tested: count("claimed_not_tested"),
 			green_guard: count("green_guard"),
 			not_applicable: count("not_applicable"),
 			refused: count("refused"),
@@ -410,6 +437,7 @@ test("a server route that reads a person's data goes through the read authority 
 			entry.class === "person" ||
 			entry.class === "admin" ||
 			entry.result === "known_red" ||
+			entry.result === "claimed_not_tested" ||
 			entry.result === "green_guard";
 		if (!readsData) {
 			if (entry.readAuthority !== undefined)
@@ -432,8 +460,34 @@ test("a server route that reads a person's data goes through the read authority 
 		if (!manifest.entries[key]) problems.push(`${key}: uses the function but has no manifest entry`);
 	assert.deepEqual(problems, []);
 	assert.deepEqual(
-		[...usesFunction],
-		["AS GET /_ref/connections", "AS GET /_ref/connectors"],
+		[...usesFunction].sort(),
+		[
+		"AS DELETE /_ref/connections/:connectorInstanceId",
+		"AS DELETE /_ref/connections/:connectorInstanceId/schedule",
+		"AS DELETE /_ref/connectors/:connectorId/schedule",
+		"AS GET /_ref/connections",
+		"AS GET /_ref/connections/:connectorInstanceId",
+		"AS GET /_ref/connector-instances",
+		"AS GET /_ref/connector-instances/:connectorInstanceId",
+		"AS GET /_ref/connectors",
+		"AS GET /_ref/connectors/:connectorId",
+		"AS GET /_ref/connectors/:connectorId/schedule",
+		"AS PATCH /_ref/connections/:connectorInstanceId",
+		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge",
+		"AS POST /_ref/connections/:connectorInstanceId/reactivate",
+		"AS POST /_ref/connections/:connectorInstanceId/reset-state",
+		"AS POST /_ref/connections/:connectorInstanceId/revoke",
+		"AS POST /_ref/connections/:connectorInstanceId/run",
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/pause",
+		"AS POST /_ref/connections/:connectorInstanceId/schedule/resume",
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/park",
+		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/rearm",
+		"AS POST /_ref/connectors/:connectorId/run",
+		"AS POST /_ref/connectors/:connectorId/schedule/pause",
+		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+		"AS PUT /_ref/connections/:connectorInstanceId/schedule",
+		"AS PUT /_ref/connectors/:connectorId/schedule",
+		],
 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
 	);
 	assert.deepEqual(
@@ -441,4 +495,27 @@ test("a server route that reads a person's data goes through the read authority 
 		READ_AUTHORITY_BUDGET,
 		"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file",
 	);
+});
+
+test("a green entry names a two-person test that exists", () => {
+	const problems: string[] = [];
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (entry.result !== "green_guard") continue;
+		const named = (entry as { test?: { file?: string; name?: string } }).test;
+		if (!named?.file || !named.name) {
+			problems.push(`${key}: green names no test; name one, or mark it claimed_not_tested`);
+			continue;
+		}
+		let text: string;
+		try {
+			text = readFileSync(new URL(`../${named.file}`, import.meta.url), "utf8");
+		} catch {
+			problems.push(`${key}: names ${named.file}, which does not exist`);
+			continue;
+		}
+		const quoted = [`"${named.name}"`, `\`${named.name}\``, `'${named.name}'`];
+		if (!quoted.some((q) => text.includes(q)))
+			problems.push(`${key}: ${named.file} has no test named "${named.name}"`);
+	}
+	assert.deepEqual(problems, []);
 });

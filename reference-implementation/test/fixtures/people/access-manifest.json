@@ -28,12 +28,16 @@
 		"AS DELETE /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 404
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS DELETE /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS DELETE /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -41,7 +45,11 @@
 			"reason": "Deletes the schedule of the caller's own connection for that connector: B's DELETE answered 204 for B's connection and A's schedule and connection read the same before and after (probed); the handler keys on the caller's own subject.",
 			"result": "green_guard",
 			"status": 204,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS DELETE /_ref/web-push/subscriptions": {
 			"class": "person",
@@ -49,7 +57,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS DELETE /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -118,7 +130,7 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Lists owner-issued clients for the caller's subject (listOwnerIssuedClients(subjectId), ref-admin.ts:433-438). The world has none for A, so it is read, not replayed.",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
@@ -140,12 +152,18 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-read-authority.test.ts",
+				"name": "the connections list over HTTP holds exactly each person's own connections"
+			}
 		},
 		"AS GET /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connections/:connectorInstanceId/record-rejections": {
 			"evidence": "replayed",
@@ -171,12 +189,18 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-read-authority.test.ts",
+				"name": "the connector-instances list over HTTP holds exactly each person's own connections"
+			}
 		},
 		"AS GET /_ref/connector-instances/:connectorInstanceId": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors": {
 			"class": "person",
@@ -184,14 +208,23 @@
 			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A). The one-connection form answers an id that is not the caller's like an unknown id (people-connector-summary-owner.test.ts).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-read-authority.test.ts",
+				"name": "the connector list holds exactly each person's own connectors"
+			}
 		},
 		"AS GET /_ref/connectors/:connectorId": {
 			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"result": "green_guard",
+			"readAuthority": "function",
+			"class": "person",
+			"status": 200,
+			"reason": "Answers B about a connector only A uses exactly as it answers a connector nobody uses, and B's own connector with B's own connection (people-connector-routes-owner.test.ts).",
+			"test": {
+				"file": "test/people-connector-routes-owner.test.ts",
+				"name": "GET /_ref/connectors/<connector>: B is answered about a connector only A uses like one nobody uses"
+			}
 		},
 		"AS GET /_ref/connectors/:connectorId/manual-upload-setup": {
 			"class": "person",
@@ -206,7 +239,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-connector-routes-owner.test.ts",
+				"name": "GET /_ref/connectors/<connector>/schedule: B reads their own schedule, never A's"
+			}
 		},
 		"AS GET /_ref/connectors/:connectorId/static-secret-setup": {
 			"evidence": "replayed",
@@ -260,7 +297,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS GET /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"class": "person",
@@ -276,7 +317,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS GET /_ref/device-exporters/source-instances": {
 			"class": "person",
@@ -284,7 +329,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS GET /_ref/event-subscriptions": {
 			"class": "person",
@@ -527,7 +576,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS GET /connectors/:connectorId": {
 			"evidence": "read",
@@ -599,7 +652,11 @@
 			"reason": "Answers about the caller's own sign-in (probed: no needle of A); B reading it gets B's own answer and A's is unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B reading the password answer gets B's own, with nothing of A's in it"
+			}
 		},
 		"AS GET /owner/people/first-invite": {
 			"class": "admin",
@@ -617,7 +674,7 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"status": 204,
 			"readAuthority": "pending:S2"
 		},
@@ -627,7 +684,11 @@
 			"reason": "Lists the caller's own sessions only (probed: none of A's session ids appear); B's list shares no id with A's and A's list is unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS OPTIONS /neko": {
 			"evidence": "read",
@@ -644,7 +705,9 @@
 		"AS PATCH /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS PATCH /neko": {
 			"evidence": "read",
@@ -687,7 +750,9 @@
 		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 404
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/coverage-horizon": {
 			"evidence": "replayed",
@@ -702,12 +767,16 @@
 		"AS POST /_ref/connections/:connectorInstanceId/reactivate": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/reset-state": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 404
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/resume": {
 			"evidence": "replayed",
@@ -717,32 +786,44 @@
 		"AS POST /_ref/connections/:connectorInstanceId/revoke": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/run": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/schedule/pause": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/schedule/resume": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/park": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/rearm": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential": {
 			"class": "person",
@@ -756,50 +837,50 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/draft-connection": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/connectors/:connectorId/run": {
 			"class": "person",
 			"evidence": "read",
-			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (handler keys on getOwnerSubjectId).",
-			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"reason": "Acts under the caller's own subject: it creates or starts B's own thing, never A's (the handler takes the read authority's data owner).",
+			"result": "claimed_not_tested",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/pause": {
 			"class": "person",
@@ -807,7 +888,11 @@
 			"reason": "Acts on the caller's own connection for that connector: B's pause answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS POST /_ref/connectors/:connectorId/schedule/resume": {
 			"class": "person",
@@ -815,7 +900,11 @@
 			"reason": "Acts on the caller's own connection for that connector: B's resume answered 200 and A's schedule row and connection read the same before and after (probed). An earlier entry called this a leak because the check counted B's own schedule row as A's.",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
 			"class": "person",
@@ -955,7 +1044,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
@@ -1026,7 +1119,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS POST /admin/runs/:runId/interactions/:interactionId/streaming-target": {
 			"class": "person",
@@ -1187,7 +1284,11 @@
 			"reason": "Creates a pairing for the caller (probed: none of A's objects appear).",
 			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS POST /owner/desktop-pairings/identity": {
 			"evidence": "read",
@@ -1209,14 +1310,22 @@
 			"evidence": "read",
 			"reason": "Ends only the caller's own session (owner-auth.ts). Not replayed: it would end B's session for later steps. B logging out leaves A's sessions and list unchanged (people-own-sign-in.test.ts).",
 			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B logging out ends only B's session; A's sessions are untouched"
+			}
 		},
 		"AS POST /owner/password/change": {
 			"class": "person",
 			"evidence": "test",
 			"reason": "Changes only the caller's own password; B cannot change A's, A's password and sessions are unchanged afterwards, and B's own change works (people-own-sign-in.test.ts).",
 			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B's password change changes B's password only; A's password and sessions are unchanged"
+			}
 		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
@@ -1235,7 +1344,11 @@
 			"evidence": "test",
 			"reason": "Makes a recovery code for the signed-in person only, found by the subject on their session; using B's code changes only B's password and ends only B's sessions, A's stay valid (people-sign-in.test.ts).",
 			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-sign-in.test.ts",
+				"name": "a recovery code is shown once, works once, replaces itself and ends that person's sessions"
+			}
 		},
 		"AS POST /owner/sessions/:publicId/revoke": {
 			"class": "person",
@@ -1250,19 +1363,29 @@
 			"evidence": "read",
 			"reason": "Revokes only the caller's own sessions (owner-auth.ts, keyed by the signed-in subject). B signing out everywhere leaves A's devices working (people-own-sign-in.test.ts).",
 			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B signing out everywhere ends only B's devices"
+			}
 		},
 		"AS POST /owner/sessions/revoke-others": {
 			"class": "person",
 			"evidence": "read",
 			"reason": "Revokes only the caller's other sessions (owner-auth.ts, keyed by the signed-in subject). B signing out other devices leaves A's devices working (people-own-sign-in.test.ts).",
 			"result": "green_guard",
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-own-sign-in.test.ts",
+				"name": "B signing out other devices ends only B's other devices"
+			}
 		},
 		"AS PUT /_ref/connections/:connectorInstanceId/schedule": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"class": "person",
+			"readAuthority": "function"
 		},
 		"AS PUT /_ref/connectors/:connectorId/schedule": {
 			"class": "person",
@@ -1270,7 +1393,11 @@
 			"reason": "Resolves the caller's own connection for that connector (resolveRefConnectorNamespace, ref-connectors.ts:1072): B's PUT answered 200 for B's connection cin_people_b and left A's schedule as it was (probed).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"AS PUT /_ref/device-exporters/:deviceId/source-instances/:sourceInstanceId/state": {
 			"evidence": "replayed",
@@ -1331,7 +1458,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS DELETE /v1/owner/connectors/:connectorId/schedule": {
 			"evidence": "replayed",
@@ -1383,7 +1514,7 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Lists the connectors of the caller's own bindings: rs-read.ts mountRsConnectors resolves bindings from the token's subject. Replay was vacuous (A's own answer holds none of A's ids), so this stays read evidence.",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"status": 200,
 			"readAuthority": "pending:S2"
 		},
@@ -1425,7 +1556,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/owner/connections/:connectionId/collection-scope": {
 			"evidence": "replayed",
@@ -1485,7 +1620,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/owner/connectors/:connectorId/diagnostics": {
 			"evidence": "replayed",
@@ -1615,7 +1754,11 @@
 			"reason": "Lists only the connectors and streams of the caller's own connections.",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/search": {
 			"class": "person",
@@ -1623,7 +1766,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/search/hybrid": {
 			"class": "person",
@@ -1631,7 +1778,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/search/semantic": {
 			"class": "person",
@@ -1639,7 +1790,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS GET /v1/state/:connectorId": {
 			"evidence": "replayed",
@@ -1714,7 +1869,11 @@
 			"reason": "Creates a subscription owned by the caller's own token and names no person's id (rs-mutation.ts:765); B's owner bearer gets 201 for B's own subscription, and A's list is unchanged.",
 			"result": "green_guard",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"class": "person",
@@ -1813,7 +1972,7 @@
 			"class": "person",
 			"evidence": "read",
 			"reason": "Creates under the caller's own token subject (owner-connection-intent.ts:156); names no existing connection.",
-			"result": "green_guard",
+			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/owner/connector-install/install": {
@@ -1878,7 +2037,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/reactivate": {
 			"evidence": "replayed",
@@ -1891,7 +2054,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/revoke": {
 			"class": "person",
@@ -1899,7 +2066,11 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "pending:S2",
+			"test": {
+				"file": "test/people-access-manifest.test.ts",
+				"name": "replayed entries still behave as recorded when B acts on A's things"
+			}
 		},
 		"RS POST /v1/owner/connectors/:connectorId/run": {
 			"evidence": "replayed",
