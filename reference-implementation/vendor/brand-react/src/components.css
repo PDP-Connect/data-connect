@@ -4644,8 +4644,9 @@ a.rr-x-row {
   position: static;
   background: color-mix(in oklab, var(--card) 60%, transparent);
 }
-/* In the narrow Explore inspector a long value must not squeeze its label to zero width. */
-.rr-x .rr-inspector .rr-fld {
+/* In the narrow Explore inspector and Chat's record sheet a long value must not squeeze its label to zero width. */
+.rr-x .rr-inspector .rr-fld,
+[data-ask-record-sheet] .rr-fld {
   grid-template-columns: minmax(5rem, 40%) minmax(0, 1fr);
 }
 .rr-x-foldnote {

@@ -38,6 +38,23 @@
 .rr-g-page[data-wide] {
   max-width: none;
 }
+/* A page that fills the window (Chat): the shell's scroller stops scrolling, the page takes its height,
+   and the body takes what the head leaves, so a thread can scroll above a message box pinned at the foot. */
+.rr-content:has(> .rr-g-page[data-fill]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.rr-g-page[data-fill] {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.rr-g-page[data-fill] > .rr-g-page__body {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
 /* A technical page sets raw values (ids, JSON, logs) in monospace at the second-text size. */
 .rr-g-page[data-page-kind="technical"] :is(code, pre, kbd) {
   font-family: var(--font-mono);

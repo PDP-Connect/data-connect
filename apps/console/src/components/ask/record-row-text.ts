@@ -1,0 +1,33 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { humanizeFieldLabel } from "@pdpp/display";
+import { exploreRecordRow } from "../../app/(console)/explore/explore-presentation.ts";
+import type { RecordRef } from "../../lib/ask/records/record-refs.ts";
+
+/**
+ * The words on a record's row and over its sheet, from Explore's own row text
+ * so a record reads the same in Chat as in Explore: its title, then "Source ·
+ * Kind of data" ("Reddit · Comments"), which tells apart rows with one title.
+ * A row carries no date (a search hit has none); the sheet passes the one the
+ * fetched record has, as a relative or calendar date, never a raw time.
+ */
+export function recordRowText(
+	record: RecordRef,
+	displayAt?: string | null,
+): {
+	line: string;
+	title: string;
+} {
+	const row = exploreRecordRow({
+		connectionDisplayName:
+			record.source ?? humanizeFieldLabel(record.connectorId),
+		displayAt: displayAt ?? "",
+		preview: record.preview ?? undefined,
+		stream: record.stream,
+	});
+	return {
+		line: [row.source, row.kind, row.time].filter(Boolean).join(" · "),
+		title: row.title,
+	};
+}

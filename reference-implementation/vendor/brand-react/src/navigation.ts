@@ -6,7 +6,7 @@ export interface NavItem {
   href: string;
   /** Display label (design vocabulary where it maps). */
   label: string;
-  icon?: "home" | "database" | "compass" | "apps" | "settings";
+  icon?: "home" | "database" | "compass" | "apps" | "settings" | "chat";
   section?: NavSection;
   children?: NavItem[];
   labelBefore?: string;
