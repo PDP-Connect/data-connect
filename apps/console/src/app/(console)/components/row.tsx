@@ -32,7 +32,7 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   mark?: ReactNode;
   /**
    * The row is a link: the whole row is the press target, with a chevron unless it shows a time.
-   * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
+   * An independent `action` or `control` sits beside the link as a separate press target.
    */
   href?: string | undefined;
   prefetch?: boolean;
@@ -82,7 +82,8 @@ const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" /
 export function Row(props: RowProps) {
   const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
-  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
+  const independentTrail = pressable && !add && !time ? action ?? control : null;
+  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
@@ -128,7 +129,12 @@ export function Row(props: RowProps) {
   }
   return (
     <>
-      {row}
+      {independentTrail ? (
+        <div className="rr-g-row rr-g-row--split" data-mark={mark ? "" : undefined}>
+          {row}
+          <span className="rr-g-row__trail rr-g-row__action">{independentTrail}</span>
+        </div>
+      ) : row}
       {children ? <div className="rr-g-row__more">{children}</div> : null}
     </>
   );
