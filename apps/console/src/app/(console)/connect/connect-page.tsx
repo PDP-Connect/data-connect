@@ -17,10 +17,6 @@ import { mcpEndpoint } from "./remote-access.ts";
 import { questionsForKinds } from "./questions.ts";
 import { QuestionRow } from "./question-row.tsx";
 
-const TRAIL = [
-  { href: "/grants", label: "Apps" },
-  { href: "/connect", label: "Connect an app" },
-];
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 export function ConnectView({
   origin,
@@ -44,7 +40,7 @@ export function ConnectView({
     return (
       <TaskPage
         title="Connect an app"
-        trail={TRAIL}
+
         intro="Choose the assistant you use. It reads only what you allow."
       >
         <RowGroup label="Your assistant">
@@ -73,7 +69,7 @@ export function ConnectView({
     return (
       <TaskPage
         title={`${assistant.name} is connected`}
-        trail={TRAIL}
+
         intro={`It can read ${connected.sources.join(", ") || "the data you allowed"}.`}
         submit={
           <Link className={primaryActionClass} href="/">
@@ -153,7 +149,7 @@ export function ConnectView({
     ),
   });
   return (
-    <TaskPage title={`Connect ${assistant.name}`} trail={TRAIL} technical="/connect/technical">
+    <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
     </TaskPage>
   );

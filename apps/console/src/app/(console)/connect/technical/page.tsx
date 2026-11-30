@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcField, IcInput } from "@pdpp/brand-react";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
@@ -329,7 +330,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
 
   return (
     <RecordroomShellWithPalette host="this server">
-      <TechnicalPage title="Technical details for connecting an app" trail={[{ href: "/connect", label: "Connect an app" }]}>
+      <TechnicalPage title="Technical details for connecting an app" trail={navTrail("/connect", { label: "Technical details" })}>
 
       <div className="grid gap-2">
         {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}

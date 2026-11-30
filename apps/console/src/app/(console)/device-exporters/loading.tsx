@@ -8,7 +8,7 @@ import { NamedPageLoadingSkeleton } from "../components/named-page-loading.tsx";
 export default function DeviceExportersLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={[{ href: "/settings", label: "Settings" }, { label: "Collectors on your devices" }]} framed label="collectors" shape="list" title="Collectors on your devices" />
+      <NamedPageLoadingSkeleton framed label="collectors" shape="list" title="Collectors on your devices" />
     </RecordroomShellWithPalette>
   );
 }

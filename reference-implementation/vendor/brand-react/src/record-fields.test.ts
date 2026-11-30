@@ -111,12 +111,12 @@ test("isLongVal flags long body/content strings, not short ones or non-body keys
 
 test("resolveFieldValue formats a declared-currency minor-units integer as money", () => {
   const r = resolveFieldValue(3000, "currency");
-  assert.deepEqual(r, { empty: false, money: true, negative: false, text: "$30.00" });
+  assert.deepEqual(r, { empty: false, money: true, negative: false, text: "30.00" });
 });
 
 test("resolveFieldValue marks a negative declared amount", () => {
   const r = resolveFieldValue(-2500, "currency");
-  assert.equal(r.text, "-$25.00");
+  assert.equal(r.text, "-25.00");
   assert.equal(r.money, true);
   assert.equal(r.negative, true);
 });

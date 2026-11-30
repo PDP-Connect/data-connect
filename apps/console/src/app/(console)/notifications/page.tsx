@@ -10,7 +10,6 @@ import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { getWebPushConfig, listWebPushSubscriptions } from "../lib/ref-client.ts";
 import type { ReactNode } from "react";
 import { ListPage } from "../components/page-kinds.tsx";
-import { settingsTrail } from "../settings/settings-trail.ts"
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +65,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a sync needs you." title="Notifications" trail={settingsTrail("Notifications")}>
+    <ListPage intro="A message on this device when a sync needs you." title="Notifications" >
       {children}
     </ListPage>
   );
