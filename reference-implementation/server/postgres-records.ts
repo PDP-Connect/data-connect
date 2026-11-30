@@ -587,7 +587,7 @@ function fieldsFor(
   if (Array.isArray(streamGrant.fields) && streamGrant.fields.length > 0) {
     effective = [...streamGrant.fields];
   }
-  if (Array.isArray(requestFields) && requestFields.length > 0) {
+  if (Array.isArray(requestFields)) {
     if (effective) {
       const grantedFields = effective;
       const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));

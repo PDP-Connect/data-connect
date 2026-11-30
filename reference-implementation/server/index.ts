@@ -1865,11 +1865,39 @@ function normalizeFieldListParam(value: unknown) {
   return fields.length ? fields : null;
 }
 
+function omitUnavailableGrantedFields(
+  requestParams: Record<string, unknown>,
+  allowedFields: ReadonlySet<string>,
+  grantFields: readonly string[]
+): unknown[] {
+  const droppedFields = grantFields.filter((field) => !allowedFields.has(field));
+  if (droppedFields.length === 0) {
+    return [];
+  }
+
+  const requested = Array.isArray(requestParams.fields) ? (requestParams.fields as string[]) : null;
+  const omitted = requested ? droppedFields.filter((field) => requested.includes(field)) : droppedFields;
+  requestParams.fields = requested
+    ? requested.filter((field) => !droppedFields.includes(field))
+    : grantFields.filter((field) => allowedFields.has(field));
+  if (omitted.length === 0) {
+    return [];
+  }
+
+  return [
+    {
+      code: "fields_omitted",
+      message: `Fields no longer offered by this stream were omitted from the response: ${omitted.join(", ")}.`,
+    },
+  ];
+}
+
 function validateRequestedQueryFieldParams(
   requestParams: Record<string, unknown>,
   manifestStream: { schema?: { properties?: Record<string, unknown> } } | null | undefined,
-  readableFields: readonly string[] = []
-) {
+  readableFields: readonly string[] = [],
+  grantFields?: readonly string[]
+): unknown[] {
   if (requestParams.fields !== null && requestParams.fields !== undefined) {
     const normalizedFields = normalizeFieldListParam(requestParams.fields);
     if (!normalizedFields) {
@@ -1881,12 +1909,12 @@ function validateRequestedQueryFieldParams(
   }
 
   const allowedFields = new Set(Object.keys(manifestStream?.schema?.properties || {}));
-  if (!allowedFields.size) {
-    return;
-  }
+  const warnings = grantFields ? omitUnavailableGrantedFields(requestParams, allowedFields, grantFields) : [];
 
-  if (Array.isArray(requestParams.fields)) {
-    const unknownFields = (requestParams.fields as string[]).filter((field: string) => !allowedFields.has(field));
+  if (allowedFields.size && Array.isArray(requestParams.fields)) {
+    const unknownFields = (requestParams.fields as string[]).filter(
+      (field: string) => !allowedFields.has(field) && !grantFields?.includes(field)
+    );
     if (unknownFields.length) {
       const err = new Error(unknownFieldMessage(unknownFields, readableFields)) as Error & { code: string };
       err.code = "unknown_field";
@@ -1894,7 +1922,7 @@ function validateRequestedQueryFieldParams(
     }
   }
 
-  if (requestParams.filter && typeof requestParams.filter === "object") {
+  if (allowedFields.size && !grantFields && requestParams.filter && typeof requestParams.filter === "object") {
     const unknownFilterFields = Object.keys(requestParams.filter).filter((field: string) => !allowedFields.has(field));
     if (unknownFilterFields.length) {
       const err = new Error(unknownFieldMessage(unknownFilterFields, readableFields)) as Error & { code: string };
@@ -1902,6 +1930,7 @@ function validateRequestedQueryFieldParams(
       throw err;
     }
   }
+  return warnings;
 }
 
 function buildQueryActorContext(tokenInfo: TokenInfo = {}) {

@@ -501,8 +501,9 @@ export interface MountRsReadContext {
   validateRequestedQueryFieldParams: (
     requestParams: Record<string, unknown>,
     manifestStream: ManifestStreamLike | undefined,
-    readableFields?: readonly string[]
-  ) => void;
+    readableFields?: readonly string[],
+    grantFields?: readonly string[]
+  ) => unknown[] | void;
 }
 
 function authorizationTokenId(req: RouteRequest): string | null {
@@ -1892,6 +1893,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
 function buildRecordsListDeps(
   ctx: MountRsReadContext,
   tokenInfo: TokenInfo,
+  fieldWarnings: unknown[],
   refs: {
     manifest: ManifestLike;
     storageBinding: StorageBindingLike;
@@ -1917,12 +1919,22 @@ function buildRecordsListDeps(
         extraWarnings: resolverWarnings || [],
       });
     },
-    validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) =>
-      ctx.validateRequestedQueryFieldParams(
+    validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) => {
+      const streamGrant =
+        tokenInfo.pdpp_token_kind === "client"
+          ? tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name)
+          : undefined;
+      const frozenStream = frozenFilterStream(tokenInfo, manifestStream?.name);
+      const warnings = ctx.validateRequestedQueryFieldParams(
         params,
-        frozenFilterStream(tokenInfo, manifestStream?.name) ? undefined : manifestStream,
-        callerReadableFields(tokenInfo, manifestStream)
-      ),
+        manifestStream,
+        callerReadableFields(tokenInfo, manifestStream),
+        frozenStream && streamGrant ? clientReadableFieldNames(streamGrant) : undefined
+      );
+      if (Array.isArray(warnings)) {
+        fieldWarnings.push(...warnings);
+      }
+    },
   };
 }
 
@@ -2014,7 +2026,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           streamName: req.params.stream,
         };
 
-        const dependencies = buildRecordsListDeps(ctx, tokenInfo, {
+        const fieldWarnings: unknown[] = [];
+        const dependencies = buildRecordsListDeps(ctx, tokenInfo, fieldWarnings, {
           manifest,
           sourceDescriptor,
           storageBinding,
@@ -2063,6 +2076,8 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
             }
           }
         }
+
+        mergeResolverWarningsIntoBody(result.result, fieldWarnings);
 
         return res.json(
           ctx.finalizeCanonicalEnvelope(
