@@ -348,7 +348,7 @@ export const SEARCH_INDEX_BLOCKED_AFTER_FAILURES = 3;
 
 /**
  * Connectors with at least one dirty scope the sweep will not pick up soon:
- * parked, a legacy delay with a NULL parked flag, or failing repeatedly.
+ * parked or failing repeatedly.
  * Ordered by connector id. Read-only; feeds the search status on the
  * deployment page.
  */
@@ -356,7 +356,7 @@ export async function listBlockedSearchIndexConnectorIds(): Promise<string[]> {
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<{ connector_id: string }>(
       `SELECT DISTINCT connector_id FROM search_index_dirty
-       WHERE dirty <> 0 AND (operator_parked IS NULL OR operator_parked <> 0 OR attempts >= $1)
+       WHERE dirty <> 0 AND (operator_parked <> 0 OR attempts >= $1)
        ORDER BY connector_id ASC
        LIMIT 1024`,
       [SEARCH_INDEX_BLOCKED_AFTER_FAILURES]
