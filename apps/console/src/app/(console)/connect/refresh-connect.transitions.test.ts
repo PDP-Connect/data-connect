@@ -20,6 +20,7 @@ const initial: ConnectModel = {
   heldKinds: [],
   heldSources: [],
   sourceNames: { account: "Spotify at home" },
+  waited: [],
 };
 const pending: ConnectStatus = {
   appId: "chatgpt",
@@ -48,7 +49,7 @@ const connected: ConnectStatus = {
       client_name: "ChatGPT",
       return_host: "chatgpt.com",
       returns_to_this_computer: false,
-      domain_control_verified: false,
+      domain_control_verified: true,
       reads_last_7_days: 0,
       sources: [
         {
@@ -69,7 +70,7 @@ const connected: ConnectStatus = {
   ],
 };
 
-test("a waiting assistant shows its approval and becomes connected without a page refresh", async (t) => {
+test("a request that appears while the page waits, then is approved, finishes the page without a refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://public.example/connect?app=chatgpt",
@@ -109,7 +110,7 @@ test("a waiting assistant shows its approval and becomes connected without a pag
       t.mock.timers.tick(5000);
       await Promise.resolve();
     });
-    assert.ok(dom.window.document.body.textContent?.includes("ChatGPT is connected"));
+    assert.ok(dom.window.document.body.textContent?.includes("You allowed an app"));
     assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
     await act(async () => {
       t.mock.timers.tick(60_000);
@@ -126,7 +127,7 @@ test("a waiting assistant shows its approval and becomes connected without a pag
   }
 });
 
-test("the chooser and an already connected assistant never poll", async (t) => {
+test("the chooser and a page whose wait ended in an approval never poll", async (t) => {
   const { RefreshConnect } = await component;
   const { connectionApps } = await import("./connect-status.ts");
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -155,7 +156,7 @@ test("the chooser and an already connected assistant never poll", async (t) => {
       root.render(
         React.createElement(RefreshConnect, {
           key: "connected",
-          initial: { ...initial, apps: connectionApps(connected) },
+          initial: { ...initial, apps: connectionApps(connected), waited: ["client-1"] },
           appId: "chatgpt",
         })
       );
@@ -174,4 +175,34 @@ test("the chooser and an already connected assistant never poll", async (t) => {
     t.mock.timers.reset();
     dom.window.close();
   }
+});
+
+test("a verified same-name grant of another app does not stop the wait", async (t) => {
+  const { RefreshConnect } = await component;
+  const { connectionApps } = await import("./connect-status.ts");
+  const other = { ...connected, access: connected.access.map(app => ({ ...app, client_id: "someone-else", domain_control_verified: true })) };
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(other)));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
+  try {
+    await act(async () => root.render(React.createElement(RefreshConnect, { initial: { ...initial, apps: connectionApps(other) }, appId: "chatgpt" })));
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.match(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.doesNotMatch(dom.window.document.body.textContent ?? "", /You allowed an app/);
+  } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
+});
+
+test("only an app approved from this page's wait supplies starter questions", async () => {
+  const { approvedFromWait, connectionApps, connectedRecordKinds } = await import("./connect-status.ts");
+  const sources = [{ connection_id: "account", connector_id: "spotify", stream_records: [{ stream: "saved_tracks", record_count: 1, last_updated: null }] }];
+  const apps = connectionApps(connected);
+  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, []), sources), []);
+  assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, ["client-1"]), sources), ["saved_tracks"]);
+  const stillWaiting = connectionApps({ ...connected, approvals: pending.approvals });
+  assert.deepEqual(approvedFromWait(stillWaiting, ["client-1"]), []);
 });

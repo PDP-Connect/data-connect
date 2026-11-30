@@ -253,3 +253,12 @@ test("an HTTPS display id without verification evidence retains the identity war
     assert.match(visible, /DataConnect could not confirm who runs this app/);
   }
 });
+
+test("the review page for a damaged request offers Dismiss and no Allow control", async () => {
+  const { DamagedRequestPage } = await import("../../damaged-request.tsx");
+  const html = renderToStaticMarkup(React.createElement(DamagedRequestPage, { approvalId: "apr_damaged", denyAction: noAction }));
+  assert.match(html, /Dismiss<\/button>/);
+  assert.match(html, /This request is damaged/);
+  assert.match(html, /name="approval_id"[^>]*value="apr_damaged"/);
+  assert.doesNotMatch(html, /Allow|approval_confirmation|approval_review_revision|request_uri/);
+});

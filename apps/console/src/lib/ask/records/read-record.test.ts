@@ -18,7 +18,6 @@ import type { RecordRef } from "./record-refs.ts";
 const ref: RecordRef = {
 	connectionId: "cin_a",
 	connectorId: "amazon",
-	displayAt: null,
 	href: "/explore?peek=x",
 	preview: { kind: "generic", title: "Melitta filters" },
 	recordId: "o1",
@@ -61,6 +60,7 @@ test("fields come from the document's JSON text, then its plain metadata, withou
 			qty: "2",
 			tags: "a, b",
 		},
+		dateChecked: true,
 		displayAt: null,
 		note: null,
 	});
@@ -120,74 +120,100 @@ test("against the real server: one fetch with the handle returns the record's fi
 	}
 });
 
-test("the display date is the first valid one: metadata display_at beats a payload date, and non-dates are skipped", () => {
+test("a record's date is the stream's declared field, picked by the record page's own function, and shown once", () => {
 	const view = buildRecordView(
 		{
-			metadata: { display_at: "2026-11-29T21:31:28.455Z" },
-			text: JSON.stringify({ created_at: "2020-01-01T00:00:00Z", date: "n/a" }),
+			metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
+			text: JSON.stringify({
+				source_created_at: "2026-10-01T01:52:25.210Z",
+				subreddit: "privacy",
+			}),
 		},
 		6000,
+		{ consent_time_field: null, cursor_field: "source_created_at" },
 	);
-	assert.equal(view.displayAt, "2026-11-29T21:31:28.455Z");
-	const skipped = buildRecordView(
-		{
-			metadata: { emitted_at: "soon" },
-			text: JSON.stringify({ date: "see notes", created_at: "2026-03-04" }),
-		},
-		6000,
-	);
-	assert.equal(skipped.displayAt, "2026-03-04");
-	assert.equal(
-		buildRecordView({ text: JSON.stringify({ date: "n/a" }) }, 6000).displayAt,
-		null,
-	);
+	assert.equal(view.displayAt, "2026-10-01T01:52:25.210Z");
+	// Not repeated among the fields, where another rule could write it as the day before.
+	assert.equal(view.data.source_created_at, undefined);
+	assert.equal(view.data.subreddit, "privacy");
 });
 
-test("metadata wins across fields: a valid metadata date beats a higher-priority valid payload date", () => {
-	const view = buildRecordView(
-		{
-			metadata: { created_at: "2026-11-01T00:00:00Z" },
-			text: JSON.stringify({ display_at: "2020-01-01T00:00:00Z" }),
-		},
-		6000,
-	);
-	assert.equal(view.displayAt, "2026-11-01T00:00:00Z");
-});
-
-test("a reddit-shaped record shows its source date, never the ingest time", () => {
+test("with no declared field there is no date, whatever the record carries", () => {
 	const structured = {
 		metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
-		text: JSON.stringify({ source_created_at: "2026-10-01T01:52:25.210Z", title: "Post" }),
+		text: JSON.stringify({ created_at: "2026-10-01T01:52:25Z" }),
 	};
+	assert.equal(buildRecordView(structured, 6000).displayAt, null);
+});
+
+test("zero-shaped dates are not a date", () => {
 	assert.equal(
-		buildRecordView(structured, 6000).displayAt,
-		"2026-10-01T01:52:25.210Z",
-	);
-	assert.equal(
-		buildRecordView({ metadata: { emitted_at: "2026-11-30T09:44:00.000Z" }, text: "{}" }, 6000)
-			.displayAt,
+		buildRecordView({ text: JSON.stringify({ played_at: "0001-01-01T00:00:00Z" }) }, 6000, { consent_time_field: null, cursor_field: "played_at" }).displayAt,
 		null,
 	);
 });
 
-test("the stream's declared time field wins over the fallback list", () => {
-	const structured = {
-		text: JSON.stringify({
-			created_at: "2020-01-01T00:00:00Z",
-			listened_on: "2026-05-06T07:08:09Z",
-		}),
-	};
-	assert.equal(
-		buildRecordView(structured, 6000, "listened_on").displayAt,
-		"2026-05-06T07:08:09Z",
-	);
+function recordHarness(schemaWorks: boolean) {
+	const rsFetch = (async (input: string | URL | Request) => {
+		const url = new URL(input.toString());
+		if (!url.pathname.startsWith("/v1/streams/orders/records/")) {
+			return schemaWorks
+				? new Response(
+						JSON.stringify({ name: "orders", record_count: 1 }),
+						{ headers: { "content-type": "application/json" } },
+					)
+				: new Response("down", { status: 500 });
+		}
+		return new Response(
+			JSON.stringify({
+				connection_id: "cin_a",
+				data: { item: "Melitta No. 4" },
+				id: "o1",
+				stream: "orders",
+			}),
+			{ headers: { "content-type": "application/json" } },
+		);
+	}) as typeof fetch;
+	return createAskHarness({
+		model: createScriptedModel([{ text: ["x"] }]).model,
+		settings: () => ({ thinking: false }),
+		transport: { fetch: realServerTransport(rsFetch), url: "/mcp" },
+	});
+}
+
+test("when the stream's schema cannot be read the view says the date was not checked; when it reads and declares no time field, it was checked", async () => {
+	const failed = await readRecord(recordHarness(false), ref);
+	assert.equal(failed.status, "ok");
+	if (failed.status === "ok") {
+		assert.equal(failed.view.dateChecked, false);
+		assert.equal(failed.view.displayAt, null);
+	}
+	const undeclared = await readRecord(recordHarness(true), ref);
+	assert.equal(undeclared.status, "ok");
+	if (undeclared.status === "ok") {
+		assert.equal(undeclared.view.dateChecked, true);
+		assert.equal(undeclared.view.displayAt, null);
+	}
 });
 
-test("the declared time field comes from the stream's schema", () => {
-	assert.equal(
-		declaredTimeField({ streams: [{ cursor_field: "source_created_at", name: "posts" }] }),
-		"source_created_at",
+test("Chat and the record page get the same date from the same stream declaration, including a declared emitted_at and a consent field with no value", async () => {
+	const { pickSemanticTimestamp } = await import(
+		"../../../app/(console)/lib/semantic-timestamp.ts"
 	);
-	assert.equal(declaredTimeField({ streams: [{ name: "posts" }] }), null);
-	assert.equal(declaredTimeField(null), null);
+	const cases = [
+		// The platform honours what a stream declares, as the record page does.
+		{ declared: { cursor_field: "emitted_at" }, data: { emitted_at: "2026-11-30T09:44:00.000Z" } },
+		// A declared consent field that is empty falls back to the cursor field.
+		{
+			declared: { consent_time_field: "posted_at", cursor_field: "edited_at" },
+			data: { edited_at: "2026-10-01T01:52:25.210Z", posted_at: "" },
+		},
+	];
+	for (const { declared, data } of cases) {
+		const fields = declaredTimeField({ stream: { ...declared } });
+		const view = buildRecordView({ text: JSON.stringify(data) }, 6000, fields);
+		const sheet = pickSemanticTimestamp(declared, data);
+		assert.ok(sheet);
+		assert.equal(view.displayAt, sheet.value);
+	}
 });

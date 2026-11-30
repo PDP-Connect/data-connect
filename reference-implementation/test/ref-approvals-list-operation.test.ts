@@ -35,6 +35,7 @@ function makeConsent(
     client: null,
     client_id: "client_x",
     created_at: createdAt,
+    damaged: false,
     grant_preview: {
       access_mode: null,
       connector_id: null,
