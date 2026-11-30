@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
 	ExchangePart,
 	ToolStep,
 } from "../../lib/ask/harness/exchange.ts";
+import { resultWords, stepWords } from "../../lib/ask/records/step-words.ts";
 
 /** What the step timer needs from the page, so a test can stand in for it. */
 export interface StepClock {
@@ -37,7 +39,11 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 	return seconds;
 }
 
-/** What the model wrote, between the tool calls. Reasoning is the same column in italics, quieter. */
+/** The one line of a fold, as tall as a finger, with its mark first. */
+const FOLD_LINE = "flex min-h-11 cursor-pointer items-center gap-2";
+const FOLD_MARK = "size-4 shrink-0 group-open:rotate-90";
+
+/** What the model wrote, between the tool calls. Reasoning is the same column, upright and quieter. */
 const TRACE_TEXT = "my-2 text-muted-foreground";
 
 /**
@@ -96,7 +102,7 @@ export function StepsView({
 	const open = tapped ?? !folded;
 	return (
 		<details
-			className="my-2 text-sm"
+			className="group my-2 text-sm"
 			data-ask-steps=""
 			onToggle={(event) => {
 				if (event.currentTarget.open !== open) {
@@ -105,7 +111,11 @@ export function StepsView({
 			}}
 			open={open}
 		>
-			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
+			<summary className={`${FOLD_LINE} text-muted-foreground`}>
+				<ChevronRight
+					aria-hidden="true"
+					className={FOLD_MARK}
+				/>
 				{steps.length === 0
 					? running
 						? `Thinking · ${seconds} s`
@@ -121,7 +131,7 @@ export function StepsView({
 					<ToolStepView key={part.id} seconds={seconds} step={part} />
 				) : part.type === "reasoning" ? (
 					<p
-						className={`${TRACE_TEXT} whitespace-pre-wrap break-words italic opacity-75 [overflow-wrap:anywhere]`}
+						className={`${TRACE_TEXT} whitespace-pre-wrap break-words opacity-70 [overflow-wrap:anywhere]`}
 						data-ask-reasoning=""
 						// biome-ignore lint/suspicious/noArrayIndexKey: parts are only ever appended, so an index is a stable identity
 						key={`r${index}`}
@@ -142,7 +152,7 @@ export function StepsView({
 	);
 }
 
-/** One tool call: what was asked, the clock while it runs, what came back. Open, so the run can be followed. */
+/** One tool call as one line in plain words with its clock or result; tapping it opens the raw call and what came back. */
 function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 	const took =
 		step.durationMs === undefined
@@ -154,25 +164,28 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 		step.shownChars < step.totalChars
 			? `result shortened: ${step.shownChars} of ${step.totalChars} characters shown`
 			: null;
+	const outcome =
+		step.status === "running"
+			? `${seconds} s`
+			: [resultWords(step), took].filter(Boolean).join(" · ");
 	return (
 		<div className="my-2" data-ask-step={step.name}>
-			<details className="rounded-md border border-border bg-secondary/40" open>
-				<summary className="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-sm">
-					<span className="font-mono text-xs">{step.name}</span>
-					<span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-						{step.argumentsText}
-					</span>
+			<details className="group rounded-md border border-border bg-secondary/40">
+				<summary className={`${FOLD_LINE} px-3 text-sm`}>
+					<ChevronRight
+						aria-hidden="true"
+						className={`${FOLD_MARK} text-muted-foreground`}
+					/>
+					<span className="min-w-0 flex-1 truncate">{stepWords(step)}</span>
 					<span className="shrink-0 text-muted-foreground text-xs">
-						{step.status === "running"
-							? `Running… ${seconds} s`
-							: step.isError
-								? `Failed${took ? `, ${took}` : ""}`
-								: (took ?? "")}
+						{outcome}
 					</span>
 				</summary>
 				<div className="space-y-2 border-border border-t px-3 py-2 text-xs">
 					<div>
-						<div className="text-muted-foreground">Asked for</div>
+						<div className="text-muted-foreground">
+							Asked for · <span className="font-mono">{step.name}</span>
+						</div>
 						<pre className="whitespace-pre-wrap break-words font-mono">
 							{prettyArguments(step)}
 						</pre>

@@ -37,13 +37,9 @@ export function AnswerFooter({
 						Details
 					</summary>
 					<p className="pb-2 text-muted-foreground" data-ask-details="">
-						{details.steps} steps · {details.toolCalls} tool calls ·{" "}
 						{promptTokensWords(details)} over all steps ·{" "}
 						{details.completionTokens} completion tokens · first word {seconds(details.timeToFirstTokenMs)}{" "}
 						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
-						<br />
-						Limits: {details.limits.maxSteps} steps per question,{" "}
-						{details.limits.maxResultChars} characters per result
 					</p>
 				</details>
 				<button

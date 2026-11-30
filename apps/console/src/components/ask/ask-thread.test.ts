@@ -363,8 +363,9 @@ test("a question shows the steps, the records, the answer and the details", asyn
 	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	const step = ui.container.querySelector('[data-ask-step="search"]');
 	assert.ok(step, "tool step is inside, shown when opened");
-	assert.match(step.textContent ?? "", /search/);
-	assert.match(step.textContent ?? "", /"q":"filters"/);
+	assert.match(step.textContent ?? "", /Searching for "filters"/);
+	assert.match(step.textContent ?? "", /2 records found/);
+	assert.match(step.textContent ?? "", /"q": "filters"/);
 	const rows = [
 		...ui.container.querySelectorAll<HTMLElement>("button[aria-haspopup]"),
 	];
@@ -376,10 +377,10 @@ test("a question shows the steps, the records, the answer and the details", asyn
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
 	assert.match(
 		details,
-		/2 steps · 1 tool calls · 40 prompt tokens \(reuse not reported\) over all steps · 10 completion tokens/,
+		/^40 prompt tokens \(reuse not reported\) over all steps · 10 completion tokens/,
 	);
+	assert.doesNotMatch(details, /steps · 1 tool calls|steps per question/);
 	assert.match(details, /AI: test-engine · runs on: unknown/);
-	assert.match(details, /12 steps per question, 6000 characters per result/);
 	assert.doesNotMatch(ui.text(), /\bmodel\b|LLM/i);
 	await ui.unmount();
 });
@@ -717,11 +718,17 @@ test("while a question runs the trace is open: the model's thinking, its words, 
 	);
 	assert.match(trace.textContent ?? "", /Searching your records\./);
 	const step = trace.querySelector('[data-ask-step="search"]');
-	assert.match(step?.textContent ?? "", /Running… \d+ s/);
-	assert.match(step?.textContent ?? "", /"q": "filters"/);
+	const row = step?.querySelector("summary");
+	assert.match(row?.textContent ?? "", /^Searching for "filters"\d+ s$/);
 	assert.equal(
 		(step?.querySelector("details") as HTMLDetailsElement | null)?.open,
-		true,
+		false,
+		"the raw call is closed until the row is tapped",
+	);
+	assert.equal(
+		(step?.textContent ?? "").split('"q": "filters"').length - 1,
+		1,
+		"the arguments appear once, in the opened row",
 	);
 	assert.doesNotMatch(ui.outside(), /The person asks|Searching your records/);
 	ui.release();
@@ -742,6 +749,8 @@ test("once answered the trace folds to its one line, opens again on tap, and the
 		trace.querySelector("summary")?.textContent ?? "",
 		/^Looked in your records · 1 step · \d\.\d s$/,
 	);
+	assert.ok(trace.querySelector("summary > svg"), "the folded line shows it can be opened");
+	assert.match(trace.querySelector("summary")?.className ?? "", /min-h-11/);
 	assert.match(ui.outside(), /You bought two things\./);
 	assert.doesNotMatch(ui.outside(), /The person asks|Two hits/);
 	const reasoning = [...trace.querySelectorAll("[data-ask-reasoning]")].map(
@@ -756,7 +765,7 @@ test("once answered the trace folds to its one line, opens again on tap, and the
 	});
 	assert.equal(trace.open, true);
 	const details = ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
-	assert.match(details, /2 steps · 1 tool calls/);
+	assert.doesNotMatch(details, /steps · 1 tool calls/);
 	assert.doesNotMatch(details, /filters|Two hits/);
 	await ui.unmount();
 });
@@ -847,7 +856,7 @@ test("a long reasoning line wraps in the thread's column", async () => {
 	assert.match(line?.className ?? "", /whitespace-pre-wrap/);
 	assert.match(line?.className ?? "", /break-words|\[overflow-wrap:anywhere\]/);
 	assert.doesNotMatch(line?.className ?? "", /overflow-x|whitespace-nowrap|overflow-auto/);
-	assert.match(line?.className ?? "", /italic/);
+	assert.doesNotMatch(line?.className ?? "", /italic/);
 	await ui.click("Stop");
 	await ui.unmount();
 });
