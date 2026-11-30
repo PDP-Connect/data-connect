@@ -1,21 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { redirect } from "next/navigation";
+import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { connectorInstallRowModel } from "../../../lib/connector-install-presentation.ts";
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import { sourceSetupCardModel } from "../../../lib/source-setup-presentation.ts";
 import { isDeterministicSourcesReadError } from "../../read-error-classification.ts";
 import { findCatalogEntry, readAddSourceCatalog } from "../add-source-catalog-read.ts";
-import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
-import { addSourceHref, existingSourceHref, isConnectableEntry, notFreshCopy, signInBlocked } from "../add-source-list-model.ts";
-import { AddSourceLoadFailed } from "../add-source-list.tsx";
 import { AddSourceTask } from "../add-source-header.tsx";
-import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../connect-parts.tsx";
+import { AddSourceLoadFailed } from "../add-source-list.tsx";
+import { addSourceHref, existingSourceHref, isConnectableEntry, notFreshCopy, signInBlocked } from "../add-source-list-model.ts";
 import { cannotAddWhy } from "../connect-copy.ts";
+import { CannotBeAddedHere, ConnectTask, NewServiceNote } from "../connect-parts.tsx";
 import { GettingReady } from "../getting-ready.tsx";
 import { ProgramConnect } from "../program-connect.tsx";
+import { RetrySourceSetup } from "../retry-source-setup.tsx";
 import { connectPageHref, isProgramService } from "../service-setup-href.ts";
 
 export const dynamic = "force-dynamic";
@@ -64,7 +65,10 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
     return (
       <RecordroomShellWithPalette>
         <ConnectTask connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName}>
-          <AddSourceLoadFailed href={addSourceHref(entry.connectorKey)} message="Couldn't check this source's setup. Try again." />
+          <div className="rr-g-stack" role="status">
+            <p>Couldn't check this source's setup.</p>
+            <RetrySourceSetup />
+          </div>
         </ConnectTask>
       </RecordroomShellWithPalette>
     );
