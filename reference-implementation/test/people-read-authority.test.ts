@@ -15,6 +15,7 @@ import { after, before, test } from "node:test";
 
 import { introspect } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
+import { listOwnerVisibleConnectorInstances } from "../server/ref-control.ts";
 import { createOwnerSessionController } from "../server/owner-session.ts";
 import {
 	isPostgresStorageBackend,
@@ -309,7 +310,7 @@ test("a reader's cache key names the reader and the data owner", async () => {
 	);
 });
 
-test("the connections list over HTTP holds each person's own connections and no one else's", async () => {
+test("the connections list over HTTP holds exactly each person's own connections", async () => {
 	const idsFor = async (person: "A" | "B") => {
 		const response = await actAs(world, personActor(world, person)).as(
 			"/_ref/connections",
@@ -321,18 +322,30 @@ test("the connections list over HTTP holds each person's own connections and no 
 			}
 		).data;
 		return {
-			ids: data.map((item) => item.connector_instance_id ?? item.id),
+			ids: data.map((item) => item.connector_instance_id ?? item.id).sort(),
 			text: response.text,
 		};
 	};
 	const a = await idsFor("A");
 	const b = await idsFor("B");
+	// The store's own rows for each person are the expected answer.
+	const rows = async (subject: string) =>
+		(await listOwnerVisibleConnectorInstances(subject))
+			.map((row) => row.connectorInstanceId)
+			.sort();
+	assert.deepEqual(a.ids, await rows(A().subject));
+	assert.deepEqual(b.ids, await rows(B().subject));
 	assert.ok(
 		a.ids.length > 0 && b.ids.length > 0,
 		"each person has connections",
 	);
-	assert.ok(a.text.includes(A().connectionId));
-	assert.ok(b.text.includes(B().connectionId));
+	assert.ok(a.ids.includes(A().connectionId));
+	assert.ok(b.ids.includes(B().connectionId));
+	assert.deepEqual(
+		a.ids.filter((id) => b.ids.includes(id)),
+		[],
+		"no connection appears in both lists",
+	);
 	assert.ok(
 		!a.text.includes(B().connectionId),
 		"A's list holds B's connection",
@@ -340,11 +353,6 @@ test("the connections list over HTTP holds each person's own connections and no 
 	assert.ok(
 		!b.text.includes(A().connectionId),
 		"B's list holds A's connection",
-	);
-	assert.deepEqual(
-		a.ids.filter((id) => b.ids.includes(id)),
-		[],
-		"no connection appears in both lists",
 	);
 });
 

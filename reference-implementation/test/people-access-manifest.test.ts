@@ -432,6 +432,11 @@ test("a server route that reads a person's data goes through the read authority 
 		if (!manifest.entries[key]) problems.push(`${key}: uses the function but has no manifest entry`);
 	assert.deepEqual(problems, []);
 	assert.deepEqual(
+		[...usesFunction],
+		["AS GET /_ref/connections"],
+		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
+	);
+	assert.deepEqual(
 		{ function: 0, "pending:S2": 0, "pending:S3": 0, ...counts },
 		READ_AUTHORITY_BUDGET,
 		"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file",

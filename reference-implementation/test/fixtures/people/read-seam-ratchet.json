@@ -1,90 +1,261 @@
 {
-	"about": "Ratchets for the read seam. legacyResolvers: per-file call sites of the old owner and subject resolvers that fall back to the configured owner; each must move to server/read-authority.ts in its S2 lane, and the count may only go down by editing this file with the reason. timers: bare setTimeout and setInterval call sites, each known_red against lane 4 (background owner), which owns their removal or owner binding.",
+	"about": "Live references to the old owner resolvers in server code, by file and source line (comments excluded). Each must move to server/read-authority.ts in its S2 lane; any change needs a reviewer.",
 	"legacyResolvers": {
-		"server/connector-summary-evidence-engine.ts": 1,
-		"server/index.ts": 28,
-		"server/manifest-resolution.ts": 2,
-		"server/owner-auth.ts": 1,
-		"server/owner-session-constants.ts": 1,
-		"server/owner-session.ts": 1,
-		"server/postgres-search.ts": 2,
-		"server/records.ts": 2,
-		"server/ref-control.ts": 12,
-		"server/routes/as-consent.ts": 6,
-		"server/routes/owner-connection-collection-scope.ts": 3,
-		"server/routes/owner-connection-config.ts": 6,
-		"server/routes/owner-connection-delete.ts": 1,
-		"server/routes/owner-connection-diagnostics.ts": 1,
-		"server/routes/owner-connection-intent.ts": 3,
-		"server/routes/owner-connection-pause.ts": 1,
-		"server/routes/owner-connection-reactivate.ts": 1,
-		"server/routes/owner-connection-reset-state.ts": 1,
-		"server/routes/owner-connection-resume.ts": 1,
-		"server/routes/owner-connection-revoke.ts": 1,
-		"server/routes/owner-connection-run.ts": 1,
-		"server/routes/owner-connection-schedule.ts": 1,
-		"server/routes/owner-connections.ts": 4,
-		"server/routes/owner-connector-templates.ts": 1,
-		"server/routes/ref-admin.ts": 3,
-		"server/routes/ref-browser-enrollment-shell.ts": 2,
-		"server/routes/ref-connection-acknowledge-loss.ts": 1,
-		"server/routes/ref-connection-confirm-coverage-horizon.ts": 1,
-		"server/routes/ref-connection-pause.ts": 1,
-		"server/routes/ref-connection-resume.ts": 1,
-		"server/routes/ref-connectors.ts": 12,
-		"server/routes/ref-device-exporters.ts": 6,
-		"server/routes/ref-manual-upload-draft-connection.ts": 4,
-		"server/routes/ref-provider-auth.ts": 1,
-		"server/routes/ref-record-rejections.ts": 1,
-		"server/routes/ref-run-observations.ts": 1,
-		"server/routes/ref-static-secret-credentials.ts": 1,
-		"server/routes/ref-static-secret-draft-connection.ts": 1,
-		"server/routes/ref-static-secret-setup-status.ts": 1,
-		"server/routes/rs-read.ts": 17,
-		"server/routes/web-push.ts": 4,
-		"server/scheduler-manager-factory.ts": 2,
-		"server/search-semantic.ts": 5,
-		"server/search.ts": 8,
-		"server/source-descriptor.ts": 5,
-		"server/storage-utils.ts": 2,
-		"server/stores/connector-attention-store.ts": 2,
-		"server/stores/connector-detail-gap-store.ts": 2,
-		"server/stores/device-silence-stage.ts": 2,
-		"server/stores/run-history-backfill-stage.ts": 2,
-		"server/stores/scheduler-store.ts": 2
-	},
-	"timers": {
-		"slice": "S4",
-		"files": {
-			"server/autostart-store.ts": 1,
-			"server/cimd.ts": 1,
-			"server/client-event-delivery-worker.ts": 1,
-			"server/client-logo-cache.ts": 1,
-			"server/connector-install/index.ts": 1,
-			"server/connector-instance-write-coordinator.ts": 1,
-			"server/connector-lifecycle-lock.ts": 1,
-			"server/connector-readiness.ts": 1,
-			"server/connector-summary-evidence-engine.ts": 1,
-			"server/dataset-summary-read-model.ts": 1,
-			"server/db.ts": 1,
-			"server/index.ts": 3,
-			"server/live-revisions.ts": 1,
-			"server/local-transformer-executor.ts": 2,
-			"server/oauth-client-auth.ts": 1,
-			"server/owner-password-owner-set.ts": 1,
-			"server/polyfill-manifest-reconcile.ts": 1,
-			"server/postgres-storage.ts": 3,
-			"server/reachability/service.ts": 6,
-			"server/records.ts": 2,
-			"server/recovery-key-store.ts": 1,
-			"server/routes/owner-live.ts": 1,
-			"server/routes/owner-reachability.ts": 1,
-			"server/search-semantic.ts": 1,
-			"server/stores/connector-instance-store.ts": 1,
-			"server/streaming/cdp-adapter.ts": 2,
-			"server/streaming/playground.ts": 1,
-			"server/streaming/routes.ts": 2,
-			"server/streaming/run-target-registry.ts": 1
+		"server/index.ts": {
+			"import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"function getOwnerTokenSubjectId(req: ReqLike) {": 1,
+			"return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"const ownerSubjectId = options.ownerSubjectId || getOwnerTokenSubjectId(req);": 1,
+			"owner_subject_id: getOwnerTokenSubjectId(req),": 1,
+			"const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
+			"function ownerSubjectIdForBindings(tokenInfo: TokenInfo | null | undefined) {": 1,
+			"OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
+			"ownerSubjectId: (ownerScope.owner_subject_id as string | undefined) || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),": 1,
+			"function getOwnerSubjectId(req: ReqLike): string {": 1,
+			"ownerAuth.subjectId ||": 1,
+			"ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 2,
+			"ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1,
+			"ownerSubjectId: ownerAuth.subjectId,": 1,
+			"getOwnerSubjectId,": 3,
+			"const subjectId = getOwnerSubjectId(req as ReqLike);": 1,
+			"const rsOwnerSubjectId = rsOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"getOwnerTokenSubjectId,": 2,
+			"ownerSubjectIdForBindings,": 1,
+			"ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/manifest-resolution.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"ownerSubjectId: ownerScope.owner_subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/owner-auth.ts": {
+			"export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
+		},
+		"server/owner-session-constants.ts": {
+			"export const OWNER_AUTH_DEFAULT_SUBJECT_ID = OWNER_SESSION_DEFAULT_SUBJECT_ID;": 1
+		},
+		"server/owner-session.ts": {
+			"OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/postgres-search.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+		},
+		"server/records.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId),": 1
+		},
+		"server/ref-control.ts": {
+			"export const REFERENCE_OWNER_SUBJECT_ID = \"owner_local\";": 1,
+			"const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
+			"const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;": 1,
+			"if (exact && exact.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance(exact)) {": 1,
+			"? await loadOwnerConnectorInstanceGroupsPostgres(REFERENCE_OWNER_SUBJECT_ID)": 1,
+			": loadOwnerConnectorInstanceGroupsSqlite(REFERENCE_OWNER_SUBJECT_ID);": 1,
+			"canonical.ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID &&": 1,
+			"const page = await listOwnerVisibleConnectorInstancePage(REFERENCE_OWNER_SUBJECT_ID, {": 1,
+			"getConnectorInstanceStore().countActiveByOwnerConnectorIds(REFERENCE_OWNER_SUBJECT_ID, [match.connectorId])": 2
+		},
+		"server/routes/as-consent.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"? ctx.ownerAuth.subjectId": 2,
+			"OWNER_AUTH_DEFAULT_SUBJECT_ID;": 2,
+			"...(ctx.ownerAuth.enabled ? { subjectId: ctx.ownerAuth.subjectId } : {}),": 1
+		},
+		"server/routes/owner-connection-collection-scope.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 3
+		},
+		"server/routes/owner-connection-config.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 5
+		},
+		"server/routes/owner-connection-delete.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-diagnostics.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-intent.ts": {
+			"ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 2,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-pause.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-reactivate.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-reset-state.ts": {
+			"readonly getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-resume.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-revoke.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-run.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connection-schedule.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/owner-connections.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId: ctx.getOwnerTokenSubjectId(req),": 2,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 2
+		},
+		"server/routes/owner-connector-templates.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 1
+		},
+		"server/routes/ref-admin.ts": {
+			"readonly getOwnerSubjectId: (req: RouteRequest) => string;": 1,
+			"const subjectId = ctx.getOwnerSubjectId(req);": 3
+		},
+		"server/routes/ref-browser-enrollment-shell.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 2
+		},
+		"server/routes/ref-connection-acknowledge-loss.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-connection-confirm-coverage-horizon.ts": {
+			"readonly getOwnerSubjectId: (req: RouteRequest) => string | null;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-connection-pause.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-connection-resume.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-connectors.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId: ctx.getOwnerSubjectId(req),": 2,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 10
+		},
+		"server/routes/ref-device-exporters.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1,
+			"ownerSubjectId: ctx.getOwnerSubjectId(req),": 1,
+			"data: await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req)),": 2,
+			"const diagnostics = await buildDeviceExporterDiagnostics(ctx, ctx.getOwnerSubjectId(req));": 1,
+			"if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {": 1
+		},
+		"server/routes/ref-manual-upload-draft-connection.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 4
+		},
+		"server/routes/ref-provider-auth.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-record-rejections.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-run-observations.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-static-secret-credentials.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-static-secret-draft-connection.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/ref-static-secret-setup-status.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 1
+		},
+		"server/routes/rs-mutation.ts": {
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;": 2
+		},
+		"server/routes/rs-read.ts": {
+			"getOwnerTokenSubjectId: (req: unknown) => string | null;": 1,
+			"ownerSubjectIdForBindings: (tokenInfo: TokenInfo) => string | null;": 1,
+			"ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),": 9,
+			"const ownerSubjectId = ctx.ownerSubjectIdForBindings(tokenInfo);": 3,
+			"owner_subject_id: ctx.getOwnerTokenSubjectId(req),": 2,
+			"const ownerSubjectId = ctx.getOwnerTokenSubjectId(req);": 2,
+			"getOwnerSubjectId: () => ctx.getOwnerTokenSubjectId(req),": 1
+		},
+		"server/routes/web-push.ts": {
+			"getOwnerSubjectId: (req: unknown) => string;": 1,
+			"const ownerSubjectId = ctx.getOwnerSubjectId(req);": 4
+		},
+		"server/scheduler-manager-factory.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"ownerSubjectId = OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/search-hybrid.ts": {
+			"getOwnerSubjectId: args.getOwnerSubjectId,": 1,
+			"getOwnerSubjectId,": 2
+		},
+		"server/search-semantic.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"getOwnerSubjectId?: () => string | null;": 1,
+			"getOwnerSubjectId,": 1,
+			"ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"(tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/search.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"getOwnerSubjectId: () => string | null;": 2,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1,
+			"ownerSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,": 2,
+			"getOwnerSubjectId,": 3,
+			"const ownerSubjectId = typeof getOwnerSubjectId === \"function\" ? getOwnerSubjectId() : OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1,
+			"ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,": 1
+		},
+		"server/source-descriptor.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"owner_subject_id: getOwnerTokenSubjectId(req),": 1,
+			"const ownerSubjectId = getOwnerTokenSubjectId(req);": 1,
+			"export function getOwnerTokenSubjectId(req: { tokenInfo?: { subject_id?: string } }): string {": 1,
+			"return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;": 1
+		},
+		"server/storage-utils.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\";": 1,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+		},
+		"server/stores/connector-attention-store.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+		},
+		"server/stores/connector-detail-gap-store.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
+		},
+		"server/stores/device-silence-stage.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"connectorInstanceId ?? makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, instance.connectorId);": 1
+		},
+		"server/stores/run-history-backfill-stage.ts": {
+			"REFERENCE_OWNER_SUBJECT_ID,": 1,
+			"getConnectorInstanceStore().resolveActiveByConnector(REFERENCE_OWNER_SUBJECT_ID, connectorId)": 1
+		},
+		"server/stores/scheduler-store.ts": {
+			"import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\";": 1,
+			"return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);": 1
 		}
 	}
 }

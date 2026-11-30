@@ -143,7 +143,7 @@ function field(value: unknown, name: string): string {
 	return found as string;
 }
 
-function gmailManifest(): {
+export function gmailManifest(): {
 	connector_id: string;
 	source: { id: string };
 } & Record<string, unknown> {

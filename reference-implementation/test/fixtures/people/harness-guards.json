@@ -68,10 +68,10 @@
 		{
 			"file": "test/people-read-seam-ratchet.test.ts",
 			"mustContain": [
-				"old owner resolver call sites do not grow",
-				"bare setTimeout and setInterval call sites are all listed as known_red against lane 4"
+				"live references to the old owner resolvers are exactly the listed call sites",
+				"no file outside read-authority.ts casts a value to a read authority"
 			],
-			"why": "New code must not use the resolvers that fall back to the install's owner, and no background timer appears without an owner. Added with the read authority function (S2a)."
+			"why": "New code must not use the resolvers that fall back to the install's owner, and an authority cannot be made by a cast. Added with the read authority function (S2a). The bare-timer inventory that an earlier commit added here is lane 4's and is not in this PR."
 		}
 	],
 	"manifestNeverWeaker": {
