@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 
 const LOOPBACK_PREFIX = "postgresql://postgres:pw@127.0.0.1:55447/";
+const testDir = dirname(fileURLToPath(import.meta.url));
 
-test("dedicated Postgres URL accepts the fixed database and runner-derived per-file database", () => {
+test("PostgreSQL test address set and valid: it is returned, so the PostgreSQL tests run", () => {
   const direct = `${LOOPBACK_PREFIX}pdpp_test`;
   // Matches deriveDedicatedPostgresDbNameForFile's real three-part shape:
   // <file-derived base, capped at 38 chars>_<8-hex-char runnerId>_<base-36 counter>.
@@ -18,27 +22,68 @@ test("dedicated Postgres URL accepts the fixed database and runner-derived per-f
   assert.equal(dedicatedPostgresTestUrl(runnerDerived), runnerDerived);
 });
 
-test("dedicated Postgres URL rejects non-dedicated databases and non-loopback targets", () => {
-  for (const candidate of [
-    `${LOOPBACK_PREFIX}postgres`,
-    `${LOOPBACK_PREFIX}pdpp_test_unbounded_name_without_runner_counter`,
-    "postgresql://postgres:pw@localhost:55447/pdpp_test_connector_summary_1",
-    "postgresql://postgres:pw@127.0.0.1:5432/pdpp_test_connector_summary_1",
-    "postgresql://postgres:pw@192.0.2.1:55447/pdpp_test_connector_summary_1",
-  ]) {
-    assert.equal(dedicatedPostgresTestUrl(candidate), null, candidate);
+test("PostgreSQL test address set but rejected: it throws and names the rule it broke, never skips", () => {
+  const rejected: [string, RegExp][] = [
+    ["postgres://postgres:pw@127.0.0.1:55447/pdpp_test", /scheme must be postgresql:\/\/ \(got postgres:\/\/\)/],
+    ["postgresql://postgres:pw@127.0.0.1:5432/pdpp_test", /port must be 55447 \(got 5432\)/],
+    ["postgresql://postgres:pw@localhost:55447/pdpp_test", /host must be 127\.0\.0\.1/],
+    ["postgresql://postgres:pw@192.0.2.1:55447/pdpp_test", /host must be 127\.0\.0\.1/],
+    ["postgresql://admin:pw@127.0.0.1:55447/pdpp_test", /user must be postgres/],
+    [`${LOOPBACK_PREFIX}postgres`, /database must be pdpp_test or a per-file/],
+    [`${LOOPBACK_PREFIX}pdpp_test_unbounded_name_without_runner_counter`, /database must be pdpp_test or a per-file/],
+    [`${LOOPBACK_PREFIX}pdpp_test?host=192.0.2.1`, /no query string or fragment/],
+    [`${LOOPBACK_PREFIX}pdpp_test?host=%2Fvar%2Frun%2Fpostgresql`, /no query string or fragment/],
+    [`${LOOPBACK_PREFIX}pdpp_test?port=5432`, /no query string or fragment/],
+    [`${LOOPBACK_PREFIX}pdpp_test?user=not_postgres`, /no query string or fragment/],
+    [`${LOOPBACK_PREFIX}pdpp_test?database=not_pdpp_test`, /no query string or fragment/],
+    [`${LOOPBACK_PREFIX}pdpp_test#not-a-dedicated-target`, /no query string or fragment/],
+    ["not a url", /it is not a URL/],
+  ];
+  for (const [candidate, rule] of rejected) {
+    assert.throws(
+      () => dedicatedPostgresTestUrl(candidate),
+      (error: unknown) => {
+        const message = (error as Error).message;
+        return rule.test(message) && message.startsWith("PDPP_TEST_POSTGRES_URL is set but") && !message.includes("pw@");
+      },
+      candidate
+    );
   }
+  assert.throws(
+    () => dedicatedPostgresTestUrl("postgres://x@127.0.0.1:55447/pdpp_test", "PDPP_TEST_POSTGRES_RESTORE_URL"),
+    /^Error: PDPP_TEST_POSTGRES_RESTORE_URL is set but/
+  );
 });
 
-test("dedicated Postgres URL rejects query and fragment connection overrides", () => {
-  for (const candidate of [
-    `${LOOPBACK_PREFIX}pdpp_test?host=192.0.2.1`,
-    `${LOOPBACK_PREFIX}pdpp_test?host=%2Fvar%2Frun%2Fpostgresql`,
-    `${LOOPBACK_PREFIX}pdpp_test?port=5432`,
-    `${LOOPBACK_PREFIX}pdpp_test?user=not_postgres`,
-    `${LOOPBACK_PREFIX}pdpp_test?database=not_pdpp_test`,
-    `${LOOPBACK_PREFIX}pdpp_test#not-a-dedicated-target`,
-  ]) {
-    assert.equal(dedicatedPostgresTestUrl(candidate), null, candidate);
+test("PostgreSQL test address not set: null, so the PostgreSQL tests skip", () => {
+  assert.equal(dedicatedPostgresTestUrl(undefined), null);
+  assert.throws(() => dedicatedPostgresTestUrl(""), /PDPP_TEST_POSTGRES_URL is set.*address is blank/);
+  assert.throws(() => dedicatedPostgresTestUrl("  "), /address is blank/);
+});
+
+// The three cases as a PostgreSQL test file meets them: the file loads the
+// address through this helper at its top level.
+function runPostgresTestFile(address: string | undefined) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // A child started inside a test run would otherwise act as that run's worker and report nothing.
+  delete env.NODE_TEST_CONTEXT;
+  env.PDPP_TEST_POSTGRES_URL = address;
+  if (address === undefined) {
+      delete env.PDPP_TEST_POSTGRES_URL;
   }
+  return spawnSync(
+    process.execPath,
+    ["--import", "tsx", "--test", join(testDir, "acknowledged-loss-store-postgres.test.ts")],
+    { encoding: "utf8", env }
+  );
+}
+
+test("a PostgreSQL test file fails on a rejected address and skips when none is set", () => {
+  const rejected = runPostgresTestFile("postgres://postgres:pw@127.0.0.1:55447/pdpp_test");
+  assert.notEqual(rejected.status, 0, "a rejected address must not pass");
+  assert.match(`${rejected.stdout}${rejected.stderr}`, /scheme must be postgresql:\/\/ \(got postgres:\/\/\)/);
+
+  const unset = runPostgresTestFile(undefined);
+  assert.equal(unset.status, 0, `${unset.stdout}${unset.stderr}`);
+  assert.match(unset.stdout, /skipped: PDPP_TEST_POSTGRES_URL unset|# SKIP|skipped 1/i);
 });

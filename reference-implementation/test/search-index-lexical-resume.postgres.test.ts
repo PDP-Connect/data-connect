@@ -102,8 +102,8 @@ async function semanticState(instance: string, keyPrefix: string, stream: string
 }
 
 async function currentScope(connectorId: string, instance: string, stream: string): Promise<DirtySearchIndexScope> {
-  const { rows } = await postgresQuery<{ revision: string; marked_at: string }>(
-    "SELECT revision::text AS revision, marked_at FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
+  const { rows } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
+    "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = $2",
     [instance, stream]
   );
   assert.ok(rows[0], `dirty row for ${instance}/${stream}`);
@@ -111,6 +111,7 @@ async function currentScope(connectorId: string, instance: string, stream: strin
     connectorId,
     connectorInstanceId: instance,
     markedAt: rows[0].marked_at,
+    needsFullCheck: Boolean(rows[0].needs_full_check),
     revision: Number(rows[0].revision),
     stream,
   };

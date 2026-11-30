@@ -9,7 +9,6 @@ import { recordRowText } from "./record-row-text.ts";
 const ref: RecordRef = {
 	connectionId: "cin_a",
 	connectorId: "reddit",
-	displayAt: null,
 	href: "/explore",
 	preview: { kind: "generic", title: "Great protocol post" },
 	recordId: "c1",
@@ -28,4 +27,22 @@ test("the sheet adds the record's own date in words, never a raw time", () => {
 	const { line } = recordRowText(ref, "2024-03-05T10:00:00.000Z");
 	assert.match(line, /^Reddit · Comments · \S/);
 	assert.doesNotMatch(line, /2024-03-05T|\.000Z/);
+});
+
+test("a date that could not be checked says so in the date's place; a stream with no date field shows nothing", async () => {
+	const { recordRowText } = await import("./record-row-text.ts");
+	const record = {
+		connectionId: "cin_a",
+		connectorId: "reddit",
+		href: "/explore",
+		preview: { kind: "generic" as const, title: "A post" },
+		recordId: "p1",
+		source: "Reddit",
+		stream: "posts",
+	};
+	assert.match(
+		recordRowText(record, null, { dateKnown: false }).line,
+		/ · Date not known$/,
+	);
+	assert.doesNotMatch(recordRowText(record, null).line, /Date not known/);
 });

@@ -79,8 +79,8 @@ const rows = async (instance: string) =>
 const view = (r: Awaited<ReturnType<typeof rows>>) => r.map((x) => `${x.record_key}/${x.field}=${x.value}`);
 
 async function scopeOf(connectorId: string, instance: string) {
-  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string }>(
-    "SELECT revision::text AS revision, marked_at FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
+  const { rows: r } = await postgresQuery<{ revision: string; marked_at: string; needs_full_check: number }>(
+    "SELECT revision::text AS revision, marked_at, needs_full_check FROM search_index_dirty WHERE connector_instance_id = $1 AND stream = 'alpha'",
     [instance]
   );
   assert.ok(r[0]);
@@ -88,6 +88,7 @@ async function scopeOf(connectorId: string, instance: string) {
     connectorId,
     connectorInstanceId: instance,
     markedAt: r[0].marked_at,
+    needsFullCheck: Boolean(r[0].needs_full_check),
     revision: Number(r[0].revision),
     stream: "alpha",
   };
