@@ -222,7 +222,7 @@ test("a busy catalog on a fresh Core still renders installable services and the 
     assert.deepEqual(snapshot.status, []);
     const model = buildAddSourceList({
       catalog: [appleHealth, claudeCode],
-      catalogTransientlyUnavailable: snapshot.catalogUnavailableReason !== undefined,
+      existingAccountsUnavailable: false, catalogTransientlyUnavailable: snapshot.catalogUnavailableReason !== undefined,
       existingConnectionIds: {},
       lifecycleFor: () => ({ catalog: null, installed: null }),
     });
