@@ -70,8 +70,7 @@ const RELEASE_FETCH_RETRY_DELAY_MS = 1000
 // The installer treats only 429 and 5xx as retryable, so one such answer ends
 // the install. Asking github.com again returns a fresh signed link, so retry
 // the ORIGINAL url, never the redirect target. Any other host, and any answer
-// that did not come from the release-asset host (for example a 404 from
-// github.com), is returned unchanged.
+// other than 618 from the release-asset host is returned unchanged.
 export function createReleaseAssetRetryFetch({
   fetchImpl = fetch,
   attempts = RELEASE_FETCH_ATTEMPTS,
@@ -87,10 +86,7 @@ export function createReleaseAssetRetryFetch({
       requested.pathname.includes("/releases/download/")
     for (let attempt = 1; ; attempt += 1) {
       const response = await fetchImpl(url, options)
-      if (!isGithubRelease || response.ok || attempt >= attempts)
-        return response
-      // 429 and 5xx already get the installer's own backoff.
-      if (response.status === 429 || (response.status >= 500 && response.status <= 599))
+      if (!isGithubRelease || response.status !== 618 || attempt >= attempts)
         return response
       let finalHost = null
       try {
@@ -104,6 +100,13 @@ export function createReleaseAssetRetryFetch({
       await sleep(delayMs * attempt)
     }
   }
+}
+
+export function loadIndexWithReleaseRetry({ fetchImpl = fetch, ...options }) {
+  return loadConnectorIndex({
+    ...options,
+    fetchImpl: createReleaseAssetRetryFetch({ fetchImpl }),
+  })
 }
 
 // Absent an explicit `--index-url`, stay pinned to whatever the existing lock
@@ -624,7 +627,7 @@ async function main() {
     )
     return
   }
-  const source = await loadConnectorIndex({
+  const source = await loadIndexWithReleaseRetry({
     fromLocal,
     indexUrl: resolveIndexUrl({
       checkMode,

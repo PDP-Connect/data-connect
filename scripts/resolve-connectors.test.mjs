@@ -25,6 +25,7 @@ import {
   checkInstalledLock,
   createReleaseAssetRetryFetch,
   installConnectorsAtomically,
+  loadIndexWithReleaseRetry,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
   resolveIndexUrl,
@@ -126,6 +127,28 @@ describe("GitHub release asset retry", () => {
     ])
     expect((await fetch(ORIGINAL)).status).toBe(618)
     expect(requested).toHaveLength(3)
+  })
+
+  it("recovers when the release index initially returns 618", async () => {
+    let calls = 0
+    const result = await loadIndexWithReleaseRetry({
+      indexUrl: ORIGINAL,
+      allowUnsignedRemote: true,
+      fetchImpl: async () => {
+        calls += 1
+        if (calls === 1) return answer(618, SIGNED)
+        return { ...answer(200, SIGNED), arrayBuffer: async () => Buffer.from('{"connectors":[]}') }
+      },
+      retryOptions: { sleep: async () => {} },
+    })
+    expect(result.doc.connectors).toEqual([])
+    expect(calls).toBe(2)
+  })
+
+  it("passes an asset-host 404 through after one request", async () => {
+    const { fetch, requested } = harness([answer(404, SIGNED)])
+    expect((await fetch(ORIGINAL)).status).toBe(404)
+    expect(requested).toHaveLength(1)
   })
 
   it("does not retry a 404 from github.com, a 5xx, or another host", async () => {
