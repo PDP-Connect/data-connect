@@ -377,22 +377,32 @@ export async function postgresLexicalIndexPrunePageWithClient(
 }
 
 /**
- * End-of-scan prune for a resumable rebuild: drops rows of this stream whose
- * record is gone/deleted or whose field is no longer declared. Everything the
- * scan produced is kept untouched.
+ * One piece of the orphan sweep: within the key range (`after`, `through`] of the
+ * index's primary key (record_key, field), drops rows whose field is no longer
+ * declared or whose record is not live. Re-checks liveness in the statement
+ * itself, so a record a concurrent writer has brought back keeps its rows.
+ * Returns the rows removed.
  */
-export async function postgresLexicalIndexPruneStaleWithClient(
+export async function postgresLexicalIndexSweepRangeWithClient(
   client: PostgresTransactionClient,
   {
     connectorInstanceId,
     stream,
     declaredFields,
-  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { declaredFields: readonly string[] }
-) {
-  await client.query(
+    after,
+    through,
+  }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & {
+    declaredFields: readonly string[];
+    after: { field: string; recordKey: string } | null;
+    through: { field: string; recordKey: string };
+  }
+): Promise<number> {
+  const result = await client.query(
     `DELETE FROM lexical_search_index l
      WHERE l.connector_instance_id = $1
        AND l.stream = $2
+       AND ($4::text IS NULL OR (l.record_key, l.field) > ($4, $5))
+       AND (l.record_key, l.field) <= ($6, $7)
        AND (
          l.field <> ALL($3::text[])
          OR NOT EXISTS (
@@ -403,8 +413,17 @@ export async function postgresLexicalIndexPruneStaleWithClient(
              AND r.deleted = FALSE
          )
        )`,
-    [connectorInstanceId, stream, declaredFields]
+    [
+      connectorInstanceId,
+      stream,
+      declaredFields,
+      after?.recordKey ?? null,
+      after?.field ?? null,
+      through.recordKey,
+      through.field,
+    ]
   );
+  return result.rowCount ?? 0;
 }
 
 export async function postgresLexicalMetaGetFingerprint({
@@ -436,7 +455,12 @@ export async function postgresLexicalMetaUpsertFingerprint({
   );
 }
 
-/** Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header. */
+/**
+ * Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header.
+ * Records that the stream participates. An existing fingerprint is kept: it
+ * says which fields the saved position was built under, and only a finished
+ * pass (`postgresLexicalMetaPublishPassWithClient`) may change it.
+ */
 export async function postgresLexicalMetaUpsertFingerprintWithClient(
   client: PostgresTransactionClient,
   {
@@ -452,32 +476,41 @@ export async function postgresLexicalMetaUpsertFingerprintWithClient(
      VALUES($1, $2, $3, $4, $5)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = EXCLUDED.connector_id,
-       fields_fingerprint = EXCLUDED.fields_fingerprint,
        updated_at = EXCLUDED.updated_at`,
     [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt]
   );
 }
 
-/** A full pass starts: publish the fingerprint and restart the saved position at 0. */
-export async function postgresLexicalMetaBeginPassWithClient(
+/**
+ * A full pass finished: publish the field fingerprint and the saved position in
+ * one statement. Neither is written before, so an aborted pass leaves the old
+ * pair and the next pass sees the same mismatch again.
+ */
+export async function postgresLexicalMetaPublishPassWithClient(
   client: PostgresTransactionClient,
   {
     connectorId,
     connectorInstanceId,
     stream,
     fieldsFingerprint,
+    throughVersion,
     updatedAt,
-  }: ConnectorStreamScope & { connectorInstanceId: string; fieldsFingerprint: string; updatedAt: string }
+  }: ConnectorStreamScope & {
+    connectorInstanceId: string;
+    fieldsFingerprint: string;
+    throughVersion: number;
+    updatedAt: string;
+  }
 ): Promise<void> {
   await client.query(
     `INSERT INTO lexical_search_meta(connector_id, connector_instance_id, stream, fields_fingerprint, updated_at, indexed_through_version)
-     VALUES($1, $2, $3, $4, $5, 0)
+     VALUES($1, $2, $3, $4, $5, $6)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = EXCLUDED.connector_id,
        fields_fingerprint = EXCLUDED.fields_fingerprint,
        updated_at = EXCLUDED.updated_at,
-       indexed_through_version = 0`,
-    [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt]
+       indexed_through_version = EXCLUDED.indexed_through_version`,
+    [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt, throughVersion]
   );
 }
 
@@ -557,7 +590,7 @@ export async function postgresLexicalCountIndexableTextValues({
 
 /**
  * Bounded building blocks of the repair-mode content check (search.ts
- * `lexicalContentInSync`). Each is one indexed statement over at most one page
+ * `lexicalCanonicalRowsMatchIndex`). Each is one indexed statement over at most one page
  * of keys: no whole-stream join, hash or sort.
  */
 export async function postgresLexicalIndexRowsForKeys({

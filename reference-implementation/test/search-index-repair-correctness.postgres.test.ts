@@ -239,6 +239,11 @@ if (POSTGRES_URL) {
        VALUES ($1, $2, 'alpha', 'ghost', 'subject', 'orphan')`,
       [connectorId, instance]
     );
+    // The first round reads the three tombstones through the saved position and
+    // reads pages, so it does not sweep. The ghost has no tombstone: the next round
+    // finds nothing new and removes it.
+    await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
+    await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
     assert.deepEqual(view(await rows(instance)), [], "no canonical rows: every index row removed");
   });

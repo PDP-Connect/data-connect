@@ -13,8 +13,9 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
+import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import {
   defineLexicalCatchUpCostTests,
@@ -22,6 +23,7 @@ import {
   CONNECTOR_ID,
   dirtyScope,
   INSTANCE_ID,
+  lexicalPass,
   manifest,
   reconcileCounting,
 } from "./helpers/lexical-catch-up-cost.ts";
@@ -43,6 +45,14 @@ async function withStorage(body: () => Promise<void>): Promise<void> {
       configureSemanticBackend(null);
       try {
         await registerConnector(manifest());
+        // The connection row carries the record-reset generation a stream reset advances.
+        await postgresQuery(
+          `INSERT INTO connector_instances(
+             connector_instance_id, owner_subject_id, connector_id, display_name, status,
+             source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+           ) VALUES($1, $2, $3, 'fixture', 'active', 'account', $1, '{}'::jsonb, $4, $4, NULL)`,
+          [INSTANCE_ID, OWNER_AUTH_DEFAULT_SUBJECT_ID, CONNECTOR_ID, "2026-07-16T00:00:00.000Z"]
+        );
         await body();
       } finally {
         __setLexicalBackfillPhaseHookForTest(null);
@@ -65,6 +75,15 @@ if (POSTGRES_URL) {
           )
         ).rows[0]?.n
       ),
+    indexedFieldCounts: async () =>
+      Object.fromEntries(
+        (
+          await postgresQuery<{ field: string; n: string }>(
+            "SELECT field, COUNT(*)::text AS n FROM lexical_search_index WHERE connector_instance_id = $1 GROUP BY field",
+            [INSTANCE_ID]
+          )
+        ).rows.map((row) => [row.field, Number(row.n)])
+      ),
     indexedRows: async () =>
       Number(
         (
@@ -81,6 +100,21 @@ if (POSTGRES_URL) {
           [INSTANCE_ID, recordKey]
         )
       ).rows.map((row) => row.value),
+    removeRecordsWithoutTombstone: async (throughVersion) => {
+      await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1 AND stream = 'items' AND version <= $2", [
+        INSTANCE_ID,
+        throughVersion,
+      ]);
+    },
+    savedPosition: async () => {
+      const row = (
+        await postgresQuery<{ position: string | null }>(
+          "SELECT indexed_through_version::text AS position FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = 'items'",
+          [INSTANCE_ID]
+        )
+      ).rows[0];
+      return row?.position === null || row?.position === undefined ? null : Number(row.position);
+    },
     setSavedPosition: async (position) => {
       await postgresQuery("UPDATE lexical_search_meta SET indexed_through_version = $2 WHERE connector_instance_id = $1", [
         INSTANCE_ID,
@@ -176,7 +210,7 @@ if (POSTGRES_URL) {
         const b = ingestOne("b", "writer b").then(() => {
           bDone = true;
         });
-        await new Promise((resolve) => setTimeout(resolve, 750));
+        await waitUntilBlockedOnVersionCounter();
         assert.equal(bDone, false, "B waits on the version counter row A holds");
 
         const during = await indexPass();
@@ -210,7 +244,11 @@ if (POSTGRES_URL) {
         assert.equal(await textFor("a"), 1);
         assert.equal(await textFor("b"), 1);
       } finally {
-        process.env.PDPP_INGEST_LOCK_WAIT_MS = previousLockWait;
+        if (previousLockWait === undefined) {
+          delete process.env.PDPP_INGEST_LOCK_WAIT_MS;
+        } else {
+          process.env.PDPP_INGEST_LOCK_WAIT_MS = previousLockWait;
+        }
         if (aOpen) {
           await a.query("ROLLBACK");
         }
@@ -220,27 +258,30 @@ if (POSTGRES_URL) {
   });
 }
 
+/** Wait until some backend is waiting on a lock inside the version counter statement; fail after a bounded time. */
+async function waitUntilBlockedOnVersionCounter(): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const { rows } = await postgresQuery<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%version_counter%'`
+    );
+    if (Number(rows[0]?.n) > 0) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error("writer B never started waiting on the version counter row writer A holds");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 /**
  * One lexical index pass in repair mode, the function reconcile runs before it clears the dirty flag,
  * without that final clear (which waits for the instance lock a blocked writer holds). Returns pages read.
  */
 async function indexPass(): Promise<number> {
-  let pages = 0;
-  __setLexicalBackfillPhaseHookForTest((phase) => {
-    if (phase === "after-page-fetch") {
-      pages += 1;
-    }
-  });
-  try {
-    await lexicalIndexBackfillForManifest({
-      manifest: { ...manifest(), storage_binding: { connector_instance_id: INSTANCE_ID } },
-      orphanStreamCleanup: false,
-      verifyContent: true,
-    } as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0]);
-  } finally {
-    __setLexicalBackfillPhaseHookForTest(null);
-  }
-  return pages;
+  return (await lexicalPass({ repair: true })).pages;
 }
 
 async function savedPosition(): Promise<number> {

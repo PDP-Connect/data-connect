@@ -13,8 +13,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ingestRecord } from "../../server/records.ts";
-import { __setLexicalBackfillPhaseHookForTest } from "../../server/search.ts";
+import { registerConnector } from "../../server/auth.ts";
+import { deleteAllRecords, ingestRecord } from "../../server/records.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../../server/search.ts";
 import { reconcileSearchIndexDirtyScope } from "../../server/search-index-reconcile.ts";
 import { listDirtySearchIndexScopes } from "../../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
@@ -23,7 +24,7 @@ const PAGE = 500;
 export const CONNECTOR_ID = "search-catch-up-cost";
 export const INSTANCE_ID = "cin_search_catch_up_cost";
 
-export function manifest() {
+export function manifest(lexicalFields: readonly string[] = ["subject"]) {
   return withFixtureSourceDeclaration(
     {
       capabilities: { human_interaction: [] },
@@ -35,7 +36,7 @@ export function manifest() {
         {
           name: "items",
           primary_key: ["id"],
-          query: { search: { lexical_fields: ["subject"] } },
+          query: { search: { lexical_fields: [...lexicalFields] } },
           schema: {
             properties: { id: { type: "string" }, subject: { type: "string" } },
             required: ["id", "subject"],
@@ -83,6 +84,40 @@ export async function dirtyScope() {
   return scope;
 }
 
+/**
+ * One lexical index pass for the fixture stream, the function reconcile runs before it clears the dirty flag.
+ * `repair` is repair mode. `onPhase` sees every phase point of the pass and may throw to interrupt it.
+ */
+export async function lexicalPass(
+  options: { lexicalFields?: readonly string[]; onPhase?: (phase: string, pagesFetched: number) => void | Promise<void>; repair?: boolean } = {}
+): Promise<{ pages: number }> {
+  let pages = 0;
+  __setLexicalBackfillPhaseHookForTest(async (phase) => {
+    if (phase === "after-page-fetch") {
+      pages += 1;
+    }
+    await options.onPhase?.(phase, pages);
+  });
+  try {
+    await lexicalIndexBackfillForManifest({
+      manifest: { ...manifest(options.lexicalFields), storage_binding: { connector_instance_id: INSTANCE_ID } },
+      orphanStreamCleanup: false,
+      verifyContent: options.repair ?? false,
+    } as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0]);
+  } finally {
+    __setLexicalBackfillPhaseHookForTest(null);
+  }
+  return { pages };
+}
+
+function deferred(): { promise: Promise<void>; release: () => void } {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 /** Run one reconcile attempt, counting pages read through the lexical phase hook; `onPhase` may throw to interrupt. */
 export async function reconcileCounting(
   onPhase?: (pagesFetched: number, phase: string) => void,
@@ -110,6 +145,12 @@ export interface LexicalCatchUpBackend {
   indexedRows(): Promise<number>;
   /** Index text stored for one record key (all fields). */
   indexedText(recordKey: string): Promise<string[]>;
+  /** Distinct indexed fields of the fixture instance with their row counts. */
+  indexedFieldCounts(): Promise<Record<string, number>>;
+  /** Remove records by version without writing tombstones, as old-data cleanup paths do. */
+  removeRecordsWithoutTombstone(throughVersion: number): Promise<void>;
+  /** The saved position of the fixture stream (`null` when none). */
+  savedPosition(): Promise<number | null>;
   /** Forget the saved position, as on a stream indexed before positions existed (`null`) or after a reset (a number). */
   setSavedPosition(position: number | null): Promise<void>;
   /** Fresh storage with the fixture connector registered; tears down after `body`. */
@@ -117,16 +158,18 @@ export interface LexicalCatchUpBackend {
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedRows, indexedText, setSavedPosition, withStorage } = backend;
+  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, removeRecordsWithoutTombstone, savedPosition, setSavedPosition, withStorage } = backend;
 
   test("interrupted lexical catch-up resumes after the pages already written", {
     concurrency: false,
     timeout: 120_000,
   }, async () => {
     const written = 2;
-    const total = PAGE * (written + 2) + PAGE / 2; // written + 3 pages
+    const added = PAGE * (written + 2) + PAGE / 2; // written + 3 pages
     await withStorage(async () => {
-      await ingest(0, total);
+      await ingest(0, PAGE);
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      await ingest(PAGE, PAGE + added);
       // A failed attempt backs the scope off the dirty queue; the rerun is the same scope again.
       const scope = await dirtyScope();
       const interrupted = await reconcileCounting((pagesFetched, phase) => {
@@ -135,11 +178,11 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
         }
       }, scope);
       assert.equal(interrupted.outcome, "failed");
-      assert.equal(await indexedRows(), written * PAGE, "the interrupted attempt keeps the pages it finished");
+      assert.equal(await indexedRows(), PAGE + written * PAGE, "the interrupted attempt keeps the pages it finished");
 
       const rerun = await reconcileCounting(undefined, scope);
       assert.equal(rerun.outcome, "converged");
-      assert.equal(await indexedRows(), total);
+      assert.equal(await indexedRows(), PAGE + added);
       assert.equal(rerun.pages, 3, `rerun must read only the 3 unfinished pages, read ${rerun.pages}`);
     });
   });
@@ -241,6 +284,163 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.equal(rebuilt.outcome, "converged");
       assert.equal(await indexedRows(), 21);
       assert.equal(rebuilt.pages, 1);
+    });
+  });
+  // A full pass saves its fingerprint and position together, when it finishes. An
+  // aborted one leaves the old pair, so the next pass sees the same mismatch and
+  // starts over (it never returns early on a half-saved pair).
+  for (const abortAfterPage of [1, 3]) {
+    test(`a full pass aborted after page ${abortAfterPage} of 3 starts again under the new fields`, {
+      concurrency: false,
+      timeout: 120_000,
+    }, async () => {
+      const total = PAGE * 2 + 100;
+      await withStorage(async () => {
+        await ingest(0, total);
+        assert.equal((await lexicalPass()).pages, 3);
+        assert.deepEqual(await indexedFieldCounts(), { subject: total });
+        const positionBefore = await savedPosition();
+
+        await registerConnector(manifest(["id"]), { backfillRetrievalIndexes: false });
+        await assert.rejects(
+          lexicalPass({
+            lexicalFields: ["id"],
+            onPhase: (phase, pagesFetched) => {
+              if (phase === "after-page-upsert" && pagesFetched === abortAfterPage) {
+                throw new Error("simulated interruption");
+              }
+            },
+          }),
+          /simulated interruption/
+        );
+        assert.equal(await savedPosition(), positionBefore, "an aborted full pass leaves the saved position as it was");
+
+        const rerun = await lexicalPass({ lexicalFields: ["id"] });
+        assert.equal(rerun.pages, 3, `the rerun must read the whole stream again, read ${rerun.pages} pages`);
+        assert.deepEqual(await indexedFieldCounts(), { id: total }, "the index ends under the new fields only");
+      });
+    });
+  }
+
+  // The reset epoch fence. Pass A reads its page, then the stream is reset and new
+  // records arrive and are indexed by pass B. A must not move B's saved position or
+  // write rows for the records the reset removed.
+  test("a pass that began before a stream reset cannot move the new stream's saved position", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 3);
+      const parked = deferred();
+      const resume = deferred();
+      let held = false;
+      const stale = lexicalPass({
+        onPhase: async (phase) => {
+          if (phase === "after-page-fetch" && !held) {
+            held = true;
+            parked.release();
+            await resume.promise;
+          }
+        },
+      });
+      await parked.promise;
+      await deleteAllRecords({ connector_id: CONNECTOR_ID, connector_instance_id: INSTANCE_ID }, "items");
+      await ingestOne("n0", "new 0");
+      await ingestOne("n1", "new 1");
+      await lexicalPass();
+      assert.equal(await savedPosition(), 2);
+      await ingestOne("n2", "new 2");
+
+      const staleOutcome = assert.rejects(stale, /reset/);
+      resume.release();
+      await staleOutcome;
+      assert.equal(await savedPosition(), 2, "the old pass leaves the new stream's saved position alone");
+      assert.deepEqual(await indexedText("k0"), [], "the old pass writes no rows for records the reset removed");
+
+      await lexicalPass();
+      assert.deepEqual(await indexedText("n2"), ["new 2"], "the next catch-up still reads the record the old pass would have skipped");
+      assert.equal(await savedPosition(), 3);
+    });
+  });
+
+  // Records removed without a tombstone (old-data cleanup and similar) leave index rows behind. Deletes
+  // that carry a tombstone reach the index through the saved position, so a pass that read pages needs no sweep.
+  test("a repair pass that read new records does not sweep the index", { concurrency: false, timeout: 120_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      await lexicalPass();
+      await removeRecordsWithoutTombstone(5);
+      await ingest(10, 15);
+      let pieces = 0;
+      const { pages } = await lexicalPass({
+        onPhase: (phase) => {
+          if (phase === "orphan-sweep-piece") {
+            pieces += 1;
+          }
+        },
+        repair: true,
+      });
+      assert.equal(pages, 1);
+      assert.equal(pieces, 0, "a pass that read pages runs no sweep");
+      assert.deepEqual(await indexedText("k12"), ["subject 12"]);
+      assert.deepEqual(await indexedText("k0"), ["subject 0"], "leftover rows wait for a repair pass with nothing new");
+    });
+  });
+
+  test("a repair pass with nothing new removes index rows left by records removed without a tombstone", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 10);
+      await lexicalPass();
+      await removeRecordsWithoutTombstone(4);
+      assert.equal(await indexedRows(), 10);
+      let pieces = 0;
+      const { pages } = await lexicalPass({
+        onPhase: (phase) => {
+          if (phase === "orphan-sweep-piece") {
+            pieces += 1;
+          }
+        },
+        repair: true,
+      });
+      assert.equal(pages, 0, "nothing new: no page is read");
+      assert.ok(pieces > 0, "drift with nothing new runs the sweep");
+      assert.equal(await indexedRows(), 6);
+      assert.deepEqual(await indexedText("k0"), []);
+      assert.deepEqual(await indexedText("k9"), ["subject 9"]);
+    });
+  });
+
+  test("the sweep of a large index runs in short pieces and frees the lock between them", {
+    concurrency: false,
+    timeout: 240_000,
+  }, async () => {
+    const orphans = PAGE * 2 + 300;
+    await withStorage(async () => {
+      await ingest(0, orphans + 1);
+      await lexicalPass();
+      await removeRecordsWithoutTombstone(orphans);
+      let removedPieces = 0;
+      let betweenPieces = 0;
+      await lexicalPass({
+        onPhase: async (phase) => {
+          if (phase === "after-stale-page-check") {
+            removedPieces += 1;
+          }
+          if (phase === "orphan-sweep-piece") {
+            // A writer that needs the connection's lock completes between pieces, so no piece holds it across the sweep.
+            betweenPieces += 1;
+            await ingestOne(`w${betweenPieces}`, "written during the sweep");
+          }
+        },
+        repair: true,
+      });
+      assert.equal(removedPieces, 3, `${orphans} leftover rows go in 3 pieces of at most ${PAGE}, not one statement`);
+      assert.ok(betweenPieces >= 3);
+      assert.equal(await indexedRows(), 1, "only the live record keeps its row");
+      assert.deepEqual(await indexedText(`k${orphans}`), [`subject ${orphans}`]);
     });
   });
 }

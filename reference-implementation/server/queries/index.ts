@@ -491,7 +491,7 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly searchIndexRowByIdentity: ReadOneQuery;
   readonly searchIndexRowsByRecordKeys: ReadManyQuery;
   readonly searchMetaAdvancePosition: MutationQuery;
-  readonly searchMetaBeginPass: MutationQuery;
+  readonly searchMetaPublishPass: MutationQuery;
   readonly searchMetaDeleteByStream: MutationQuery;
   // Lexical retrieval — backfill drift detection metadata.
   readonly searchMetaExistsByStream: ReadOneQuery;
@@ -1013,7 +1013,7 @@ export function loadReferenceQueries(queryDir = QUERIES_DIR): ReferenceQueryRegi
     "searchIndexCountByStream",
     // Lexical retrieval — backfill drift detection metadata.
     "searchMetaAdvancePosition",
-    "searchMetaBeginPass",
+    "searchMetaPublishPass",
     "searchMetaExistsByStream",
     "searchMetaDeleteByStream",
     "searchMetaGetFingerprintByStream",

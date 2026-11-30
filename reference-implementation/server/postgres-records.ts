@@ -2307,7 +2307,7 @@ async function visiblePostgresChange({
 }
 
 /** Decimal text so values beyond 2^53-1 survive; a missing connection reads as "0". */
-async function readPostgresRecordResetGeneration(client: PgClient, connectorInstanceId: string): Promise<string> {
+export async function readPostgresRecordResetGeneration(client: PgClient, connectorInstanceId: string): Promise<string> {
   const result = await client.query(
     "SELECT record_reset_generation::text AS reset_generation FROM connector_instances WHERE connector_instance_id = $1",
     [connectorInstanceId]

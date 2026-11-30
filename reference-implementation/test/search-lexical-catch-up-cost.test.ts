@@ -9,7 +9,8 @@ import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
-import { defineLexicalCatchUpCostTests, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { CONNECTOR_ID, defineLexicalCatchUpCostTests, INSTANCE_ID, manifest } from "./helpers/lexical-catch-up-cost.ts";
 
 defineLexicalCatchUpCostTests({
   hitsFor: async (recordKeys) =>
@@ -19,6 +20,15 @@ defineLexicalCatchUpCostTests({
           `SELECT COUNT(*) AS n FROM lexical_search_index WHERE connector_instance_id = ? AND record_key IN (${recordKeys.map(() => "?").join(",")})`
         )
         .get<{ n: number }>(INSTANCE_ID, ...recordKeys)?.n
+    ),
+  indexedFieldCounts: async () =>
+    Object.fromEntries(
+      getDb()
+        .prepare(
+          "SELECT field, COUNT(*) AS n FROM lexical_search_index WHERE connector_instance_id = ? GROUP BY field"
+        )
+        .all<{ field: string; n: number }>(INSTANCE_ID)
+        .map((row) => [row.field, Number(row.n)])
     ),
   indexedRows: async () =>
     Number(
@@ -31,6 +41,17 @@ defineLexicalCatchUpCostTests({
       .prepare("SELECT text FROM lexical_search_index WHERE connector_instance_id = ? AND record_key = ? ORDER BY field")
       .all<{ text: string }>(INSTANCE_ID, recordKey)
       .map((row) => row.text),
+  removeRecordsWithoutTombstone: async (throughVersion) => {
+    getDb()
+      .prepare("DELETE FROM records WHERE connector_instance_id = ? AND stream = 'items' AND version <= ?")
+      .run(INSTANCE_ID, throughVersion);
+  },
+  savedPosition: async () => {
+    const row = getDb()
+      .prepare("SELECT indexed_through_version AS position FROM lexical_search_meta WHERE connector_instance_id = ? AND stream = 'items'")
+      .get<{ position: number | null }>(INSTANCE_ID);
+    return row?.position === null || row?.position === undefined ? null : Number(row.position);
+  },
   setSavedPosition: async (position) => {
     getDb()
       .prepare("UPDATE lexical_search_meta SET indexed_through_version = ? WHERE connector_instance_id = ?")
@@ -41,6 +62,15 @@ defineLexicalCatchUpCostTests({
     configureSemanticBackend(null);
     try {
       await registerConnector(manifest());
+      // The connection row carries the record-reset generation a stream reset advances.
+      getDb()
+        .prepare(
+          `INSERT INTO connector_instances(
+             connector_instance_id, owner_subject_id, connector_id, display_name, status,
+             source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
+           ) VALUES(?, ?, ?, 'fixture', 'active', 'account', ?, '{}', ?, ?, NULL)`
+        )
+        .run(INSTANCE_ID, OWNER_AUTH_DEFAULT_SUBJECT_ID, CONNECTOR_ID, INSTANCE_ID, "2026-07-16T00:00:00.000Z", "2026-07-16T00:00:00.000Z");
       await body();
     } finally {
       __setLexicalBackfillPhaseHookForTest(null);
