@@ -7475,6 +7475,8 @@ async function resolveApprovedBatchEntries(
   opts: ApproveStagedGrantBatchOptions
 ): Promise<{ approvedEntries: BatchEntry[]; approvedIndexes: number[] }> {
   try {
+    // A damaged entry the owner did not pick still makes the request damaged: it cannot be approved.
+    describeBatchRequest(request);
     const approvedIndexes = resolveApprovedEntryIndexes(request, opts);
     const isApproveAll = opts.approvedSourceIndexes === undefined || opts.approvedSourceIndexes === null;
     if (isApproveAll) {
@@ -12026,17 +12028,25 @@ export async function consumeConsentExchangeCode(
 /**
  * Deny and clear a pending grant request
  */
+/**
+ * The one check of a staged batch request: a named client and, for every entry (approved or not),
+ * a valid slice and bindings. Listing, deny and approval all use it, so they cannot disagree.
+ */
+function describeBatchRequest(request: StagedBatchRequest): { clientId: string; data: Record<string, unknown> } {
+  if (!(isRecord(request.client) && isNonEmptyString(request.client.client_id)) || request.entries.length === 0) {
+    throw bindingError("invalid_request", "Batch pending request is malformed");
+  }
+  const sources = request.entries.map((entry) => {
+    const slice = asSingleEntryRequestSlice(request, entry);
+    requireStructuredPendingRequestShape(slice);
+    return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
+  });
+  return { clientId: request.client.client_id, data: { sources } };
+}
+
 function describeStoredPendingRequest(request: unknown): { clientId: string; data: Record<string, unknown> } {
   if (isStagedBatchRequest(request)) {
-    if (!(isRecord(request.client) && isNonEmptyString(request.client.client_id)) || request.entries.length === 0) {
-      throw bindingError("invalid_request", "Batch pending request is malformed");
-    }
-    const sources = request.entries.map((entry) => {
-      const slice = asSingleEntryRequestSlice(request, entry);
-      requireStructuredPendingRequestShape(slice);
-      return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
-    });
-    return { clientId: request.client.client_id, data: { sources } };
+    return describeBatchRequest(request);
   }
   requireStructuredPendingRequestShape(request);
   return {
