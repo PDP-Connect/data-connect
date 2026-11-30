@@ -288,7 +288,7 @@ function targetFromForm(
   const sourceTarget = new FormData(form).get("source_target");
   if (sourceTarget === "existing") {
     const existing = form.elements.namedItem("existing_connection_id");
-    if (!(existing instanceof HTMLSelectElement && existing.value.trim())) {
+    if (!((existing instanceof HTMLSelectElement || existing instanceof HTMLInputElement) && existing.value.trim())) {
       return { error: "Choose an existing source, or switch back to creating a new source." };
     }
     return { connectionId: existing.value.trim(), displayName: null };
@@ -650,6 +650,7 @@ export function ManualUploadForm({
   const hasValidator = setup.validation_expectations.length > 0;
   const choosesTarget = !targetConnectionId && existingSources.length > 0;
   const firstExisting = existingSources[0];
+  const targetSource = existingSources.find((source) => source.connection_id === targetConnectionId);
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -680,6 +681,7 @@ export function ManualUploadForm({
     <form className="rr-g-form" onSubmit={handleSubmit}>
       <input name="connector_id" type="hidden" value={setup.connector_id} />
       {targetConnectionId ? <input name="connection_id" type="hidden" value={targetConnectionId} /> : null}
+      {targetConnectionId ? <p>This file will be added to {targetSource?.display_name || "the existing source you came from"}. <a href={`/connect/manual-upload/${encodeURIComponent(setup.connector_id)}`}>{fileCopy.separate}</a></p> : null}
       {choosesTarget && firstExisting ? (
         <fieldset className="rr-g-stack">
           <label className="rr-g-check">
