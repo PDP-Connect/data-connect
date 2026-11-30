@@ -74,7 +74,7 @@ import {
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
-import { REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -12241,8 +12241,8 @@ export async function approveOwnerDeviceAuthorization(
 }
 
 /**
- * Issue the subject's owner bearer to a first-party machine client (the
- * console, the connector runtime) in one step. The device request is created
+ * Issue the subject's owner bearer to the console, the owner's own first-party
+ * client, in one step. The device request is created
  * already approved, inside the approval transaction, so no pending request
  * exists for the owner to see; a failure rolls the request back with it.
  */
@@ -12251,8 +12251,8 @@ export async function issueFirstPartyOwnerBearer(
   subjectId = "owner_local",
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
-  if (!(isNonEmptyString(clientId) && REUSED_OWNER_BEARER_CLIENT_IDS.includes(clientId))) {
-    const err: AuthError = new Error("client_id is not a first-party machine client");
+  if (clientId !== CONSOLE_OWNER_CLIENT_ID) {
+    const err: AuthError = new Error("client_id cannot be issued an owner bearer this way");
     err.code = "invalid_client";
     throw err;
   }
@@ -12300,6 +12300,7 @@ async function approveOwnerDevicePending(
       consentApprovedEvent: buildOwnerDeviceConsentApprovedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         traceContext,
       }),
@@ -12314,6 +12315,7 @@ async function approveOwnerDevicePending(
       tokenIssuedEvent: buildOwnerDeviceTokenIssuedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         token,
         traceContext,
@@ -12459,25 +12461,31 @@ function consentApprovedEventFor(event: AuthSpineEventInput, reusedTokenId: stri
   return reusedTokenId ? { ...event, data: { ...(event.data as Record<string, unknown>), reused: true } } : event;
 }
 
+/** `issuance_path` and `reason` of a bearer the app issued to itself; no person was asked to approve it. */
+const FIRST_PARTY_SELF_ISSUE = "first_party_self_issue";
+
 function buildOwnerDeviceConsentApprovedEvent({
   clientId,
   pending,
+  selfIssued,
   subjectId,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   traceContext: TraceContext | null;
 }): AuthSpineEventInput {
   return {
-    actor_id: subjectId,
-    actor_type: "subject",
+    // A self-issued bearer is the app's own act for the signed-in owner, so the
+    // actor is the client, not the person.
+    actor_id: selfIssued ? clientId : subjectId,
+    actor_type: selfIssued ? "client" : "subject",
     client_id: clientId,
-    data: {
-      issuance_path: "owner_device_flow",
-      user_code: pending.user_code,
-    },
+    data: selfIssued
+      ? { issuance_path: FIRST_PARTY_SELF_ISSUE, reason: FIRST_PARTY_SELF_ISSUE }
+      : { issuance_path: "owner_device_flow", user_code: pending.user_code },
     event_type: "consent.approved",
     object_id: pending.device_code,
     object_type: "owner_device_auth",
@@ -12490,12 +12498,14 @@ function buildOwnerDeviceConsentApprovedEvent({
 
 function buildOwnerDeviceTokenIssuedEvent({
   clientId,
+  selfIssued,
   subjectId,
   token,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   token: string;
   traceContext: TraceContext | null;
@@ -12505,7 +12515,7 @@ function buildOwnerDeviceTokenIssuedEvent({
     actor_type: "authorization_server",
     client_id: clientId,
     data: {
-      issuance_path: "owner_device_flow",
+      issuance_path: selfIssued ? FIRST_PARTY_SELF_ISSUE : "owner_device_flow",
       token_kind: "owner",
     },
     event_type: "token.issued",

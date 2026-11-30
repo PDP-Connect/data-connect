@@ -10,8 +10,8 @@
 //   GET  /device          — owner-session-gated verification code entry / approval form
 //   POST /device/approve  — owner-session + CSRF gated device-code approval
 //   POST /device/deny     — owner-session + CSRF gated device-code denial
-//   POST /oauth/owner_bearer — owner-session + CSRF gated one-step owner bearer for a
-//                            first-party machine client (no pending request is created)
+//   POST /oauth/owner_bearer — owner-session + CSRF gated one-step owner bearer for the
+//                            console (no pending request is created)
 //
 // Auth posture: all four routes require an owner session. The POSTs
 // additionally require CSRF enforcement (JSON requests are exempt, owner-csrf.ts).
@@ -412,6 +412,13 @@ ${ui.renderKeyValueList(detailRows)}
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
+      return;
+    }
+    // The bearer's client, subject and lifetime are fixed server-side; a body
+    // asking for anything else (a scope, another client's terms) is refused.
+    const asked = Object.keys(req.body ?? {}).filter((key) => key !== "client_id" && key !== "subject_id");
+    if (asked.length > 0) {
+      ctx.oauthError(res, 400, "invalid_request", `Unsupported parameter: ${asked[0]}`);
       return;
     }
     try {
