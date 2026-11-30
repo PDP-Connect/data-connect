@@ -28,7 +28,7 @@ import { recencyNote } from "../../lib/ask/records/recency-note.ts";
 import { EMPTY_ANSWER_MESSAGE } from "../../lib/ask/harness/agent-loop.ts";
 import { createAskChatAdapter } from "./ask-runtime.ts";
 import { OpenRecordContext, RecordSheet } from "./record-sheet.tsx";
-import { StepsView } from "./tool-step.tsx";
+import { StepsView, WorkingLine } from "./tool-step.tsx";
 import { useKeyboardInset } from "./use-keyboard-inset.ts";
 
 /**
@@ -43,6 +43,7 @@ export function AskThread({
 	blocked,
 	harness,
 	headerAction,
+	loadProgress,
 	onDownload,
 	panel,
 	runsOn,
@@ -56,6 +57,8 @@ export function AskThread({
 	harness: AskHarness;
 	/** A control beside "New chat". */
 	headerAction?: ReactNode;
+	/** How far the model's load into memory has got, 0 to 1; null when it is not loading. */
+	loadProgress?: number | null;
 	/** Starts the model download from a question that ended for lack of it; resolves true once the model is on the device. */
 	onDownload?: () => Promise<boolean>;
 	/** Replaces the thread while it is set; the conversation underneath is kept. */
@@ -79,6 +82,7 @@ export function AskThread({
 					blocked={blocked}
 					harness={harness}
 					headerAction={headerAction}
+					loadProgress={loadProgress ?? null}
 					onDownload={onDownload}
 					panel={panel}
 					runsOn={runsOn}
@@ -94,6 +98,7 @@ function ThreadBody({
 	blocked,
 	harness,
 	headerAction,
+	loadProgress,
 	onDownload,
 	panel,
 	runsOn,
@@ -103,6 +108,7 @@ function ThreadBody({
 	blocked: ReactNode;
 	harness: AskHarness;
 	headerAction: ReactNode;
+	loadProgress: number | null;
 	onDownload: (() => Promise<boolean>) | undefined;
 	panel: ReactNode;
 	runsOn: string | undefined;
@@ -155,13 +161,14 @@ function ThreadBody({
 				<AssistantMessage
 					awaitingDownload={awaitingDownload}
 					harness={harness}
+					loadProgress={loadProgress}
 					onDownload={onDownload}
 					runsOn={runsOn}
 				/>
 			),
 			UserMessage,
 		}),
-		[awaitingDownload, harness, onDownload, runsOn],
+		[awaitingDownload, harness, loadProgress, onDownload, runsOn],
 	);
 
 	return (
@@ -264,11 +271,13 @@ function UserMessage() {
 function AssistantMessage({
 	awaitingDownload,
 	harness,
+	loadProgress,
 	onDownload,
 	runsOn,
 }: {
 	awaitingDownload: boolean;
 	harness: AskHarness;
+	loadProgress: number | null;
 	onDownload: (() => Promise<boolean>) | undefined;
 	runsOn: string | undefined;
 }) {
@@ -294,6 +303,7 @@ function AssistantMessage({
 				<ExchangeView
 					awaitingDownload={awaitingDownload}
 					exchange={exchange}
+					loadProgress={loadProgress}
 					onDownload={
 						onDownload
 							? async () => {
@@ -315,6 +325,7 @@ function AssistantMessage({
 function ExchangeView({
 	awaitingDownload,
 	exchange,
+	loadProgress,
 	onDownload,
 	onMark,
 	onRetry,
@@ -322,6 +333,7 @@ function ExchangeView({
 }: {
 	awaitingDownload: boolean;
 	exchange: Exchange;
+	loadProgress: number | null;
 	onDownload: (() => void) | undefined;
 	onMark: (marked: boolean) => void;
 	onRetry: () => void;
@@ -369,7 +381,7 @@ function ExchangeView({
 				) : null,
 			)}
 			{running && exchange.parts.length === 0 && !awaitingDownload ? (
-				<p className="text-muted-foreground text-sm">Working…</p>
+				<WorkingLine loadProgress={loadProgress} />
 			) : null}
 			{words || note ? (
 				<p className="mb-3 text-sm" role="status">

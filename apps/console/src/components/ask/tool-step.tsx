@@ -41,6 +41,29 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 const TRACE_TEXT = "my-2 text-muted-foreground";
 
 /**
+ * What a question is doing before its first step: opening the model (with how far the load has got) or thinking, and for how long.
+ */
+export function WorkingLine({
+	clock = realClock,
+	loadProgress,
+}: {
+	clock?: StepClock;
+	/** 0 to 1 while the model loads into memory; null once it is open. */
+	loadProgress: number | null;
+}) {
+	const seconds = useStepSeconds(0, true, clock);
+	const label =
+		loadProgress === null
+			? "Thinking"
+			: `Opening the model · ${Math.floor(loadProgress * 100)}%`;
+	return (
+		<p className="text-muted-foreground text-sm" role="status">
+			{`${label} · ${seconds} s`}
+		</p>
+	);
+}
+
+/**
  * The run itself, as one block: the model's thinking and words in order, each
  * tool call as a row with what it asked and what came back. Open while the
  * question runs and when it ends without an answer, since the trace is what
