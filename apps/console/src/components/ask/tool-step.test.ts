@@ -57,10 +57,10 @@ test("the running line counts seconds from the start of the step, starts over wi
 	await show([step("a")], true);
 	time = 48_000;
 	await React.act(async () => tick?.());
-	assert.match(container.textContent ?? "", /Looking in your records · 1 step · 48 s/);
+	assert.match(container.textContent ?? "", /Looking in your records · 1 step · 48\.0 s/);
 	time = 50_000;
 	await show([step("a"), step("b")], true);
-	assert.match(container.textContent ?? "", /2 steps · 0 s/);
+	assert.match(container.textContent ?? "", /2 steps · 0\.0 s/);
 	await React.act(async () => {
 		root.render(
 			React.createElement(StepsView, {
@@ -182,6 +182,6 @@ test("while a run goes, the top line is never smaller than the finished rows und
 		[done("a", 2600), done("b", 2700), inFlight],
 		true,
 	);
-	assert.match(container.querySelector("summary")?.textContent ?? "", /3 steps · 5 s/);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /3 steps · 5\.3 s/);
 	await unmount();
 });

@@ -98,7 +98,7 @@ export function StepsView({
 	);
 	const ms = steps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
 	// While running, the line is the finished steps plus the time since the last one began, so it never reads less than the rows under it.
-	const runningSeconds = Math.floor((ms + seconds * 1000) / 1000);
+	const runningTotal = ((ms + seconds * 1000) / 1000).toFixed(1);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
 	const [tapped, setTapped] = useState<boolean | null>(null);
@@ -126,7 +126,7 @@ export function StepsView({
 					: running && answering
 						? `Looked in your records · ${count}`
 						: running
-							? `Looking in your records · ${count} · ${runningSeconds} s`
+							? `Looking in your records · ${count} · ${runningTotal} s`
 							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>
