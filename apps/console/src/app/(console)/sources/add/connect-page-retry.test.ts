@@ -82,3 +82,15 @@ test("an unchecked setup plan offers a button that retries this source check", a
   assert.match(html, /<button[^>]*>Try again<\/button>/);
   assert.doesNotMatch(html, /href="\/sources\/add\/ynab"/);
 });
+
+test("a ready setup plan opens the source's sign-in route", async () => {
+  read = transientRead({
+    catalog: [{ ...ynab, deploymentReadiness: { blockers: [], guidance: null, state: "ready" } }],
+    catalogTransientlyUnavailable: false,
+  });
+  const { default: ConnectServicePage } = await page;
+  await assert.rejects(
+    ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }),
+    (error: Error & { digest?: string }) => error.digest?.includes("/connect/static-secret/ynab") === true,
+  );
+});
