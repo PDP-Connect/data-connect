@@ -413,6 +413,28 @@ button.rr-g-row:hover {
   background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
 }
 }
+.rr-g-row.rr-g-row--split {
+  display: flex;
+  align-items: stretch;
+  column-gap: 0;
+  padding-block: 0;
+}
+.rr-g-row--split > .rr-g-row {
+  flex: 1;
+  min-width: 0;
+}
+.rr-g-row__action {
+  flex: none;
+  padding-block: var(--row-pad);
+}
+@media (hover: hover) and (pointer: fine) {
+.rr-g-row--split:hover {
+  background: linear-gradient(var(--muted), var(--muted)) no-repeat center / calc(100% + 2 * var(--gap-inline)) 100%;
+}
+.rr-g-row--split > .rr-g-row:hover {
+  background: transparent;
+}
+}
 a.rr-g-row:focus-visible,
 button.rr-g-row:focus-visible {
 }
