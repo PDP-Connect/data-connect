@@ -3503,11 +3503,10 @@ function StreamStage({
     [interactionId]
   );
 
-  // The one liveness state: the Live dot shows it, the veil follows it, and input is open only while it is live.
-  // Connecting, reconnecting, lost and frozen all keep input closed.
-  const { live: nekoPictureIsLive, unsupported: pictureUnsupported } = usePictureIsLive(status.display === "live", nekoSession);
+  // Input closes on each picture change; the notice appears only after pictures go quiet.
+  const { live: nekoPictureIsLive, quiet: pictureQuiet, unsupported: pictureUnsupported } = usePictureIsLive(status.display === "live", nekoSession);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
-  const pictureStalled = status.display === "live" && !pictureIsLive;
+  const pictureStalled = status.display === "live" && (pictureQuiet || pictureUnsupported);
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
@@ -5866,12 +5865,14 @@ function visibleStatusLabel(state: ShownState): string {
  * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; unsupported: boolean } {
+export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; quiet: boolean; unsupported: boolean } {
   const [live, setLive] = useState(false);
+  const [quiet, setQuiet] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
   useLayoutEffect(() => {
     setNekoRemoteInputBlocked(true);
     setLive(false);
+    setQuiet(false);
     setPictureUnsupported(false);
     if (!streamSaysLive || !session) {
       return;
@@ -5892,6 +5893,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
       timer = null;
       const quiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
       if (quiet.quiet) {
+        setQuiet(true);
         epoch.close();
         return;
       }
@@ -5919,6 +5921,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
         if (document.hidden || !navigator.onLine) return;
         if (!onEpochSignal(signal)) return;
         if (signal === "frame") {
+          setQuiet(false);
           lastFrameAtMs = Date.now();
           if (timer === null) timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
         }
@@ -5953,7 +5956,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
       document.removeEventListener("visibilitychange", restart);
     };
   }, [streamSaysLive, session]);
-  return { live, unsupported };
+  return { live, quiet, unsupported };
 }
 
 function StatusDot({ pictureStalled, pictureUnsupported, status }: { pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {

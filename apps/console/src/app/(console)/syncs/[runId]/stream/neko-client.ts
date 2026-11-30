@@ -2122,6 +2122,11 @@ export function watchMediaElementFrames(
   if (element?.tagName === "IMG") {
     const image = element as HTMLImageElement;
     let stopped = false;
+    let frameHandle: number | null = null;
+    const cancelFrame = () => {
+      if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+      frameHandle = null;
+    };
     const decode = () => {
       if (typeof image.decode !== "function") return;
       const current = imageGenerations.get(image) ?? 0;
@@ -2129,11 +2134,16 @@ export function watchMediaElementFrames(
       const srcset = image.getAttribute("srcset");
       void image.decode().then(() => {
         if (!stopped && (imageGenerations.get(image) ?? 0) === current && image.getAttribute("src") === src && image.getAttribute("srcset") === srcset) {
-          onSignal("frame");
+          cancelFrame();
+          frameHandle = requestAnimationFrame(() => {
+            frameHandle = null;
+            if (!stopped && (imageGenerations.get(image) ?? 0) === current && image.getAttribute("src") === src && image.getAttribute("srcset") === srcset) onSignal("frame");
+          });
         }
       }).catch(() => {});
     };
     const observer = new MutationObserver(() => {
+      cancelFrame();
       imageGenerations.set(image, (imageGenerations.get(image) ?? 0) + 1);
       onSignal("stopped");
       if (!stopped) decode();
@@ -2143,6 +2153,7 @@ export function watchMediaElementFrames(
     decode();
     return () => {
       stopped = true;
+      cancelFrame();
       observer.disconnect();
       image.removeEventListener("load", decode);
     };

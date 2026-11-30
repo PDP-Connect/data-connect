@@ -167,10 +167,6 @@ test("the typed-text and paste helpers refuse while blocked, and the viewer sets
 		/export function pasteTextIntoNeko[\s\S]*?remoteInputGate\.isBlocked\(\)/,
 	);
 	assert.match(client, /remoteInputGate\.install\(neko\.control\)/);
-	assert.match(
-		viewer,
-		/const pictureStalled = status\.display === "live" && !pictureIsLive;/,
-	);
 	assert.match(viewer, /<StatusDot pictureStalled=\{pictureStalled\}/);
 });
 

@@ -10,7 +10,23 @@ function must<T>(value: T | null | undefined): T {
 	return value;
 }
 
+const callbacks = new Map<number, FrameRequestCallback>();
+let nextFrame = 0;
+globalThis.requestAnimationFrame = (callback) => {
+	callbacks.set(++nextFrame, callback);
+	return nextFrame;
+};
+globalThis.cancelAnimationFrame = (id) => {
+	callbacks.delete(id);
+};
+function paint() {
+	const pending = [...callbacks.values()];
+	callbacks.clear();
+	for (const callback of pending) callback(0);
+}
+
 function harness() {
+	callbacks.clear();
 	const dom = new JSDOM("<img src='A'>");
 	const img = must(dom.window.document.querySelector("img"));
 	globalThis.MutationObserver = dom.window.MutationObserver;
@@ -26,6 +42,7 @@ function harness() {
 const flush = async () => {
 	await Promise.resolve();
 	await Promise.resolve();
+	paint();
 };
 
 test("source changes close input and only current decode opens it", async () => {

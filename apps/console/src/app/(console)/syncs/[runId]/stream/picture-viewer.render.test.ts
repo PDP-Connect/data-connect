@@ -36,13 +36,17 @@ for (const key of [
 		value: dom.window[key],
 	});
 }
+let frameId = 0;
+const frames = new Map<number, FrameRequestCallback>();
 Object.assign(globalThis, {
 	React,
 	self: dom.window,
 	IS_REACT_ACT_ENVIRONMENT: true,
-	requestAnimationFrame: (fn: FrameRequestCallback) =>
-		setTimeout(() => fn(0), 0),
-	cancelAnimationFrame: clearTimeout,
+	requestAnimationFrame: (fn: FrameRequestCallback) => {
+		frames.set(++frameId, fn);
+		return frameId;
+	},
+	cancelAnimationFrame: (id: number) => frames.delete(id),
 });
 dom.window.matchMedia = (media: string) =>
 	({
@@ -85,10 +89,10 @@ let session = {} as Parameters<
 	typeof import("./stream-viewer.tsx").usePictureIsLive
 >[1];
 function Notice() {
-	const { live, unsupported } = viewer.usePictureIsLive(true, session);
+	const { quiet, unsupported } = viewer.usePictureIsLive(true, session);
 	return React.createElement(viewer.PictureStalledNotice, {
 		error: null,
-		pictureStalled: !live,
+		pictureStalled: quiet || unsupported,
 		pictureUnsupported: unsupported,
 		onStop() {},
 	});
@@ -112,6 +116,15 @@ async function advance(ms: number) {
 	pending = pending.filter((job) => job.at > now);
 	for (const job of due) job.resolve();
 	await React.act(flush);
+	await paint();
+}
+async function paint() {
+	await React.act(async () => {
+		const callbacks = [...frames.values()];
+		frames.clear();
+		for (const callback of callbacks) callback(now);
+		await flush();
+	});
 }
 const waiting = () =>
 	dom.window.document.querySelector('[data-slot="stalled-veil"]')
@@ -126,6 +139,7 @@ test.before(async () => {
 });
 test.beforeEach(async () => {
 	pending = [];
+	frames.clear();
 	now = 0;
 	sent.length = 0;
 	session = {} as typeof session;
@@ -152,7 +166,7 @@ test.after(async () => {
 	dom.window.close();
 });
 
-test("fast source changes keep the real waiting notice visible and typing closed", async () => {
+test("fast source changes keep the notice hidden and typing closed", async () => {
 	await advance(80);
 	assert.equal(key(), true);
 	for (let frame = 0; frame < 5; frame++) {
@@ -161,16 +175,10 @@ test("fast source changes keep the real waiting notice visible and typing closed
 			await flush();
 		});
 		assert.equal(key(), false);
-		assert.match(
-			waiting(),
-			/Reconnecting. Nothing you type is sent until this is live again/,
-		);
+		assert.equal(waiting(), "");
 		await advance(50);
 		assert.equal(key(), false);
-		assert.match(
-			waiting(),
-			/Reconnecting. Nothing you type is sent until this is live again/,
-		);
+		assert.equal(waiting(), "");
 	}
 });
 
@@ -185,7 +193,7 @@ test("child-list replacement closes input until the new image decodes", async ()
 		await flush();
 	});
 	assert.equal(key(), false);
-	assert.match(waiting(), /Reconnecting/);
+	assert.equal(waiting(), "");
 	await advance(80);
 	assert.equal(key(), true);
 	assert.equal(waiting(), "");
@@ -193,7 +201,7 @@ test("child-list replacement closes input until the new image decodes", async ()
 
 test("attaching the picture keeps typing closed until its first decode", async () => {
 	assert.equal(key(), false);
-	assert.match(waiting(), /Reconnecting/);
+	assert.equal(waiting(), "");
 	await advance(80);
 	assert.equal(key(), true);
 	assert.equal(waiting(), "");
@@ -210,7 +218,7 @@ test("a new session closes input until its own picture decodes", async () => {
 		await flush();
 	});
 	assert.equal(key(), false);
-	assert.match(waiting(), /Reconnecting/);
+	assert.equal(waiting(), "");
 	await React.act(async () => {
 		oldDecode.resolve();
 		await flush();
@@ -243,7 +251,7 @@ test("returning to the page waits for a new picture before typing", async () => 
 		await flush();
 	});
 	assert.equal(key(), false);
-	assert.match(waiting(), /Reconnecting/);
+	assert.equal(waiting(), "");
 	await React.act(async () => {
 		oldDecode.resolve();
 		await flush();
@@ -251,4 +259,49 @@ test("returning to the page waits for a new picture before typing", async () => 
 	assert.equal(key(), false);
 	await advance(80);
 	assert.equal(key(), true);
+});
+
+test("a decoded image opens input only on its paint, and a newer source cancels it", async () => {
+	await advance(80);
+	await React.act(async () => {
+		image.src = "B";
+		await flush();
+	});
+	now += 80;
+	const job = must(pending.find((item) => item.at <= now));
+	await React.act(async () => {
+		job.resolve();
+		await flush();
+	});
+	assert.equal(key(), false);
+	await React.act(async () => {
+		image.src = "C";
+		await flush();
+	});
+	await paint();
+	assert.equal(key(), false);
+	await advance(80);
+	assert.equal(key(), true);
+});
+
+test("the notice appears when pictures have been quiet for four seconds", async () => {
+	await advance(80);
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"] });
+	try {
+		// Remount so the existing quiet check uses the fake clock.
+		await React.act(async () => {
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await advance(80);
+		await React.act(async () => {
+			clock.tick(4000);
+			await flush();
+		});
+		assert.match(waiting(), /Reconnecting/);
+	} finally {
+		clock.reset();
+	}
 });
