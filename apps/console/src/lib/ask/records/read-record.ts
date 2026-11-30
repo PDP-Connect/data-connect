@@ -142,12 +142,12 @@ function parseObject(text: string): Record<string, unknown> | null {
 	}
 }
 
-/** The first valid time the record or its metadata carries: fields in RECORD_DATE_FIELDS order, metadata before the record's own text. */
+/** The first valid time: the metadata's, then the record's own text, each by RECORD_DATE_FIELDS order. */
 function recordTime(
 	...sources: (Record<string, unknown> | null)[]
 ): string | null {
-	for (const field of RECORD_DATE_FIELDS) {
-		for (const source of sources) {
+	for (const source of sources) {
+		for (const field of RECORD_DATE_FIELDS) {
 			const value = source?.[field];
 			if (typeof value === "string" && isDateText(value)) {
 				return value;

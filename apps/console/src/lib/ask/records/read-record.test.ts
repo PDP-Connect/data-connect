@@ -137,3 +137,14 @@ test("the display date is the first valid one: metadata display_at beats a paylo
 		null,
 	);
 });
+
+test("metadata wins across fields: a valid metadata date beats a higher-priority valid payload date", () => {
+	const view = buildRecordView(
+		{
+			metadata: { created_at: "2026-11-01T00:00:00Z" },
+			text: JSON.stringify({ display_at: "2020-01-01T00:00:00Z" }),
+		},
+		6000,
+	);
+	assert.equal(view.displayAt, "2026-11-01T00:00:00Z");
+});

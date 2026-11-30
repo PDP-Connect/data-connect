@@ -262,6 +262,32 @@ test("a finish with no text anywhere says the answer came back empty", async () 
 	await ui.unmount();
 });
 
+test("narration, a tool that failed, then an empty finish shows the empty notice, not the narration", async () => {
+	const ui = await mount([
+		{
+			calls: [{ arguments: {}, name: "no_such_tool" }],
+			text: ["Searching your records."],
+		},
+		{ text: [] },
+	]);
+	await ui.type("Anything?");
+	await ui.click("Send");
+	await ui.settle(150);
+	assert.match(
+		ui.container.querySelector("[role=status]")?.textContent ?? "",
+		/came back empty/i,
+	);
+	const steps = ui.container.querySelector("[data-ask-steps]");
+	const outside = [
+		...(ui.container.querySelector("[data-ask-answer]")?.children ?? []),
+	]
+		.filter((child) => child !== steps)
+		.map((child) => child.textContent)
+		.join(" ");
+	assert.doesNotMatch(outside, /Searching your records\./);
+	await ui.unmount();
+});
+
 test("a tool and then a finish with no text says the answer came back empty", async () => {
 	const ui = await mount([
 		{ calls: [{ arguments: { q: "filters" }, name: "search" }] },

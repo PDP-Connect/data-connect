@@ -307,7 +307,8 @@ function ExchangeView({
 	const endedEmpty =
 		exchange.status === "answered" ||
 		(exchange.status === "error" && exchange.message === EMPTY_ANSWER_MESSAGE);
-	if (endedEmpty && !answer.some(isWrittenText)) {
+	const lastStepFailed = steps.at(-1)?.isError === true;
+	if (endedEmpty && !lastStepFailed && !answer.some(isWrittenText)) {
 		// The turn finished without text after its last step: the last thing the model wrote is the answer. With nothing written, the notice says so.
 		const written = lead.findLastIndex(isWrittenText);
 		if (written >= 0) {
