@@ -114,6 +114,56 @@ const OWNER_CREDENTIAL_REVEAL_PROOF_ENV: &str = "PDPP_OWNER_CREDENTIAL_REVEAL_PR
 const OWNER_CREDENTIAL_REVEAL_COOKIE: &str = "pdpp_owner_credential_reveal";
 const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StartupFailureKind {
+    Server,
+    SignIn,
+    Console,
+    Window,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StartupWindowCopy {
+    pub(crate) message: &'static str,
+    pub(crate) failed: bool,
+}
+
+fn startup_window_copy(
+    status: UnifiedStatus,
+    failure: Option<StartupFailureKind>,
+) -> StartupWindowCopy {
+    let (message, failed) = match status {
+        UnifiedStatus::Starting | UnifiedStatus::Restarting => {
+            ("Starting DataConnect on this computer", false)
+        }
+        UnifiedStatus::Ready => ("DataConnect is ready", false),
+        UnifiedStatus::Error => (
+            match failure {
+                Some(StartupFailureKind::Server) => {
+                    "DataConnect couldn't start its server. Try again or show the log."
+                }
+                Some(StartupFailureKind::SignIn) => {
+                    "DataConnect couldn't sign in to its server. Try again or show the log."
+                }
+                Some(StartupFailureKind::Console) | Some(StartupFailureKind::Window) => {
+                    "DataConnect couldn't open its window. Try again or show the log."
+                }
+                None => "DataConnect couldn't start. Try again or show the log.",
+            },
+            true,
+        ),
+        UnifiedStatus::NeedsRecovery => (
+            "DataConnect needs your recovery code to open this computer's vault",
+            false,
+        ),
+        UnifiedStatus::NeedsPairing => ("Connect DataConnect to your server", false),
+        UnifiedStatus::Quitting => ("Closing DataConnect", false),
+        UnifiedStatus::Stopped => ("DataConnect has stopped", false),
+    };
+    StartupWindowCopy { message, failed }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum UnifiedStatus {
     #[default]
@@ -158,6 +208,7 @@ impl UnifiedStatus {
 #[derive(Default)]
 struct UnifiedRuntimeState {
     status: Mutex<UnifiedStatus>,
+    startup_failure: Mutex<Option<StartupFailureKind>>,
     console_origin: Mutex<Option<String>>,
     /// The RI's own loopback origin from the last successful bootstrap --
     /// mirrors `console_origin`'s role, but for the RI's port. Needed
@@ -686,6 +737,9 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let should_show = !crate::commands::read_start_minimized_preference();
     let app_handle = app.handle().clone();
     let _ = NAVIGATION_DIALOG_APP.set(app_handle.clone());
+    if !opens_attach_window_at_launch(crate::profile::current(), &crate::attach::current_target()) {
+        open_startup_window(&app_handle)?;
+    }
     // Before anything is spawned: a previous session's orphan may still be
     // holding the loopback port this session is about to ask for.
     reap_orphans_from_dead_sessions(&app_handle);
@@ -750,7 +804,14 @@ fn log_url_origin(url: &tauri::Url) -> String {
 }
 
 pub(crate) fn focus_or_bootstrap(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+    let should_retry = app
+        .try_state::<UnifiedRuntimeState>()
+        .and_then(|state| state.status.lock().ok().map(|status| *status == UnifiedStatus::Error))
+        .unwrap_or(false);
+    if let Some(window) = app
+        .get_webview_window(CONSOLE_WINDOW_LABEL)
+        .filter(|_| !should_retry)
+    {
         let _ = window.show();
         let _ = window.set_focus();
         return;
@@ -760,6 +821,43 @@ pub(crate) fn focus_or_bootstrap(app: AppHandle) {
             handle_bootstrap_failure(&app, "Opening the DataConnect console", failure);
         }
     });
+}
+
+fn open_startup_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if app.get_webview_window(CONSOLE_WINDOW_LABEL).is_some() {
+        return Ok(());
+    }
+    let window = WebviewWindowBuilder::new(
+        app,
+        CONSOLE_WINDOW_LABEL,
+        WebviewUrl::App("startup.html".into()),
+    )
+    .title(crate::profile::decorate("DataConnect"))
+    .inner_size(520.0, 300.0)
+    .min_inner_size(440.0, 260.0)
+    .center()
+    .build()?;
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn startup_window_status(app: AppHandle) -> StartupWindowCopy {
+    let state = app.state::<UnifiedRuntimeState>();
+    let status = state.status.lock().map(|status| *status).unwrap_or_default();
+    let failure = state.startup_failure.lock().ok().and_then(|failure| *failure);
+    startup_window_copy(status, failure)
+}
+
+#[tauri::command]
+pub(crate) fn startup_retry(app: AppHandle) {
+    focus_or_bootstrap(app);
+}
+
+#[tauri::command]
+pub(crate) fn startup_show_logs(app: AppHandle) -> Result<(), String> {
+    open_log_file(&app)
 }
 
 /// Shared reaction to a `bootstrap_and_open_console` failure for both of its
@@ -776,8 +874,11 @@ fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFa
             set_status(app, UnifiedStatus::NeedsRecovery);
             open_recovery_window(app);
         }
-        BootstrapFailure::Other(error) => {
+        BootstrapFailure::Other { message: error, kind } => {
             log::error!("{context} failed: {error}");
+            if let Ok(mut failure) = app.state::<UnifiedRuntimeState>().startup_failure.lock() {
+                *failure = Some(kind);
+            }
             set_status(app, UnifiedStatus::Error);
         }
     }
@@ -2885,21 +2986,37 @@ fn load_bootstrap_secrets(
 /// that no other bootstrap failure has.
 enum BootstrapFailure {
     NeedsRecovery,
-    Other(String),
+    Other {
+        message: String,
+        kind: StartupFailureKind,
+    },
 }
 
 impl From<DatabaseKeyError> for BootstrapFailure {
     fn from(error: DatabaseKeyError) -> Self {
         match error {
             DatabaseKeyError::Missing(_) => Self::NeedsRecovery,
-            DatabaseKeyError::Other(message) => Self::Other(message),
+            DatabaseKeyError::Other(message) => Self::Other {
+                message,
+                kind: StartupFailureKind::Server,
+            },
         }
     }
 }
 
 impl From<String> for BootstrapFailure {
     fn from(message: String) -> Self {
-        Self::Other(message)
+        let lower = message.to_ascii_lowercase();
+        let kind = if lower.contains("login") || lower.contains("sign in") {
+            StartupFailureKind::SignIn
+        } else if lower.contains("console") || lower.contains("server did not answer") {
+            StartupFailureKind::Console
+        } else if lower.contains("window") || lower.contains("cookie") {
+            StartupFailureKind::Window
+        } else {
+            StartupFailureKind::Server
+        };
+        Self::Other { message, kind }
     }
 }
 
@@ -3090,6 +3207,9 @@ async fn bootstrap_and_open_console_with_stack_guard(
     preserved_path: Option<String>,
     owner_session_reset: Option<OwnerSessionReset>,
 ) -> Result<(), BootstrapFailure> {
+    if let Ok(mut failure) = app.state::<UnifiedRuntimeState>().startup_failure.lock() {
+        *failure = None;
+    }
     set_status(&app, UnifiedStatus::Starting);
 
     if let crate::attach::AttachTarget::Saved(attachment) = crate::attach::current_target() {
@@ -3115,7 +3235,10 @@ async fn bootstrap_and_open_console_with_stack_guard(
         database_encryption_key,
     } = tokio::task::spawn_blocking(move || load_bootstrap_secrets(&secrets_app, attach))
         .await
-        .map_err(|error| BootstrapFailure::Other(format!("Bootstrap secrets task failed: {error}")))?
+        .map_err(|error| BootstrapFailure::Other {
+            message: format!("Bootstrap secrets task failed: {error}"),
+            kind: StartupFailureKind::Server,
+        })?
         .map_err(BootstrapFailure::from)?;
 
     let (ri_origin, console_url, managed) = if attach_mode() {
@@ -3763,7 +3886,7 @@ async fn restart_managed_stack_with_stack_guard(
                 "Database encryption key is missing while an encrypted SQLite vault exists"
                     .to_string()
             }
-            BootstrapFailure::Other(message) => message,
+            BootstrapFailure::Other { message, .. } => message,
         })
 }
 
@@ -5218,6 +5341,15 @@ fn set_status(app: &AppHandle, status: UnifiedStatus) {
         let mut state = state;
         *state = status;
     }
+    let failure = app
+        .state::<UnifiedRuntimeState>()
+        .startup_failure
+        .lock()
+        .ok()
+        .and_then(|failure| *failure);
+    if let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+        let _ = window.emit("startup-status", startup_window_copy(status, failure));
+    }
     let Some(tray) = app.tray_by_id(&tray_icon_id()) else {
         return;
     };
@@ -5242,6 +5374,55 @@ mod tests {
     use std::thread;
     use std::time::Instant;
     use tempfile::{tempdir, NamedTempFile};
+
+    #[test]
+    fn startup_window_copy_for_starting() {
+        assert_eq!(
+            startup_window_copy(UnifiedStatus::Starting, None).message,
+            "Starting DataConnect on this computer"
+        );
+    }
+
+    #[test]
+    fn startup_window_copy_for_ready() {
+        assert_eq!(startup_window_copy(UnifiedStatus::Ready, None).message, "DataConnect is ready");
+    }
+
+    #[test]
+    fn startup_window_copy_for_needs_recovery() {
+        assert_eq!(
+            startup_window_copy(UnifiedStatus::NeedsRecovery, None).message,
+            "DataConnect needs your recovery code to open this computer's vault"
+        );
+    }
+
+    #[test]
+    fn startup_window_copy_for_server_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Server));
+        assert!(copy.failed);
+        assert!(copy.message.contains("server"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_sign_in_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::SignIn));
+        assert!(copy.failed);
+        assert!(copy.message.contains("sign in"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_console_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Console));
+        assert!(copy.failed);
+        assert!(copy.message.contains("window"));
+    }
+
+    #[test]
+    fn startup_window_copy_for_window_failure() {
+        let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Window));
+        assert!(copy.failed);
+        assert!(copy.message.contains("window"));
+    }
 
     #[test]
     fn quit_during_managed_launch_stops_late_handles_without_publication() {
