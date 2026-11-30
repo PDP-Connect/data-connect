@@ -202,6 +202,7 @@ for (const [name, text] of [
     const children: FakeChild[] = [];
     const executor = executorFor(children, { deadlineMs: 2000 });
     const work = executor.embed(text, "backend-a", {});
+    // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
     const child = children[0];
     assert.ok(child);
     readLikeChild(child);
@@ -215,6 +216,21 @@ for (const [name, text] of [
   });
 }
 
+test("the real child reads a job whose text holds a line separator and answers it by id", async () => {
+  // No model is available here, so the child answers with its compute failure.
+  // That reply carries the job id: before the fix the line was split in two,
+  // both halves were answered with an empty id, and the job waited out its deadline.
+  const executor = new LocalTransformerExecutor({ deadlineMs: 30_000 });
+  try {
+    await assert.rejects(
+      executor.embed("before\u2028after\u2029end", "backend-a", { modelId: "no-such-model", allowRemoteModels: false }),
+      assertCode("transformer_compute_failed")
+    );
+  } finally {
+    await executor.close();
+  }
+});
+
 test("a child line the parent cannot read ends that child at once with a named reason, not a deadline", async () => {
   const children: FakeChild[] = [];
   const executor = executorFor(children, { deadlineMs: 400, termGraceMs: 10 });
@@ -226,6 +242,7 @@ test("a child line the parent cannot read ends that child at once with a named r
       (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
     )
   );
+  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const child = children[0];
   assert.ok(child);
   child.onKill = () => child.exit(0, "SIGTERM");
@@ -244,6 +261,7 @@ test("a child reply with no job id ends that child at once with the same named r
     () => "resolved",
     (error: unknown) => (error instanceof LocalTransformerExecutorError ? error.code : "other")
   );
+  // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
   const child = children[0];
   assert.ok(child);
   child.onKill = () => child.exit(0, "SIGTERM");
