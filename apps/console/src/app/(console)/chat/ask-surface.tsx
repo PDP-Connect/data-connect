@@ -77,6 +77,15 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		gate.getWaiting,
 		() => false,
 	);
+	const modelStatus = useSyncExternalStore(
+		provider.subscribe,
+		() => {
+			const snap = provider.getSnapshot();
+			return snap.statuses[snap.selectedId];
+		},
+		() => undefined,
+	);
+	const loadProgress = modelStatus?.kind === "loading" ? modelStatus.progress : null;
 	const downloadForQuestion = useCallback(async () => {
 		await provider.download(provider.getSnapshot().selectedId);
 		const kind = provider.getSnapshot().statuses[provider.getSnapshot().selectedId]?.kind;
@@ -97,6 +106,7 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 			awaitingDownload={waiting}
 			blocked={accessEnded ? <AccessEnded /> : undefined}
 			harness={harness}
+			loadProgress={loadProgress}
 			headerAction={
 				<button
 					aria-expanded={settingsOpen}
