@@ -182,6 +182,62 @@ test("while a run goes, the top line is never smaller than the finished rows und
 		[done("a", 2600), done("b", 2700), inFlight],
 		true,
 	);
-	assert.match(container.querySelector("summary")?.textContent ?? "", /3 steps · 5\.3 s/);
+	assert.equal(container.querySelector("summary")?.textContent, "Looking in your records · 3 steps · 5.3 s");
 	await unmount();
+});
+
+/** A view over one clock the test turns by hand, to drive the running line through a run. */
+const mountClocked = async () => {
+	const React = await import("react");
+	(globalThis as { React?: unknown }).React = React;
+	const { createRoot } = await import("react-dom/client");
+	const { StepsView } = await import("./tool-step.tsx");
+	let time = 0;
+	let tick: (() => void) | null = null;
+	const clock = {
+		clear: () => {
+			tick = null;
+		},
+		every: (fn: () => void) => {
+			tick = fn;
+			return 1;
+		},
+		now: () => time,
+	};
+	const container = dom.window.document.createElement("div");
+	const root = createRoot(container);
+	return {
+		advance: async (to: number) => {
+			time = to;
+			await React.act(async () => tick?.());
+		},
+		line: () => container.querySelector("summary")?.textContent,
+		show: (parts: unknown[], running = true) =>
+			React.act(async () => {
+				root.render(React.createElement(StepsView, { clock, parts: parts as never, running }));
+			}),
+		unmount: () => React.act(async () => root.unmount()),
+	};
+};
+
+test("a step that finishes in place is counted once: the running line is its own duration plus only the time since it ended", async () => {
+	const view = await mountClocked();
+	const running = { ...step("a"), status: "running" as const };
+	await view.show([running]);
+	await view.advance(1_000);
+	assert.equal(view.line(), "Looking in your records · 1 step · 1.0 s");
+	// The harness finishes the same part in place and stamps its own duration.
+	await view.show([{ ...running, durationMs: 1_200, status: "done" as const }]);
+	assert.equal(view.line(), "Looking in your records · 1 step · 1.2 s");
+	await view.advance(1_000 + 400);
+	assert.equal(view.line(), "Looking in your records · 1 step · 1.6 s");
+	await view.unmount();
+});
+
+test("a clock set backward never takes the running line below the finished steps", async () => {
+	const view = await mountClocked();
+	await view.show([{ ...step("a"), durationMs: 2_000 }]);
+	await view.advance(-30_000);
+	assert.equal(view.line(), "Looking in your records · 1 step · 2.0 s");
+	await view.unmount();
 });

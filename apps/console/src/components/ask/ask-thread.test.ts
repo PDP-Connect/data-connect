@@ -816,6 +816,28 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	await ui.unmount();
 });
 
+test("Copy report on a failed run carries the exact technical line of the failure", async () => {
+	const copied: string[] = [];
+	Object.defineProperty(win.navigator, "clipboard", {
+		configurable: true,
+		value: { writeText: async (text: string) => void copied.push(text) },
+	});
+	const ui = await mountTraced(
+		[{ calls: [{ arguments: { q: "filters" }, name: "search" }], reasoning: ["Look it up."] }],
+		{ failCall: true },
+	);
+	await ui.type("q");
+	await ui.click("Send");
+	await ui.settle(120);
+	const detail = ui.harness.exchanges[0]?.detail;
+	assert.ok(detail && detail.length > 0);
+	await ui.click("Not right");
+	await ui.click("Copy report");
+	assert.equal(copied.length, 1);
+	assert.ok((copied[0] ?? "").split("\n").includes(`Detail: ${detail}`));
+	await ui.unmount();
+});
+
 test("a tool result that is empty is shown as empty, a failed one as failed", async () => {
 	const ui = await mountWith((m) => {
 		const scripted = m.createScriptedModel([
