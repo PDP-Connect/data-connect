@@ -17,38 +17,48 @@ import {
   parkSearchIndexDirtyScope,
   rearmSearchIndexDirtyScope,
 } from "../server/stores/search-index-dirty-store.ts";
+import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
 
 if (POSTGRES_URL) {
   test("the dirty-scope list skips operator-parked scopes and lists them again once re-armed", async () => {
-    initDb(":memory:");
-    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
-    try {
-      const connectorId = "parked-list-connector";
-      const kept = { connectorInstanceId: "cin_parked_list_kept", stream: "items" };
-      const parked = { connectorInstanceId: "cin_parked_list_parked", stream: "items" };
-      await withPostgresTransaction(async (client) => {
-        await markSearchIndexDirtyPostgres(client, { ...kept, connectorId }, new Date().toISOString());
-        await markSearchIndexDirtyPostgres(client, { ...parked, connectorId }, new Date().toISOString());
-      });
-      assert.equal(await parkSearchIndexDirtyScope(parked), true);
+    await withTemporaryPostgresDatabase(
+      {
+        closeConnections: closePostgresStorage,
+        connectionString: POSTGRES_URL,
+        databaseName: `pdpp_test_parked_list_${process.pid.toString(16).padStart(8, "0").slice(-8)}`,
+      },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        try {
+          const connectorId = "parked-list-connector";
+          const kept = { connectorInstanceId: "cin_parked_list_kept", stream: "items" };
+          const parked = { connectorInstanceId: "cin_parked_list_parked", stream: "items" };
+          await withPostgresTransaction(async (client) => {
+            await markSearchIndexDirtyPostgres(client, { ...kept, connectorId }, new Date().toISOString());
+            await markSearchIndexDirtyPostgres(client, { ...parked, connectorId }, new Date().toISOString());
+          });
+          assert.equal(await parkSearchIndexDirtyScope(parked), true);
 
-      const listed = await listDirtySearchIndexScopes(10, { connectorId });
-      assert.deepEqual(
-        listed.map((scope) => scope.connectorInstanceId),
-        [kept.connectorInstanceId]
-      );
+          const listed = await listDirtySearchIndexScopes(10, { connectorId });
+          assert.deepEqual(
+            listed.map((scope) => scope.connectorInstanceId),
+            [kept.connectorInstanceId]
+          );
 
-      assert.equal(await rearmSearchIndexDirtyScope(parked), true);
-      const relisted = await listDirtySearchIndexScopes(10, { connectorId });
-      assert.deepEqual(relisted.map((scope) => scope.connectorInstanceId).sort(), [
-        kept.connectorInstanceId,
-        parked.connectorInstanceId,
-      ]);
-    } finally {
-      await closePostgresStorage();
-      closeDb();
-    }
+          assert.equal(await rearmSearchIndexDirtyScope(parked), true);
+          const relisted = await listDirtySearchIndexScopes(10, { connectorId });
+          assert.deepEqual(relisted.map((scope) => scope.connectorInstanceId).sort(), [
+            kept.connectorInstanceId,
+            parked.connectorInstanceId,
+          ]);
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
   });
 }

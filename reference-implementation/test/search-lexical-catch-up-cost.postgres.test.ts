@@ -12,13 +12,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
-import { __setLexicalBackfillPhaseHookForTest } from "../server/search.ts";
+import { __setLexicalBackfillPhaseHookForTest, lexicalIndexBackfillForManifest } from "../server/search.ts";
 import { configureSemanticBackend } from "../server/search-semantic.ts";
 import {
   defineLexicalCatchUpCostTests,
   ingestOne,
+  CONNECTOR_ID,
+  dirtyScope,
   INSTANCE_ID,
   manifest,
   reconcileCounting,
@@ -117,6 +119,161 @@ if (POSTGRES_URL) {
       assert.deepEqual(missing, [], "every committed record is indexed after the final pass");
     });
   });
+
+  // The ordering proof. The test plays writer A: it takes the next stream version with the
+  // statement ingest uses (postgres-records.ts allocateNextVersion; the version_counter
+  // upsert) and holds its transaction open. Real ingest B on the same stream must wait
+  // on the version_counter row, so B cannot commit a higher version before A commits.
+  // Hence a pass run now sees neither write and saves no position past the last
+  // committed version, and once A and B commit, the next pass indexes both.
+  test("an uncommitted lower version holds back later writers and the saved position", { concurrency: false, timeout: 60_000 }, async () => {
+    await withStorage(async () => {
+      await ingestOne("s0", "seed 0");
+      await ingestOne("s1", "seed 1");
+      assert.equal((await reconcileCounting()).outcome, "converged");
+      const committed = await savedPosition();
+      assert.equal(committed, 2, "both seed versions are indexed and saved");
+
+      // B waits on A's row inside a lock_timeout of PDPP_INGEST_LOCK_WAIT_MS (default 2s); let it outlive the pass.
+      const previousLockWait = process.env.PDPP_INGEST_LOCK_WAIT_MS;
+      process.env.PDPP_INGEST_LOCK_WAIT_MS = "30000";
+      const a = await getPostgresPool().connect();
+      let aOpen = true;
+      try {
+        await a.query("BEGIN");
+        const allocated = Number(
+          (
+            await a.query<{ max_version: string }>(
+              `INSERT INTO version_counter (connector_id, connector_instance_id, stream, max_version)
+               VALUES (
+                 $1, $2, $3,
+                 GREATEST(
+                   1,
+                   COALESCE((SELECT MAX(version) FROM record_changes
+                              WHERE connector_instance_id = $2 AND stream = $3), 0) + 1,
+                   COALESCE((SELECT MAX(version) FROM records
+                              WHERE connector_instance_id = $2 AND stream = $3), 0) + 1
+                 )
+               )
+               ON CONFLICT (connector_instance_id, stream) DO UPDATE
+                 SET max_version = GREATEST(
+                       version_counter.max_version,
+                       COALESCE((SELECT MAX(version) FROM record_changes
+                                  WHERE connector_instance_id = version_counter.connector_instance_id
+                                    AND stream = version_counter.stream), 0),
+                       COALESCE((SELECT MAX(version) FROM records
+                                  WHERE connector_instance_id = version_counter.connector_instance_id
+                                    AND stream = version_counter.stream), 0)
+                     ) + 1
+               RETURNING max_version`,
+              [CONNECTOR_ID, INSTANCE_ID, "items"]
+            )
+          ).rows[0]?.max_version
+        );
+        assert.equal(allocated, committed + 1, "A holds the next version");
+
+        let bDone = false;
+        const b = ingestOne("b", "writer b").then(() => {
+          bDone = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        assert.equal(bDone, false, "B waits on the version counter row A holds");
+
+        const during = await indexPass();
+        assert.equal(during, 0, "the pass reads nothing: neither write is committed");
+        assert.equal(await savedPosition(), committed, "the pass saves no position past the last committed version");
+        assert.equal(await indexRowCount(), 2);
+        assert.equal(bDone, false, "B still waits");
+
+        const emittedAt = "2026-07-16T00:00:00.000Z";
+        const recordJson = JSON.stringify({ id: "a", subject: "writer a" });
+        await a.query(
+          `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, version, deleted, primary_key_text)
+           VALUES ($1, $2, 'items', 'a', $3::jsonb, $4, $5, FALSE, 'a')`,
+          [CONNECTOR_ID, INSTANCE_ID, recordJson, emittedAt, allocated]
+        );
+        await a.query(
+          `INSERT INTO record_changes (connector_id, connector_instance_id, stream, record_key, version, record_json, emitted_at, deleted)
+           VALUES ($1, $2, 'items', 'a', $3, $4::jsonb, $5, FALSE)`,
+          [CONNECTOR_ID, INSTANCE_ID, allocated, recordJson, emittedAt]
+        );
+        await a.query("COMMIT");
+        aOpen = false;
+        await b;
+        assert.equal(await maxRecordVersion(), allocated + 1, "B committed after A, with the next version");
+
+        const afterScope = await dirtyScope();
+        const after = await reconcileCounting(undefined, afterScope);
+        assert.equal(after.outcome, "converged");
+        assert.equal(after.pages, 1);
+        assert.equal(await savedPosition(), allocated + 1);
+        assert.equal(await textFor("a"), 1);
+        assert.equal(await textFor("b"), 1);
+      } finally {
+        process.env.PDPP_INGEST_LOCK_WAIT_MS = previousLockWait;
+        if (aOpen) {
+          await a.query("ROLLBACK");
+        }
+        a.release();
+      }
+    });
+  });
+}
+
+/**
+ * One lexical index pass in repair mode, the function reconcile runs before it clears the dirty flag,
+ * without that final clear (which waits for the instance lock a blocked writer holds). Returns pages read.
+ */
+async function indexPass(): Promise<number> {
+  let pages = 0;
+  __setLexicalBackfillPhaseHookForTest((phase) => {
+    if (phase === "after-page-fetch") {
+      pages += 1;
+    }
+  });
+  try {
+    await lexicalIndexBackfillForManifest({
+      manifest: { ...manifest(), storage_binding: { connector_instance_id: INSTANCE_ID } },
+      orphanStreamCleanup: false,
+      verifyContent: true,
+    } as unknown as Parameters<typeof lexicalIndexBackfillForManifest>[0]);
+  } finally {
+    __setLexicalBackfillPhaseHookForTest(null);
+  }
+  return pages;
+}
+
+async function savedPosition(): Promise<number> {
+  return Number(
+    (
+      await postgresQuery<{ position: string }>(
+        "SELECT indexed_through_version::text AS position FROM lexical_search_meta WHERE connector_instance_id = $1 AND stream = 'items'",
+        [INSTANCE_ID]
+      )
+    ).rows[0]?.position
+  );
+}
+
+async function indexRowCount(): Promise<number> {
+  return Number(
+    (
+      await postgresQuery<{ n: string }>(
+        "SELECT COUNT(*)::text AS n FROM lexical_search_index WHERE connector_instance_id = $1",
+        [INSTANCE_ID]
+      )
+    ).rows[0]?.n
+  );
+}
+
+async function maxRecordVersion(): Promise<number> {
+  return Number(
+    (
+      await postgresQuery<{ v: string }>(
+        "SELECT MAX(version)::text AS v FROM records WHERE connector_instance_id = $1 AND stream = 'items'",
+        [INSTANCE_ID]
+      )
+    ).rows[0]?.v
+  );
 }
 
 async function textFor(recordKey: string): Promise<number> {
