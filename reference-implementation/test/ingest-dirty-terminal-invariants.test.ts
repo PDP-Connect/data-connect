@@ -218,9 +218,7 @@ test("changed ingest resets only automatic retry state; noop and explicit park r
     assert.equal(await parkSearchIndexDirtyScope({ connectorInstanceId, stream: "items" }), true);
     const parked = read();
     await ingestRecord(target(connectorId, connectorInstanceId), record("items", "k1", "three"));
-    const changedWhileParked = read();
-    assert.equal(changedWhileParked.revision, parked.revision + 1);
-    assert.equal(changedWhileParked.operator_parked, 1, "a real ingest must not silently defeat an intentional park");
+    assert.deepEqual(read(), parked, "a real ingest must not silently defeat or rewrite an intentional park");
   } finally {
     __setRecordIndexFaultHookForTest(null);
     closeDb();

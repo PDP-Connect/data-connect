@@ -114,7 +114,7 @@ test("recordSearchIndexDirtyFailure: attempts and next_attempt_at are always joi
   }
 });
 
-test("changed marks reset automatic backoff but preserve an explicit park or an unclassified legacy delay", async () => {
+test("changed marks reset automatic backoff but preserve an explicit park", async () => {
   initDb(":memory:");
   try {
     const automatic = {
@@ -162,34 +162,6 @@ test("changed marks reset automatic backoff but preserve an explicit park or an 
     assert.equal(rearmed.attempts, 0);
     assert.equal(rearmed.next_attempt_at, null);
     assert.equal(rearmed.revision, stillParked.revision + 1);
-
-    getDb()
-      .prepare(
-        "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, attempts, next_attempt_at, operator_parked, revision) VALUES (?, ?, ?, 1, ?, 10, ?, NULL, 9)"
-      )
-      .run("cin_retry_legacy", "retry-control", "items", "2026-10-15T00:00:00.000Z", "2099-01-01T00:00:00.000Z");
-    markSearchIndexDirtySqlite(
-      {
-        connectorId: "retry-control",
-        connectorInstanceId: "cin_retry_legacy",
-        stream: "items",
-      },
-      "2026-10-15T00:01:00.000Z"
-    );
-    const legacy = rawRow("cin_retry_legacy", "items");
-    assert.equal(legacy.operator_parked, null);
-    assert.equal(legacy.attempts, 10);
-    assert.equal(legacy.next_attempt_at, "2099-01-01T00:00:00.000Z");
-
-    getDb()
-      .prepare(
-        "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, attempts, next_attempt_at, operator_parked, revision) VALUES (?, ?, ?, 1, ?, 10, NULL, NULL, 10)"
-      )
-      .run("cin_retry_unknown", "retry-control", "items", "2026-10-15T00:00:00.000Z");
-    assert.ok(
-      !(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === "cin_retry_unknown"),
-      "unknown legacy intent stays ineligible even when its deadline is NULL"
-    );
   } finally {
     closeDb();
   }
@@ -203,6 +175,9 @@ test("SQLite startup classifies a pre-column delay as automatic retry state, ato
   const dbPath = join(dir, "state.sqlite");
   try {
     initDb(dbPath);
+    // A database last booted by an older build has neither trigger.
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_insert");
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_update");
     getDb()
       .prepare(
         "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, attempts, next_attempt_at, operator_parked, revision) VALUES (?, ?, ?, 1, ?, 10, NULL, NULL, 10)"
@@ -258,6 +233,9 @@ test("SQLite startup classifies a pre-column delay as automatic retry state, ato
       (await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === "cin_retry_future"),
       "new scopes on an upgraded pre-column schema must remain eligible for automatic repair"
     );
+    // A database last booted by an older build holds a NULL flag and has no triggers.
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_insert");
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_update");
     getDb()
       .prepare(
         "INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, attempts, next_attempt_at, operator_parked, revision) VALUES (?, ?, ?, 1, ?, 10, NULL, NULL, 11)"

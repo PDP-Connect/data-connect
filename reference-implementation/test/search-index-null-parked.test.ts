@@ -24,7 +24,13 @@ import {
   getPostgresPool,
   initPostgresStorage,
 } from "../server/postgres-storage.ts";
-import { listDirtySearchIndexScopes, recordSearchIndexDirtyFailure } from "../server/stores/search-index-dirty-store.ts";
+import {
+  listDirtySearchIndexScopes,
+  markSearchIndexDirtyPostgres,
+  markSearchIndexDirtySqlite,
+  recordSearchIndexDirtyEvidence,
+  recordSearchIndexDirtyFailure,
+} from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
@@ -34,16 +40,19 @@ const MARKED_AT = "2026-08-23T00:00:00.000Z";
 
 interface Seed {
   readonly attempts: number;
+  readonly dirty: 0 | 1;
   readonly instance: string;
   readonly next: string | null;
   readonly parked: 0 | 1 | null;
 }
 
 const SEEDS: readonly Seed[] = [
-  { attempts: 43_011, instance: "cin_null_far_future", next: "2099-01-01T00:00:00.000Z", parked: null },
-  { attempts: 7, instance: "cin_null_past", next: "2026-09-01T00:00:00.000Z", parked: null },
-  { attempts: 3, instance: "cin_really_parked", next: "2099-01-01T00:00:00.000Z", parked: 1 },
-  { attempts: 0, instance: "cin_never_failed", next: null, parked: 0 },
+  { attempts: 43_011, dirty: 1, instance: "cin_null_far_future", next: "2099-01-01T00:00:00.000Z", parked: null },
+  { attempts: 7, dirty: 1, instance: "cin_null_past", next: "2026-09-01T00:00:00.000Z", parked: null },
+  { attempts: 3, dirty: 1, instance: "cin_really_parked", next: "2099-01-01T00:00:00.000Z", parked: 1 },
+  { attempts: 0, dirty: 1, instance: "cin_never_failed", next: null, parked: 0 },
+  // Already clean, but the column holds NULL: the flag must still become 0 so the column can forbid NULL.
+  { attempts: 0, dirty: 0, instance: "cin_clean_null", next: null, parked: null },
 ];
 
 type Row = { attempts: number; instance: string; next: string | null; parked: number | null; revision: number };
@@ -75,6 +84,7 @@ function assertReclassified(rows: readonly Row[], eligible: readonly string[]): 
   assert.equal(parked?.next, "2099-01-01T00:00:00.000Z");
   assert.equal(Number(parked?.revision), 1);
   assert.equal(Number(byInstance.get("cin_never_failed")?.revision), 1, "untouched row keeps its generation");
+  assert.equal(Number(byInstance.get("cin_clean_null")?.parked), 0, "a clean row with a NULL flag is classified too");
   assert.deepEqual([...eligible].sort(), ["cin_never_failed", "cin_null_far_future", "cin_null_past"]);
 }
 
@@ -83,11 +93,14 @@ test("a boot reclassifies NULL-parked search work, keeps real parks, and is idem
   const path = join(dir, "reference.sqlite");
   try {
     initDb(path);
+    // A database last booted by an older build has neither trigger.
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_insert");
+    getDb().exec("DROP TRIGGER search_index_dirty_operator_parked_not_null_update");
     const insert = getDb().prepare(
       `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, attempts, next_attempt_at, operator_parked)
-       VALUES (?, 'slack', 'messages', 1, ?, 1, ?, ?, ?)`
+       VALUES (?, 'slack', 'messages', ?, ?, 1, ?, ?, ?)`
     );
-    for (const seed of SEEDS) insert.run(seed.instance, MARKED_AT, seed.attempts, seed.next, seed.parked);
+    for (const seed of SEEDS) insert.run(seed.instance, seed.dirty, MARKED_AT, seed.attempts, seed.next, seed.parked);
     closeDb();
 
     const read = (): Row[] =>
@@ -131,8 +144,8 @@ test(
           for (const seed of SEEDS) {
             await pool.query(
               `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, attempts, next_attempt_at, operator_parked)
-               VALUES ($1, 'slack', 'messages', 1, $2, 1, $3, $4, $5)`,
-              [seed.instance, MARKED_AT, seed.attempts, seed.next, seed.parked]
+               VALUES ($1, 'slack', 'messages', $6, $2, 1, $3, $4, $5)`,
+              [seed.instance, MARKED_AT, seed.attempts, seed.next, seed.parked, seed.dirty]
             );
           }
           const read = async (): Promise<Row[]> =>
@@ -154,6 +167,186 @@ test(
             /null value|not-null/i,
             "the column can no longer hold NULL"
           );
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+const PARKED_KEY = { connectorId: "slack", connectorInstanceId: "cin_parked_keeps_state", stream: "messages" };
+const PARKED_STATE = {
+  attempts: 3,
+  dirty: 1,
+  last_error: "embedding failed three times",
+  marked_at: MARKED_AT,
+  next_attempt_at: "2099-01-01T00:00:00.000Z",
+  operator_parked: 1,
+  revision: 5,
+};
+
+/**
+ * A scope the operator parked keeps its failure history and generation while
+ * ingest marks it dirty again or a write path notes an index failure: the park
+ * is the operator's decision, and only rearm may change it. A scope that is
+ * not dirty or not parked takes the failure note.
+ */
+async function assertParkedScopeIsLeftAlone(backend: {
+  read: (instance: string) => Promise<Record<string, unknown>>;
+  mark: (instance: string) => Promise<void>;
+  seed: (instance: string, state: Record<string, unknown>) => Promise<void>;
+}): Promise<void> {
+  await backend.seed(PARKED_KEY.connectorInstanceId, PARKED_STATE);
+  await backend.mark(PARKED_KEY.connectorInstanceId);
+  assert.deepEqual(await backend.read(PARKED_KEY.connectorInstanceId), PARKED_STATE, "mark-dirty leaves a parked scope as it was");
+  await recordSearchIndexDirtyEvidence(PARKED_KEY, "a later write-path failure");
+  assert.deepEqual(await backend.read(PARKED_KEY.connectorInstanceId), PARKED_STATE, "a failure note does not rewrite a parked scope");
+
+  const clean = { ...PARKED_STATE, attempts: 0, dirty: 0, last_error: null, next_attempt_at: null, operator_parked: 0 };
+  await backend.seed("cin_clean_keeps_state", clean);
+  await recordSearchIndexDirtyEvidence({ ...PARKED_KEY, connectorInstanceId: "cin_clean_keeps_state" }, "stray failure");
+  assert.deepEqual(await backend.read("cin_clean_keeps_state"), clean, "a failure note does not touch a scope with nothing dirty");
+
+  const live = { ...clean, dirty: 1 };
+  await backend.seed("cin_live_takes_note", live);
+  await recordSearchIndexDirtyEvidence({ ...PARKED_KEY, connectorInstanceId: "cin_live_takes_note" }, "real failure");
+  assert.deepEqual(await backend.read("cin_live_takes_note"), { ...live, last_error: "real failure" });
+}
+
+const ROW_COLUMNS = "attempts, dirty, last_error, marked_at, next_attempt_at, operator_parked, revision";
+
+test("a boot leaves SQLite unable to hold a NULL park flag, and parked scopes keep their state", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-null-parked-"));
+  try {
+    initDb(join(dir, "reference.sqlite"));
+    const db = getDb();
+    const insertSql = `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, ${ROW_COLUMNS})
+                       VALUES (?, 'slack', 'messages', ?, ?, ?, ?, ?, ?, ?)`;
+    const params = (instance: string, s: Record<string, unknown>) => [
+      instance, s.attempts, s.dirty, s.last_error, s.marked_at, s.next_attempt_at, s.operator_parked, s.revision,
+    ];
+    assert.throws(
+      () => db.prepare(insertSql).run(...params("cin_null_insert", { ...PARKED_STATE, operator_parked: null })),
+      /operator_parked/,
+      "an insert with a NULL flag is refused"
+    );
+    db.prepare(insertSql).run(...params("cin_update_target", PARKED_STATE));
+    assert.throws(
+      () => db.prepare("UPDATE search_index_dirty SET operator_parked = NULL WHERE connector_instance_id = 'cin_update_target'").run(),
+      /operator_parked/,
+      "an update to NULL is refused"
+    );
+    db.prepare("DELETE FROM search_index_dirty WHERE connector_instance_id = 'cin_update_target'").run();
+
+    await assertParkedScopeIsLeftAlone({
+      mark: async (instance) => markSearchIndexDirtySqlite({ ...PARKED_KEY, connectorInstanceId: instance }, "2026-11-29T00:00:00.000Z"),
+      read: async (instance) =>
+        ({ ...(db.prepare(`SELECT ${ROW_COLUMNS} FROM search_index_dirty WHERE connector_instance_id = ?`).get(instance) as object) }),
+      seed: async (instance, state) => {
+        db.prepare(insertSql).run(...params(instance, state));
+      },
+    });
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test(
+  "a PostgreSQL boot forbids a NULL park flag and parked scopes keep their state",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    assert.ok(TEST_POSTGRES_URL);
+    const databaseName = `pdpp_test_null_parked_${randomBytes(4).toString("hex")}_2`;
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: TEST_POSTGRES_URL, databaseName },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          const pool = getPostgresPool();
+          await assertParkedScopeIsLeftAlone({
+            mark: async (instance) =>
+              markSearchIndexDirtyPostgres(pool, { ...PARKED_KEY, connectorInstanceId: instance }, "2026-11-29T00:00:00.000Z"),
+            read: async (instance) => {
+              const row = (
+                await pool.query(`SELECT ${ROW_COLUMNS.replace("revision", "revision::int AS revision")} FROM search_index_dirty WHERE connector_instance_id = $1`, [instance])
+              ).rows[0];
+              return { ...row };
+            },
+            seed: async (instance, state) => {
+              await pool.query(
+                `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, ${ROW_COLUMNS})
+                 VALUES ($1, 'slack', 'messages', $2, $3, $4, $5, $6, $7, $8)`,
+                [instance, state.attempts, state.dirty, state.last_error, state.marked_at, state.next_attempt_at, state.operator_parked, state.revision]
+              );
+            },
+          });
+        } finally {
+          await closePostgresStorage();
+          closeDb();
+        }
+      }
+    );
+  }
+);
+
+test(
+  "a PostgreSQL boot on a database from before the flag classifies old delays without rewriting every row",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    assert.ok(TEST_POSTGRES_URL);
+    const databaseName = `pdpp_test_null_parked_${randomBytes(4).toString("hex")}_3`;
+    await withTemporaryPostgresDatabase(
+      { closeConnections: closePostgresStorage, connectionString: TEST_POSTGRES_URL, databaseName },
+      async (databaseUrl) => {
+        initDb(":memory:");
+        try {
+          await initPostgresStorage({ backend: "postgres", databaseUrl });
+          const pool = getPostgresPool();
+          await pool.query("ALTER TABLE search_index_dirty DROP COLUMN operator_parked");
+          for (const seed of SEEDS.filter((candidate) => candidate.parked !== 1)) {
+            await pool.query(
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, attempts, next_attempt_at)
+               VALUES ($1, 'slack', 'messages', $2, $3, 1, $4, $5)`,
+              [seed.instance, seed.dirty, MARKED_AT, seed.attempts, seed.next]
+            );
+          }
+          const read = async () =>
+            (
+              await pool.query<{ instance: string; next: string | null; parked: number; revision: number; xmin: string }>(
+                `SELECT connector_instance_id AS instance, next_attempt_at AS next, operator_parked AS parked,
+                        revision::int AS revision, xmin::text AS xmin
+                 FROM search_index_dirty ORDER BY connector_instance_id`
+              )
+            ).rows;
+          const nullable = async () =>
+            (
+              await pool.query<{ is_nullable: string }>(
+                "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'search_index_dirty' AND column_name = 'operator_parked'"
+              )
+            ).rows[0]?.is_nullable;
+          const xminBefore = new Map((await pool.query<{ i: string; x: string }>("SELECT connector_instance_id AS i, xmin::text AS x FROM search_index_dirty")).rows.map((r) => [r.i, r.x]));
+
+          await bootstrapPostgresSchema();
+          const afterFirstBoot = await read();
+          const byInstance = new Map(afterFirstBoot.map((row) => [row.instance, row]));
+          for (const instance of ["cin_null_far_future", "cin_null_past"]) {
+            assert.equal(byInstance.get(instance)?.parked, 0);
+            assert.equal(byInstance.get(instance)?.next, null, `${instance}: an old delay is cleared`);
+            assert.equal(byInstance.get(instance)?.revision, 2);
+          }
+          for (const instance of ["cin_never_failed", "cin_clean_null"]) {
+            assert.equal(byInstance.get(instance)?.parked, 0);
+            assert.equal(byInstance.get(instance)?.revision, 1, `${instance}: never delayed, so not rewritten`);
+            assert.equal(byInstance.get(instance)?.xmin, xminBefore.get(instance), `${instance}: the boot did not rewrite the row`);
+          }
+          assert.equal(await nullable(), "NO");
+
+          await bootstrapPostgresSchema();
+          assert.deepEqual(await read(), afterFirstBoot, "a second boot rewrites nothing");
         } finally {
           await closePostgresStorage();
           closeDb();

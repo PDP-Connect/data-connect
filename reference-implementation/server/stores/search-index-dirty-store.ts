@@ -79,9 +79,10 @@ export async function markSearchIndexDirtyPostgres(
        connector_id = excluded.connector_id,
        dirty = 1,
        marked_at = excluded.marked_at,
-       attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
-       next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
-       revision = search_index_dirty.revision + 1`,
+       attempts = 0,
+       next_attempt_at = NULL,
+       revision = search_index_dirty.revision + 1
+     WHERE search_index_dirty.operator_parked = 0`,
     [key.connectorInstanceId, key.connectorId, key.stream, nowIso]
   );
 }
@@ -214,12 +215,13 @@ export async function recordSearchIndexDirtyFailure(
  * Diagnostic-only failure message for write-path (non-reconcile) index
  * maintenance failures. Touches `last_error` only: attempts/backoff belong to
  * reconcile attempts, which are fenced on the dirty `revision`. The write path
- * has no revision for its mark, so it must not advance retry state.
+ * has no revision for its mark, so it must not advance retry state. A scope
+ * with nothing dirty, or one the operator parked, keeps its message.
  */
 export async function recordSearchIndexDirtyEvidence(key: SearchIndexScopeKey, error: string): Promise<void> {
   if (isPostgresStorageBackend()) {
     await postgresQuery(
-      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2",
+      "UPDATE search_index_dirty SET last_error = $3 WHERE connector_instance_id = $1 AND stream = $2 AND dirty <> 0 AND operator_parked = 0",
       [key.connectorInstanceId, key.stream, error]
     );
     return;

@@ -6774,6 +6774,15 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
     raw.exec(`UPDATE search_index_dirty
               SET operator_parked = 0, attempts = 0, next_attempt_at = NULL, revision = revision + 1
               WHERE operator_parked IS NULL`);
+    // SQLite cannot add NOT NULL to an existing column without rebuilding the
+    // table, so triggers make the flag as strict as the PostgreSQL column:
+    // a NULL written between boots is refused instead of stranding the scope.
+    raw.exec(`CREATE TRIGGER IF NOT EXISTS search_index_dirty_operator_parked_not_null_insert
+              BEFORE INSERT ON search_index_dirty WHEN NEW.operator_parked IS NULL
+              BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
+    raw.exec(`CREATE TRIGGER IF NOT EXISTS search_index_dirty_operator_parked_not_null_update
+              BEFORE UPDATE OF operator_parked ON search_index_dirty WHEN NEW.operator_parked IS NULL
+              BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
   }).immediate();
   // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
   // a pre-existing reference DB created the table before this column

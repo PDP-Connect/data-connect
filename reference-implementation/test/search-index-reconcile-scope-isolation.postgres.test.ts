@@ -317,7 +317,7 @@ if (POSTGRES_URL) {
       dirty: 1,
       next_attempt_at: null,
       operator_parked: 1,
-      revision: String(parkedRevision + 1),
+      revision: String(parkedRevision),
     });
     assert.ok(!(await listDirtySearchIndexScopes(100)).some((scope) => scope.connectorInstanceId === instance));
 
