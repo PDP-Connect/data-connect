@@ -86,6 +86,7 @@ import {
   parseClientFilterParameters,
 } from "../client-request-filters.ts";
 import { issueRsCursor, resolveRsCursor } from "../rs-opaque-cursors.ts";
+import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNames } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
@@ -96,6 +97,15 @@ function frozenFilterStream(tokenInfo: TokenInfo, streamName: string | null | un
   }
   const stream = tokenInfo.grant?.streams?.find((entry) => entry.name === streamName);
   return stream?.filter_fields ? stream : undefined;
+}
+
+/** The field names the schema tool lists for this caller on a stream: a client's grant fields, or the owner's declared fields. */
+function callerReadableFields(tokenInfo: TokenInfo, manifestStream: ManifestStreamLike | null | undefined): string[] {
+  const streamGrant =
+    tokenInfo.pdpp_token_kind === "client"
+      ? (tokenInfo.grant?.streams?.find((entry) => entry.name === manifestStream?.name) ?? null)
+      : null;
+  return readableFieldNames(manifestStream, streamGrant);
 }
 
 /**
@@ -133,7 +143,7 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
     }
     const denied = fields.filter((field) => !stream.fields?.includes(field));
     if (denied.length) {
-      throw Object.assign(new Error(`Fields not in grant: ${[...new Set(denied)].join(", ")}`), {
+      throw Object.assign(new Error(fieldsNotInGrantMessage([...new Set(denied)], grantFieldNames(stream))), {
         code: "field_not_granted",
         param: "fields",
       });
@@ -142,7 +152,10 @@ function validateClientListFilters(tokenInfo: TokenInfo, streamName: string, par
   }
   for (const param of ["field", "group_by", "group_by_time"]) {
     if (typeof params[param] === "string" && !stream.fields?.includes(params[param] as string)) {
-      throw Object.assign(new Error(`Fields not in grant: ${params[param]}`), { code: "field_not_granted", param });
+      throw Object.assign(new Error(fieldsNotInGrantMessage([params[param] as string], grantFieldNames(stream))), {
+        code: "field_not_granted",
+        param,
+      });
     }
   }
   compileClientRequestFilters(params.filter, stream);
@@ -475,7 +488,8 @@ export interface MountRsReadContext {
   triggerSearchIndexDirtySelfHeal?: () => void;
   validateRequestedQueryFieldParams: (
     requestParams: Record<string, unknown>,
-    manifestStream: ManifestStreamLike | undefined
+    manifestStream: ManifestStreamLike | undefined,
+    readableFields?: readonly string[]
   ) => void;
 }
 
@@ -1736,7 +1750,11 @@ function buildStreamAggregateDeps(
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const mStream = manifest?.streams?.find((stream) => stream.name === streamName);
       // A frozen grant is checked against itself, never the current declaration.
-      ctx.validateRequestedQueryFieldParams(params, frozenFilterStream(tokenInfo, streamName) ? undefined : mStream);
+      ctx.validateRequestedQueryFieldParams(
+        params,
+        frozenFilterStream(tokenInfo, streamName) ? undefined : mStream,
+        callerReadableFields(tokenInfo, mStream)
+      );
     },
   };
 }
@@ -1890,7 +1908,8 @@ function buildRecordsListDeps(
     validateRequestFields: (params: Record<string, unknown>, manifestStream: ManifestStreamLike | undefined) =>
       ctx.validateRequestedQueryFieldParams(
         params,
-        frozenFilterStream(tokenInfo, manifestStream?.name) ? undefined : manifestStream
+        frozenFilterStream(tokenInfo, manifestStream?.name) ? undefined : manifestStream,
+        callerReadableFields(tokenInfo, manifestStream)
       ),
   };
 }
@@ -2139,7 +2158,11 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
           },
           getSourceDescriptor: () => sourceDescriptor,
           validateRequestFields: (requestParams: Record<string, unknown>, manifestStream: ManifestStreamLike | null) =>
-            ctx.validateRequestedQueryFieldParams(requestParams, manifestStream ?? undefined),
+            ctx.validateRequestedQueryFieldParams(
+              requestParams,
+              manifestStream ?? undefined,
+              callerReadableFields(tokenInfo, manifestStream)
+            ),
         };
 
         // The native `getRecord` capability throws an `Error` carrying

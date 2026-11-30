@@ -221,7 +221,7 @@ const SEARCH_LIMIT_DESCRIPTION =
   "Hits per page. Omit for the default page of 25; the maximum is 100 — the bound the published `/v1/search`, `/v1/search/semantic`, and `/v1/search/hybrid` contract declares and every mode honors (mirrored as `capabilities.{lexical,semantic,hybrid}_retrieval.max_limit` in `/.well-known/oauth-protected-resource` and `GET /v1/schema`). Values above 100 are rejected here rather than forwarded to be silently clamped by the RS, so the page size you request is always the page size you get. Page forward with the returned `cursor` (lexical and semantic page; hybrid does not) instead of asking for a larger page.";
 
 const FIELDS_DESCRIPTION =
-  "Field allowlist for projection. Field paths must be declared by the stream; advertised by `GET /v1/schema` (`field_capabilities`). Unknown paths are rejected by the RS rather than silently widened.";
+  'Names of this stream\'s own fields to return, for example ["id","total"]. Use only the names printed after "fields=" for the stream in the schema result, spelled exactly; parameter names (sort, expand, limit) are not fields. Leave out to return all fields.';
 
 const VIEW_DESCRIPTION =
   "Named projection. A stream-declared view id (advertised by `GET /v1/schema` under each stream's `views`) that projects the returned records down to the view's field set. Mutually exclusive with `fields` (passing both is rejected by the RS); an unknown view id is rejected rather than silently ignored. Use `view` for a curated projection and `fields` for an ad-hoc one.";
@@ -690,7 +690,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "schema",
       title: "Get PDPP schema",
       description:
-        'Return the grant-scoped PDPP schema document from `GET /v1/schema`. This is the canonical capability source: streams, canonical connector-type metadata (`connector_key`), per-field filter operators (`field_capabilities`), expandable relations (`expand_capabilities`), projection support, search modes, pagination support, count support, and granted connection identities (`connection_id`, `display_name`). Defaults to a compact, token-efficient projection (`detail: "compact"`) so the `schema -> schema(stream) -> schema(stream, connection_id) -> query_records` discovery path stays cheap. Stream names are not globally unique; add `connection_id` to narrow a shared stream to one configured source. `detail: "full"` is allowed only with `stream` and returns deduped exhaustive schema for matching stream rows, preserving raw per-field JSON Schema without duplicate stream arrays. Call this before issuing other tools to discover valid filter, sort, expand, fields, count, aggregate, stream, and connection-disambiguation arguments. Read-only.',
+        'Return the grant-scoped PDPP schema document from `GET /v1/schema`. This is the canonical capability source: streams, canonical connector-type metadata (`connector_key`), per-field filter operators (printed per stream after `fields=`), expandable relations (`expand_capabilities`), projection support, search modes, pagination support, count support, and granted connection identities (`connection_id`, `display_name`). Defaults to a compact, token-efficient projection (`detail: "compact"`) so the `schema -> schema(stream) -> schema(stream, connection_id) -> query_records` discovery path stays cheap. Stream names are not globally unique; add `connection_id` to narrow a shared stream to one configured source. `detail: "full"` is allowed only with `stream` and returns deduped exhaustive schema for matching stream rows, preserving raw per-field JSON Schema without duplicate stream arrays. Call this before issuing other tools to discover valid filter, sort, expand, fields, count, aggregate, stream, and connection-disambiguation arguments. Read-only.',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
@@ -858,14 +858,14 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "fetch",
       title: "Fetch PDPP search result",
       description:
-        "Fetch a single OpenAI-compatible document by a result id from `search`. Id formats: self-contained `connection_id/stream:record_id` (pass it unchanged — no other argument is needed) or legacy `stream:record_id` plus an optional `connection_id` argument. Both resolve to `GET /v1/streams/{stream}/records/{record_id}`. Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
+        "Fetch one record by id. The id is `connection_id/stream:record_id`, for example `cin_ab12/invoices:inv_123`; copy ids from `search` results unchanged (no other argument is needed). Legacy `stream:record_id` plus a `connection_id` argument also works; the text before the first `:` is the stream. Resolves to `GET /v1/streams/{stream}/records/{record_id}`. Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
           id: z
             .string()
             .min(1)
-            .describe("ID: `connection_id/stream:record_id`, `stream:record_id`, or `pdpp://record/...` URI."),
+            .describe("Record id, e.g. `cin_ab12/invoices:inv_123`: copy from a search result unchanged. Also accepted: `stream:record_id` or a `pdpp://record/...` URI."),
           expand: z.array(z.string()).optional().describe(EXPAND_DESCRIPTION),
           expand_limit: z.record(z.string(), z.number().int().positive()).optional().describe(EXPAND_LIMIT_DESCRIPTION),
           fields: z.array(z.string()).optional().describe(FIELDS_DESCRIPTION),
@@ -897,7 +897,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
           `/v1/streams/${encodeURIComponent(ref.stream)}/records/${encodeURIComponent(ref.recordId)}`,
           { query }
         );
-        return toFetchToolResult(response, providerUrl, requestedId);
+        return toFetchToolResult(withFetchIdHint(response), providerUrl, requestedId);
       },
     },
     {
@@ -3674,6 +3674,19 @@ function isDocumentMetadataValue(value: Json): boolean {
 
 function stringValue(value: Json): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+const FETCH_ID_HINT =
+  ' fetch reads the text before the first ":" in id as the stream name. A fetch id looks like connection_id/stream:record_id, for example cin_ab12/invoices:inv_123; copy one from a search result unchanged.';
+
+// A bare record id names no stream, so the stream the RS rejected cannot be
+// corrected from the id alone. Say what a fetch id looks like instead of
+// guessing a stream.
+function withFetchIdHint(response: RsResponse): RsResponse {
+  if (response.ok || response.error.code !== "stream_not_declared") {
+    return response;
+  }
+  return { ...response, error: { ...response.error, message: `${response.error.message ?? ""}.${FETCH_ID_HINT}` } };
 }
 
 function errorToolResult(response: RsErrorResponse, providerUrl: string): McpToolResult {

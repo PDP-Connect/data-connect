@@ -135,3 +135,75 @@ test("fetch rejects conflicting embedded and argument connection ids before the 
   await client.close();
   await server.close();
 });
+
+async function fetchPaths(args: Record<string, string>): Promise<string[]> {
+  const { fetch, calls } = makeRecordingFetch();
+  const { client, server } = await connectClient(fetch);
+  await client.callTool({ name: "fetch", arguments: args });
+  await client.close();
+  await server.close();
+  return calls.map((call) => call.path);
+}
+
+test("the text before the first colon is the stream; a record id may hold more colons", async () => {
+  const expected = ["/v1/streams/orders/records/inv%3A7"];
+  assert.deepEqual(await fetchPaths({ id: "conn_a/orders:inv:7" }), expected);
+  assert.deepEqual(await fetchPaths({ id: "orders:inv:7", connection_id: "conn_a" }), expected);
+});
+
+test("a fetch id that names no declared stream gets the id format, not a guessed stream", async () => {
+  // A bare record id such as `inv:7:o1` reads as stream `inv`; the RS rejects it.
+  const rejectingFetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: "stream_not_declared",
+          message: "Stream 'inv' is not declared by the current manifest",
+          type: "not_found_error",
+        },
+      }),
+      { status: 404, headers: { "content-type": "application/json" } }
+    );
+  const { client, server } = await connectClient(rejectingFetch as typeof fetch);
+
+  const result = await client.callTool({ name: "fetch", arguments: { id: "inv:7:o1", connection_id: "conn_a" } });
+
+  assert.equal(result.isError, true);
+  const { error } = result.structuredContent as { error: { code: string; message: string } };
+  assert.equal(error.code, "stream_not_declared");
+  assert.ok(error.message.startsWith("Stream 'inv' is not declared by the current manifest. "));
+  assert.ok(error.message.includes('before the first ":" in id as the stream name'));
+  assert.ok(error.message.includes("connection_id/stream:record_id, for example cin_ab12/invoices:inv_123"));
+  assert.ok(error.message.includes("copy one from a search result unchanged"));
+  // It never offers a corrected id for the caller's input.
+  assert.ok(!(error.message.includes("inv:7:o1") || error.message.includes("conn_a/")));
+
+  await client.close();
+  await server.close();
+});
+
+test("tool text sends the model to the schema's field names, not to parameter names", async () => {
+  const { fetch } = makeRecordingFetch();
+  const { client, server } = await connectClient(fetch);
+  const { tools } = await client.listTools();
+
+  for (const name of ["query_records", "fetch"]) {
+    const tool = tools.find((candidate) => candidate.name === name);
+    const fields = (tool?.inputSchema.properties?.fields as { description?: string } | undefined)?.description ?? "";
+    assert.ok(fields.startsWith('Names of this stream\'s own fields to return, for example ["id","total"].'), name);
+    assert.ok(fields.includes('printed after "fields=" for the stream in the schema result'), name);
+    assert.ok(fields.includes("parameter names (sort, expand, limit) are not fields"), name);
+    assert.ok(!fields.includes("field_capabilities"), name);
+  }
+  const fetchTool = tools.find((candidate) => candidate.name === "fetch");
+  assert.ok(
+    (fetchTool?.description ?? "").startsWith(
+      "Fetch one record by id. The id is `connection_id/stream:record_id`, for example `cin_ab12/invoices:inv_123`; copy ids from `search` results unchanged"
+    )
+  );
+  const idText = (fetchTool?.inputSchema.properties?.id as { description?: string } | undefined)?.description ?? "";
+  assert.ok(idText.includes("e.g. `cin_ab12/invoices:inv_123`: copy from a search result unchanged"));
+
+  await client.close();
+  await server.close();
+});

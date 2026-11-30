@@ -70,6 +70,7 @@ import {
   resolveStorageConnectorId,
   resolveStorageConnectorInstanceId,
 } from "./storage-utils.ts";
+import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
 import { createPostgresConnectorInstanceStore } from "./stores/connector-instance-store.ts";
 import { advancePostgresDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtyPostgres } from "./stores/search-index-dirty-store.ts";
@@ -591,7 +592,7 @@ function fieldsFor(
       const grantedFields = effective;
       const unauthorized = requestFields.filter((field) => !grantedFields.includes(field));
       if (unauthorized.length > 0) {
-        const err: PgQueryError = new Error(`Fields not in grant: ${unauthorized.join(", ")}`);
+        const err: PgQueryError = new Error(fieldsNotInGrantMessage(unauthorized, grantFieldNames(streamGrant)));
         err.code = "field_not_granted";
         throw err;
       }
@@ -3162,7 +3163,7 @@ export async function postgresGetRecordFieldWindow(
   assertPostgresFieldWindowRowVisible(row, effective);
 
   const fieldClass = classifyFieldType(row.field_type);
-  assertReadableStringField(fieldPath, fieldClass);
+  assertReadableStringField(fieldPath, fieldClass, readableFieldNamesOfScope(effective.fields, manifestStream));
   const matchStart = selector.mode === "query" ? Number(row.match_pos) - 1 : null;
   if (selector.mode === "query" && (matchStart === null || !Number.isFinite(matchStart) || matchStart < 0)) {
     throw fieldWindowError("query_not_found", `q was not found in field '${fieldPath}'`, 404);

@@ -19,6 +19,7 @@ import { buildReadRequest } from "../vendor/cli/src/read/commands.ts";
 import { createPdppMcpServer } from "../vendor/mcp-server/src/server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
 interface Body {
   approval_review_revision: string;
@@ -169,6 +170,15 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const fieldsDenied = await request(`${base}/records?fields=secret&filter[absent]=x`, modern.token);
       assert.equal(fieldsDenied.status, 403, JSON.stringify(fieldsDenied.body));
       assert.equal(fieldsDenied.body.error.param, "fields");
+      // The error teaches the right names: only the grant's fields, never the stream's `secret`.
+      const grantedFields = ["id", "status", "amount", "time", "opaque"];
+      assert.deepEqual(listedReadableFields(fieldsDenied.body.error.message), grantedFields);
+      const legacyDenied = await request(`${base}/records?fields=secret`, legacy.token);
+      assert.equal(legacyDenied.body.error.code, "field_not_granted", JSON.stringify(legacyDenied.body));
+      assert.deepEqual(listedReadableFields(legacyDenied.body.error.message), grantedFields);
+      const unknownField = await request(`${base}/records?fields=sort%3F,expand%3F`, legacy.token);
+      assert.equal(unknownField.body.error.code, "unknown_field", JSON.stringify(unknownField.body));
+      assert.deepEqual(listedReadableFields(unknownField.body.error.message), grantedFields);
       const denied = await request(
         `${base}/records?filter[amount]=bad&filter[secret]=x&filter[absent]=x`,
         modern.token
