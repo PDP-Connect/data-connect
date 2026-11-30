@@ -235,11 +235,15 @@ test("split: owner read and mutation through the Server Actions reach the real R
 test("split: a 2xx answer without a usable access_token fails the mint and is not cached", async () => {
   clearOwnerToken();
   const original = globalThis.fetch;
-  for (const answer of [{}, { access_token: "" }, { access_token: 5 }]) {
-    globalThis.fetch = (input, init) =>
-      String(input instanceof Request ? input.url : input).endsWith("/oauth/owner_bearer")
-        ? Promise.resolve(Response.json(answer))
-        : original(input, init);
+  let mintCalls = 0;
+  const isMint = (input: Parameters<typeof fetch>[0]) =>
+    String(input instanceof Request ? input.url : input).endsWith("/oauth/owner_bearer");
+  for (const answer of [{}, { access_token: "" }, { access_token: "   " }, { access_token: "two words" }, { access_token: 5 }]) {
+    globalThis.fetch = (input, init) => {
+      if (!isMint(input)) return original(input, init);
+      mintCalls += 1;
+      return Promise.resolve(Response.json(answer));
+    };
     try {
       await assert.rejects(
         asRequest(ownerCookie, () => getOwnerToken()),
@@ -249,5 +253,15 @@ test("split: a 2xx answer without a usable access_token fails the mint and is no
       globalThis.fetch = original;
     }
   }
-  assert.ok((await asRequest(ownerCookie, () => getOwnerToken())).length > 0, "the next request mints normally");
+  assert.equal(mintCalls, 5, "every bad answer was a fresh mint call, none served from cache");
+  globalThis.fetch = (input, init) => {
+    if (isMint(input)) mintCalls += 1;
+    return original(input, init);
+  };
+  try {
+    assert.ok((await asRequest(ownerCookie, () => getOwnerToken())).length > 0, "the next request mints normally");
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(mintCalls, 6, "the next attempt after the bad answers made a fresh mint call");
 });

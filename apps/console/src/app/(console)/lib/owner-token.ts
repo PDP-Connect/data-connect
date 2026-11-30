@@ -233,6 +233,8 @@ export class ResourceServerHttpError extends Error {
  * need a CORS preflight and are not browser-forgeable. The session cookie is
  * forwarded so the AS binds the bearer to the signed-in owner.
  */
+const BEARER_TOKEN_SYNTAX = /^[A-Za-z0-9\-._~+/]+=*$/;
+
 async function mintOwnerToken(): Promise<string> {
   const asUrl = getAsInternalUrl();
 
@@ -261,10 +263,11 @@ async function mintOwnerToken(): Promise<string> {
     }
     throw new Error(`owner_bearer failed (${res.status}): ${body}`);
   }
-  // A 2xx body is not trusted: a missing or empty token must fail here, not
-  // become a cached "Bearer undefined" that every RS read then sends.
+  // A 2xx body is not trusted: a token that is missing, blank or not bearer
+  // syntax (RFC 6750 token68) must fail here, not become a cached "Bearer ..."
+  // that every RS read then sends.
   const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
-  if (typeof body?.access_token !== "string" || body.access_token === "") {
+  if (typeof body?.access_token !== "string" || !BEARER_TOKEN_SYNTAX.test(body.access_token)) {
     throw new Error("owner_bearer answered without an access_token");
   }
   return body.access_token;
