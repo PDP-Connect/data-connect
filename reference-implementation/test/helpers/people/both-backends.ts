@@ -36,7 +36,7 @@ export function eachBackend(name: string, body: () => Promise<void>): void {
 			await rm(dir, { force: true, recursive: true });
 		}
 	});
-	test(`${name} (PostgreSQL)`, { skip: !POSTGRES_URL }, async () => {
+	test(`${name} (PostgreSQL)`, { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
 		assert.ok(POSTGRES_URL);
 		const databaseName = `pdpp_test_people_${crypto.randomBytes(4).toString("hex")}_1`;
 		await withTemporaryPostgresDatabase(
