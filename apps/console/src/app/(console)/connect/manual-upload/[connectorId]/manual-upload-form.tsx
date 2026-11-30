@@ -580,7 +580,6 @@ async function importManualUploads(
   setState: SetUploadState
 ): Promise<string> {
   let { connectionId } = target;
-  let lastConnectionId: string | null = target.connectionId;
   let shouldRun = false;
   for (let index = 0; index < files.length; index += 1) {
     const file = files[index] as File;
@@ -598,22 +597,22 @@ async function importManualUploads(
     if (artifact.status === "failed") {
       throw new Error(artifactFailureMessage(artifact));
     }
-    if (artifact.status === "staged") {
+    if (artifact.status === "staged" || artifact.status === "duplicate") {
       if (!artifact.connection_id) {
-        throw new Error("Manual upload staged the file but did not return a connection id.");
+        throw new Error("Manual upload did not return a connection id.");
+      }
+      if (connectionId && artifact.connection_id !== connectionId) {
+        throw new Error("The import response names a different data source. Try again.");
       }
       connectionId = connectionId ?? artifact.connection_id;
-      lastConnectionId = artifact.connection_id;
-      shouldRun = true;
-    } else if (artifact.status === "duplicate" && artifact.connection_id) {
-      lastConnectionId = lastConnectionId ?? artifact.connection_id;
+      shouldRun = shouldRun || artifact.status === "staged";
     }
   }
-  if (!lastConnectionId) {
+  if (!connectionId) {
     throw new Error("Manual upload did not return a connection id.");
   }
   if (!shouldRun) {
-    return statusHref(lastConnectionId, null);
+    return statusHref(connectionId, null);
   }
   setState({
     ok: null,
@@ -625,8 +624,8 @@ async function importManualUploads(
       totalFiles: files.length,
     },
   });
-  const started = await startImportRun(lastConnectionId);
-  return statusHref(lastConnectionId, started.run_id ?? null);
+  const started = await startImportRun(connectionId);
+  return statusHref(connectionId, started.run_id ?? null);
 }
 
 export function ManualUploadForm({
