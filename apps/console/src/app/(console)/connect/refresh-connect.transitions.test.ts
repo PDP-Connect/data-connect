@@ -69,7 +69,7 @@ const connected: ConnectStatus = {
   ],
 };
 
-test("a waiting assistant shows its approval and becomes connected without a page refresh", async (t) => {
+test("a waiting assistant shows its approval and matching app grant without a page refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://public.example/connect?app=chatgpt",
@@ -109,7 +109,7 @@ test("a waiting assistant shows its approval and becomes connected without a pag
       t.mock.timers.tick(5000);
       await Promise.resolve();
     });
-    assert.ok(dom.window.document.body.textContent?.includes("ChatGPT is connected"));
+    assert.ok(dom.window.document.body.textContent?.includes("App grants named ChatGPT"));
     assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
     await act(async () => {
       t.mock.timers.tick(60_000);
@@ -126,7 +126,7 @@ test("a waiting assistant shows its approval and becomes connected without a pag
   }
 });
 
-test("the chooser and an already connected assistant never poll", async (t) => {
+test("the chooser and an assistant with a matching grant never poll", async (t) => {
   const { RefreshConnect } = await component;
   const { connectionApps } = await import("./connect-status.ts");
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });

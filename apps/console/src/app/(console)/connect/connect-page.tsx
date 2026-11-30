@@ -51,7 +51,6 @@ export function ConnectView({
   // Names are display metadata supplied by the client, not proof of identity. Exact names only; never guess from a hostname.
   const matching = apps.filter((app) => app.name.toLowerCase() === assistant.name.toLowerCase());
   const connectedApps = matching.filter((app) => app.state === "reading");
-  const connected = connectedApps[0];
   const pending = matching.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
@@ -64,13 +63,13 @@ export function ConnectView({
       {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
     </>
   );
-  if (connected) {
+  if (connectedApps.length) {
     const questions = questionsForKinds(heldKinds);
     return (
       <TaskPage
-        title={`${assistant.name} is connected`}
+        title={`App grants named ${assistant.name}`}
 
-        intro={`It can read ${connected.sources.join(", ") || "the data you allowed"}.`}
+        intro="Review each grant to find the app and the data it can read."
         submit={
           <Link className={primaryActionClass} href="/">
             Done

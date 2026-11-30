@@ -108,3 +108,18 @@ test("a single connected app shows its origin and verification line", () => {
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
   assert.match(html, /only\.example · not verified/);
 });
+
+test("same-name grants do not prove the selected assistant is connected", () => {
+  const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
+  const apps = ["first.example", "second.example"].map((place, index) => ({
+    ...base, name: "ChatGPT", hrefId: `same-name-${index}`, place, verified: false,
+    sources: [index === 0 ? "Mail" : "Calendar"],
+  }));
+  const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
+  assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
+  assert.match(html, /App grants named ChatGPT/);
+  for (const app of apps) {
+    assert.ok(html.includes(`/grants/${app.hrefId}`));
+    assert.ok(html.includes(app.place));
+  }
+});
