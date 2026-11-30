@@ -91,6 +91,14 @@ RUN --mount=type=bind,source=docker/chrome-policy/distrusted-cas.json,target=/tm
   for dir in /etc/opt/chrome_for_testing/policies/managed /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do \
     install -D -o root -g root -m 0644 /tmp/pdpp-distrusted-cas.json "${dir}/pdpp-distrusted-cas.json" || exit 1; \
   done
+# Save-password and breach prompts stay off in every browser start-chromium.sh may
+# launch. They are kept out of policies.json because that file is not installed under
+# /etc/opt/chrome_for_testing, the directory the Patchright browser reads, so a prompt
+# there appeared over the page and a phone could not reach it.
+RUN --mount=type=bind,source=docker/neko/password-prompts-policy.json,target=/tmp/pdpp-password-prompts-policy.json \
+  for dir in /etc/opt/chrome_for_testing/policies/managed /etc/opt/chrome/policies/managed /etc/chromium/policies/managed; do \
+    install -D -o root -g root -m 0644 /tmp/pdpp-password-prompts-policy.json "${dir}/pdpp-password-prompts.json" || exit 1; \
+  done
 COPY docker/neko/chromium.conf /etc/neko/supervisord/chromium.conf
 COPY docker/neko/cdp-proxy.conf /etc/neko/supervisord/cdp-proxy.conf
 COPY docker/neko/start-chromium.sh /usr/local/bin/start-chromium.sh
