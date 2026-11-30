@@ -18,8 +18,13 @@ import {
   registerDynamicClient,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
-import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  isPostgresStorageBackend,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
 import { listPendingApprovals, projectRefApprovalClient } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -169,3 +174,79 @@ test("only a client that proved its domain gets a verified domain", () => {
     null
   );
 });
+
+// A pending request whose stored payload is damaged must not hide the other waiting requests.
+// PostgreSQL stores the payload as JSONB, so only well-formed JSON of the wrong shape can reach it.
+const WRONG_SHAPE_PAYLOADS = ["null", "[]", '"text"', "{}", '{"client":null}'];
+const ROW_DATA = /not json|USER-|dev_|appr_|text/;
+const UNPARSEABLE_PAYLOADS = ["{not json", ""];
+
+async function insertPendingConsent(id: string, paramsJson: string, createdAt: string): Promise<void> {
+  const expiresAt = new Date(Date.now() + 300_000).toISOString();
+  const columns = "device_code, user_code, params_json, status, created_at, expires_at, approval_id";
+  const values = [`dev_${id}`, `USER-${id}`, paramsJson, createdAt, expiresAt, `appr_${id}`];
+  if (isPostgresStorageBackend()) {
+    await postgresQuery(`INSERT INTO pending_consents(${columns}) VALUES($1, $2, $3::jsonb, 'pending', $4, $5, $6)`, values);
+  } else {
+    getDb().prepare(`INSERT INTO pending_consents(${columns}) VALUES(?, ?, ?, 'pending', ?, ?, ?)`).run(...values);
+  }
+}
+
+async function assertDamagedRowDoesNotHideTheQueue(damagedPayloads: string[]): Promise<void> {
+  await insertPendingConsent(
+    "good",
+    JSON.stringify({ client: { client_id: "named_client" }, selection: { access_mode: "read", streams: [] } }),
+    "2026-11-29T10:00:00.000Z"
+  );
+  await Promise.all(
+    damagedPayloads.map((payload, index) => insertPendingConsent(`bad${String(index)}`, payload, "2026-11-29T09:00:00.000Z"))
+  );
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(" "));
+  };
+  try {
+    const approvals = await listPendingApprovals(async () => null);
+    assert.equal(approvals.length, damagedPayloads.length + 1, "every waiting request is listed");
+    const byId = new Map(approvals.map((approval) => [approval.approval_id, approval]));
+    assert.equal(byId.get("appr_good")?.client_id, "named_client");
+    for (const index of damagedPayloads.keys()) {
+      const damaged = byId.get(`appr_bad${String(index)}`);
+      assert.ok(damaged, `the damaged request ${String(index)} is still listed`);
+      assert.equal(damaged.client_id, null);
+      assert.equal(damaged.client, null);
+    }
+  } finally {
+    console.warn = warn;
+  }
+  assert.ok(warnings.every((warning) => !ROW_DATA.test(warning)), "a warning carries no row data");
+}
+
+test("a damaged pending request is listed without a client; the other requests still list (SQLite)", async () => {
+  initDb(":memory:");
+  try {
+    await assertDamagedRowDoesNotHideTheQueue([...UNPARSEABLE_PAYLOADS, ...WRONG_SHAPE_PAYLOADS]);
+  } finally {
+    closeDb();
+  }
+});
+
+test(
+  "a damaged pending request is listed without a client; the other requests still list (PostgreSQL)",
+  { skip: POSTGRES_SKIP },
+  async () => {
+    assert.ok(TEST_POSTGRES_URL);
+    const databaseName = `pdpp_test_approval_damaged_${randomBytes(4).toString("hex")}_1`;
+    await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
+      initDb(":memory:");
+      try {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await assertDamagedRowDoesNotHideTheQueue(WRONG_SHAPE_PAYLOADS);
+      } finally {
+        await closePostgresStorage();
+        closeDb();
+      }
+    });
+  }
+);

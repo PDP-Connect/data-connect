@@ -9622,6 +9622,23 @@ export async function getOwnerConnectionDiagnostics(
   };
 }
 
+/**
+ * A request whose stored payload is damaged is still listed (without a client or a preview) so one
+ * bad row cannot hide the other pending approvals. Fixed text: nothing from the row is logged.
+ */
+function readConsentRequestEnvelope(raw: string): ConsentRequestEnvelope {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as ConsentRequestEnvelope;
+    }
+  } catch {
+    // Falls through to the shared warning below.
+  }
+  console.warn("[approvals] a pending request could not be read; listing it without details");
+  return {};
+}
+
 function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   // approval_id is populated for every row created after the
   // device-code-exposure fix. Pre-existing rows from an older DB schema
@@ -9631,7 +9648,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  const request = parseManifest(row.params_json, `pending consent ${row.approval_id}`) as ConsentRequestEnvelope;
+  const request = readConsentRequestEnvelope(row.params_json);
   const source = sourcePreviewFromConsentRequest(request);
   return {
     approval_id: row.approval_id,
