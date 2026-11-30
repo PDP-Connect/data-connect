@@ -193,7 +193,7 @@ export interface MountRefConnectorsContext {
   getConnectorDetail: (connectorId: string) => Promise<Record<string, unknown> | null>;
   getConnectorSummaryForRoute: (
     routeId: string,
-    options?: { readonly profile?: ConnectorSummaryPageProfile }
+    options?: { readonly ownerSubjectId?: string; readonly profile?: ConnectorSummaryPageProfile }
   ) => Promise<unknown | null> | unknown | null;
   getFleetHealthVerdict: () => Promise<FleetHealthVerdict> | FleetHealthVerdict;
   getOwnerSubjectId: (req: unknown) => string;
@@ -403,7 +403,8 @@ async function sendRefConnectionDetail(
 async function sendConnectionScopedConnectorSummary(
   ctx: MountRefConnectorsContext,
   req: RouteRequest,
-  res: RouteResponse
+  res: RouteResponse,
+  ownerSubjectId: string
 ): Promise<boolean> {
   const connectionSelector = ctx.resolveSingleConnectorIdQueryValue(req.query.connection);
   if (!connectionSelector) {
@@ -428,11 +429,11 @@ async function sendConnectionScopedConnectorSummary(
     listConnectorSummaries: async () => {
       let summary: unknown;
       if (profile === "identity_inventory") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
       } else if (profile === "retained_count_summary") {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { profile });
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId, profile });
       } else {
-        summary = await ctx.getConnectorSummaryForRoute(connectionSelector);
+        summary = await ctx.getConnectorSummaryForRoute(connectionSelector, { ownerSubjectId });
       }
       if (summary === null || summary === undefined) {
         return [];
@@ -455,8 +456,10 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
     "/_ref/connectors",
     { contract: "refListConnectors" },
     ctx.requireOwnerSession,
-    async (req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest & { readAuthority?: ReadAuthority }, res: RouteResponse) => {
       try {
+        const ownerSubjectId = ownDataOwner(req);
         // No route-owned barrier call here (Sol P1.2): `listConnectorSummaries`/
         // `getConnectorSummaryForRoute` below always run their own barrier
         // internally via `loadConnectorSummaryProjectionDeps` — scoped to the
@@ -471,7 +474,7 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
         // configured connection exactly as before. The scoped read goes through
         // the same per-connection projection (`ref-control.ts`), so a
         // single-connection summary cannot diverge from its entry in the list.
-        if (await sendConnectionScopedConnectorSummary(ctx, req, res)) {
+        if (await sendConnectionScopedConnectorSummary(ctx, req, res, ownerSubjectId)) {
           return;
         }
         // Terminal-gate revision (2026-07-29): the unparameterized compat
@@ -493,7 +496,6 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
           );
           return;
         }
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
         // Non-null: `parseConnectorSummaryPageRequest` returns null only when
         // none of limit/cursor/connector_id are present, and `limit` is
         // already confirmed present above. A repeated `connector_id` SET

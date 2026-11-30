@@ -85,11 +85,8 @@
 			"<top level> | REFERENCE_OWNER_SUBJECT_ID = \"owner_local\"": 1,
 			"fn connectorSummariesCacheKey | listedOwner = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
 			"fn listAllConnectorSummariesByPaging | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
-			"fn resolveOwnerVisibleConnectionForRoute | if ( exact && exact . ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance ( exact ) ) {…}": 1,
-			"fn resolveOwnerVisibleConnectionForRoute | groups = isPostgresStorageBackend (  ) ? await loadOwnerConnectorInstanceGroupsPostgres ( REFERENCE_OWNER_SUBJECT_ID ) : loadOwnerConnectorInstanceGroupsSqlite ( REFERENCE_OWNER_SUBJECT_ID )": 2,
-			"fn resolveOwnerVisibleConnectionForRoute | if ( canonical && canonical . ownerSubjectId === REFERENCE_OWNER_SUBJECT_ID && isOwnerVisibleConnectorInstance ( canonical ) ) {…}": 1,
-			"fn resolveOwnerVisibleConnectionForRoute | page = await listOwnerVisibleConnectorInstancePage ( REFERENCE_OWNER_SUBJECT_ID , { connectorId : routeId , limit : CONNECTOR_SUMMARY_PAGE_LIMIT_MAX } )": 1,
-			"fn getConnectorSummaryForRoute#4 | activeConnectionCounts = await Promise . resolve ( getConnectorInstanceStore (  ) . countActiveByOwnerConnectorIds ( REFERENCE_OWNER_SUBJECT_ID , [ match . connectorId ] ) )": 1,
+			"fn getConnectorSummaryForRoute#4 | ownerSubjectId = options . ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID": 1,
+			"fn getConnectorDetail | { match , matchCount } = await resolveOwnerVisibleConnectionForRoute ( connectorId , REFERENCE_OWNER_SUBJECT_ID )": 1,
 			"fn getConnectorDetail | activeVisibleConnectionCounts = await Promise . resolve ( getConnectorInstanceStore (  ) . countActiveByOwnerConnectorIds ( REFERENCE_OWNER_SUBJECT_ID , [ match . connectorId ] ) )": 1
 		},
 		"server/routes/as-authorize.ts": {
@@ -201,7 +198,6 @@
 			"<top level> | getOwnerSubjectId": 1,
 			"fn resolveRefConnectorNamespace | ownerSubjectId : ctx . getOwnerSubjectId ( req ) @ return ctx . resolveOwnerConnectorNamespace ( req , connectorId": 1,
 			"fn resolveRefConnectionNamespace | ownerSubjectId : ctx . getOwnerSubjectId ( req ) @ return ctx . resolveOwnerConnectorNamespace ( req , null": 1,
-			"fn mountRefConnectorsList > app.get(\"/_ref/connectors\") > fn <arg 3 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountRefConnectorInstancesList > app.get(\"/_ref/connector-instances\") > fn <arg 3 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountRefConnectionSetDisplayName > app.patch(\"/_ref/connections/:connectorInstanceId\") > fn <arg 3 of app.patch> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountRefConnectorRun > app.post(\"/_ref/connectors/:connectorId/run\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,

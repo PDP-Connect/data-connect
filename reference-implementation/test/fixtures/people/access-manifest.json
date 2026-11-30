@@ -181,10 +181,10 @@
 		"AS GET /_ref/connectors": {
 			"class": "person",
 			"evidence": "replayed",
-			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A).",
+			"reason": "Lists the caller's own connections only (probed: B's list holds only B's connection; no needle of A). The one-connection form answers an id that is not the caller's like an unknown id (people-connector-summary-owner.test.ts).",
 			"result": "green_guard",
 			"status": 200,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connectors/:connectorId": {
 			"evidence": "replayed",

@@ -119,7 +119,7 @@ const SETTLED_BUDGET = { green_guard: 45, not_applicable: 108, refused: 98 };
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 1, "pending:S2": 135, "pending:S3": 62 };
+const READ_AUTHORITY_BUDGET = { function: 2, "pending:S2": 134, "pending:S3": 62 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -433,7 +433,7 @@ test("a server route that reads a person's data goes through the read authority 
 	assert.deepEqual(problems, []);
 	assert.deepEqual(
 		[...usesFunction],
-		["AS GET /_ref/connections"],
+		["AS GET /_ref/connections", "AS GET /_ref/connectors"],
 		"the routes on the read authority function changed: a reviewer must update this list, and each new one needs its own two-person response test",
 	);
 	assert.deepEqual(
