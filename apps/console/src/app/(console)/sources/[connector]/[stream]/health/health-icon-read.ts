@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { unstable_rethrow } from "next/navigation";
-import { ResourceServerHttpError } from "../../../../lib/owner-token.ts";
 import { listConnectorManifests, type ConnectorManifest } from "../../../../lib/rs-client.ts";
 import { optionalServerData, readServerData } from "../../../../lib/server-read.ts";
 
@@ -21,7 +20,6 @@ export async function readHealthIconCatalog(): Promise<ConnectorManifest[] | nul
     return result.available ? result.data : null;
   } catch (error) {
     unstable_rethrow(error);
-    if (error instanceof ResourceServerHttpError && error.status >= 500 && error.status < 600) return null;
-    throw error;
+    return null; // icon-only failure of any kind: show the report without an icon
   } finally { clearTimeout(timer); }
 }

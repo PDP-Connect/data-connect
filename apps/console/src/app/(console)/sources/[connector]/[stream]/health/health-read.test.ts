@@ -10,7 +10,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
-let manifestStatus: number | "unreachable" | "stalled" | null = 404;
+let manifestStatus: number | "unreachable" | "stalled" | "transport" | null = 404;
 let healthStatus: number | null = null;
 let stalledIcons = Promise.resolve();
 const health: StreamHealth = {
@@ -25,7 +25,7 @@ const setup = (async () => {
   const route = await import("../../../connection-route.ts");
   mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, { namedExports: {
     ...rs,
-    listConnectorManifests: async () => { if (manifestStatus === "stalled") { await stalledIcons; return []; } if (manifestStatus === "unreachable") throw new owner.ReferenceServerUnreachableError("offline", undefined); if (manifestStatus) throw new owner.ResourceServerHttpError("/connectors", manifestStatus, "Unavailable"); return []; },
+    listConnectorManifests: async () => { if (manifestStatus === "stalled") { await stalledIcons; return []; } if (manifestStatus === "transport") throw new TypeError("fetch failed"); if (manifestStatus === "unreachable") throw new owner.ReferenceServerUnreachableError("offline", undefined); if (manifestStatus) throw new owner.ResourceServerHttpError("/connectors", manifestStatus, "Unavailable"); return []; },
     streamHealth: async () => { if (healthStatus) throw new owner.ResourceServerHttpError("/records", healthStatus, "Unavailable"); return health; },
   } });
   mock.module(new URL("../../../connection-route.ts", import.meta.url).href, { namedExports: {
@@ -82,4 +82,23 @@ test("a stalled icon read cannot hold a completed health report past half a seco
     assert.match(html, /Every checked record has Order total/);
     assert.match(html, /Second account/);
   } finally { release(); await completed; mock.timers.reset(); manifestStatus = null; }
+});
+
+test("any other icon-only failure keeps the exact account's healthy report", async () => {
+  const { default: Page } = await setup;
+  healthStatus = null;
+  manifestStatus = "transport";
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+  assert.match(html, /Every checked record has Order total/);
+  assert.match(html, /Second account/);
+  manifestStatus = null;
+});
+
+test("a records-read failure still shows as failed when icons also fail", async () => {
+  const { default: Page } = await setup;
+  manifestStatus = "transport";
+  healthStatus = 500;
+  try {
+    await assert.rejects(Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }), /Unavailable/);
+  } finally { healthStatus = null; manifestStatus = null; }
 });
