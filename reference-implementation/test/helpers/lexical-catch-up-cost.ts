@@ -149,6 +149,8 @@ export interface LexicalCatchUpBackend {
   indexedFieldCounts(): Promise<Record<string, number>>;
   /** Remove records by version without writing tombstones, as old-data cleanup paths do. */
   removeRecordsWithoutTombstone(throughVersion: number): Promise<void>;
+  /** Give one record's index rows another record key, so the counts stay equal. */
+  renameIndexedKey(from: string, to: string): Promise<void>;
   /** The saved position of the fixture stream (`null` when none). */
   savedPosition(): Promise<number | null>;
   /** Forget the saved position, as on a stream indexed before positions existed (`null`) or after a reset (a number). */
@@ -158,7 +160,7 @@ export interface LexicalCatchUpBackend {
 }
 
 export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): void {
-  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, removeRecordsWithoutTombstone, savedPosition, setSavedPosition, withStorage } = backend;
+  const { hitsFor, indexedFieldCounts, indexedRows, indexedText, removeRecordsWithoutTombstone, renameIndexedKey, savedPosition, setSavedPosition, withStorage } = backend;
 
   test("interrupted lexical catch-up resumes after the pages already written", {
     concurrency: false,
@@ -424,6 +426,8 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       await removeRecordsWithoutTombstone(orphans);
       let removedPieces = 0;
       let betweenPieces = 0;
+      let walkFinished = false;
+      const ingestsDoneBeforeWalkEnd: boolean[] = [];
       await lexicalPass({
         onPhase: async (phase) => {
           if (phase === "after-stale-page-check") {
@@ -433,14 +437,66 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
             // A writer that needs the connection's lock completes between pieces, so no piece holds it across the sweep.
             betweenPieces += 1;
             await ingestOne(`w${betweenPieces}`, "written during the sweep");
+            ingestsDoneBeforeWalkEnd.push(!walkFinished);
           }
         },
         repair: true,
       });
+      walkFinished = true;
+      assert.ok(ingestsDoneBeforeWalkEnd.length >= 3 && ingestsDoneBeforeWalkEnd.every(Boolean), "each ingest finished while the walk was still running");
+      // The next catch-up reads the records written mid-walk.
+      await lexicalPass();
+      assert.deepEqual(await indexedText("w1"), ["written during the sweep"]);
+      assert.deepEqual(await indexedText(`w${betweenPieces}`), ["written during the sweep"]);
       assert.equal(removedPieces, 3, `${orphans} leftover rows go in 3 pieces of at most ${PAGE}, not one statement`);
       assert.ok(betweenPieces >= 3);
-      assert.equal(await indexedRows(), 1, "only the live record keeps its row");
       assert.deepEqual(await indexedText(`k${orphans}`), [`subject ${orphans}`]);
+      assert.deepEqual(await indexedText("k0"), [], "every leftover row is gone");
+    });
+  });
+  // The repair gate is two counts. An index that is already right, with nothing new, reads no key piece at all.
+  test("a repair pass over an index in sync with nothing new walks no pieces", { concurrency: false, timeout: 240_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, PAGE * 3 + 1);
+      await lexicalPass();
+      const walked: string[] = [];
+      const { pages } = await lexicalPass({
+        onPhase: (phase) => {
+          if (phase === "orphan-sweep-piece" || phase === "content-check-piece") {
+            walked.push(phase);
+          }
+        },
+        repair: true,
+      });
+      assert.equal(pages, 0);
+      assert.deepEqual(walked, [], "in sync: two counts, no walk over the stream");
+    });
+  });
+
+  test("a repair pass walks when the counts disagree, and not when they are equal", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
+    await withStorage(async () => {
+      await ingest(0, 20);
+      await lexicalPass();
+      // Equal counts, a different key: covered by the saved position, so no walk.
+      await renameIndexedKey("k3", "ghost");
+      const walked: string[] = [];
+      const watch = (phase: string) => {
+        if (phase === "orphan-sweep-piece" || phase === "content-check-piece") {
+          walked.push(phase);
+        }
+      };
+      await lexicalPass({ onPhase: watch, repair: true });
+      assert.deepEqual(walked, [], "equal counts: no walk");
+      assert.deepEqual(await indexedText("ghost"), ["subject 3"], "left as it was");
+
+      // One record removed without a tombstone: the counts disagree, so the walk runs and removes the leftover.
+      await removeRecordsWithoutTombstone(1);
+      await lexicalPass({ onPhase: watch, repair: true });
+      assert.ok(walked.includes("orphan-sweep-piece") || walked.includes("content-check-piece"), "counts disagree: walk");
+      assert.deepEqual(await indexedText("k0"), []);
     });
   });
 }

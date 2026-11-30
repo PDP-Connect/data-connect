@@ -1617,7 +1617,7 @@ async function lexicalCanonicalRowsMatchIndex(scope: {
   return sqliteCanonicalRowsMatchIndex(scope);
 }
 
-function sqliteCanonicalRowsMatchIndex({
+async function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId,
   declaredFields,
   stream,
@@ -1625,9 +1625,10 @@ function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId: string;
   declaredFields: readonly string[];
   stream: string;
-}): boolean {
+}): Promise<boolean> {
   let afterId = 0;
   for (;;) {
+    await maybeLexicalBackfillPhaseForTest("content-check-piece", { connectorInstanceId, stream });
     const pageLimit = Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(declaredFields.length, 1))));
     const rows = getMany(referenceQueries.searchRecordsPageNonDeleted, [connectorInstanceId, stream, afterId], {
       limit: pageLimit,
@@ -1670,6 +1671,7 @@ async function canonicalRowsMatchIndex({
 }): Promise<boolean> {
   let afterId = 0;
   for (;;) {
+    await maybeLexicalBackfillPhaseForTest("content-check-piece", { connectorInstanceId, stream });
     // biome-ignore lint/performance/noAwaitInLoops: keyset pages are sequential by construction.
     const rows = (await postgresLexicalRecordsPageNonDeleted({
       afterId,
@@ -1695,6 +1697,31 @@ async function canonicalRowsMatchIndex({
     }
     afterId = lastId;
   }
+}
+
+/**
+ * The cheap repair gate: two counts, constant in steps however large the stream.
+ * A live record has at most one index row per declared field, so more index rows
+ * than that means rows were left behind for records removed without a tombstone;
+ * fewer index rows than live records means a record lost its rows (a record whose
+ * declared fields are all empty has none, and costs one walk per repair pass).
+ * Equal counts say nothing about which rows exist; every add, change and delete
+ * passes through the saved position, so that case is not walked for.
+ */
+async function lexicalIndexCountsDisagreeWithRecords({
+  connectorInstanceId,
+  declaredFieldCount,
+  stream,
+}: {
+  connectorInstanceId: string;
+  declaredFieldCount: number;
+  stream: string;
+}): Promise<boolean> {
+  const [indexRows, liveRecords] = await Promise.all([
+    lexicalIndexCountByStream({ connectorInstanceId, stream }),
+    lexicalRecordsCountNonDeleted({ connectorInstanceId, stream }),
+  ]);
+  return indexRows > liveRecords * declaredFieldCount || indexRows < liveRecords;
 }
 
 /**
@@ -1725,10 +1752,11 @@ async function canonicalRowsMatchIndex({
  *      the live index cannot be built beside, so status says "rebuilding"),
  *   2. no position was saved yet (a stream indexed before positions existed),
  *   3. the saved position is ahead of the stream's newest version (reset), or
- *   4. repair mode (reconcile) finds missing or altered rows while nothing new arrived.
+ *   4. repair mode (reconcile): nothing new arrived, the index and record counts disagree, and the
+ *      walk then finds missing or altered rows.
  *
  * Index rows left for records removed without a tombstone are removed only by
- * the repair-mode sweep (nothing new arrived), in pieces. Every write is fenced
+ * the repair-mode sweep (nothing new arrived and the two-count gate shows disagreement), in pieces. Every write is fenced
  * by the record-reset generation the pass began under.
  *
  * Row counts are not evidence: they say nothing while ingest runs.
@@ -1828,12 +1856,17 @@ async function backfillLexicalStream({
   const newestVersion = await lexicalRecordsMaxVersion(connectorInstanceId, stream);
   let fullPass = fingerprintChanged || savedPosition === null || savedPosition > newestVersion;
   // Repair mode checks the index against the records, but only when nothing new
-  // arrived: a scope that is dirty while no record changed after the saved
+  // arrived and the two counts disagree (an index that is already right costs
+  // those two counts and no walk). A
+  // scope that is dirty while no record changed after the saved
   // position is suspect for drift that no catch-up can see. Rows lost or altered
   // need a full pass. Rows left behind for records removed without a tombstone are
   // removed by the sweep. A pass that reads pages needs no sweep: deletes arrive
   // as tombstones through the saved position.
   if (!fullPass && verifyContent && savedPosition === newestVersion) {
+    if (!(await lexicalIndexCountsDisagreeWithRecords({ connectorInstanceId, declaredFieldCount: declaredUnique.length, stream }))) {
+      return progressJob;
+    }
     if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, stream })) {
       await sweepLexicalOrphans({
         connectorId,

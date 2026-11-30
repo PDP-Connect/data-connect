@@ -46,6 +46,11 @@ defineLexicalCatchUpCostTests({
       .prepare("DELETE FROM records WHERE connector_instance_id = ? AND stream = 'items' AND version <= ?")
       .run(INSTANCE_ID, throughVersion);
   },
+  renameIndexedKey: async (from, to) => {
+    getDb()
+      .prepare("UPDATE lexical_search_index SET record_key = ? WHERE connector_instance_id = ? AND record_key = ?")
+      .run(to, INSTANCE_ID, from);
+  },
   savedPosition: async () => {
     const row = getDb()
       .prepare("SELECT indexed_through_version AS position FROM lexical_search_meta WHERE connector_instance_id = ? AND stream = 'items'")

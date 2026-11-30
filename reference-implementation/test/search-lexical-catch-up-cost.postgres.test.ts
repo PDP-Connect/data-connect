@@ -106,6 +106,13 @@ if (POSTGRES_URL) {
         throughVersion,
       ]);
     },
+    renameIndexedKey: async (from, to) => {
+      await postgresQuery("UPDATE lexical_search_index SET record_key = $3 WHERE connector_instance_id = $1 AND record_key = $2", [
+        INSTANCE_ID,
+        from,
+        to,
+      ]);
+    },
     savedPosition: async () => {
       const row = (
         await postgresQuery<{ position: string | null }>(
