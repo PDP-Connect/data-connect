@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import type { Exchange } from "../../lib/ask/harness/exchange.ts";
+import { type Exchange, promptTokensWords } from "../../lib/ask/harness/exchange.ts";
 import { buildReport } from "../../lib/ask/harness/report.ts";
 
 const seconds = (ms: number | null) =>
@@ -38,7 +38,7 @@ export function AnswerFooter({
 					</summary>
 					<p className="pb-2 text-muted-foreground" data-ask-details="">
 						{details.steps} steps · {details.toolCalls} tool calls ·{" "}
-						{details.promptTokens} prompt tokens over all steps ·{" "}
+						{promptTokensWords(details)} over all steps ·{" "}
 						{details.completionTokens} completion tokens · first word {seconds(details.timeToFirstTokenMs)}{" "}
 						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
 						<br />

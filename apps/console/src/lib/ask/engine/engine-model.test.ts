@@ -116,7 +116,9 @@ test("a recorded answer turn streams text and reports the cached prompt", async 
 	assert.match(text, /Melitta/);
 	assert.equal(events.filter((e) => e.type === "tool_call").length, 0);
 	assert.ok((stats[0]?.cachedPromptTokens ?? 0) > 1000);
-	assert.equal(events.at(-1)?.type, "done");
+	const done = events.at(-1);
+	assert.ok(done?.type === "done");
+	assert.equal(done.usage.cachedPromptTokens, stats[0]?.cachedPromptTokens);
 });
 
 test("a recorded turn from the other model (thinking off) maps the same way", async () => {

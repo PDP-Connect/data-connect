@@ -47,6 +47,8 @@ export interface ModelSettings {
 }
 
 export interface Usage {
+	/** Prompt tokens the engine reused from its cache instead of working through; absent when it did not say. */
+	cachedPromptTokens?: number;
 	completionTokens?: number;
 	promptTokens?: number;
 	timeToFirstTokenMs?: number;

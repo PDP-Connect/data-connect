@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Exchange } from "./exchange.ts";
+import { type Exchange, promptTokensWords } from "./exchange.ts";
 
 /**
  * Plain text for "Copy report": the question, what was shown, each step and
@@ -35,7 +35,7 @@ export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 	}
 	lines.push(
 		"",
-		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${details.promptTokens} prompt tokens over all steps, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}, runs on ${runsOn}`,
+		`Details: ${details.steps} steps, ${details.toolCalls} tool calls, ${promptTokensWords(details)} over all steps, ${details.completionTokens} completion tokens, first word ${seconds(details.timeToFirstTokenMs)}, total ${seconds(details.totalMs)}, AI ${details.modelName}, runs on ${runsOn}`,
 		`Limits: ${details.limits.maxSteps} steps, ${details.limits.maxResultChars} characters per result, ${details.limits.requestTimeoutMs / 1000} s per request`,
 	);
 	return lines.join("\n");

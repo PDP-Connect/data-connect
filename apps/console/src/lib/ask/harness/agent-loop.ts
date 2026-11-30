@@ -75,6 +75,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			completionTokens: 0,
 			limits,
 			modelName: run.model.name,
+			promptSteps: [],
 			promptTokens: 0,
 			steps: 0,
 			timeToFirstTokenMs: null,
@@ -249,6 +250,10 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			};
 		}
 		exchange.details.promptTokens += usage.promptTokens ?? 0;
+		exchange.details.promptSteps.push({
+			cached: usage.cachedPromptTokens ?? null,
+			prompt: usage.promptTokens ?? 0,
+		});
 		exchange.details.completionTokens += usage.completionTokens ?? 0;
 		if (step === 1 && usage.timeToFirstTokenMs !== undefined) {
 			exchange.details.timeToFirstTokenMs = usage.timeToFirstTokenMs;

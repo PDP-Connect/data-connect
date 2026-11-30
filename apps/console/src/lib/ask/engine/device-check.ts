@@ -45,10 +45,10 @@ export function runsOn(facts: DeviceFacts | undefined): string {
 		case "webgpu": {
 			const a = facts.webgpuAdapter;
 			const name = a?.description || a?.architecture || a?.vendor;
-			return `WebGPU · ${name || "adapter not named"}`;
+			return `WebGPU · ${name || "name hidden by the browser"}`;
 		}
 		default:
-			return `WebGL 2 · ${facts.webglRenderer || "renderer not named"}`;
+			return `WebGL 2 · ${facts.webglRenderer || "name hidden by the browser"}`;
 	}
 }
 

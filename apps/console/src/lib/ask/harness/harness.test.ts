@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Exchange } from "./exchange.ts";
+import { type Exchange, promptTokensWords } from "./exchange.ts";
 import { buildReport } from "./report.ts";
 import {
 	createAskHarness,
@@ -769,4 +769,35 @@ test("a latest question reaches the model with the instruction to list records s
 	assert.match(system, /newest, oldest, latest, most recent or date-range/);
 	assert.match(system, /never use a word search/);
 	assert.match(system, /query_records sorted by that field/);
+});
+
+test("Details counts the prompt tokens worked through apart from the ones the engine reused, per step and in all", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
+	const { harness } = harnessFor(
+		[
+			{
+				calls: [{ arguments: { q: "x" }, name: "search" }],
+				usage: { cachedPromptTokens: 0, completionTokens: 5, promptTokens: 4_853 },
+			},
+			{
+				text: ["Done."],
+				usage: { cachedPromptTokens: 4_859, completionTokens: 5, promptTokens: 5_274 },
+			},
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.details.promptTokens, 10_127);
+	assert.equal(
+		promptTokensWords(exchange.details),
+		"prompt tokens processed 5,268 (4,853 + 415 by step), reused 4,859",
+	);
+	assert.match(buildReport(exchange), /prompt tokens processed 5,268 .* reused 4,859 over all steps/);
+});
+
+test("a turn whose engine gave no cache figure is counted whole and said so", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([{ text: ["x"], usage: { promptTokens: 20 } }], fake.fetch);
+	const exchange = await ask(harness, "q");
+	assert.equal(promptTokensWords(exchange.details), "20 prompt tokens (reuse not reported)");
 });

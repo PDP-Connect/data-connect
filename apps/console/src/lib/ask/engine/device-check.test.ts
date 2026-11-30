@@ -111,6 +111,6 @@ test("the Details line names the backend and adapter as read, and says unknown b
 	assert.equal(runsOn({ webgl2: false }), "no graphics available");
 	assert.equal(
 		runsOn({ webgl2: true, webgpuAdapter: { architecture: "", description: "", vendor: "" } }),
-		"WebGPU · adapter not named",
+		"WebGPU · name hidden by the browser",
 	);
 });

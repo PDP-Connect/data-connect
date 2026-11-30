@@ -376,7 +376,7 @@ test("a question shows the steps, the records, the answer and the details", asyn
 		ui.container.querySelector("[data-ask-details]")?.textContent ?? "";
 	assert.match(
 		details,
-		/2 steps · 1 tool calls · 40 prompt tokens over all steps · 10 completion tokens/,
+		/2 steps · 1 tool calls · 40 prompt tokens \(reuse not reported\) over all steps · 10 completion tokens/,
 	);
 	assert.match(details, /AI: test-engine · runs on: unknown/);
 	assert.match(details, /12 steps per question, 6000 characters per result/);

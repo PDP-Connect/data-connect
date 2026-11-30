@@ -211,6 +211,11 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				return;
 			}
 			const usage: Usage = {
+				...(usageSeen?.prompt_tokens_details?.cached_tokens === undefined
+					? {}
+					: {
+							cachedPromptTokens: usageSeen.prompt_tokens_details.cached_tokens,
+						}),
 				...(usageSeen?.completion_tokens === undefined
 					? {}
 					: { completionTokens: usageSeen.completion_tokens }),
