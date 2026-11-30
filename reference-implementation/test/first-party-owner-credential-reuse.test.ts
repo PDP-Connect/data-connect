@@ -29,11 +29,13 @@ import {
   approveOwnerDeviceAuthorization,
   initiateOwnerDeviceAuthorization,
   introspect,
+  issueFirstPartyOwnerBearer,
   issueOwnerToken,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { listPendingApprovals } from "../server/ref-control.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
@@ -129,24 +131,11 @@ async function post(url: string, cookie: string, body: Record<string, unknown>):
   return resp;
 }
 
-/** The three POSTs `mintOwnerToken` in the console's owner-token.ts sends. */
+/** The one POST `mintOwnerToken` in the console's owner-token.ts sends. */
 async function mintLikeConsole(asUrl: string, cookie: string): Promise<string> {
-  const device = (await (
-    await post(`${asUrl}/oauth/device_authorization`, cookie, {
-      client_id: CONSOLE_CLIENT,
-    })
-  ).json()) as { device_code: string; user_code: string };
-  // The console checks only the status of the approval, as here.
-  await post(`${asUrl}/device/approve`, cookie, {
-    user_code: device.user_code,
-  });
-  const token = (await (
-    await post(`${asUrl}/oauth/token`, cookie, {
-      client_id: CONSOLE_CLIENT,
-      device_code: device.device_code,
-      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    })
-  ).json()) as { access_token?: unknown };
+  const token = (await (await post(`${asUrl}/oauth/owner_bearer`, cookie, { client_id: CONSOLE_CLIENT })).json()) as {
+    access_token?: unknown;
+  };
   assert.equal(typeof token.access_token, "string");
   return token.access_token as string;
 }
@@ -406,6 +395,64 @@ test(
   })
 );
 
+/** What the owner sees in Home and Approvals as waiting for a decision. */
+async function pendingRequestClientIds(): Promise<string[]> {
+  return (await listPendingApprovals()).map((approval) => approval.client_id ?? "");
+}
+
+const forcedFault = (stage: string) => () => {
+  throw Object.assign(new Error(`forced ${stage}`), { code: "forced_fault" });
+};
+
+test(
+  "the console's sign-in leaves no request for the owner to see, and a failed one leaves none either",
+  withDataDir(async (dataDir) => {
+    const { server, asUrl } = await start(join(dataDir, "pdpp.sqlite"));
+    try {
+      const cookie = await desktopSignIn(asUrl, "This computer");
+      const bearer = await mintLikeConsole(asUrl, cookie);
+      assert.equal(await isActive(bearer), true);
+      assert.deepEqual(await pendingRequestClientIds(), [], "a successful mint leaves nothing pending");
+
+      // A mint that fails part way is rolled back with its request.
+      setExpiry(bearer, 100 * DAY_SECONDS);
+      const rowsBefore = rowCount("tokens");
+      await assert.rejects(
+        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, SUBJECT, { faultHook: forcedFault("before_token_insert") }),
+        { code: "forced_fault" }
+      );
+      assert.deepEqual(await pendingRequestClientIds(), [], "a failed mint leaves nothing pending");
+      assert.equal(rowCount("tokens"), rowsBefore, "and issues no bearer");
+      assert.equal(
+        getDb().prepare("SELECT COUNT(*) AS n FROM owner_device_auth WHERE status != 'approved'").get<{ n: number }>()?.n,
+        0,
+        "and leaves no device request in any other state"
+      );
+
+      // Only the two first-party machine clients mint this way, and only for a signed-in owner.
+      const refused = await fetch(`${asUrl}/oauth/owner_bearer`, {
+        body: JSON.stringify({ client_id: "pdpp_cli" }),
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        method: "POST",
+      });
+      assert.equal(refused.status, 400);
+      const anonymous = await fetch(`${asUrl}/oauth/owner_bearer`, {
+        body: JSON.stringify({ client_id: CONSOLE_CLIENT }),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(anonymous.status, 401);
+      assert.deepEqual(await pendingRequestClientIds(), []);
+
+      // The check sees what it is for: the device flow does leave a request waiting.
+      await initiateOwnerDeviceAuthorization(CONSOLE_CLIENT);
+      assert.deepEqual(await pendingRequestClientIds(), [CONSOLE_CLIENT]);
+    } finally {
+      await stop(server);
+    }
+  })
+);
+
 const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
 
 if (POSTGRES_URL) {
@@ -458,6 +505,52 @@ if (POSTGRES_URL) {
       assert.equal(await approveOwnerDevice(RUNTIME_CLIENT), runtime, "runs reuse one bearer");
       const cli = await approveOwnerDevice("pdpp_cli");
       assert.notEqual(await approveOwnerDevice("pdpp_cli"), cli, "other clients still get a new bearer");
+    } finally {
+      await closePostgresStorage();
+    }
+  });
+
+  test("Postgres: the console's sign-in is never a pending request, even mid-mint or failed", async () => {
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await seedPreRegisteredClients(
+        DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS.map((client) => ({ ...client, metadata: { ...client.metadata } }))
+      );
+      // A subject with no live bearer, so the mint inserts one (a reused bearer skips the hook).
+      const MINTER = "owner_mint_window";
+      // The hook runs inside the mint's transaction, after the request row is
+      // written and before the bearer is: what Home would read in that window.
+      let seenMidMint: string[] | null = null;
+      const bearer = (
+        await issueFirstPartyOwnerBearer(CONSOLE_CLIENT, MINTER, {
+          faultHook: async (stage) => {
+            if (stage === "before_token_insert") seenMidMint = await pendingRequestClientIds();
+          },
+        })
+      ).access_token as string;
+      assert.deepEqual(seenMidMint, [], "mid-mint, no request is pending");
+      assert.equal(await isActive(bearer), true);
+      assert.deepEqual(await pendingRequestClientIds(), []);
+
+      assert.equal(await getOwnerSessionStore().revokeOwnerBearer(MINTER, `tok_${createHash("sha256").update(bearer).digest("base64url")}`, nowSeconds()), true);
+      await assert.rejects(
+        issueFirstPartyOwnerBearer(CONSOLE_CLIENT, MINTER, {
+          faultHook: (stage) => {
+            if (stage === "after_token_insert") throw Object.assign(new Error("forced"), { code: "forced_fault" });
+          },
+        }),
+        { code: "forced_fault" }
+      );
+      assert.deepEqual(await pendingRequestClientIds(), [], "a failed mint leaves nothing pending");
+      assert.equal(
+        (
+          await postgresQuery<{ n: string }>(
+            "SELECT COUNT(*)::text AS n FROM owner_device_auth WHERE client_id = $1 AND status != 'approved'",
+            [CONSOLE_CLIENT]
+          )
+        ).rows[0]?.n,
+        "0"
+      );
     } finally {
       await closePostgresStorage();
     }

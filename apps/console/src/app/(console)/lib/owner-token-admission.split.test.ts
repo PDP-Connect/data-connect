@@ -137,13 +137,13 @@ test("split: anonymous request, then authenticated request — the owner is not 
 
 test("split: an anonymous request cannot join an authenticated mint that is in flight", async () => {
   clearOwnerToken();
-  const deviceAuthorizationCalls = () => asCalls().filter((url) => url.endsWith("/oauth/device_authorization")).length;
-  const before = deviceAuthorizationCalls();
+  const ownerBearerCalls = () => asCalls().filter((url) => url.endsWith("/oauth/owner_bearer")).length;
+  const before = ownerBearerCalls();
 
   const owner = asRequest(ownerCookie, () => getOwnerToken());
   // Wait until the owner's mint is really on the wire before the anonymous
   // request arrives, so it would find the shared in-flight promise.
-  while (deviceAuthorizationCalls() === before) {
+  while (ownerBearerCalls() === before) {
     await new Promise((resolve) => setImmediate(resolve));
   }
   const anonymous = asRequest(null, () => getOwnerToken());

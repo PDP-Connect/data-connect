@@ -10,9 +10,11 @@
 //   GET  /device          — owner-session-gated verification code entry / approval form
 //   POST /device/approve  — owner-session + CSRF gated device-code approval
 //   POST /device/deny     — owner-session + CSRF gated device-code denial
+//   POST /oauth/owner_bearer — owner-session + CSRF gated one-step owner bearer for a
+//                            first-party machine client (no pending request is created)
 //
-// Auth posture: all three routes require an owner session. /device/approve and
-// /device/deny additionally require CSRF enforcement.
+// Auth posture: all four routes require an owner session. The POSTs
+// additionally require CSRF enforcement (JSON requests are exempt, owner-csrf.ts).
 //
 // Canonical operation:
 //   operations/as-device-decision/index.ts → approve/deny semantics,
@@ -157,6 +159,12 @@ export interface MountAsDeviceUiContext {
   deviceDecision: AsDeviceDecisionDependencies;
   /** Generates a fresh CSRF token and sets it in the response. */
   ensureCsrfToken: (req: RouteRequest, res: RouteResponse) => string;
+  /** Issues a first-party client's owner bearer in one step; throws a typed auth error on refusal. */
+  issueFirstPartyBearer: (
+    clientId: string,
+    subjectId: string,
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+  ) => Promise<unknown> | unknown;
   /** Looks up a pending device-auth record by user_code; null if not found. */
   getByUserCode: (userCode: string) => Promise<OwnerDeviceAuthPendingRow | null> | OwnerDeviceAuthPendingRow | null;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
@@ -394,6 +402,32 @@ ${ui.renderKeyValueList(detailRows)}
     replyDeviceError(req, res, ctx, outcome.status, outcome.errorCode, outcome.errorMessage, "deny");
   };
 
+  // One step for the console's own sign-in: the bearer comes back, or nothing
+  // does, and the request the AS records for it is never pending. Same session,
+  // fence and subject as /device/approve.
+  const ownerBearerHandler: RouteHandler = async (req, res): Promise<void> => {
+    const subjectId = ctx.ownerAuthEnabled
+      ? ctx.ownerSubjectId
+      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
+    if (ctx.ownerAuthEnabled && !authorizationFence) {
+      ctx.oauthError(res, 401, "owner_session_required", "Sign in again to issue an owner bearer.");
+      return;
+    }
+    try {
+      const bearer = await ctx.issueFirstPartyBearer(
+        String(req.body?.client_id ?? ""),
+        subjectId,
+        authorizationFence ?? undefined
+      );
+      res.setHeader("Content-Type", "application/json");
+      res.status(200).send(JSON.stringify(bearer));
+    } catch (err) {
+      const { code, message } = err as { code?: string; message?: string };
+      ctx.oauthError(res, code === "approval_conflict" ? 409 : 400, code || "invalid_request", message || "Rejected");
+    }
+  };
+
   app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>, getHandler);
   app.post(
     "/device/approve",
@@ -406,5 +440,11 @@ ${ui.renderKeyValueList(detailRows)}
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
     ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     denyHandler
+  );
+  app.post(
+    "/oauth/owner_bearer",
+    ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
+    ownerBearerHandler
   );
 }

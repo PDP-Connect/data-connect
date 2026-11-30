@@ -494,7 +494,7 @@ interface OwnerDeviceAuthRow extends DbRow {
   user_code: string;
 }
 
-export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void;
+export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
 
 export type AuthorizationDecisionFaultStage = "after_cas_before_event" | "after_event_before_commit";
 export type AuthorizationDecisionFaultHook = (stage: AuthorizationDecisionFaultStage) => void;
@@ -509,6 +509,11 @@ interface OwnerDeviceApprovalInput {
   deviceCode: string;
   expiresAt: string;
   faultHook?: OwnerDeviceApprovalFaultHook | undefined;
+  /**
+   * Insert `pendingSnapshot` as the pending row inside the approval
+   * transaction, so the request is never visible as pending.
+   */
+  insertPending?: boolean | undefined;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
    * Set for `REUSED_OWNER_BEARER_CLIENT_IDS`: approve with the subject's live
@@ -2900,6 +2905,27 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
       }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        await client.query(
+          `INSERT INTO owner_device_auth(
+             device_code, user_code, client_id, status, interval_seconds,
+             created_at, expires_at, request_id, trace_id, scenario_id, approval_id
+           ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            p.device_code,
+            p.user_code,
+            p.client_id,
+            p.interval_seconds,
+            p.created_at,
+            p.expires_at,
+            p.request_id,
+            p.trace_id,
+            p.scenario_id,
+            p.approval_id,
+          ]
+        );
+      }
       const existing = await client.query<OwnerDeviceAuthRow>(
         `SELECT *
          FROM owner_device_auth
@@ -2968,13 +2994,13 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
-        input.faultHook?.("before_token_insert");
+        await input.faultHook?.("before_token_insert");
         await client.query(
           `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
            VALUES($1, NULL, $2, $3, 'owner', $4)`,
           [input.tokenId, input.subjectId, input.clientId, input.expiresAt]
         );
-        input.faultHook?.("after_token_insert");
+        await input.faultHook?.("after_token_insert");
       }
       await postgresEmitSpineEventInTransaction(
         client,
@@ -3112,6 +3138,21 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
+      }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        exec(referenceQueries.authOwnerDeviceAuthInsert, [
+          p.device_code,
+          p.user_code,
+          p.client_id,
+          p.interval_seconds,
+          p.created_at,
+          p.expires_at,
+          p.request_id,
+          p.trace_id,
+          p.scenario_id,
+          p.approval_id ?? null,
+        ]);
       }
       const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByDeviceCode, [input.deviceCode]);
       if (!row) {
@@ -12177,16 +12218,18 @@ export async function getOwnerDeviceAuthorizationByUserCode(
   };
 }
 
+interface OwnerDeviceApprovalOptions {
+  authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
+  faultHook?: OwnerDeviceApprovalFaultHook;
+}
+
 /**
  * Approve an owner-device authorization and mint an owner token.
  */
 export async function approveOwnerDeviceAuthorization(
   userCode: unknown,
   subjectId = "owner_local",
-  opts: {
-    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
-    faultHook?: OwnerDeviceApprovalFaultHook;
-  } = {}
+  opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
   const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
   if (!pending) {
@@ -12194,7 +12237,52 @@ export async function approveOwnerDeviceAuthorization(
     err.code = "not_found";
     throw err;
   }
+  return await approveOwnerDevicePending(pending, subjectId, opts, false);
+}
 
+/**
+ * Issue the subject's owner bearer to a first-party machine client (the
+ * console, the connector runtime) in one step. The device request is created
+ * already approved, inside the approval transaction, so no pending request
+ * exists for the owner to see; a failure rolls the request back with it.
+ */
+export async function issueFirstPartyOwnerBearer(
+  clientId: unknown,
+  subjectId = "owner_local",
+  opts: OwnerDeviceApprovalOptions = {}
+): Promise<Record<string, unknown>> {
+  if (!(isNonEmptyString(clientId) && REUSED_OWNER_BEARER_CLIENT_IDS.includes(clientId))) {
+    const err: AuthError = new Error("client_id is not a first-party machine client");
+    err.code = "invalid_client";
+    throw err;
+  }
+  const traceContext = createTraceContext({});
+  const created = nowIso();
+  const pending: OwnerDeviceAuthRow = {
+    approval_id: generateId("appr"),
+    client_id: clientId,
+    created_at: created,
+    device_code: generateId("dc_owner"),
+    expires_at: expiresInIso(300),
+    interval_seconds: 1,
+    last_polled_at: null,
+    request_id: traceContext.request_id,
+    scenario_id: traceContext.scenario_id ?? null,
+    status: "pending",
+    subject_id: null,
+    token_id: null,
+    trace_id: traceContext.trace_id,
+    user_code: randomBytes(3).toString("hex").toUpperCase(),
+  };
+  return await approveOwnerDevicePending(pending, subjectId, opts, true);
+}
+
+async function approveOwnerDevicePending(
+  pending: OwnerDeviceAuthRow,
+  subjectId: string,
+  opts: OwnerDeviceApprovalOptions,
+  insertPending: boolean
+): Promise<Record<string, unknown>> {
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
@@ -12218,6 +12306,7 @@ export async function approveOwnerDeviceAuthorization(
       deviceCode: pending.device_code,
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
+      insertPending,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,
       subjectId,
