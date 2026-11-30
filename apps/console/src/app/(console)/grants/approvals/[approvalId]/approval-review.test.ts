@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ApprovalReview, ConsentApprovalReview, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
+import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
 
 (globalThis as { React?: typeof React }).React = React;
@@ -86,8 +86,8 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false): string {
-  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, confirm, denyAction: noAction, detail }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail }));
 }
 
 function visibleMarkup(html: string): string {
@@ -208,6 +208,40 @@ test("reviewed requests humanize record kinds and connector names", () => {
   assert.match(details, /Top artists/);
   // DIRECTION.md, PAGE-RULES 6: raw connector and kind names do not appear outside Details.
   assert.doesNotMatch(visible, /top_artists|spotify/);
+});
+
+test("a request from an app that gave no name says who it is on the review page too", () => {
+  const nameless = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  const html = visibleMarkup(
+    render(nameless, false, {
+      display_name: null,
+      registered_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+      return_host: "tools.example",
+      verified_domain: null,
+    })
+  );
+  assert.match(html, /Sends you back to tools\.example · not verified · registered 3 minutes ago/);
+  assert.doesNotMatch(html, /\/cb|code=|state=/);
+});
+
+test("when who is asking cannot be read, the review page says so instead of guessing", () => {
+  const nameless = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+});
+
+test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
+  const dynamic = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
+  const html = visibleMarkup(render(dynamic, false, claimed));
+  assert.doesNotMatch(html, /verified domain/);
+  assert.match(html, /Sends you back to tools\.example · not verified/);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {

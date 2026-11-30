@@ -96,6 +96,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/connector-summary-stream-facts-reliability-postgres.test.ts",
   // Exercises challenge persistence, expiry, and single-use decisions, not schema bootstrap or migration.
   "test/consent-challenge-store-postgres-path.test.ts",
+  // Sweeps abandoned challenge rows on a seeded database, not schema bootstrap.
+  "test/consent-challenge-expiry-sweep.test.ts",
   "test/controller-browser-surface-leases-postgres.test.ts",
   "test/controller-phantom-active-run.test.ts",
   "test/credential-state-attribution-postgres.test.ts",
@@ -158,6 +160,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/record-reset-generation-checkpoint.test.ts",
   "test/record-version-stats.test.ts",
   "test/record-window-count-parity.test.ts",
+  // Reads approval rows and registered clients from seeded storage, not schema bootstrap.
+  "test/ref-approvals-list-client-identity.test.ts",
   "test/records-delete-postgres-routing.test.ts",
   // Child processes ingest into a scratch database and are killed; does not observe schema bootstrap.
   "test/records-ingest-kill-durability.test.ts",

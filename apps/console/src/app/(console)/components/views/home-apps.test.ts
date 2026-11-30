@@ -24,7 +24,7 @@ test("Home shows three app names and reading times, then links to the remaining 
     deployment: "/deployment",
     deploymentTokens: "/deployment/tokens",
     grant: (id: string) => `/grants/${id}`,
-    grants: "/grants",
+    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
@@ -56,7 +56,7 @@ test("with no apps the zero is said once, in the empty line", () => {
     deployment: "/deployment",
     deploymentTokens: "/deployment/tokens",
     grant: (id: string) => `/grants/${id}`,
-    grants: "/grants",
+    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };

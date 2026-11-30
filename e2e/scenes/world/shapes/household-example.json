@@ -1,0 +1,21 @@
+{
+  "note": "invented example: fifteen sources, mixed versions, two failing, one never finished",
+  "sources": [
+    { "connector": "amazon", "version": "older" },
+    { "connector": "chase", "version": "older", "lastSync": "failed" },
+    { "connector": "venmo", "version": "older" },
+    { "connector": "github", "version": "current" },
+    { "connector": "gmail", "version": "older" },
+    { "connector": "ynab", "version": "current" },
+    { "connector": "steam", "version": "older" },
+    { "connector": "reddit", "version": "older", "lastSync": "failed" },
+    { "connector": "spotify", "version": "older" },
+    { "connector": "chatgpt", "version": "current" },
+    { "connector": "youtube", "version": "older" },
+    { "connector": "claude_code", "version": "current" },
+    { "connector": "strava", "version": "older" },
+    { "connector": "google_maps_data_portability", "version": "older" },
+    { "connector": "notion", "version": "older", "lastSync": "none" }
+  ],
+  "unusedConnectors": ["oura"]
+}
