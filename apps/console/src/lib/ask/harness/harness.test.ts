@@ -886,3 +886,33 @@ test("an answer cut twice is left cut with the text so far, for the person to co
 		"One, two, ",
 	);
 });
+
+test("the same call made again in one question is not run again; the model is told and it counts as a step", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [{ arguments: { limit: 5, q: "wife" }, name: "lookup" }] },
+			{ calls: [{ arguments: { q: "wife", limit: 5 }, name: "lookup" }] },
+			{ calls: [{ arguments: { q: "spouse" }, name: "lookup" }] },
+			{ text: ["Done."] },
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	assert.equal(fake.callsTo("lookup").length, 2, "the repeat did not reach the server");
+	assert.equal(exchange.details.steps, 4);
+	const second = toolMessages(received[2]?.messages ?? []);
+	assert.match(second.at(-1)?.content ?? "", /You already looked this up in this question/);
+	// A new question may look the same thing up again.
+	const again = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
+	const next = harnessFor(
+		[{ calls: [{ arguments: { q: "wife" }, name: "lookup" }] }, { text: ["a"] }, { calls: [{ arguments: { q: "wife" }, name: "lookup" }] }, { text: ["b"] }],
+		again.fetch,
+	);
+	await ask(next.harness, "one");
+	await ask(next.harness, "two");
+	assert.equal(again.callsTo("lookup").length, 2);
+});

@@ -135,6 +135,38 @@ export function AskModelSettings({
 				) : null}
 
 				<fieldset className="space-y-1">
+					<legend className="font-medium">Conversation memory</legend>
+					{MEMORY_CHOICES.map(([choice, label, line]) => (
+						<label className="flex min-h-11 items-center gap-3" key={choice}>
+							<input
+								checked={provider.conversationMemory(entry.id) === choice}
+								className="size-4"
+								name="ask-conversation-memory"
+								onChange={() =>
+									provider.setSettings(entry.id, { conversationMemory: choice })
+								}
+								type="radio"
+							/>
+							<span>
+								{label}
+								<span className="block text-muted-foreground text-xs">
+									{line}
+								</span>
+							</span>
+						</label>
+					))}
+					<p className="text-muted-foreground text-xs">
+						Longer memory keeps more of the conversation but long chats take
+						longer to start answering.
+					</p>
+					{snap.statuses[entry.id]?.kind === "loading" ? (
+						<p className="text-xs" role="status">
+							Loading the model again with the new memory.
+						</p>
+					) : null}
+				</fieldset>
+
+				<fieldset className="space-y-1">
 					<legend className="font-medium">Tool descriptions</legend>
 					{(["full", "short"] as const).map((mode) => (
 						<label className="flex min-h-11 items-center gap-3" key={mode}>
@@ -205,34 +237,6 @@ export function AskModelSettings({
 							value={settings.maxTokens}
 						/>
 					</div>
-					<fieldset className="space-y-1 pb-2">
-						<legend className="font-medium">Conversation memory</legend>
-						{MEMORY_CHOICES.map(([choice, label]) => (
-							<label className="flex min-h-11 items-center gap-3" key={choice}>
-								<input
-									checked={provider.conversationMemory(entry.id) === choice}
-									className="size-4"
-									name="ask-conversation-memory"
-									onChange={() =>
-										provider.setSettings(entry.id, {
-											conversationMemory: choice,
-										})
-									}
-									type="radio"
-								/>
-								<span>{label}</span>
-							</label>
-						))}
-						<p className="text-muted-foreground text-xs">
-							Longer memory keeps more of the conversation but long chats take
-							longer to start answering.
-						</p>
-						{snap.statuses[entry.id]?.kind === "loading" ? (
-							<p className="text-xs" role="status">
-								Loading the model again with the new memory.
-							</p>
-						) : null}
-					</fieldset>
 				</details>
 			</div>
 
@@ -259,10 +263,16 @@ export function AskModelSettings({
 	);
 }
 
+// Pages are about 650 tokens. What is left for the conversation is the memory minus the reply (6144) and the
+// tool list and instructions (about 5,000 with full descriptions): about 5,000, 21,000 and 54,000 tokens.
 const MEMORY_CHOICES = [
-	["standard", "Standard"],
-	["long", "Long"],
-	["longest", "Longest"],
+	["standard", "Standard", "About 8 pages of conversation. Best on a phone."],
+	["long", "Long", "About four times as much."],
+	[
+		"longest",
+		"Longest",
+		"About ten times as much. Slowest to start on a long chat.",
+	],
 ] as const;
 
 /** A model's name and size, what it is, and where its file comes from. */

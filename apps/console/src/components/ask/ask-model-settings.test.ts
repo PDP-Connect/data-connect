@@ -124,17 +124,28 @@ test("one model shows its name and size, not a list; the address box says which 
 	assert.match(html, /tokenizer\s+files in the same folder/);
 });
 
-test("the conversation memory setting names three choices in words, marks the current one, and says what longer costs", () => {
+test("the conversation memory setting sits right after thinking, outside Sampling, with a line for each choice and what longer costs", () => {
 	const html = render({
 		...provider({ kind: "ready", verified: true }),
 		conversationMemory: () => "long",
 	});
-	assert.match(html, /Conversation memory/);
-	assert.match(html, /Standard[\s\S]*Long[\s\S]*Longest/);
+	const memory = html.indexOf("Conversation memory");
+	assert.ok(html.indexOf("think before it answers") < memory);
+	assert.ok(memory < html.indexOf("Tool descriptions"));
+	assert.ok(memory < html.indexOf("Sampling"));
 	assert.match(
 		html,
-		/<input class="size-4" type="radio" name="ask-conversation-memory" checked=""\/><span>Long<\/span>/,
+		/Standard<span class="block text-muted-foreground text-xs">About 8 pages of conversation\. Best on a phone\.<\/span>/,
 	);
+	assert.match(
+		html,
+		/Long<span class="block text-muted-foreground text-xs">About four times as much\.<\/span>/,
+	);
+	assert.match(
+		html,
+		/Longest<span class="block text-muted-foreground text-xs">About ten times as much\. Slowest to start on a long chat\.<\/span>/,
+	);
+	assert.match(html, /name="ask-conversation-memory" checked=""\/><span>Long</);
 	assert.match(
 		html,
 		/Longer memory keeps more of the conversation but long chats take longer to start answering\./,

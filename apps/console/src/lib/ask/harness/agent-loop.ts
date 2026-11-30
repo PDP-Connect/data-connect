@@ -41,6 +41,24 @@ export const FINAL_TURN_NUDGE =
 /** Said to the model when its answer was cut at the length limit; for that turn only. */
 export const CONTINUE_NUDGE = "Go on from exactly where you stopped.";
 
+/** What the model gets back instead of running the same call twice in one question. */
+export const REPEATED_CALL_REPLY =
+	"You already looked this up in this question; the result is above. Use it, or look for something different.";
+
+/** JSON with object keys in order, so the same arguments written in a different order are the same. */
+function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) {
+		return `[${value.map(canonicalJson).join(",")}]`;
+	}
+	if (value && typeof value === "object") {
+		return `{${Object.entries(value)
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
+			.join(",")}}`;
+	}
+	return JSON.stringify(value) ?? "null";
+}
+
 /** Tokens kept free for the chat template around the messages. */
 const TEMPLATE_TOKENS = 256;
 
@@ -128,6 +146,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	};
 
 	yield snapshot();
+	/** Calls already made in this question, by tool and arguments: asking the same thing again is not run. */
+	const asked = new Set<string>();
 	let tools: ToolSpec[] = [];
 	let toolsShown: ToolSpec[] = [];
 	try {
@@ -379,7 +399,11 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			};
 		} else {
 			const parsed = parseToolArguments(spec, call.arguments);
-			if (parsed.ok) {
+			const key = `${spec.name} ${canonicalJson(parsed.ok ? parsed.value : null)}`;
+			if (parsed.ok && asked.has(key)) {
+				outcome = { isError: false, text: REPEATED_CALL_REPLY };
+			} else if (parsed.ok) {
+				asked.add(key);
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
 				} catch (error) {
