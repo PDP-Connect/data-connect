@@ -2821,7 +2821,7 @@ test("revoking every package member refuses record reads and makes introspection
   }
 });
 
-test("revoking a package's last child challenges its token as invalid", async () => {
+test("revoking a package's last child makes its token introspect as inactive", async () => {
   const server = await startOpenTestServer();
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
