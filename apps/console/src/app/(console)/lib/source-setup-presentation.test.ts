@@ -396,3 +396,15 @@ test("an unregistered local collector with a package listing still offers Instal
   const noListing = sourceSetupCardModel(unproven, null, false);
   assert.equal(noListing.unavailable, true, "with no package listing there is nothing to install");
 });
+
+
+test("a source with unchecked settings has its own non-actionable setup message", () => {
+  const entry = makeEntry({
+    publicTier: "supported",
+    disposition: "provider_auth_connect",
+    deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" },
+  });
+  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupStatus(entry).description, "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupAction(entry), null);
+});

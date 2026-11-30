@@ -60,6 +60,15 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
       </RecordroomShellWithPalette>
     );
   }
+  if (entry.deploymentReadiness.state === "unchecked") {
+    return (
+      <RecordroomShellWithPalette>
+        <ConnectTask connectorKey={entry.connectorKey} icon={entry.icon} name={entry.displayName}>
+          <AddSourceLoadFailed href={addSourceHref(entry.connectorKey)} message="Couldn't check this source's setup. Try again." />
+        </ConnectTask>
+      </RecordroomShellWithPalette>
+    );
+  }
   const lifecycle = read.lifecycleFor(entry);
   if (!isConnectableEntry(entry, lifecycle, read.catalogTransientlyUnavailable)) {
     // Design "Page 1": a service the person already has never says "can't be added";

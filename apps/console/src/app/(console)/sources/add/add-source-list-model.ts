@@ -134,10 +134,12 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const connectable = isConnectableEntry(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable);
     const firstAccount = accounts.get(identity) ?? null;
     const addable = canBeAdded(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable);
-    if (connectable || firstAccount !== null) {
+    if (connectable || firstAccount !== null || entry.deploymentReadiness.state === "unchecked") {
       rows.push({
         added: firstAccount !== null,
-        blockedNote: connectable && signInBlocked(entry, sourceSetupCardModel(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable).packageNeedsInstall) ? BLOCKED_NOTE : null,
+        blockedNote: entry.deploymentReadiness.state === "unchecked"
+          ? "Couldn't check this source's setup. Try again."
+          : connectable && signInBlocked(entry, sourceSetupCardModel(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable).packageNeedsInstall) ? BLOCKED_NOTE : null,
         connectorKey: entry.connectorKey,
         displayName: entry.displayName,
         href: !addable && firstAccount !== null ? existingSourceHref(entry.connectorKey, firstAccount) : addSourceHref(entry.connectorKey),

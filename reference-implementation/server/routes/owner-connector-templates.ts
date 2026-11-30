@@ -349,7 +349,7 @@ function projectTemplate(
   connectionsByConnector: ReadonlyMap<string, readonly ConnectorInstanceRow[]>,
   resource: string,
   readiness: BrowserEnrollmentReadiness | null,
-  deploymentEnv: Readonly<Record<string, string | undefined>>
+  deploymentEnv: Readonly<Record<string, string | undefined>> | null
 ): Record<string, unknown> | null {
   const connectorKey = connectorKeyFromManifest(ctx, manifest);
   if (!connectorKey) {
@@ -360,7 +360,7 @@ function projectTemplate(
     browserEnrollmentRunnable: browserRunnable,
     configuredProviderAuthConnectorKeys: ctx.configuredProviderAuthConnectorKeys ?? [],
     connectorKey,
-    deploymentEnv,
+    ...(deploymentEnv === null ? { deploymentEnvUnchecked: true } : { deploymentEnv }),
     manifest,
     // Every template is a manifest read from the registry by `collectConnectorTemplates`.
     proofProvenance: "registered_catalog",
@@ -483,7 +483,13 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
         ]);
         const readiness = await readinessByConnectorKey(ctx, templates);
         const resolved = await Promise.all(
-          templates.map(async (manifest) => ({ deploymentEnv: await ctx.resolveDeploymentEnv(manifest), manifest }))
+          templates.map(async (manifest) => {
+            try {
+              return { deploymentEnv: await ctx.resolveDeploymentEnv(manifest), manifest };
+            } catch {
+              return { deploymentEnv: null, manifest };
+            }
+          })
         );
         res.json({
           data: resolved
