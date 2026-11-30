@@ -112,6 +112,7 @@ import {
   getPendingConsent,
   getPendingConsentRowByApprovalId,
   getRegisteredClient,
+  readPendingConsentRequest,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -1283,6 +1284,8 @@ interface ConsentApproval {
   readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never approved. */
+  readonly damaged: boolean;
   readonly grant_preview: {
     readonly access_mode: string | null;
     readonly purpose_code: string | null;
@@ -9622,23 +9625,6 @@ export async function getOwnerConnectionDiagnostics(
   };
 }
 
-/**
- * A request whose stored payload is damaged is still listed (without a client or a preview) so one
- * bad row cannot hide the other pending approvals. Fixed text: nothing from the row is logged.
- */
-function readConsentRequestEnvelope(raw: string): ConsentRequestEnvelope {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as ConsentRequestEnvelope;
-    }
-  } catch {
-    // Falls through to the shared warning below.
-  }
-  console.warn("[approvals] a pending request could not be read; listing it without details");
-  return {};
-}
-
 function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   // approval_id is populated for every row created after the
   // device-code-exposure fix. Pre-existing rows from an older DB schema
@@ -9648,7 +9634,13 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   if (!row.approval_id) {
     return null;
   }
-  const request = readConsentRequestEnvelope(row.params_json);
+  // A damaged request is still listed (so it can be dismissed) without a client or a preview.
+  // Fixed text: nothing from the row is logged.
+  const stored = readPendingConsentRequest(row.params_json);
+  if (!stored) {
+    console.warn("[approvals] a pending request is damaged; listing it as damaged");
+  }
+  const request = (stored ?? {}) as ConsentRequestEnvelope;
   const source = sourcePreviewFromConsentRequest(request);
   return {
     approval_id: row.approval_id,
@@ -9656,6 +9648,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
     client: null,
     client_id: request.client?.client_id || null,
     created_at: row.created_at,
+    damaged: stored === null,
     grant_preview: {
       access_mode: request.selection?.access_mode || null,
       purpose_code: request.selection?.purpose_code || null,

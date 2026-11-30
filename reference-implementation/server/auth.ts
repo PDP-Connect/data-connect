@@ -114,6 +114,8 @@ import {
 
 interface AuthError extends Error {
   code?: string;
+  /** Set when the stored pending request cannot be read; the request can be denied but never approved. */
+  pending_request_damaged?: true;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -1967,6 +1969,40 @@ function normalizeParentPackageIdInput(value: unknown): string | null {
     invalidGrantInitiationRequest("parent_package_id must be a non-empty string when provided");
   }
   return value.trim();
+}
+
+/**
+ * The stored pending request, or null when it cannot be one: not JSON, not an object, not a
+ * single or batch selection request, or naming no client. One definition of "damaged" for every
+ * reader of `pending_consents.params_json`.
+ */
+export function readPendingConsentRequest(paramsJson: unknown): Record<string, unknown> | null {
+  if (!isNonEmptyString(paramsJson)) {
+    return null;
+  }
+  let request: unknown;
+  try {
+    request = JSON.parse(paramsJson);
+  } catch {
+    return null;
+  }
+  if (!isRecord(request) || !isRecord(request.client) || !isNonEmptyString(request.client.client_id)) {
+    return null;
+  }
+  const kindIsKnown =
+    request.request_kind === "pdpp_selection_request" ||
+    (request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries));
+  return kindIsKnown ? request : null;
+}
+
+export function isDamagedPendingRequestError(err: unknown): boolean {
+  return err instanceof Error && (err as AuthError).pending_request_damaged === true;
+}
+
+function damagedPendingRequestError(): AuthError {
+  const err = bindingError("invalid_request", "Pending consent request is damaged and cannot be approved");
+  err.pending_request_damaged = true;
+  return err;
 }
 
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
@@ -8154,12 +8190,9 @@ export async function getPendingConsent(
     await markPendingConsentExpired(deviceCode);
     return null;
   }
-  if (!isNonEmptyString(row.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
-  }
-  const request: unknown = JSON.parse(row.params_json);
-  if (!isRecord(request)) {
-    throw bindingError("invalid_request", "Pending consent request payload must be an object");
+  const request = readPendingConsentRequest(row.params_json);
+  if (!request) {
+    throw damagedPendingRequestError();
   }
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (hasPersistedApprovalReview(row)) {
@@ -8274,10 +8307,10 @@ export async function approveGrant(
     throw err;
   }
 
-  if (!isNonEmptyString(pending.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
+  const request = readPendingConsentRequest(pending.params_json);
+  if (!request) {
+    throw damagedPendingRequestError();
   }
-  const request: unknown = JSON.parse(pending.params_json);
   if (isStagedBatchRequest(request)) {
     return approveStagedGrantBatch(deviceCode, pending, request, opts);
   }
@@ -12010,9 +12043,14 @@ export async function denyGrant(
     await markPendingConsentExpired(deviceCode);
     return false;
   }
-  const request: unknown = JSON.parse(pending.params_json);
-  const traceContext = requirePersistedPendingTraceContext(pending);
-  const deniedContext = buildPendingConsentDeniedEventContext(request, pending.user_code);
+  // Denying needs nothing from the request body. A damaged request is denied with what is known.
+  const request = readPendingConsentRequest(pending.params_json);
+  const traceContext = request
+    ? requirePersistedPendingTraceContext(pending)
+    : (getPersistedPendingTraceContext(pending) ?? createTraceContext({}));
+  const deniedContext = request
+    ? buildPendingConsentDeniedEventContext(request, pending.user_code)
+    : { clientId: "unknown", data: { source: null, user_code: pending.user_code } };
   const deniedEvent: AuthSpineEventInput = {
     actor_id: pending.subject_id || "owner_local",
     actor_type: "subject",

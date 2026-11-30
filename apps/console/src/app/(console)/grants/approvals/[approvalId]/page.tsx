@@ -11,6 +11,7 @@ import {
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
+import { DamagedRequestPage } from "../../damaged-request.tsx";
 import { ApprovalReview } from "./approval-review.tsx";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,17 @@ export default async function ApprovalReviewPage({
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   let detail: ApprovalReviewData;
+  // A damaged request has no review to fetch; the page offers only to dismiss it.
+  const listed = await listPendingApprovals()
+    .then((list) => list.data.find((approval) => approval.approval_id === approvalId) ?? null)
+    .catch(() => null);
+  if (listed?.kind === "consent" && listed.damaged) {
+    return (
+      <RecordroomShellWithPalette>
+        <DamagedRequestPage approvalId={approvalId} denyAction={denyPendingApprovalAction} />
+      </RecordroomShellWithPalette>
+    );
+  }
   const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [

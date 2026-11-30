@@ -18,6 +18,9 @@ export async function loadAppsForConnect(appId: string): Promise<ConnectStatus> 
   // request, rather than infer an assistant from an untrusted client-id hostname.
   await Promise.all(
     pending.data.map(async (approval) => {
+      if (approval.kind === "consent" && approval.damaged) {
+        return;
+      }
       const registration = access.data.find((app) => app.client_id === approval.client_id);
       const known = registration?.client_name?.trim() || "";
       const review = await getPendingApprovalReview(approval.approval_id);
