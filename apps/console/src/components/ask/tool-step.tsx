@@ -170,13 +170,18 @@ function ToolStepView({ seconds, step }: { seconds: number; step: ToolStep }) {
 			: [resultWords(step), took].filter(Boolean).join(" · ");
 	return (
 		<div className="my-2" data-ask-step={step.name}>
-			<details className="group rounded-md border border-border bg-secondary/40">
+			<details
+				className="group rounded-md border border-border bg-secondary/40"
+				open={step.isError}
+			>
 				<summary className={`${FOLD_LINE} px-3 text-sm`}>
 					<ChevronRight
 						aria-hidden="true"
 						className={`${FOLD_MARK} text-muted-foreground`}
 					/>
-					<span className="min-w-0 flex-1 truncate">{stepWords(step)}</span>
+					<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+						{stepWords(step)}
+					</span>
 					<span className="shrink-0 text-muted-foreground text-xs">
 						{outcome}
 					</span>
