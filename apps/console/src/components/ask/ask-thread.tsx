@@ -348,7 +348,7 @@ function ExchangeView({
 		<>
 			{exchange.droppedEarlier ? (
 				<p
-					className="mb-3 text-muted-foreground text-xs"
+					className="rr-g-second"
 					data-ask-memory-note=""
 					role="status"
 				>
@@ -381,7 +381,7 @@ function ExchangeView({
 			) : null}
 			{exchange.status === "cut-off" ? (
 				<button
-					className="min-h-11 text-primary text-sm"
+					className="rr-g-inline min-h-11"
 					onClick={onContinue}
 					type="button"
 				>

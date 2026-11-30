@@ -92,7 +92,7 @@ export function fitToMemory(
 	let dropped = false;
 	while (total > room) {
 		const next = work.findIndex((m, i) => i > 0 && m.role === "user");
-		if (next === -1 || next >= work.findLastIndex((m) => m.role === "user")) {
+		if (next === -1 || next > work.findLastIndex((m) => m.role === "user")) {
 			break;
 		}
 		for (const gone of work.splice(0, next)) {

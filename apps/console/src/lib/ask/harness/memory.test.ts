@@ -109,3 +109,9 @@ test("a question that does not fit on its own is reported, never cut", () => {
 	assert.equal(fit.fits, false);
 	assert.equal(fit.messages.filter((m) => m.role === "user").length, 1);
 });
+
+test("the sole older turn is dropped when the current question fits alone", () => {
+	const current: ModelMessage = { role: "user", content: "current" };
+	const fit = fitToMemory([...exchange(1, 100), current], messageTokens(current));
+	assert.deepEqual(fit, { dropped: true, fits: true, messages: [current] });
+});

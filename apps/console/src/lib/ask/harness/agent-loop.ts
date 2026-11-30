@@ -208,6 +208,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					makeRoom(estimateTokens(text))
 				) {
 					// Cut at the length limit: go on once, in the same answer.
+					const continuationStart = exchange.parts.length;
+					const previousPart = exchange.parts.at(-1);
 					const more = yield* takeTurn(step, { partial: text });
 					if (!run.isCurrent()) {
 						return;
@@ -217,9 +219,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 						yield finish("stopped");
 						return;
 					}
-					if (!more.failure) {
-						text += more.text;
+					if (!more.failure && more.calls.length === 0) {
+						let overlap = Math.min(text.length, more.text.length);
+						while (overlap >= 20 && !more.text.startsWith(text.slice(-overlap))) {
+							overlap--;
+						}
+						const continuation = more.text.slice(overlap >= 20 ? overlap : 0);
+						exchange.parts.splice(continuationStart);
+						if (previousPart?.type === "text") {
+							previousPart.text += continuation;
+						} else {
+							exchange.parts.push({ type: "text", text: continuation });
+						}
+						text += continuation;
 						cutOff = more.cutOff === true;
+					} else {
+						exchange.parts.splice(continuationStart);
 					}
 				}
 				messages.push({ content: text, role: "assistant" });
@@ -306,11 +321,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			special?.partial === undefined ? special?.nudge : CONTINUE_NUDGE;
 		const calls: ToolCall[] = [];
 		let text = "";
-		const lastPart = exchange.parts.at(-1);
-		let textPart: (ExchangePart & { type: "text" }) | null =
-			special?.partial !== undefined && lastPart?.type === "text"
-				? lastPart
-				: null;
+		let textPart: (ExchangePart & { type: "text" }) | null = null;
 		let cutOff = false;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
@@ -408,9 +419,11 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			if (parsed.ok && asked.has(key)) {
 				outcome = { isError: false, text: REPEATED_CALL_REPLY };
 			} else if (parsed.ok) {
-				asked.add(key);
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
+					if (!outcome.isError) {
+						asked.add(key);
+					}
 				} catch (error) {
 					settle(part, began, {
 						isError: true,

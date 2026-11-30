@@ -135,15 +135,15 @@ test("the conversation memory setting sits right after thinking, outside Samplin
 	assert.ok(memory < html.indexOf("Sampling"));
 	assert.match(
 		html,
-		/Standard<span class="block text-muted-foreground text-xs">About 8 pages of conversation\. Best on a phone\.<\/span>/,
+		/Standard<span class="rr-g-second block">About 8 pages of conversation\. Best on a phone\.<\/span>/,
 	);
 	assert.match(
 		html,
-		/Long<span class="block text-muted-foreground text-xs">About four times as much\.<\/span>/,
+		/Long<span class="rr-g-second block">About four times as much\.<\/span>/,
 	);
 	assert.match(
 		html,
-		/Longest<span class="block text-muted-foreground text-xs">About ten times as much\. Slowest to start on a long chat\.<\/span>/,
+		/Longest<span class="rr-g-second block">About ten times as much\. Slowest to start on a long chat\.<\/span>/,
 	);
 	assert.match(html, /name="ask-conversation-memory" checked=""\/><span>Long</);
 	assert.match(

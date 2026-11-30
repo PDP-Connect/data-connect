@@ -134,7 +134,7 @@ export function AskModelSettings({
 					</label>
 				) : null}
 
-				<fieldset className="space-y-1">
+				<fieldset className="rr-g-stack">
 					<legend className="font-medium">Conversation memory</legend>
 					{MEMORY_CHOICES.map(([choice, label, line]) => (
 						<label className="flex min-h-11 items-center gap-3" key={choice}>
@@ -149,24 +149,24 @@ export function AskModelSettings({
 							/>
 							<span>
 								{label}
-								<span className="block text-muted-foreground text-xs">
+								<span className="rr-g-second block">
 									{line}
 								</span>
 							</span>
 						</label>
 					))}
-					<p className="text-muted-foreground text-xs">
+					<p className="rr-g-second">
 						Longer memory keeps more of the conversation but long chats take
 						longer to start answering.
 					</p>
 					{snap.statuses[entry.id]?.kind === "loading" ? (
-						<p className="text-xs" role="status">
+						<p className="rr-g-second" role="status">
 							Loading the model again with the new memory.
 						</p>
 					) : null}
 				</fieldset>
 
-				<fieldset className="space-y-1">
+				<fieldset className="rr-g-stack">
 					<legend className="font-medium">Tool descriptions</legend>
 					{(["full", "short"] as const).map((mode) => (
 						<label className="flex min-h-11 items-center gap-3" key={mode}>

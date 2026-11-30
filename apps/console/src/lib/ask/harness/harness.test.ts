@@ -923,6 +923,34 @@ test("an answer cut twice is left cut with the text so far, for the person to co
 	);
 });
 
+test("continuation trims only exact overlap of at least 20 characters and discards failed partials", async () => {
+	const original = "Beginning: abcdefghijklmnopqrst";
+	for (const [more, expected] of [
+		[{ text: ["abcdefghijklmnopqrst and more"] }, `${original} and more`],
+		[{ text: ["rst and more"] }, `${original}rst and more`],
+		[{ text: ["discard me"], error: "failed" }, original],
+	] as [import("./testing/scripted-model.ts").ScriptedTurn, string][]) {
+		const { harness } = harnessFor([{ cutOff: true, text: [original] }, more], createFakeMcp({ tools: [] }).fetch);
+		const result = await ask(harness, "q");
+		assert.equal(result.parts.filter((p) => p.type === "text").map((p) => p.text).join(""), expected);
+	}
+});
+
+test("a failed lookup can be retried, but a successful identical lookup is not repeated", async () => {
+	let calls = 0;
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+		call: () => ++calls === 1
+			? { isError: true, content: [{ type: "text", text: "temporary failure" }] }
+			: { content: [{ type: "text", text: "found" }] },
+	});
+	const call = { name: "lookup", arguments: { q: "same" } };
+	const { harness, received } = harnessFor([{ calls: [call] }, { calls: [call] }, { calls: [call] }, { text: ["done"] }], fake.fetch);
+	await ask(harness, "q");
+	assert.equal(calls, 2);
+	assert.match(toolMessages(received[3]?.messages ?? []).at(-1)?.content ?? "", /You already looked this up in this question/);
+});
+
 test("the same call made again in one question is not run again; the model is told and it counts as a step", async () => {
 	const fake = createFakeMcp({
 		tools: [lookupTool("lookup", { readOnlyHint: true })],
