@@ -2,56 +2,29 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createLiveness, FROZEN_AFTER_MS, observeLiveness } from "./stream-liveness.ts";
+import { fileURLToPath } from "node:url";
+import { FROZEN_AFTER_MS, framesGoneQuiet } from "./stream-liveness.ts";
 
-function run(samples: { atMs: number; online?: boolean; pulse: number | null }[]) {
-  let state = createLiveness();
-  return samples.map((sample) => {
-    const step = observeLiveness(state, { online: true, ...sample });
-    state = step.state;
-    return step.live;
-  });
-}
+const viewer = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
+const client = readFileSync(fileURLToPath(new URL("./neko-client.ts", import.meta.url)), "utf8");
 
-test("a stream whose picture keeps moving stays live", () => {
-  assert.deepEqual(
-    run([
-      { atMs: 0, pulse: 10 },
-      { atMs: 1000, pulse: 11 },
-      { atMs: 2000, pulse: 12 },
-    ]),
-    [true, true, true]
-  );
+test("frames that keep arriving are not quiet, and the next check waits out the rest of the window", () => {
+  assert.deepEqual(framesGoneQuiet({ lastFrameAtMs: 0, nowMs: 1000 }), { quiet: false, recheckInMs: FROZEN_AFTER_MS - 1000 });
 });
 
-test("a frozen picture stops being live within a few seconds and is live again as soon as it moves", () => {
-  const live = run([
-    { atMs: 0, pulse: 10 },
-    { atMs: 1000, pulse: 10 },
-    { atMs: FROZEN_AFTER_MS - 1, pulse: 10 },
-    { atMs: FROZEN_AFTER_MS + 1000, pulse: 10 },
-    { atMs: FROZEN_AFTER_MS + 2000, pulse: 11 },
-  ]);
-  assert.deepEqual(live, [true, true, true, false, true]);
+test("frames that stop for a few seconds are quiet", () => {
+  assert.deepEqual(framesGoneQuiet({ lastFrameAtMs: 0, nowMs: FROZEN_AFTER_MS }), { quiet: true });
   assert.ok(FROZEN_AFTER_MS <= 5000, "within a few seconds");
 });
 
-test("a phone that is offline is not live at once, and recovers when it is back and the picture moves", () => {
-  const live = run([
-    { atMs: 0, pulse: 10 },
-    { atMs: 1000, online: false, pulse: 11 },
-    { atMs: 2000, pulse: 12 },
-  ]);
-  assert.deepEqual(live, [true, false, true]);
-});
-
-test("a stream with no video yet is not judged", () => {
-  assert.deepEqual(
-    run([
-      { atMs: 0, pulse: null },
-      { atMs: 60_000, pulse: null },
-    ]),
-    [true, true]
-  );
+test("the Live dot owns one timeout, driven by shown frames, and no polling interval", () => {
+  const hook = viewer.slice(viewer.indexOf("function usePictureIsLive"), viewer.indexOf("function StatusDot"));
+  assert.equal(hook.match(/setTimeout\(/g)?.length, 2, "armed once from a frame, re-armed once from its own check");
+  assert.doesNotMatch(hook, /setInterval/);
+  assert.match(hook, /clearTimeout\(timer\)/);
+  assert.match(hook, /window\.addEventListener\("offline", onOffline\)/);
+  assert.match(client, /requestVideoFrameCallback\(onFrame\)/);
+  assert.match(client, /addEventListener\("mute", onMute\)/);
 });

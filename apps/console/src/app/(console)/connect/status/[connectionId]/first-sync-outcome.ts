@@ -492,6 +492,14 @@ export function firstSyncOutcome(
 	};
 }
 
+/** The step a first sync is at, said only once it is true: sign-in is step 1 until the person is signed in. */
+export function stepLabelFor(outcome: FirstSyncOutcome): string | undefined {
+	if (outcome.kind !== "running" || !outcome.signIn) {
+		return undefined;
+	}
+	return outcome.signedIn ? "Step 2 of 2: copy your data" : "Step 1 of 2: sign in";
+}
+
 export function headlineFor(outcome: FirstSyncOutcome, name: string): string {
 	switch (outcome.kind) {
 		case "worked":

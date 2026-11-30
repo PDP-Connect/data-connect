@@ -104,8 +104,9 @@ COPY docker/neko/cdp-proxy.conf /etc/neko/supervisord/cdp-proxy.conf
 COPY docker/neko/start-chromium.sh /usr/local/bin/start-chromium.sh
 COPY docker/neko/start-neko.sh /usr/local/bin/start-neko.sh
 COPY docker/neko/cdp-proxy.py /usr/local/bin/cdp-proxy.py
+COPY docker/neko/place-window.py /usr/local/bin/place-window.py
 
-RUN chmod +x /usr/local/bin/start-chromium.sh /usr/local/bin/start-neko.sh /usr/local/bin/cdp-proxy.py \
+RUN chmod +x /usr/local/bin/start-chromium.sh /usr/local/bin/start-neko.sh /usr/local/bin/cdp-proxy.py /usr/local/bin/place-window.py \
   && sed -i 's#command=/usr/bin/neko serve --server.static "/var/www"#command=/usr/local/bin/start-neko.sh#' /etc/neko/supervisord.conf \
   && sed -i '/<applications>/a\    <application class="RemoteBrowserApp">\
       <decor>no</decor>\

@@ -2086,12 +2086,43 @@ function coverSize({
 }
 
 /**
- * A number that rises while new frames arrive; null when there is no video element to read. Frames, not
- * `currentTime`: a live video's clock keeps running after the sender freezes, but its frame count stops.
+ * Tells `onSignal` about the picture: "frame" for each frame shown, "stopped" when the video track reports it
+ * stopped receiving. Frames come from `requestVideoFrameCallback`, not `currentTime`: a live video's clock keeps
+ * running after the sender freezes, but frames stop. Returns a function that stops watching, or null when there is
+ * no video element (or no frame callback) to watch.
  */
-export function readNekoVideoPulse(): number | null {
-  const media = getPrimaryNekoMediaElement();
-  return media instanceof HTMLVideoElement ? media.getVideoPlaybackQuality().totalVideoFrames : null;
+export function watchNekoVideoFrames(onSignal: (signal: "frame" | "stopped") => void): (() => void) | null {
+  const element = getPrimaryNekoMediaElement();
+  if (element?.tagName !== "VIDEO") {
+    return null;
+  }
+  const media = element as HTMLVideoElement;
+  if (typeof media.requestVideoFrameCallback !== "function") {
+    return null;
+  }
+  let stopped = false;
+  let handle = 0;
+  const onFrame = () => {
+    if (stopped) {
+      return;
+    }
+    onSignal("frame");
+    handle = media.requestVideoFrameCallback(onFrame);
+  };
+  handle = media.requestVideoFrameCallback(onFrame);
+  const onMute = () => onSignal("stopped");
+  const stream = media.srcObject;
+  const tracks = stream && "getVideoTracks" in stream ? stream.getVideoTracks() : [];
+  for (const track of tracks) {
+    track.addEventListener("mute", onMute);
+  }
+  return () => {
+    stopped = true;
+    media.cancelVideoFrameCallback(handle);
+    for (const track of tracks) {
+      track.removeEventListener("mute", onMute);
+    }
+  };
 }
 
 export function readNekoMediaSettleSample(requested: NekoMediaSettleSample["requested"]): NekoMediaSettleSample | null {
@@ -2674,16 +2705,34 @@ export function mapNekoPointerToRemoteForAdapter(clientX: number, clientY: numbe
  * Arrow keys, F-keys). Wraps `nekoInstance.control.keyPress(keysym)`
  * (verified in @demodesk/neko bundle L23746). Returns true on success.
  */
+const SHIFT_L_KEYSYM = 0xffe1;
+
+/** One typed character as a key press, with Shift held around it when the character needs it. */
+export function typeNekoKeyForAdapter({ keysym, shift }: { keysym: number; shift: boolean }): boolean {
+  if (!shift) {
+    return dispatchNekoKeysymForAdapter(keysym);
+  }
+  const control = nekoInstance?.control;
+  if (typeof control?.keyDown !== "function" || typeof control.keyUp !== "function") {
+    return false;
+  }
+  control.keyDown(SHIFT_L_KEYSYM);
+  const pressed = dispatchNekoKeysymForAdapter(keysym);
+  control.keyUp(SHIFT_L_KEYSYM);
+  return pressed;
+}
+
 export function dispatchNekoKeysymForAdapter(keysym: number): boolean {
   const control = nekoInstance?.control;
-  if (typeof control?.keyPress === "function") {
-    control.keyPress(keysym);
-    return true;
-  }
-  // Fallback: keyDown + keyUp pair if keyPress is missing on this build.
+  // Down and up travel the same channel as every other key (the WebRTC data channel when it is open), so keys
+  // reach the remote in the order they were sent. `keyPress` goes over the websocket and can overtake them.
   if (typeof control?.keyDown === "function" && typeof control?.keyUp === "function") {
     control.keyDown(keysym);
     control.keyUp(keysym);
+    return true;
+  }
+  if (typeof control?.keyPress === "function") {
+    control.keyPress(keysym);
     return true;
   }
   return false;

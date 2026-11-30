@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus } from "../../../lib/ref-client.ts";
 import { resolveSyncCause } from "../../../lib/sync-cause.ts";
-import { type FirstSyncFacts, firstSyncOutcome, awaitsBrowserLogin, headlineFor, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, awaitsBrowserLogin, headlineFor, scheduleReadApplies, scheduleSentence, stepLabelFor } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -502,4 +502,11 @@ test("a connection waiting on its browser sign-in is told apart from one that is
   assert.equal(awaitsBrowserLogin("awaiting_browser_login"), true);
   assert.equal(awaitsBrowserLogin("first_sync_running"), false);
   assert.equal(awaitsBrowserLogin(undefined), false);
+});
+
+test("a browser sign-in still open is step 1 of 2, and step 2 is said only once the person is signed in", () => {
+  const running = status({ running: true, setup_state: "first_sync_running" });
+  assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: false })), "Step 1 of 2: sign in");
+  assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: true })), "Step 2 of 2: copy your data");
+  assert.equal(stepLabelFor(firstSyncOutcome(status({ setup_kind: "api_key", running: true, setup_state: "first_sync_running" }), "Amazon", withOrders)), undefined);
 });

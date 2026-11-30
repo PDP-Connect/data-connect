@@ -78,6 +78,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
   useCallback,
@@ -97,10 +98,10 @@ import {
   NEKO_MEDIA_LAYOUT_EVENT,
   type NekoClientConfig,
   readNekoMediaSettleSample,
-  readNekoVideoPulse,
   setNekoPresentationViewportLayout,
   setNekoRemoteCopyFallback,
   setNekoViewportLayout,
+  watchNekoVideoFrames,
 } from "./neko-client.ts";
 import { createNekoClientApi } from "./neko-client-api-shim.ts";
 import { fetchNekoClientConfigResponse, type NekoClientConfigObservation } from "./neko-client-config.ts";
@@ -142,7 +143,7 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
-import { createLiveness, observeLiveness } from "./stream-liveness.ts";
+import { FROZEN_AFTER_MS, framesGoneQuiet } from "./stream-liveness.ts";
 import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
@@ -1814,6 +1815,8 @@ function StreamStage({
   const [localSurfaceViewportInfo, setLocalSurfaceViewportInfo] = useState<StreamViewportInfo | null>(null);
   const [presentationViewportInfo, setPresentationViewportInfo] = useState<StreamViewportInfo | null>(null);
   const lastPostedViewportRef = useRef<ReturnType<typeof buildViewportPayload> | null>(null);
+  // True while the last size sent is the one the session was opened with, before the picture was measured.
+  const postedViewportIsEstimateRef = useRef(false);
   const viewportInfoRef = useRef<StreamViewportInfo | null>(null);
   const localSurfaceViewportInfoRef = useRef<StreamViewportInfo | null>(null);
   const presentationViewportInfoRef = useRef<StreamViewportInfo | null>(null);
@@ -2136,6 +2139,7 @@ function StreamStage({
           localSurfaceViewportInfoRef.current = payload.viewport;
           setLocalSurfaceViewportInfo(payload.viewport);
           lastPostedViewportRef.current = readViewerViewport(payload.viewport.width, payload.viewport.height) ?? null;
+          postedViewportIsEstimateRef.current = true;
         }
         logDebug("stream_session_attached", {
           browserSessionId: payload.browser_session_id,
@@ -2846,6 +2850,7 @@ function StreamStage({
         mobile: viewport.mobile === true,
         next: viewport,
         previous,
+        previousIsEstimate: postedViewportIsEstimateRef.current,
       });
       if (decision.action === "suppress" && decision.reason === "keyboard-resize") {
         logViewportDecision(decision.action, decision.reason);
@@ -2866,10 +2871,12 @@ function StreamStage({
       }
       return {
         onEquivalent: () => {
+          postedViewportIsEstimateRef.current = false;
           logViewportDecision("skip", "equivalent-viewport");
           logDebug("viewport.skip.equivalent", debugPayload);
         },
         post: () => {
+          postedViewportIsEstimateRef.current = false;
           keyboardResizeStateRef.current = createMobileKeyboardResizeState();
           const postedViewportInfo = viewportInfoFromPayload(viewport);
           setCanonicalViewportInfo(postedViewportInfo);
@@ -3472,12 +3479,30 @@ function StreamStage({
     setCloseConfirmArmed(false);
   }, [interactionKind, logDebug]);
 
+  // Where the sign-in card sits (changed from More) and whether the person
+  // has tapped the remote page during this step (which folds the card once).
+  const [cardAtTop, setCardAtTop] = useState(false);
+  const [tappedInteractionId, setTappedInteractionId] = useState<string | null>(null);
+  const handleRemotePageTap = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.target instanceof Element && event.target.closest("[data-pdpp-stream-ui]")) {
+        return;
+      }
+      setTappedInteractionId(interactionId);
+    },
+    [interactionId]
+  );
+
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
   const nekoLocalSurfaceViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, localSurfaceViewportInfo);
   const nekoPresentationViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, presentationViewportInfo);
 
   return (
-    <div className="relative flex h-full w-full flex-col bg-black" data-pdpp-stream-debug={debugEnabled}>
+    <div
+      className="relative flex h-full w-full flex-col bg-black"
+      data-pdpp-stream-debug={debugEnabled}
+      onPointerDownCapture={handleRemotePageTap}
+    >
       {wayBackHref ? (
         <div className="flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-[13px] text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
           <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
@@ -3570,6 +3595,8 @@ function StreamStage({
             ? handleKeyboard
             : undefined
         }
+        cardAtTop={interactionPending ? cardAtTop : null}
+        onMoveCard={() => setCardAtTop((value) => !value)}
         onPaste={
           (readyBackend === "neko" && clipboardPolicy.showMobilePasteButton) ||
           (readyBackend === "cdp" && mountedCdpViewer && cdpMobileControls.showPaste)
@@ -3590,6 +3617,8 @@ function StreamStage({
         interactionKind={interactionKind}
         interactionRequiresResponse={interactionRequiresResponse}
         message={interactionMessage}
+        atTop={cardAtTop}
+        remoteTapped={tappedInteractionId === interactionId}
         runId={runId}
       /> : null}
       {status.display === "trouble" ? <TroubleToast message={status.troubleMessage} onRetry={onRetry} /> : null}
@@ -5460,6 +5489,7 @@ function useMoreActionsDisclosure() {
 }
 
 function CornerControls({
+  cardAtTop,
   connectorName,
   keyboardAffordanceVisible,
   location,
@@ -5467,12 +5497,16 @@ function CornerControls({
   onCopy,
   onClose,
   onKeyboard,
+  onMoveCard,
   onPaste,
   status,
 }: {
+  /** Whether the sign-in card is at the top; null when there is no card to move. */
+  cardAtTop: boolean | null;
   connectorName: string;
   keyboardAffordanceVisible: boolean;
   location: LocationInfo | null;
+  onMoveCard: () => void;
   onClipboard?: () => void;
   onCopy?: () => void;
   onClose: () => void;
@@ -5481,7 +5515,7 @@ function CornerControls({
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
-  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard);
+  const hasSecondaryActions = Boolean(onClipboard || onCopy || onPaste || onKeyboard || cardAtTop !== null);
   const runAndCollapse = (action: () => void) => () => {
     action();
     setExpanded(false);
@@ -5509,6 +5543,18 @@ function CornerControls({
               <circle cx="8" cy="8" fill="currentColor" r="1.15" />
               <circle cx="12.75" cy="8" fill="currentColor" r="1.15" />
             </svg>
+          </button>
+        ) : null}
+        {expanded && cardAtTop !== null ? (
+          <button
+            aria-label={cardAtTop ? "Move the sign-in card to the bottom" : "Move the sign-in card to the top"}
+            className="pdpp-stream-control-button"
+            data-pdpp-stream-ui
+            title={cardAtTop ? "Move the sign-in card to the bottom" : "Move the sign-in card to the top"}
+            onClick={runAndCollapse(onMoveCard)}
+            type="button"
+          >
+            <ChevronIcon direction={cardAtTop ? "down" : "up"} />
           </button>
         ) : null}
         {expanded && onClipboard ? (
@@ -5716,9 +5762,12 @@ function visibleStatusLabel(state: ShownState): string {
   return "Opening";
 }
 
-const LIVENESS_POLL_MS = 1000;
-
-/** Whether the picture is really moving; checked once a second while the stream says it is live. */
+/**
+ * Whether the picture is really moving while the stream says it is live. A frozen stream sends no event, so one
+ * timeout waits for the next frame: each shown frame notes its time, and the timeout fires only when the frames
+ * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
+ * video track going quiet turns the dot to not-live at once; the next frame turns it back.
+ */
 function usePictureIsLive(streamSaysLive: boolean): boolean {
   const [live, setLive] = useState(true);
   useEffect(() => {
@@ -5726,23 +5775,53 @@ function usePictureIsLive(streamSaysLive: boolean): boolean {
       setLive(true);
       return;
     }
-    let state = createLiveness();
-    const check = () => {
-      const step = observeLiveness(state, {
-        atMs: Date.now(),
-        online: navigator.onLine,
-        pulse: readNekoVideoPulse(),
-      });
-      state = step.state;
-      setLive(step.live);
+    let lastFrameAtMs = Date.now();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unwatch: (() => void) | null = null;
+    let watchedVideo: HTMLElement | null = null;
+    const checkQuiet = () => {
+      timer = null;
+      const quiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
+      if (quiet.quiet) {
+        setLive(false);
+        return;
+      }
+      timer = setTimeout(checkQuiet, quiet.recheckInMs);
     };
-    const timer = setInterval(check, LIVENESS_POLL_MS);
-    window.addEventListener("offline", check);
-    window.addEventListener("online", check);
+    const onSignal = (signal: "frame" | "stopped") => {
+      if (signal === "stopped") {
+        setLive(false);
+        return;
+      }
+      lastFrameAtMs = Date.now();
+      setLive(true);
+      if (timer === null) {
+        timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
+      }
+    };
+    const watch = () => {
+      const video = document.querySelector<HTMLElement>(".neko-container video");
+      if (video === watchedVideo && unwatch) {
+        return;
+      }
+      unwatch?.();
+      watchedVideo = video;
+      unwatch = watchNekoVideoFrames(onSignal);
+      if (unwatch) {
+        onSignal("frame");
+      }
+    };
+    const onOffline = () => setLive(false);
+    watch();
+    window.addEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
+    window.addEventListener("offline", onOffline);
     return () => {
-      clearInterval(timer);
-      window.removeEventListener("offline", check);
-      window.removeEventListener("online", check);
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      unwatch?.();
+      window.removeEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
+      window.removeEventListener("offline", onOffline);
     };
   }, [streamSaysLive]);
   return live;
@@ -5811,6 +5890,14 @@ function CloseConfirmBubble({
 
 // ─── Interaction response dock ───────────────────────────────────────────────
 
+function ChevronIcon({ direction }: { direction: "down" | "up" }) {
+  return (
+    <svg aria-hidden fill="none" height="16" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.75" viewBox="0 0 16 16" width="16">
+      <path d={direction === "down" ? "M4 6.5l4 4 4-4" : "M4 9.5l4-4 4 4"} />
+    </svg>
+  );
+}
+
 function StreamInteractionDock({
   browserLost = false,
   connector,
@@ -5821,8 +5908,14 @@ function StreamInteractionDock({
   interactionKind,
   interactionRequiresResponse,
   message,
+  atTop,
+  remoteTapped,
   runId,
 }: {
+  /** Where the card sits; the person changes it from More. */
+  atTop: boolean;
+  /** The person has tapped inside the remote page during this step. */
+  remoteTapped: boolean;
   /** The browser cannot be reached: nothing can be typed or finished here until it is back. */
   browserLost?: boolean;
   connector: ConnectorContext | null;
@@ -5838,9 +5931,14 @@ function StreamInteractionDock({
   const router = useRouter();
   const [code, setCode] = useState("");
   const [collapsed, setCollapsed] = useState(false);
-  // Where the panel sits. At the top it stays clear of the bottom controls, so
-  // the person can read the page under it; the choice is kept while hidden.
-  const [atTop, setAtTop] = useState(false);
+  // The first tap in the remote page folds the card to one row so it stops
+  // covering the form. `remoteTapped` only goes false -> true once per step,
+  // so the card never folds or unfolds again by itself.
+  useEffect(() => {
+    if (remoteTapped && interactionKind === "manual_action") {
+      setCollapsed(true);
+    }
+  }, [interactionKind, remoteTapped]);
   const [error, setError] = useState<string | null>(previewError ?? null);
   const [isPending, startTransition] = useTransition();
 
@@ -5893,56 +5991,54 @@ function StreamInteractionDock({
   }
 
   const position = atTop ? "top" : "bottom";
-  const moveButton = (
-    <Button tone="outlined"
-      className="shrink-0"
-      onClick={() => setAtTop(!atTop)}
-      type="button"
-    >
-      {atTop ? "Move to bottom" : "Move to top"}
+  // The code step has a field to fill, so it is never folded away.
+  const canCollapse = interactionKind === "manual_action";
+  const stepLabel = interactionStepLabel(interactionKind, message);
+
+  // Folded, the card is one row: the step, Done and a chevron. Done is the same button either way.
+  const folded = collapsed && canCollapse;
+  const showDone = folded || !browserLost;
+  const doneButton = (
+    <Button tone="filled" className="shrink-0" disabled={isPending || (folded && browserLost)} type="submit">
+      {submitLabel}
     </Button>
   );
-
-  if (collapsed) {
-    return (
-      <div className="pdpp-stream-toast-zone" data-collapsed="true" data-pdpp-stream-ui data-position={position} data-slot="interaction">
-        <div className="pdpp-stream-toast-bubble flex items-center gap-1 p-1">
-          <Button tone="outlined"
-            aria-expanded="false"
-            onClick={() => setCollapsed(false)}
-            type="button"
-          >
-            Show instructions
-          </Button>
-          {moveButton}
-        </div>
-      </div>
-    );
-  }
+  const foldButton = canCollapse ? (
+    <button
+      aria-expanded={!folded}
+      aria-label={folded ? "Show instructions" : "Hide instructions"}
+      className="pdpp-stream-control-button shrink-0"
+      onClick={() => setCollapsed(!folded)}
+      type="button"
+    >
+      <ChevronIcon direction={folded ? "up" : "down"} />
+    </button>
+  ) : null;
 
   return (
-    <div className="pdpp-stream-toast-zone" data-pdpp-stream-ui data-position={position} data-slot="interaction">
+    <div
+      className="pdpp-stream-toast-zone"
+      data-collapsed={folded ? "true" : undefined}
+      data-pdpp-stream-ui
+      data-position={position}
+      data-slot="interaction"
+    >
       <form
         aria-label="Finish signing in"
         autoComplete="off"
-        className="pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left"
+        className={folded ? "pdpp-stream-toast-bubble flex flex-wrap items-center gap-2 p-2" : "pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left"}
         onSubmit={handleSubmit}
       >
-        <div className="flex items-start justify-between gap-3">
-          <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
-          <Button tone="outlined"
-            aria-expanded="true"
-            aria-label="Hide instructions"
-            className="shrink-0"
-            onClick={() => setCollapsed(true)}
-            type="button"
-          >
-            Hide instructions
-          </Button>
-        </div>
-        {browserLost ? null : <p className="pdpp-caption text-muted-foreground">{interactionStepLabel(interactionKind, message)}</p>}
-        {browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
-        <div className="flex flex-wrap gap-2">{moveButton}</div>
+        {folded ? null : (
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="pdpp-heading flex items-center gap-2">{connector ? <ConnectorMark connectorId={connector.connectorId} icon={connector.icon} name={connectorName} /> : null}Sign in to {connectorName}</h1>
+            {foldButton}
+          </div>
+        )}
+        {browserLost && !folded ? null : (
+          <p className={`pdpp-caption${folded ? " min-w-0 flex-1 truncate" : ""}`}>{stepLabel}</p>
+        )}
+        {folded || browserLost ? null : <p className="pdpp-caption text-foreground">{message}</p>}
         {interactionKind === "otp" && !browserLost ? (
           <label className="grid gap-1" htmlFor={`code-${interactionId}`}><span className="pdpp-caption">Code from {connectorName}</span><IcInput
             id={`code-${interactionId}`}
@@ -5952,21 +6048,26 @@ function StreamInteractionDock({
             value={code}
           /></label>
         ) : null}
+        {folded ? (
+          <>
+            {doneButton}
+            {foldButton}
+          </>
+        ) : showDone ? (
+          <div className="flex flex-wrap gap-2">
+            {doneButton}
+            {interactionKind === "otp" ? (
+              <Button tone="outlined" disabled={isPending} onClick={() => submitInteraction()} type="button">
+                I typed it into {connectorName} already
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {error ? (
-          <p className="pdpp-caption text-destructive" role="alert">
+          <p className="pdpp-caption basis-full text-destructive" role="alert">
             {error}
           </p>
         ) : null}
-        {browserLost ? null : <div className="flex flex-wrap gap-2">
-          <Button tone="filled" disabled={isPending} type="submit">
-            {submitLabel}
-          </Button>
-          {interactionKind === "otp" ? (
-            <Button tone="outlined" disabled={isPending} onClick={() => submitInteraction()} type="button">
-              I typed it into {connectorName} already
-            </Button>
-          ) : null}
-        </div>}
       </form>
     </div>
   );
