@@ -10,8 +10,9 @@ mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
-let manifestStatus: number | "unreachable" | null = 404;
+let manifestStatus: number | "unreachable" | "stalled" | null = 404;
 let healthStatus: number | null = null;
+let stalledIcons = Promise.resolve();
 const health: StreamHealth = {
   connectorId: "archive", streamName: "orders", sampled: 1, sampleLimit: 2000, totalRecords: 1,
   limited: false, cursorField: null, cursorRange: null, emittedAt: { min: null, max: null },
@@ -24,7 +25,7 @@ const setup = (async () => {
   const route = await import("../../../connection-route.ts");
   mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, { namedExports: {
     ...rs,
-    listConnectorManifests: async () => { if (manifestStatus === "unreachable") throw new owner.ReferenceServerUnreachableError("offline", undefined); if (manifestStatus) throw new owner.ResourceServerHttpError("/connectors", manifestStatus, "Unavailable"); return []; },
+    listConnectorManifests: async () => { if (manifestStatus === "stalled") { await stalledIcons; return []; } if (manifestStatus === "unreachable") throw new owner.ReferenceServerUnreachableError("offline", undefined); if (manifestStatus) throw new owner.ResourceServerHttpError("/connectors", manifestStatus, "Unavailable"); return []; },
     streamHealth: async () => { if (healthStatus) throw new owner.ResourceServerHttpError("/records", healthStatus, "Unavailable"); return health; },
   } });
   mock.module(new URL("../../../connection-route.ts", import.meta.url).href, { namedExports: {
@@ -48,4 +49,37 @@ test("missing records still show the bounded unavailable health state", async ()
   healthStatus = 404;
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
   assert.match(html, /What arrived is not available/);
+});
+
+test("icon-service 5xx responses keep healthy records visible", async () => {
+  const { default: Page } = await setup;
+  healthStatus = null;
+  for (const status of [500, 502, 503]) {
+    manifestStatus = status;
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+    assert.match(html, /Every checked record has Order total/);
+    assert.match(html, /Second account/);
+    assert.doesNotMatch(html, /What arrived is not available/);
+  }
+});
+
+test("a stalled icon read cannot hold a completed health report past half a second", async () => {
+  const { default: Page } = await setup;
+  healthStatus = null;
+  manifestStatus = "stalled";
+  let release!: () => void;
+  stalledIcons = new Promise<void>(resolve => { release = resolve; });
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let settled = false;
+  const pending = Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) });
+  const completed = pending.then(value => { settled = true; return value; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    mock.timers.tick(500);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, true, "decorative icons must not hold the real report open");
+    const html = renderToStaticMarkup(await completed);
+    assert.match(html, /Every checked record has Order total/);
+    assert.match(html, /Second account/);
+  } finally { release(); await completed; mock.timers.reset(); manifestStatus = null; }
 });
