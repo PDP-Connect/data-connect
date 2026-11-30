@@ -5,6 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
 import { pendingClientLine } from "../../grants/app-access-words.ts";
+import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
   DatasetSummary,
@@ -240,10 +241,13 @@ function approvalRow(
   const when = relativeWhen(approval.created_at, now);
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
+  const damaged = approval.kind === "consent" && approval.damaged === true;
   return {
     actionHref: review,
     actionLabel: "Review",
-    detail: `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
+    detail: damaged
+      ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
+      : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,

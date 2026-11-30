@@ -396,7 +396,12 @@ test("Download shows progress, then the waiting question is answered", async () 
 	});
 	assert.match(ui.text(), /500 MB of 1\.05 GB/);
 	assert.match(ui.text(), /Keep this page open/);
-	assert.ok(ui.container.querySelector("[role=progressbar]"));
+	assert.equal(
+		ui.container
+			.querySelector("[role=progressbar]")
+			?.getAttribute("aria-valuenow"),
+		"48",
+	);
 	await ui.m.React.act(async () => {
 		rig?.finishDownload();
 	});

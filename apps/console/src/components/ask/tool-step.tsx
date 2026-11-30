@@ -21,7 +21,7 @@ const realClock: StepClock = {
 };
 
 /** Whole seconds since the step began; starts over when `step` changes, and stops with `running`. */
-function useStepSeconds(step: number, running: boolean, clock: StepClock) {
+function useStepSeconds(step: number | string, running: boolean, clock: StepClock) {
 	const [seconds, setSeconds] = useState(0);
 	useEffect(() => {
 		setSeconds(0);
@@ -38,14 +38,47 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 }
 
 /**
+ * What a question is doing before its first step: opening the model (with how far the load has got) or thinking, and for how long.
+ */
+export function WorkingLine({
+	clock = realClock,
+	loadProgress,
+}: {
+	clock?: StepClock;
+	/** 0 to 1 while the model loads into memory; null once it is open. */
+	loadProgress: number | null;
+}) {
+	// Opening and thinking are different phases: the clock starts over between them.
+	const seconds = useStepSeconds(
+		loadProgress === null ? "thinking" : "opening",
+		true,
+		clock,
+	);
+	const label =
+		loadProgress === null
+			? "Thinking"
+			: Number.isFinite(loadProgress)
+				? `Opening the model · ${Math.floor(Math.min(1, Math.max(0, loadProgress)) * 100)}%`
+				: "Opening the model";
+	return (
+		<p className="text-muted-foreground text-sm" role="status">
+			{`${label} · ${seconds} s`}
+		</p>
+	);
+}
+
+/**
  * An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s".
  * Tap to see each step, and what the model wrote between them.
  */
 export function StepsView({
+	answering = false,
 	clock = realClock,
 	parts,
 	running,
 }: {
+	/** The answer's own text has started to arrive after the last step. */
+	answering?: boolean;
 	clock?: StepClock;
 	parts: readonly ExchangePart[];
 	running: boolean;
@@ -59,8 +92,10 @@ export function StepsView({
 	return (
 		<details className="my-2 text-sm" data-ask-steps="">
 			<summary className="flex min-h-11 cursor-pointer items-center text-muted-foreground">
-				{running
-					? `Looking in your records · ${count} · ${seconds} s`
+				{running && answering
+					? `Looked in your records · ${count}`
+					: running
+						? `Looking in your records · ${count} · ${seconds} s`
 					: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
 			</summary>
 			{parts.map((part, index) =>

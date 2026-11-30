@@ -402,6 +402,18 @@ test("Home source labels use shared names and preserve all sources", () => {
   );
 });
 
+test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
+  const damaged: PendingApproval = { approval_id: "a_damaged", batch: false, client_id: null, created_at: SUCCESS, damaged: true, grant_preview: { source: null, streams: [] }, kind: "consent", object: "approval" };
+  const home = buildHomeViewModel(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] }));
+  assert.equal(home.title, "2 things need you");
+  const row = home.needs.find((need) => need.id === "approval:a_damaged");
+  assert.ok(row, "the damaged request is a Needs you row");
+  assert.equal(row.href, row.actionHref);
+  assert.match(row.href, /a_damaged/);
+  assert.match(row.detail ?? "", /^This request is damaged, so it can't be allowed\. You can dismiss it\./);
+  assert.doesNotMatch(row.detail ?? "", /Asks to read/);
+});
+
 test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets its own title.
   assert.equal(buildHomeViewModel(base()).title, "Start with one data source");
