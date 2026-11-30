@@ -200,6 +200,72 @@ eachBackend(
 	},
 );
 
+const CLIENT_NO_ISSUER = `INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
+  VALUES(?, 'dynamic', 'none', '{"client_name":"app"}', '2026-01-01', '2026-01-01')`;
+
+async function inviteCheckAfter(seed: () => Promise<void>) {
+	const people = createPeopleStore();
+	const admin = await people.adoptInstallOwner("owner_local");
+	await seed();
+	const outcome = await runFirstInviteCheck(people, admin, "ada");
+	assert.ok(outcome.kind === "ok" && outcome.ownership);
+	return { outcome, ownership: outcome.ownership, people };
+}
+
+eachBackend(
+	"an app registration with no issuer that a token names is in use and keeps inviting off",
+	async () => {
+		const { ownership, people } = await inviteCheckAfter(async () => {
+			await exec(CLIENT_NO_ISSUER, ["inuse-client"]);
+			await exec(
+				`INSERT INTO oauth_refresh_tokens(refresh_token_hash, family_id, generation, client_id, subject_id, status, created_at)
+         VALUES('rt', 'family-1', 1, 'inuse-client', 'owner_local', 'active', '2026-01-01')`,
+			);
+		});
+		assert.equal(ownership.passed, false);
+		assert.equal(ownership.unowned["app registrations"], 1);
+		assert.equal(await people.readInvitingAllowedAt(), null);
+	},
+);
+
+// One scenario for every documented exception to "a row with no owner counts as
+// unowned": which ones may stand without an owner, and which may not.
+eachBackend(
+	"the documented ownerless exceptions: unanswered approvals, unanswered consents and unused registrations stand; an in-use registration does not",
+	async () => {
+		const seedPending = async () => {
+			await exec(
+				`INSERT INTO owner_device_auth(device_code, user_code, client_id, status, subject_id, created_at, expires_at)
+         VALUES('c1', 'U-1', 'pdpp_cli', 'pending', NULL, '2026-01-01', '2026-01-02')`,
+			);
+			await exec(
+				`INSERT INTO pending_consents(device_code, user_code, params_json, status, subject_id, created_at, expires_at)
+         VALUES('c2', 'U-2', '{}', 'pending', NULL, '2026-01-01', '2026-01-02')`,
+			);
+			await exec(CLIENT_NO_ISSUER, ["unused-client"]);
+		};
+		const standing = await inviteCheckAfter(seedPending);
+		assert.equal(standing.ownership.passed, true, "the three exceptions alone do not stop inviting");
+		assert.ok(await standing.people.readInvitingAllowedAt());
+	},
+);
+
+eachBackend(
+	"an unanswered device approval does not excuse the registration it names",
+	async () => {
+		const { ownership } = await inviteCheckAfter(async () => {
+			await exec(CLIENT_NO_ISSUER, ["named-client"]);
+			await exec(
+				`INSERT INTO owner_device_auth(device_code, user_code, client_id, status, subject_id, created_at, expires_at)
+         VALUES('c3', 'U-3', 'named-client', 'pending', NULL, '2026-01-01', '2026-01-02')`,
+			);
+		});
+		assert.equal(ownership.passed, false);
+		assert.equal(ownership.unowned["app registrations"], 1);
+		assert.equal(ownership.unowned["device approvals"] ?? 0, 0);
+	},
+);
+
 eachBackend(
 	"two requests with different names cannot overwrite each other: one wins, the other is told the name is fixed",
 	async () => {

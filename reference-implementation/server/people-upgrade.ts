@@ -61,9 +61,15 @@ export const ROOTS: readonly Root[] = [
 			pg: "(metadata_json::jsonb)->>'issuer_subject_id'",
 			sqlite: "json_extract(metadata_json, '$.issuer_subject_id')",
 		},
-		// A registration nobody has used has no issuer and no authority; what an app
-		// is granted is counted through its grants and tokens.
-		ownerlessOk: "1 = 1",
+		// Pre-registered clients ship with the server and never carry an issuer. A
+		// dynamic registration gets its issuer the first time anyone uses it, so
+		// one with none must be unused: a grant, token, refresh token or device
+		// approval that names it makes the missing issuer count as unowned.
+		ownerlessOk: `(registration_mode <> 'dynamic'
+      OR (NOT EXISTS (SELECT 1 FROM grants WHERE grants.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM tokens WHERE tokens.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens WHERE oauth_refresh_tokens.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM owner_device_auth WHERE owner_device_auth.client_id = oauth_clients.client_id)))`,
 		table: "oauth_clients",
 	},
 	{ live: "revoked = FALSE", noun: "tokens", subject: "subject_id", table: "tokens" },
