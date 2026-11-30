@@ -597,6 +597,7 @@ import { runHybridSearch } from "./search-hybrid.ts";
 import { triggerSearchIndexDirtySelfHeal } from "./search-index-reconcile.ts";
 import {
   computeIndexState as computeSemanticIndexState,
+  computeSearchIndexHealth,
   configureSemanticBackend,
   getSemanticBackend,
   getSemanticCapabilityIdentity,
@@ -5306,6 +5307,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     collectDeploymentReport: (req: unknown) =>
       (collectDeploymentDiagnostics as (...a: unknown[]) => unknown)(
         {
+          computeIndexHealth: () => computeSearchIndexHealth(),
           computeIndexState: () => computeSemanticIndexState(),
           getBackend: () => getSemanticBackend(),
           getBackfillProgress: () => getSemanticIndexBackfillProgress(),
