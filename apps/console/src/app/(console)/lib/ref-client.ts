@@ -2310,7 +2310,13 @@ export interface DeploymentDiagnostics {
       health?: {
         behind_sources: readonly string[];
         cause: "no_backend" | "profile_mismatch" | null;
+        // The fields below are absent on a server that predates them.
+        cause_detail?: string | null;
+        failed_groups?: number;
         kind: "ok" | "catching_up" | "behind" | "broken";
+        last_reason?: string | null;
+        last_reason_at?: string | null;
+        parked_groups?: number;
       } | null;
       backfill_progress: {
         active_jobs: number;
