@@ -7,7 +7,8 @@
 # A run that skipped its PostgreSQL tests proved less than it says, and still
 # exits 0. The runner prints one `PDPP_TEST_ACCOUNTING_EVENT <json>` line per
 # finished test (reference-implementation/scripts/run-tests.ts); a skipped test
-# carries `details.skip`, a reason string or `true`.
+# carries `details.skip`, a reason string or `true`. CI appends a completion
+# marker only after the test command and log writer have both succeeded.
 #
 # This script writes a markdown summary (totals, then each skip reason with its
 # count) to stdout, and exits 1 when any skip reason names the PostgreSQL address
@@ -49,6 +50,11 @@ fi
 address="$(jq -rs '[.[] | select(.skip != null and .skip != false) | (.skip | tostring)
                     | select(test("PDPP_TEST_POSTGRES_URL|PDPP_TEST_POSTGRES_RESTORE_URL|PDPP_TEST_PG"))]
                     | length' <<<"${events}")"
+if [[ "$(awk 'NF {last=$0} END {print last}' "${log}")" != "PDPP_TEST_ACCOUNTING_COMPLETE" ]]; then
+  echo "**PostgreSQL accounting is incomplete: the run-complete marker is missing.**"
+  exit 1
+fi
+
 if [[ "${address}" -gt 0 ]]; then
   echo "**${address} tests skipped because the PostgreSQL address was missing or rejected, so this was not a PostgreSQL run.**"
   exit 1

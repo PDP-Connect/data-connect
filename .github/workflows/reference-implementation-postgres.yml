@@ -67,8 +67,11 @@ jobs:
           run=false
           if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == design/set1-on-integration-* ]]; then
             run=true
-          elif git diff --name-only HEAD^1 HEAD | grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)'; then
-            run=true
+          else
+            changes="$(git diff --name-only HEAD^1 HEAD)"
+            if grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+              run=true
+            fi
           fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
 
@@ -136,6 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          printf '%s\n' PDPP_TEST_ACCOUNTING_COMPLETE >> "${RUNNER_TEMP}/postgres-lane.log"
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
