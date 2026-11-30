@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import {NOT_COUNTED_YET} from "@pdpp/operator-ui/lib/storage-footprint";
 import type {RefConnectorSummary} from "./ref-client.ts";
 import {sourceStreamRecordCount} from "./source-record-count.ts";
 import {resolveSyncCause} from "./sync-cause.ts";
@@ -17,7 +18,7 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
   const gaps=(Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : []).filter(gap=>typeof gap === "object" && gap !== null && "stream" in gap && gap.stream===kind);
   const cause=gaps.length>0 ? resolveSyncCause({connector_error:gaps},source.connector_display_name || "The service") : null;
   const because=cause?.known ? ` ${cause.sentence}` : "";
-  let line=knownCount === null ? "Not counted yet" : "None yet";
+  let line=knownCount === null ? NOT_COUNTED_YET : "None yet";
   if (knownCount !== null && knownCount>0) { line=`${recordCountLabel(knownCount)}${missing ? ` so far. Some are not copied.${because}` : ""}`; }
   else if(missing) { line=`Not copied.${because}`; }
   return {count:knownCount,line,missing};
