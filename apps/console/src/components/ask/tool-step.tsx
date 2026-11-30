@@ -38,6 +38,29 @@ function useStepSeconds(step: number, running: boolean, clock: StepClock) {
 }
 
 /**
+ * What a question is doing before its first step: opening the model (with how far the load has got) or thinking, and for how long.
+ */
+export function WorkingLine({
+	clock = realClock,
+	loadProgress,
+}: {
+	clock?: StepClock;
+	/** 0 to 1 while the model loads into memory; null once it is open. */
+	loadProgress: number | null;
+}) {
+	const seconds = useStepSeconds(0, true, clock);
+	const label =
+		loadProgress === null
+			? "Thinking"
+			: `Opening the model · ${Math.floor(loadProgress * 100)}%`;
+	return (
+		<p className="text-muted-foreground text-sm" role="status">
+			{`${label} · ${seconds} s`}
+		</p>
+	);
+}
+
+/**
  * An answer's steps as one line, "Looked in your records · 7 steps · 0.4 s".
  * Tap to see each step, and what the model wrote between them.
  */
