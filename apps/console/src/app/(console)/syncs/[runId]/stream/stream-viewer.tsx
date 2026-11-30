@@ -78,7 +78,6 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Fragment,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SyntheticEvent,
@@ -4856,18 +4855,16 @@ function SurfaceNotice({
         <p className="font-medium text-foreground">{title}</p>
         {detail ? <p className="mt-2">{detail}</p> : null}
         {screenReaderNote ? <p className="sr-only">{screenReaderNote}</p> : null}
-        <div className="mt-4">
-          {actions.map((action, index) => (
-            <Fragment key={action.label}>
-              {index > 0 ? " " : null}
-              <button
-                className="rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
-                onClick={action.onClick}
-                type="button"
-              >
-                {action.label}
-              </button>
-            </Fragment>
+        <div className="pdpp-stream-notice-actions mt-4">
+          {actions.map((action) => (
+            <button
+              className="rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground text-xs hover:bg-muted"
+              key={action.label}
+              onClick={action.onClick}
+              type="button"
+            >
+              {action.label}
+            </button>
           ))}
         </div>
       </div>

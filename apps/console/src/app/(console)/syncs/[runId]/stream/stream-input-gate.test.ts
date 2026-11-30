@@ -105,3 +105,19 @@ test("the veil says what is happening, offers Try again and Stop, and adds no ti
 test("the dialog does not move focus onto the back link when it opens, but keyboard users still land inside it", () => {
   assert.match(viewer, /initialFocus=\{\(openType\) => openType === "keyboard"\}/);
 });
+
+test("the strip beside the picture takes the page background once the first frame is up, and stays dark while loading", () => {
+  const css = readFileSync(fileURLToPath(new URL("./stream.css", import.meta.url)), "utf8");
+  assert.match(
+    css,
+    /\.pdpp-stream-frame:not\(\[data-pdpp-stream-loading\]\) \[data-pdpp-neko-client\] \{\s*--pdpp-stream-video-matte: var\(--background\);/
+  );
+  assert.match(viewer, /data-pdpp-stream-loading=\{showLoadingOverlay \|\| undefined\}/);
+});
+
+test("the veil's buttons are spaced by the container, not by a text space", () => {
+  const notice = viewer.slice(viewer.indexOf("function SurfaceNotice"), viewer.indexOf("function BrowserSurface"));
+  assert.match(notice, /pdpp-stream-notice-actions/);
+  const css = readFileSync(fileURLToPath(new URL("./stream.css", import.meta.url)), "utf8");
+  assert.match(css, /\.pdpp-stream-notice-actions \{\s*display: flex;\s*justify-content: center;\s*gap: 0\.5rem;/);
+});
