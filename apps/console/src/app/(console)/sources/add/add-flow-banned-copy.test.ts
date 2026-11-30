@@ -30,7 +30,7 @@ const lifecycles = {
   ynab: notInstalled("ynab"),
 };
 
-const model = buildAddSourceList({
+const model = buildAddSourceList({ existingAccountsUnavailable: false,
   catalog: ALL_ENTRIES,
   catalogTransientlyUnavailable: false,
   existingConnectionIds: { amazon: ["cin_a"] },
