@@ -163,11 +163,13 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
     },
     async expireDue(now, limit) {
       const nowIso = iso(now);
+      // A negative LIMIT means "no limit" in SQLite; a bound that is not a whole count marks nothing.
+      const bound = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
       if (isPostgresStorageBackend()) {
         const result = await postgresQuery(
           `UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, $1)
-          WHERE id IN (SELECT id FROM consent_challenges WHERE status = 'pending' AND expires_at <= $1 LIMIT $2)`,
-          [nowIso, limit]
+          WHERE status = 'pending' AND id IN (SELECT id FROM consent_challenges WHERE status = 'pending' AND expires_at <= $1 LIMIT $2)`,
+          [nowIso, bound]
         );
         return result.rowCount ?? 0;
       }
@@ -176,7 +178,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           getDb()
             .prepare(`UPDATE consent_challenges SET status = 'expired', decided_at = COALESCE(decided_at, ?)
           WHERE id IN (SELECT id FROM consent_challenges WHERE status = 'pending' AND expires_at <= ? LIMIT ?)`)
-            .run(nowIso, nowIso, limit).changes
+            .run(nowIso, nowIso, bound).changes
       );
     },
     async readPending(id, ownerSubjectId, now = Date.now()) {

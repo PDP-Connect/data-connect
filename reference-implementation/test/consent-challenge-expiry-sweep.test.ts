@@ -48,9 +48,11 @@ async function assertSweepExpiresAbandonedSignIns(): Promise<void> {
     await store.create(challenge(id, NOW - 1000));
   }
   await store.create(challenge("still_open", NOW + 60_000));
+  await store.create(challenge("due_exactly_now", NOW));
   await store.create(challenge("approved_then_lapsed", NOW - 1000));
   await store.consume("approved_then_lapsed", "owner_local", "accepted", "sha256:d", NOW - 2000);
 
+  assert.equal(await store.expireDue(NOW, -1), 0, "a negative limit marks nothing instead of everything");
   assert.equal(await store.expireDue(NOW, 2), 2, "a round marks at most its limit");
   const afterOne = await statuses();
   assert.equal(Object.values(afterOne).filter((status) => status === "expired").length, 2);
@@ -65,6 +67,7 @@ async function assertSweepExpiresAbandonedSignIns(): Promise<void> {
 
   assert.deepEqual(await statuses(), {
     approved_then_lapsed: "accepted",
+    due_exactly_now: "expired",
     old_1: "expired",
     old_2: "expired",
     old_3: "expired",

@@ -88,6 +88,14 @@ export function redirectHost(redirectUris: unknown): string | null {
   }
 }
 
+/** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
+export function isLoopbackHost(host: string | null): boolean {
+  if (host === null) {
+    return false;
+  }
+  return host === "localhost" || host === "localhost." || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
 export function jsonObject(value: unknown): Record<string, unknown> {
   if (typeof value === "string") {
     try {
@@ -194,7 +202,7 @@ export function projectAppAccess(
         client_name: registeredName || storedName || clientHost?.replace(LEADING_WWW, "") || "",
         client_name_source: nameSource,
         return_host: host,
-        returns_to_this_computer: host !== null && ["localhost", "127.0.0.1", "::1"].includes(host),
+        returns_to_this_computer: isLoopbackHost(host),
         // Unregistered HTTPS identities passed CIMD resolution before issuance:
         // exact-URL HTTPS fetch (no redirects), or issuer-owned same-origin storage.
         domain_control_verified: clientHost !== null,

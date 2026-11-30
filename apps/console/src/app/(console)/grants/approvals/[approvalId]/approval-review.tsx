@@ -281,6 +281,7 @@ export function ApprovalReview({
   detail,
   error,
   client,
+  clientUnreadable = false,
   connectorIcons = {},
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -290,6 +291,8 @@ export function ApprovalReview({
   error?: string;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
+  /** True when the approvals list could not be read, as opposed to the request not being on it. */
+  clientUnreadable?: boolean;
   connectorIcons?: ConnectorIconMap;
 }) {
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
@@ -313,9 +316,18 @@ export function ApprovalReview({
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
   const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
-  const askingLine = client
-    ? pendingClientLine(client)
-    : [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
+  // The request's own client id decides "verified" here, as on the consent page; a domain the list
+  // projection claims for a client id that is not an https address is not shown as verified.
+  const checkedClient = client && verified === false ? { ...client, verified_domain: null } : client;
+  const askingLine = checkedClient
+    ? pendingClientLine(checkedClient)
+    : [
+        site ? new URL(site).host : "",
+        verified === false ? "Not verified." : "",
+        clientUnreadable ? "Could not check who is asking." : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
   const howLong = artifact
     ? artifact.expires_at
       ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>

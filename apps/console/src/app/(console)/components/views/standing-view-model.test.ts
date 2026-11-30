@@ -626,6 +626,15 @@ test("a waiting request from an app that gave no name says who it is, and Review
   assert.equal(byId("a7")?.who, null, "an app that gave a name needs no identity line");
 });
 
+test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
+  const long = { ...approval("a6", "cli_long", "2026-11-24T11:57:00Z"), client: { display_name: "A".repeat(500), registered_at: null, return_host: null, verified_domain: null } };
+  const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
+  const rows = buildHomeViewModel(base({ approvals: [long, blank] })).needs;
+  const name = (id: string) => rows.find((need) => need.id === `approval:${id}`)?.name ?? "";
+  assert.ok(name("a6").length <= 60 && name("a6").endsWith("…"), `shortened: ${name("a6").length}`);
+  assert.equal(name("a5"), "An app that gave no name");
+});
+
 test("the needs-you box holds exactly the rows whose status says needs you", () => {
   const sources = [
     statusSource(2, "Setup shell"),
