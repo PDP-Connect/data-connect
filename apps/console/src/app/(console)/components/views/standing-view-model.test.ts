@@ -1179,3 +1179,27 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
     );
   }
 });
+
+test("pending Home records use available sizing counts without changing displayed facts", () => {
+  for (const count of [0, 1, 3, 8, 20]) {
+    const data = buildHomeViewModel(base({ summary: null, sourcePage: { kind: "ok", hasMore: false, sources: [statusSource(19, "Steam", { total_records: count, total_records_state: "known", stream_records: [] })] } }));
+    assert.equal(data.recordPlaceholderRows, Math.min(8, count));
+  }
+  const unknown = statusSource(19, "Steam", { total_records: 0, total_records_state: "unknown", stream_records: [] });
+  const sourcePage = { kind: "ok" as const, hasMore: false, sources: [unknown] };
+  assert.equal(buildHomeViewModel(base({ sourcePage, summary: null })).recordPlaceholderRows, 8);
+  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 3, projection: { state: "fresh" } } })).recordPlaceholderRows, 3);
+  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "stale" } } })).recordPlaceholderRows, 8);
+  assert.equal(buildHomeViewModel(base({ sourcePage, summary: { ...SUMMARY, record_count: 0, projection: { state: "refreshing" } } })).recordPlaceholderRows, 8);
+  const three = { ...sourcePage, sources: [statusSource(19, "Steam", { total_records: 3, total_records_state: "known" })] };
+  assert.equal(buildHomeViewModel(base({ sourcePage: three, summary: { ...SUMMARY, record_count: 0, projection: { state: "fresh" } } })).recordPlaceholderRows, 0);
+});
+
+test("stale summary and unobserved source counts are sizing hints only", () => {
+  const sourcePage = { kind: "ok" as const, hasMore: false, sources: [statusSource(19, "Steam", { total_records: 3, total_records_state: "unobserved", stream_records: [] })] };
+  for (const summary of [null, { ...SUMMARY, record_count: 3, projection: { state: "stale" as const } }, { ...SUMMARY, record_count: 0, projection: { state: "stale" as const } }]) {
+    const data = buildHomeViewModel(base({ sourcePage, summary }));
+    assert.equal(data.recordPlaceholderRows, 3);
+    assert.equal(data.recordCount, null, "a sizing hint never becomes a displayed record total");
+  }
+});

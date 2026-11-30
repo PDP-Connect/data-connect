@@ -12,6 +12,8 @@ let gate = Promise.resolve();
 let timelineCalls = 0;
 let presentations = 0;
 let timelineFails = false;
+let timelineEmpty = false;
+let placeholderRows = 8;
 const list = () => ({ data: [], has_more: false });
 mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { liveDashboardDataSource: {
   getDatasetSummary: async () => { if (blocked === "summary") await gate; return null; },
@@ -20,7 +22,7 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
     timelineCalls++; assert.equal(options.limit, 8);
     if (blocked === "records") await gate;
     if (timelineFails) throw new Error("timeline unavailable");
-    return { data: [{ record_id: "record-1" }], has_more: false };
+    return { data: timelineEmpty ? [] : [{ record_id: "record-1" }], has_more: false };
   },
 } } });
 mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listOwnerIssuedClients: async () => list() } });
@@ -30,14 +32,13 @@ mock.module(new URL("./components/connector-summary-page.tsx", import.meta.url).
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/server-day.ts", import.meta.url).href, { exports: { readPersonOffset: async () => 0 } });
 mock.module(new URL("./lib/owner-token.ts", import.meta.url).href, { exports: { getReferencePublicOrigin: async () => "https://console.example" } });
-mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, dataSourceError: false, appError: false, summaryError: false }) } });
+mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url).href, { exports: { buildHomeViewModel: () => ({ firstRun: false, noSources: false, activeTokenCount: 1, recordPlaceholderRows: placeholderRows, dataSourceError: false, appError: false, summaryError: false }) } });
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
-  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return [{ recordId: "record-1" }]; },
+  presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return _rows.length ? [{ recordId: "record-1", connectorId: "steam", connectionId: "account-1", stream: "owned_games", displayAt: "2026-11-29T12:00:00Z", emittedAt: "2026-11-29T12:00:00Z", displayIsSemantic: false, feedRole: "row" }] : []; },
 } });
 mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
-mock.module(new URL("./components/views/new-records.tsx", import.meta.url).href, { exports: { NewRecords: ({ entries, failed }: { entries: unknown[]; failed: boolean }) => React.createElement("div", { "data-records": entries.length, "data-failed": failed }) } });
 async function recordsHtml(result: any) {
   const slot = result.props.children.props.recordsSlot;
   if (!slot) return renderToStaticMarkup(result);
@@ -61,7 +62,7 @@ for (const delayed of ["summary", "sources"]) {
     const html = await recordsHtml(result);
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 1);
-    assert.match(html, /data-records="1"/);
+    assert.match(html, /href="\/sources\/account-1\/owned_games\/record-1"/);
   });
 }
 test("fictional Home demos never read live newest records", async () => {
@@ -82,7 +83,8 @@ test("a failed newest-records read keeps the existing unavailable result", async
     const html = await recordsHtml(await Page({ searchParams: Promise.resolve({}) }));
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 0);
-    assert.match(html, /data-failed="true"/);
+    assert.match(html, /This could not be loaded\./);
+    assert.match(html, /Try again/);
   } finally { timelineFails = false; }
 });
 
@@ -101,5 +103,33 @@ test("Home returns its standing sections while newest records remain pending", a
     assert.ok(standing.props.recordsSlot, "the timeline has its own render boundary");
     assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /aria-busy="true"/);
     assert.equal(presentations, 0);
+    assert.equal(standing.props.recordsSlot.props.children.props.fallback.props.className, "rr-home-records__pending");
   } finally { release(); await pending; blocked = ""; }
 });
+
+test("an empty newest-records read renders the real empty copy", async () => {
+  const { default: Page } = await page;
+  blocked = ""; timelineFails = false; timelineEmpty = true;
+  try {
+    const html = await recordsHtml(await Page({ searchParams: Promise.resolve({}) }));
+    assert.match(html, /Your newest records will appear here\./);
+    assert.doesNotMatch(html, /This could not be loaded/);
+  } finally { timelineEmpty = false; }
+});
+
+for (const count of [0, 3]) {
+  test(`pending Home uses ${count} known rows without waiting for records`, async () => {
+    const { default: Page } = await page;
+    placeholderRows = count; blocked = "records"; timelineFails = false;
+    let release!: () => void;
+    gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const result = await Page({ searchParams: Promise.resolve({}) });
+      const fallback = result.props.children.props.recordsSlot.props.children.props.fallback;
+      if (count === 0) {
+        assert.equal(fallback.props.className, undefined);
+        assert.match(renderToStaticMarkup(fallback), /Your newest records will appear here\./);
+      } else assert.equal(fallback.props.style["--home-record-rows"], 3);
+    } finally { release(); placeholderRows = 8; blocked = ""; }
+  });
+}

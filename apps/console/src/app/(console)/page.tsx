@@ -1,4 +1,4 @@
-import { Suspense } from "react";
+import { Suspense, type CSSProperties } from "react";
 import { NewRecords } from "./components/views/new-records.tsx";
 import { RowGroup } from "./components/row.tsx";
 import "./home-records.css";
@@ -207,7 +207,13 @@ export default async function DashboardPage({
   });
   const recordsSlot = demo ? undefined : (
     <div className="rr-g-group rr-home-records">
-      <Suspense fallback={<div aria-busy="true"><RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup></div>}>
+      <Suspense fallback={
+        <div aria-busy="true" className={data.recordPlaceholderRows > 0 ? "rr-home-records__pending" : undefined} style={{ "--home-record-rows": data.recordPlaceholderRows } as CSSProperties}>
+          {data.recordPlaceholderRows === 0
+            ? <NewRecords entries={[]} failed={false} now={inputs.now.getTime()} timezoneOffset={-offset} />
+            : <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}><span /></RowGroup>}
+        </div>
+      }>
         <HomeRecentRecords timeline={timeline} sources={inputs.sourcePage.sources} now={inputs.now.getTime()} timezoneOffset={-offset} />
       </Suspense>
     </div>
