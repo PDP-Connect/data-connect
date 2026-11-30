@@ -138,12 +138,13 @@ jobs:
           PDPP_TEST_FILE_TIMEOUT_MS: "300000"
         run: |
           set -euo pipefail
+          rm -f "${RUNNER_TEMP}/postgres-lane.success"
           npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
-          printf '%s\n' PDPP_TEST_ACCOUNTING_COMPLETE >> "${RUNNER_TEMP}/postgres-lane.log"
+          printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
 
       # Runs even when the tests failed, so the skip table is always in the
       # summary. Fails the job when a test skipped for want of the PostgreSQL
       # address, which an exit-0 run does not show.
       - name: Report skipped tests
         if: always()
-        run: bash scripts/ci/postgres-skip-gate.sh "${RUNNER_TEMP}/postgres-lane.log" >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/ci/postgres-skip-gate.sh "${RUNNER_TEMP}/postgres-lane.log" "${RUNNER_TEMP}/postgres-lane.success" >> "$GITHUB_STEP_SUMMARY"
