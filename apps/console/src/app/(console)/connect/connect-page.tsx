@@ -50,7 +50,16 @@ export function ConnectView({
     );
   // Names are display metadata supplied by the client, not proof of identity. Exact names only; never guess from a hostname.
   const matching = apps.filter((app) => app.name.toLowerCase() === assistant.name.toLowerCase());
-  const connectedApps = matching.filter((app) => app.state === "reading");
+  const readingApps = matching.filter((app) => app.state === "reading");
+  const connectedApps = readingApps.filter((app) => app.verified);
+  const grantRows = readingApps.map((app) => (
+    <Row
+      key={app.hrefId}
+      name="What it can read"
+      second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
+      href={`/grants/${encodeURIComponent(app.hrefId)}`}
+    />
+  ));
   const pending = matching.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
@@ -84,14 +93,7 @@ export function ConnectView({
           </RowGroup>
         ) : null}
         <RowGroup label={assistant.name}>
-          {connectedApps.map((app) => (
-            <Row
-              key={app.hrefId}
-              name="What it can read"
-              second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
-              href={`/grants/${encodeURIComponent(app.hrefId)}`}
-            />
-          ))}
+          {grantRows}
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         </RowGroup>
         {pendingRows}
@@ -150,6 +152,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
+      {readingApps.length ? <RowGroup label={`App grants named ${assistant.name}`}>{grantRows}</RowGroup> : null}
     </TaskPage>
   );
 }

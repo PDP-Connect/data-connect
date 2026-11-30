@@ -28,7 +28,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
   }
   const assistant = selectedAssistant(appId);
   const connected = initial.apps.some(
-    (app) => app.state === "reading" && app.name.toLowerCase() === assistant?.name.toLowerCase()
+    (app) => app.state === "reading" && app.verified && app.name.toLowerCase() === assistant?.name.toLowerCase()
   );
   useEffect(() => {
     if (!(appId && selectedAssistant(appId)) || connected || practice) {
@@ -40,7 +40,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       onStatus: (status) => {
         const apps = connectionApps(status, initial.sourceNames);
         setModel({ ...initial, apps, moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(apps, initial.heldSources) });
-        return !apps.some((app) => app.state === "reading");
+        return !apps.some((app) => app.state === "reading" && app.verified);
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),
     });

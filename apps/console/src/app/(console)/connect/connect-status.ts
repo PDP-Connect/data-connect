@@ -35,7 +35,7 @@ export function connectionApps(status: ConnectStatus, sourceNames: Record<string
 }
 
 export function connectedRecordKinds(apps: AppAccess[], sources: ConnectSource[]): string[] {
-  const app = apps.find((item) => item.state === "reading");
+  const app = apps.find((item) => item.state === "reading" && item.verified);
   const heldKinds = new Set<string>();
   if (!app) {
     return [];

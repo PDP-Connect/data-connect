@@ -48,7 +48,7 @@ const connected: ConnectStatus = {
       client_name: "ChatGPT",
       return_host: "chatgpt.com",
       returns_to_this_computer: false,
-      domain_control_verified: false,
+      domain_control_verified: true,
       reads_last_7_days: 0,
       sources: [
         {
@@ -69,7 +69,7 @@ const connected: ConnectStatus = {
   ],
 };
 
-test("a waiting assistant shows its approval and matching app grant without a page refresh", async (t) => {
+test("a waiting assistant shows its approval and verified matching app grant without a page refresh", async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://public.example/connect?app=chatgpt",
@@ -126,7 +126,7 @@ test("a waiting assistant shows its approval and matching app grant without a pa
   }
 });
 
-test("the chooser and an assistant with a matching grant never poll", async (t) => {
+test("the chooser and an assistant with a verified matching grant never poll", async (t) => {
   const { RefreshConnect } = await component;
   const { connectionApps } = await import("./connect-status.ts");
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -174,4 +174,37 @@ test("the chooser and an assistant with a matching grant never poll", async (t) 
     t.mock.timers.reset();
     dom.window.close();
   }
+});
+
+test("an unverified same-name grant keeps setup polling until verified access arrives", async (t) => {
+  const { RefreshConnect } = await component;
+  const { connectionApps } = await import("./connect-status.ts");
+  const unverified = { ...connected, access: connected.access.map(app => ({ ...app, domain_control_verified: false })) };
+  const verified = { ...connected, access: connected.access.map(app => ({ ...app, domain_control_verified: true })) };
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt", pretendToBeVisual: true });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const answers = [unverified, verified];
+  const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(answers.shift())));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
+  try {
+    await act(async () => root.render(React.createElement(RefreshConnect, { initial: { ...initial, apps: connectionApps(unverified) }, appId: "chatgpt" })));
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.match(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
+    await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
+    await act(async () => { t.mock.timers.tick(60_000); await Promise.resolve(); });
+    assert.equal(fetch.mock.callCount(), 2);
+  } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
+});
+
+test("only a verified reading grant supplies connected-app starter questions", async () => {
+  const { connectionApps, connectedRecordKinds } = await import("./connect-status.ts");
+  const sources = [{ connection_id: "account", connector_id: "spotify", stream_records: [{ stream: "saved_tracks", record_count: 1, last_updated: null }] }];
+  const unverified = { ...connected, access: connected.access.map(app => ({ ...app, domain_control_verified: false })) };
+  assert.deepEqual(connectedRecordKinds(connectionApps(unverified), sources), []);
+  const verified = { ...connected, access: connected.access.map(app => ({ ...app, domain_control_verified: true })) };
+  assert.deepEqual(connectedRecordKinds(connectionApps(verified), sources), ["saved_tracks"]);
 });

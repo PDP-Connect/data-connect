@@ -123,3 +123,13 @@ test("same-name grants do not prove the selected assistant is connected", () => 
     assert.ok(html.includes(app.place));
   }
 });
+
+test("an unrelated unverified same-name grant leaves the assistant setup entry point visible", () => {
+  const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
+  const app = { ...base, name: "ChatGPT", hrefId: "unrelated-grant", place: "unrelated.example", verified: false };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] });
+  assert.match(html, /Add DataConnect in ChatGPT/);
+  assert.match(html, /aria-label="Server address"/);
+  assert.doesNotMatch(html, /Ask it something only your data can answer/);
+  assert.match(html, /href="\/grants\/unrelated-grant"/);
+});
