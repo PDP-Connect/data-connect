@@ -6,7 +6,7 @@ import { rethrowControlFlow } from "../lib/control-flow.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getReferencePublicOrigin } from "../lib/owner-token.ts";
 import { selectedAssistant } from "./assistants.ts";
-import { type ConnectSource, connectedRecordKinds, connectionApps } from "./connect-status.ts";
+import { approvedFromWait, type ConnectSource, connectedRecordKinds, connectionApps, waitedClientIds } from "./connect-status.ts";
 import { loadAppsForConnect } from "./load-connect-status.ts";
 
 export interface ConnectModel {
@@ -17,6 +17,8 @@ export interface ConnectModel {
   origin: string;
   readFailed: boolean;
   sourceNames: Record<string, string>;
+  /** Client ids of requests this page has seen waiting. */
+  waited: string[];
 }
 
 export async function loadConnect(demo?: string, appId?: string): Promise<ConnectModel> {
@@ -27,7 +29,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
   } else {
     origin = await getReferencePublicOrigin();
   }
-  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], sourceNames: {}, heldSources: [] };
+  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], sourceNames: {}, heldSources: [], waited: [] };
   const assistant = selectedAssistant(appId);
   if (!assistant) {
     return empty;
@@ -49,14 +51,16 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
       connector_id,
       stream_records,
     }));
+    const waited = waitedClientIds([], apps);
     return {
       origin,
       apps,
+      waited,
       moreApprovals: status.moreApprovals,
       sourceNames,
       heldSources,
       readFailed: false,
-      heldKinds: connectedRecordKinds(apps, heldSources),
+      heldKinds: connectedRecordKinds(approvedFromWait(apps, waited), heldSources),
     };
   } catch (error) {
     rethrowControlFlow(error);
