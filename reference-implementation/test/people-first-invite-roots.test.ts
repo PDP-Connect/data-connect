@@ -267,6 +267,24 @@ eachBackend(
 );
 
 eachBackend(
+	"a pending consent that names a registration only inside its request keeps that registration counted as in use",
+	async () => {
+		const { ownership } = await inviteCheckAfter(async () => {
+			await exec(CLIENT_NO_ISSUER, ["consent-client"]);
+			const params = isPostgresStorageBackend() ? "?::jsonb" : "?";
+			await exec(
+				`INSERT INTO pending_consents(device_code, user_code, params_json, status, subject_id, created_at, expires_at)
+         VALUES('c4', 'U-4', ${params}, 'pending', NULL, '2026-01-01', '2026-01-02')`,
+				[JSON.stringify({ client: { client_id: "consent-client" } })],
+			);
+		});
+		assert.equal(ownership.passed, false);
+		assert.equal(ownership.unowned["app registrations"], 1);
+		assert.equal(ownership.unowned["pending consents"] ?? 0, 0);
+	},
+);
+
+eachBackend(
 	"two requests with different names cannot overwrite each other: one wins, the other is told the name is fixed",
 	async () => {
 		const people = createPeopleStore();

@@ -46,7 +46,22 @@ interface Root {
 	 * with no subject that this condition does not cover counts as unowned:
 	 * the check fails closed on NULL.
 	 */
-	readonly ownerlessOk?: string;
+	readonly ownerlessOk?: string | { readonly pg: string; readonly sqlite: string };
+}
+
+/** The app a pending consent names; it is kept inside the request JSON, not in a column. */
+const PENDING_CONSENT_CLIENT = {
+	pg: "(params_json::jsonb)->'client'->>'client_id'",
+	sqlite: "json_extract(params_json, '$.client.client_id')",
+} as const;
+
+function registrationUnused(pendingConsentClient: string): string {
+	return `(registration_mode <> 'dynamic'
+      OR (NOT EXISTS (SELECT 1 FROM grants WHERE grants.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM tokens WHERE tokens.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens WHERE oauth_refresh_tokens.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM owner_device_auth WHERE owner_device_auth.client_id = oauth_clients.client_id)
+      AND NOT EXISTS (SELECT 1 FROM pending_consents WHERE ${pendingConsentClient} = oauth_clients.client_id)))`;
 }
 
 export const ROOTS: readonly Root[] = [
@@ -63,13 +78,13 @@ export const ROOTS: readonly Root[] = [
 		},
 		// Pre-registered clients ship with the server and never carry an issuer. A
 		// dynamic registration gets its issuer the first time anyone uses it, so
-		// one with none must be unused: a grant, token, refresh token or device
-		// approval that names it makes the missing issuer count as unowned.
-		ownerlessOk: `(registration_mode <> 'dynamic'
-      OR (NOT EXISTS (SELECT 1 FROM grants WHERE grants.client_id = oauth_clients.client_id)
-      AND NOT EXISTS (SELECT 1 FROM tokens WHERE tokens.client_id = oauth_clients.client_id)
-      AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens WHERE oauth_refresh_tokens.client_id = oauth_clients.client_id)
-      AND NOT EXISTS (SELECT 1 FROM owner_device_auth WHERE owner_device_auth.client_id = oauth_clients.client_id)))`,
+		// one with none must be unused: a grant, token, refresh token, device
+		// approval or pending consent that names it makes the missing issuer count as
+		// unowned.
+		ownerlessOk: {
+			pg: registrationUnused(PENDING_CONSENT_CLIENT.pg),
+			sqlite: registrationUnused(PENDING_CONSENT_CLIENT.sqlite),
+		},
 		table: "oauth_clients",
 	},
 	{ live: "revoked = FALSE", noun: "tokens", subject: "subject_id", table: "tokens" },
@@ -157,9 +172,15 @@ function subjectExpression(root: Root): string {
 
 function rootCount(root: Root, owned: boolean): string {
 	const subject = subjectExpression(root);
+	const ownerlessOk =
+		typeof root.ownerlessOk === "object"
+			? isPostgresStorageBackend()
+				? root.ownerlessOk.pg
+				: root.ownerlessOk.sqlite
+			: root.ownerlessOk;
 	const who = owned
 		? `${subject} = ?`
-		: `((${subject} IS NULL AND NOT (${root.ownerlessOk ?? "1 = 0"})) OR ${subject} <> ?)`;
+		: `((${subject} IS NULL AND NOT (${ownerlessOk ?? "1 = 0"})) OR ${subject} <> ?)`;
 	const what = root.distinct ? `COUNT(DISTINCT ${root.distinct})` : "COUNT(*)";
 	return `SELECT ${what} AS n FROM ${root.table} WHERE ${who}${root.live ? ` AND ${root.live}` : ""}`;
 }
