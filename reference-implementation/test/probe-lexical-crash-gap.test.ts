@@ -264,6 +264,54 @@ test("SQLite: retry after a later-page failure preserves completed lexical rows"
   }
 });
 
+test("SQLite reconcile rejects duplicate lexical pairs that hide a missing canonical pair", async () => {
+  initDb(":memory:");
+  const connectorInstanceId = "cin_crash_gap_lex_duplicate_identity";
+  try {
+    await registerConnector(baseManifest);
+    await ingestRecord(target(connectorInstanceId), record("items", "A", "value A"));
+    await ingestRecord(target(connectorInstanceId), record("items", "B", "value B"));
+    await lexicalIndexBackfillForManifest({
+      manifest: { ...baseManifest, storage_binding: { connector_instance_id: connectorInstanceId } },
+    });
+    const indexed = getDb()
+      .prepare(
+        "SELECT rowid, record_key, field, text FROM lexical_search_index WHERE connector_instance_id = ? AND stream = ? ORDER BY rowid"
+      )
+      .all(connectorInstanceId, "items") as { rowid: number; record_key: string; field: string; text: string }[];
+    assert.equal(indexed.length, 2);
+    getDb().prepare("DELETE FROM lexical_search_index WHERE rowid = ?").run(indexed[1]?.rowid);
+    getDb()
+      .prepare(
+        "INSERT INTO lexical_search_index(connector_id, connector_instance_id, stream, record_key, field, text) VALUES(?, ?, ?, ?, ?, ?)"
+      )
+      .run("crash-gap-lex", connectorInstanceId, "items", "A", "subject", "value A");
+    markSearchIndexDirtySqlite(
+      { connectorId: "crash-gap-lex", connectorInstanceId, stream: "items" },
+      new Date().toISOString()
+    );
+    getDb()
+      .prepare(
+        "UPDATE search_index_dirty SET attempts = 0, next_attempt_at = NULL WHERE connector_instance_id = ? AND stream = ?"
+      )
+      .run(connectorInstanceId, "items");
+
+    const round = await runSearchIndexDirtyReconcileRound();
+    const actual = getDb()
+      .prepare(
+        "SELECT record_key, field, text FROM lexical_search_index WHERE connector_instance_id = ? AND stream = ? ORDER BY record_key, field"
+      )
+      .all(connectorInstanceId, "items");
+    assert.deepEqual(actual, [
+      { field: "subject", record_key: "A", text: "value A" },
+      { field: "subject", record_key: "B", text: "value B" },
+    ]);
+    assert.equal(round.succeeded, 1);
+  } finally {
+    closeDb();
+  }
+});
+
 test("SQLite reconcile removes duplicate candidates beyond one bounded lookup page", async () => {
   initDb(":memory:");
   const connectorInstanceId = "cin_crash_gap_lex_many_duplicates";

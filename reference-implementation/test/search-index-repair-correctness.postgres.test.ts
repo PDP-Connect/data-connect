@@ -141,7 +141,7 @@ if (POSTGRES_URL) {
     );
   });
 
-  test("B1: a deleted record, an undeclared field and orphan rows are repaired from canonical content; equal counts are left to the saved position", async () => {
+  test("B1: same-count wrong value, wrong key, removed field and deleted record are repaired from canonical content", async () => {
     const connectorId = "repair-b1";
     const instance = "cin_repair_b1";
     await seed(connectorId, instance, { k4: { body: "", subject: null } });
@@ -163,8 +163,7 @@ if (POSTGRES_URL) {
       "in-sync repair is write-free (non-string and duplicated fields do not cause drift)"
     );
 
-    // Same-count corruption: wrong value, wrong key (real k3 missing + ghost). Every add, change and delete passes
-    // through the saved position, so repair mode compares counts, finds them equal and does not walk for this.
+    // Same-count corruption: wrong value, wrong key (real k3 missing + ghost), stale extra field row.
     await postgresQuery(
       "UPDATE lexical_search_index SET value = 'WRONG' WHERE connector_instance_id = $1 AND stream='alpha' AND record_key='k1'",
       [instance]
@@ -174,21 +173,18 @@ if (POSTGRES_URL) {
       [instance]
     );
     await postgresQuery("UPDATE search_index_dirty SET dirty = 1 WHERE connector_instance_id = $1", [instance]);
+    const healthy = JSON.stringify((await rows(instance)).filter((r) => r.record_key === "k2").map((r) => r.xmin));
     await reconcileSearchIndexDirtyScope(await scopeOf(connectorId, instance));
-    assert.notDeepEqual(view(await rows(instance)), canonical, "equal counts: repair does not walk the stream");
-    await postgresQuery(
-      "UPDATE lexical_search_index SET value = 'subject one' WHERE connector_instance_id = $1 AND stream='alpha' AND record_key='k1'",
-      [instance]
+    assert.deepEqual(view(await rows(instance)), canonical, "wrong value and wrong key repaired");
+    assert.equal(
+      JSON.stringify((await rows(instance)).filter((r) => r.record_key === "k2").map((r) => r.xmin)),
+      healthy,
+      "healthy rows keep their xmin through the repair"
     );
-    await postgresQuery(
-      "UPDATE lexical_search_index SET record_key = 'k3' WHERE connector_instance_id = $1 AND stream='alpha' AND record_key='ghost'",
-      [instance]
-    );
-    assert.deepEqual(view(await rows(instance)), canonical);
 
     // Row for a deleted record (deleted directly, no dirty mark) and for an undeclared field.
     await postgresQuery(
-      "UPDATE records SET deleted = TRUE WHERE connector_instance_id = $1 AND stream='alpha' AND record_key IN ('k1', 'k4')",
+      "UPDATE records SET deleted = TRUE WHERE connector_instance_id = $1 AND stream='alpha' AND record_key='k1'",
       [instance]
     );
     await postgresQuery(

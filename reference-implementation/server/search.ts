@@ -1247,13 +1247,62 @@ function isSqliteLexicalRowCanonical(
  * same transaction as the page's index write, so an interrupted attempt
  * continues from the last finished page.
  *
- * A full pass (`fullPassFingerprint` set) writes no position while it runs. When
- * its last page is written, one transaction publishes the field fingerprint and
- * the position together, so an aborted full pass leaves the old pair and the
- * next pass starts the full pass again.
+ * A full pass (`fullPassFingerprint` set) writes no position while it runs and
+ * does not publish: it returns the version it read through, and the caller
+ * publishes the field fingerprint and that position together (`publishLexicalPass`)
+ * only after the leftover-row sweep has finished. An aborted pass, or one that
+ * dies between its last page and the end of the sweep, leaves the old pair, so
+ * the next pass starts the full pass again, sweep included.
  *
  * Every write is fenced by `resetEpoch`, the reset generation the pass began under.
  */
+interface LexicalPassResult {
+  indexedRows: number;
+  throughVersion: number;
+}
+
+/** Publish a finished full pass: the new field fingerprint and the position, in one fenced statement. */
+async function publishLexicalPass({
+  connectorId,
+  connectorInstanceId,
+  fieldsFingerprint,
+  generation,
+  mStream,
+  resetEpoch,
+  stream,
+  throughVersion,
+}: {
+  connectorId: string;
+  connectorInstanceId: string;
+  fieldsFingerprint: string;
+  generation: number;
+  mStream: LexicalBackfillManifestStream;
+  resetEpoch: string;
+  stream: string;
+  throughVersion: number;
+}): Promise<void> {
+  const updatedAt = new Date().toISOString();
+  await withLexicalBackfillWrite(
+    connectorId,
+    connectorInstanceId,
+    generation,
+    mStream,
+    () => {
+      exec(referenceQueries.searchMetaPublishPass, [connectorId, connectorInstanceId, stream, fieldsFingerprint, updatedAt, throughVersion]);
+    },
+    (client) =>
+      postgresLexicalMetaPublishPassWithClient(client, {
+        connectorId,
+        connectorInstanceId,
+        fieldsFingerprint,
+        stream,
+        throughVersion,
+        updatedAt,
+      }),
+    resetEpoch
+  );
+}
+
 function indexLexicalChangesForStream({
   connectorId,
   mStream,
@@ -1280,7 +1329,7 @@ function indexLexicalChangesForStream({
   recordsToScan?: number | null;
   progressJob?: LexicalBackfillJob | null;
   signal?: AbortSignal | null;
-}): Promise<number> {
+}): Promise<LexicalPassResult> {
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
   const usePostgres = isPostgresStorageBackend();
   // A duplicated declared field would emit two entries for one
@@ -1291,45 +1340,12 @@ function indexLexicalChangesForStream({
   // Do not clear the SQLite stream before scanning. Its page writer is
   // write-elided for matching rows, so retries retain completed work.
 
-  const publishFullPass = async (throughVersion: number): Promise<void> => {
-    if (fullPassFingerprint === null) {
-      return;
-    }
-    const updatedAt = new Date().toISOString();
-    await withLexicalBackfillWrite(
-      connectorId,
-      resolvedConnectorInstanceId,
-      generation,
-      mStream,
-      () => {
-        exec(referenceQueries.searchMetaPublishPass, [
-          connectorId,
-          resolvedConnectorInstanceId,
-          stream,
-          fullPassFingerprint,
-          updatedAt,
-          throughVersion,
-        ]);
-      },
-      (client) =>
-        postgresLexicalMetaPublishPassWithClient(client, {
-          connectorId,
-          connectorInstanceId: resolvedConnectorInstanceId,
-          fieldsFingerprint: fullPassFingerprint,
-          stream,
-          throughVersion,
-          updatedAt,
-        }),
-      resetEpoch
-    );
-  };
-
   // Stream the records page-by-page so we don't pull the whole table into
   // memory on big stores.
   const PAGE = usePostgres
     ? CONTENT_CHECK_PAGE
     : Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(fields.length, 1))));
-  async function rebuildPage(afterVersion: number, scanned: number, indexed: number): Promise<number> {
+  async function rebuildPage(afterVersion: number, scanned: number, indexed: number): Promise<LexicalPassResult> {
     // Cancellation hook: signaled when the CLI is shutting down so the
     // backfill releases the WAL writer before `closeDb()` runs. Checked
     // between page transactions only — interrupting mid-transaction would
@@ -1353,8 +1369,7 @@ function indexLexicalChangesForStream({
       stream,
     });
     if (rows.length === 0) {
-      await publishFullPass(afterVersion);
-      return indexed;
+      return { indexedRows: indexed, throughVersion: afterVersion };
     }
     await maybeLexicalBackfillPhaseForTest("after-page-fetch", {
       connectorInstanceId: resolvedConnectorInstanceId,
@@ -1419,8 +1434,7 @@ function indexLexicalChangesForStream({
     }
     await yieldImmediate();
     if (rows.length < PAGE) {
-      await publishFullPass(nextVersion);
-      return nextIndexed;
+      return { indexedRows: nextIndexed, throughVersion: nextVersion };
     }
     return rebuildPage(nextVersion, nextScanned, nextIndexed);
   }
@@ -1617,7 +1631,7 @@ async function lexicalCanonicalRowsMatchIndex(scope: {
   return sqliteCanonicalRowsMatchIndex(scope);
 }
 
-async function sqliteCanonicalRowsMatchIndex({
+function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId,
   declaredFields,
   stream,
@@ -1625,10 +1639,9 @@ async function sqliteCanonicalRowsMatchIndex({
   connectorInstanceId: string;
   declaredFields: readonly string[];
   stream: string;
-}): Promise<boolean> {
+}): boolean {
   let afterId = 0;
   for (;;) {
-    await maybeLexicalBackfillPhaseForTest("content-check-piece", { connectorInstanceId, stream });
     const pageLimit = Math.max(1, Math.min(CONTENT_CHECK_PAGE, Math.floor(800 / Math.max(declaredFields.length, 1))));
     const rows = getMany(referenceQueries.searchRecordsPageNonDeleted, [connectorInstanceId, stream, afterId], {
       limit: pageLimit,
@@ -1671,7 +1684,6 @@ async function canonicalRowsMatchIndex({
 }): Promise<boolean> {
   let afterId = 0;
   for (;;) {
-    await maybeLexicalBackfillPhaseForTest("content-check-piece", { connectorInstanceId, stream });
     // biome-ignore lint/performance/noAwaitInLoops: keyset pages are sequential by construction.
     const rows = (await postgresLexicalRecordsPageNonDeleted({
       afterId,
@@ -1700,31 +1712,6 @@ async function canonicalRowsMatchIndex({
 }
 
 /**
- * The cheap repair gate: two counts, constant in steps however large the stream.
- * A live record has at most one index row per declared field, so more index rows
- * than that means rows were left behind for records removed without a tombstone;
- * fewer index rows than live records means a record lost its rows (a record whose
- * declared fields are all empty has none, and costs one walk per repair pass).
- * Equal counts say nothing about which rows exist; every add, change and delete
- * passes through the saved position, so that case is not walked for.
- */
-async function lexicalIndexCountsDisagreeWithRecords({
-  connectorInstanceId,
-  declaredFieldCount,
-  stream,
-}: {
-  connectorInstanceId: string;
-  declaredFieldCount: number;
-  stream: string;
-}): Promise<boolean> {
-  const [indexRows, liveRecords] = await Promise.all([
-    lexicalIndexCountByStream({ connectorInstanceId, stream }),
-    lexicalRecordsCountNonDeleted({ connectorInstanceId, stream }),
-  ]);
-  return indexRows > liveRecords * declaredFieldCount || indexRows < liveRecords;
-}
-
-/**
  * Drift-detect + rebuild the lexical index for every participating stream of
  * a manifest. Idempotent and safe to call repeatedly.
  *
@@ -1745,18 +1732,17 @@ async function lexicalIndexCountsDisagreeWithRecords({
  * complete through (written in the same transaction as each page's index
  * write). records.version is the stream-wide change sequence, so a catch-up
  * reads only records changed after it; deletes arrive as tombstones. A full
- * pass publishes its fingerprint and position together when it finishes, never
- * earlier. A full pass from the first record runs only when
+ * pass publishes its fingerprint and position together only after its pages and
+ * its leftover-row sweep have finished, never earlier. A full pass from the first record runs only when
  *
  *   1. the declared lexical_fields fingerprint changed (an in-place rebuild;
  *      the live index cannot be built beside, so status says "rebuilding"),
  *   2. no position was saved yet (a stream indexed before positions existed),
  *   3. the saved position is ahead of the stream's newest version (reset), or
- *   4. repair mode (reconcile): nothing new arrived, the index and record counts disagree, and the
- *      walk then finds missing or altered rows.
+ *   4. repair mode (reconcile) finds missing or altered rows while nothing new arrived.
  *
  * Index rows left for records removed without a tombstone are removed only by
- * the repair-mode sweep (nothing new arrived and the two-count gate shows disagreement), in pieces. Every write is fenced
+ * the repair-mode sweep (nothing new arrived), in pieces. Every write is fenced
  * by the record-reset generation the pass began under.
  *
  * Row counts are not evidence: they say nothing while ingest runs.
@@ -1856,17 +1842,12 @@ async function backfillLexicalStream({
   const newestVersion = await lexicalRecordsMaxVersion(connectorInstanceId, stream);
   let fullPass = fingerprintChanged || savedPosition === null || savedPosition > newestVersion;
   // Repair mode checks the index against the records, but only when nothing new
-  // arrived and the two counts disagree (an index that is already right costs
-  // those two counts and no walk). A
-  // scope that is dirty while no record changed after the saved
+  // arrived: a scope that is dirty while no record changed after the saved
   // position is suspect for drift that no catch-up can see. Rows lost or altered
   // need a full pass. Rows left behind for records removed without a tombstone are
   // removed by the sweep. A pass that reads pages needs no sweep: deletes arrive
   // as tombstones through the saved position.
   if (!fullPass && verifyContent && savedPosition === newestVersion) {
-    if (!(await lexicalIndexCountsDisagreeWithRecords({ connectorInstanceId, declaredFieldCount: declaredUnique.length, stream }))) {
-      return progressJob;
-    }
     if (await lexicalCanonicalRowsMatchIndex({ connectorInstanceId, declaredFields: declaredUnique, stream })) {
       await sweepLexicalOrphans({
         connectorId,
@@ -1905,7 +1886,7 @@ async function backfillLexicalStream({
     await maybeLexicalBackfillPhaseForTest("before-meta-publication", { connectorInstanceId, stream });
   }
 
-  const indexedRows = await indexLexicalChangesForStream({
+  const { indexedRows, throughVersion } = await indexLexicalChangesForStream({
     connectorId,
     connectorInstanceId,
     declaredFields,
@@ -1922,6 +1903,9 @@ async function backfillLexicalStream({
   // A full pass trusts no earlier index state, so rows left for records removed
   // without a tombstone (or for fields no longer declared) go now, in pieces. A
   // catch-up needs no sweep: its deletes arrive as tombstones through the position.
+  // The fingerprint and position are published only after the sweep finished: a
+  // crash between the pages and the end of the sweep leaves the old pair, so the
+  // next pass runs the full pass and the sweep again.
   if (fullPass) {
     await sweepLexicalOrphans({
       connectorId,
@@ -1931,6 +1915,16 @@ async function backfillLexicalStream({
       mStream,
       resetEpoch,
       stream,
+    });
+    await publishLexicalPass({
+      connectorId,
+      connectorInstanceId,
+      fieldsFingerprint: newFingerprint,
+      generation,
+      mStream,
+      resetEpoch,
+      stream,
+      throughVersion,
     });
   }
   log(

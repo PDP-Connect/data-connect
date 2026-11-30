@@ -149,7 +149,7 @@ export interface LexicalCatchUpBackend {
   indexedFieldCounts(): Promise<Record<string, number>>;
   /** Remove records by version without writing tombstones, as old-data cleanup paths do. */
   removeRecordsWithoutTombstone(throughVersion: number): Promise<void>;
-  /** Give one record's index rows another record key, so the counts stay equal. */
+  /** Give one record's index rows another record key, so the row counts stay equal. */
   renameIndexedKey(from: string, to: string): Promise<void>;
   /** The saved position of the fixture stream (`null` when none). */
   savedPosition(): Promise<number | null>;
@@ -454,10 +454,31 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
       assert.deepEqual(await indexedText("k0"), [], "every leftover row is gone");
     });
   });
-  // The repair gate is two counts. An index that is already right, with nothing new, reads no key piece at all.
-  test("a repair pass over an index in sync with nothing new walks no pieces", { concurrency: false, timeout: 240_000 }, async () => {
+
+  // A row count proves nothing about which rows exist. Repair mode (a dirty scope) walks the stream in pieces
+  // and compares the rows with the canonical ones, so drift at equal counts is repaired.
+  test("a repair pass with nothing new repairs a renamed indexed key although the counts are equal", {
+    concurrency: false,
+    timeout: 120_000,
+  }, async () => {
     await withStorage(async () => {
-      await ingest(0, PAGE * 3 + 1);
+      await ingest(0, 20);
+      await lexicalPass();
+      await renameIndexedKey("k3", "ghost");
+      const rowsBefore = await indexedRows();
+      const { pages } = await lexicalPass({ repair: true });
+      assert.equal(pages, 1, "the stream is rebuilt from its first record");
+      assert.equal(await indexedRows(), rowsBefore, "the counts stayed equal throughout");
+      assert.deepEqual(await indexedText("k3"), ["subject 3"], "the record has its own row again");
+      assert.deepEqual(await indexedText("ghost"), [], "the row under the wrong key is gone");
+    });
+  });
+
+  // The cheap path rests on two facts: no record changed after the saved position, and no scope is dirty
+  // (a pass that is not in repair mode). Then the pass reads no page and walks no piece.
+  test("a pass with nothing new and no dirty scope reads nothing", { concurrency: false, timeout: 240_000 }, async () => {
+    await withStorage(async () => {
+      await ingest(0, PAGE * 2 + 1);
       await lexicalPass();
       const walked: string[] = [];
       const { pages } = await lexicalPass({
@@ -466,37 +487,36 @@ export function defineLexicalCatchUpCostTests(backend: LexicalCatchUpBackend): v
             walked.push(phase);
           }
         },
-        repair: true,
       });
       assert.equal(pages, 0);
-      assert.deepEqual(walked, [], "in sync: two counts, no walk over the stream");
+      assert.deepEqual(walked, []);
     });
   });
 
-  test("a repair pass walks when the counts disagree, and not when they are equal", {
-    concurrency: false,
-    timeout: 120_000,
-  }, async () => {
+  // A full pass publishes its fingerprint and position together only after its leftover-row sweep. A process
+  // that dies between the last page and the end of the sweep must still sweep when it restarts.
+  test("a full pass that dies before its sweep ends sweeps when it restarts", { concurrency: false, timeout: 120_000 }, async () => {
     await withStorage(async () => {
-      await ingest(0, 20);
+      await ingest(0, 10);
       await lexicalPass();
-      // Equal counts, a different key: covered by the saved position, so no walk.
-      await renameIndexedKey("k3", "ghost");
-      const walked: string[] = [];
-      const watch = (phase: string) => {
-        if (phase === "orphan-sweep-piece" || phase === "content-check-piece") {
-          walked.push(phase);
-        }
-      };
-      await lexicalPass({ onPhase: watch, repair: true });
-      assert.equal(walked.length, 0, "equal counts: no walk");
-      assert.deepEqual(await indexedText("ghost"), ["subject 3"], "left as it was");
-
-      // One record removed without a tombstone: the counts disagree, so the walk runs and removes the leftover.
-      await removeRecordsWithoutTombstone(1);
-      await lexicalPass({ onPhase: watch, repair: true });
-      assert.ok(walked.includes("orphan-sweep-piece") || walked.includes("content-check-piece"), "counts disagree: walk");
-      assert.deepEqual(await indexedText("k0"), []);
+      await removeRecordsWithoutTombstone(4);
+      const positionBefore = await savedPosition();
+      await registerConnector(manifest(["id"]), { backfillRetrievalIndexes: false });
+      await assert.rejects(
+        lexicalPass({
+          lexicalFields: ["id"],
+          onPhase: (phase) => {
+            if (phase === "orphan-sweep-piece") {
+              throw new Error("simulated crash");
+            }
+          },
+        }),
+        /simulated crash/
+      );
+      assert.equal(await savedPosition(), positionBefore, "the position is not published before the sweep");
+      const rerun = await lexicalPass({ lexicalFields: ["id"] });
+      assert.ok(rerun.pages > 0, "the restart runs the full pass again, because the new fields were never published");
+      assert.deepEqual(await indexedFieldCounts(), { id: 6 }, "the sweep ran: no row of the old fields or of removed records is left");
     });
   });
 }
