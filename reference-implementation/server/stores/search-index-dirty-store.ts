@@ -351,15 +351,17 @@ export interface SearchIndexBacklogRow {
   readonly connectorId: string;
   readonly dirtyGroups: number;
   readonly failedGroups: number;
-  /** Raw stored reason of the most recently retried blocked group; shorten before showing. */
+  /** Raw stored message of the most recently retried failed (not parked) group. Never show it; map it to a category. */
   readonly lastError: string | null;
+  /** Retry time (ISO) of that group: when it last failed, give or take its backoff. */
+  readonly lastErrorAt: string | null;
   readonly parkedGroups: number;
 }
 
 /**
  * Per connector with dirty scopes: waiting, failed (this many failures in a
- * row, not parked) and parked groups, plus the reason of the most recently
- * retried blocked one. Ordered by connector id. Read-only; feeds the search
+ * row, not parked) and parked groups, plus the message of the most recently
+ * retried failed one. Ordered by connector id. Read-only; feeds the search
  * status on the deployment page.
  */
 export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]> {
@@ -368,6 +370,7 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
     dirty_groups: string | number;
     failed_groups: string | number | null;
     last_error: string | null;
+    last_error_at: string | null;
     parked_groups: string | number | null;
   };
   let rows: readonly Row[];
@@ -380,8 +383,12 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
               SUM(CASE WHEN d.operator_parked = 0 AND d.attempts >= $1 THEN 1 ELSE 0 END) AS failed_groups,
               (SELECT e.last_error FROM search_index_dirty e
                 WHERE e.connector_id = d.connector_id AND e.dirty <> 0
-                  AND (e.operator_parked <> 0 OR e.attempts >= $1) AND e.last_error IS NOT NULL
-                ORDER BY e.next_attempt_at DESC NULLS LAST LIMIT 1) AS last_error
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error,
+              (SELECT e.next_attempt_at FROM search_index_dirty e
+                WHERE e.connector_id = d.connector_id AND e.dirty <> 0
+                  AND e.operator_parked = 0 AND e.attempts >= $1 AND e.last_error IS NOT NULL
+                ORDER BY e.next_attempt_at DESC NULLS LAST, e.connector_instance_id ASC, e.stream ASC LIMIT 1) AS last_error_at
        FROM search_index_dirty d
        WHERE d.dirty <> 0
        GROUP BY d.connector_id
@@ -395,6 +402,7 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
     rows = allowUnboundedReadAcknowledged<Row>(referenceQueries.searchIndexDirtyBacklogByConnector, [
       SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
       SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
+      SEARCH_INDEX_BLOCKED_AFTER_FAILURES,
     ]);
   }
   return rows.map((row) => ({
@@ -402,6 +410,7 @@ export async function listSearchIndexBacklog(): Promise<SearchIndexBacklogRow[]>
     dirtyGroups: Number(row.dirty_groups),
     failedGroups: Number(row.failed_groups ?? 0),
     lastError: row.last_error,
+    lastErrorAt: row.last_error_at,
     parkedGroups: Number(row.parked_groups ?? 0),
   }));
 }

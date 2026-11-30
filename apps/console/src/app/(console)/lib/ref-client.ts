@@ -2315,6 +2315,7 @@ export interface DeploymentDiagnostics {
         failed_groups?: number;
         kind: "ok" | "catching_up" | "behind" | "broken";
         last_reason?: string | null;
+        last_reason_at?: string | null;
         parked_groups?: number;
       } | null;
       backfill_progress: {

@@ -42,7 +42,7 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
 
   // One connector, four groups: a waiting one, two failing (the one retried
   // later, with the longer backoff, supplies the reason), and a parked one
-  // whose reason has no retry time (it never wins).
+  // whose message is never offered as a reason for the failed rows.
   const fail = (instance: string, times: number, message: string) =>
     (async () => {
       for (let i = 0; i < times; i++) {
@@ -58,12 +58,30 @@ async function assertBlockedConnectors(mark: (connector: string, instance: strin
   await recordSearchIndexDirtyEvidence({ connectorInstanceId: "cin_multi_parked", stream: "items" }, "evidence only");
   await parkSearchIndexDirtyScope({ connectorInstanceId: "cin_multi_parked", stream: "items" });
 
-  assert.deepEqual(await listSearchIndexBacklog(), [
-    { connectorId: "failed_once", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
-    { connectorId: "failing", dirtyGroups: 1, failedGroups: 1, lastError: "boom", parkedGroups: 0 },
-    { connectorId: "healthy", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 0 },
-    { connectorId: "multi", dirtyGroups: 4, failedGroups: 2, lastError: "reason B", parkedGroups: 1 },
-    { connectorId: "parked", dirtyGroups: 1, failedGroups: 0, lastError: null, parkedGroups: 1 },
+  // Two connectors where the alphabetically first failed earlier (fewer failures, shorter backoff):
+  // its retry time must be older, so the aggregate reason can come from the other one.
+  await mark("aaa", "cin_aaa");
+  await mark("zzz", "cin_zzz");
+  await fail("cin_aaa", SEARCH_INDEX_BLOCKED_AFTER_FAILURES, "reason aaa");
+  await fail("cin_zzz", SEARCH_INDEX_BLOCKED_AFTER_FAILURES + 2, "reason zzz");
+
+  const backlog = await listSearchIndexBacklog();
+  const aaa = backlog.find((r) => r.connectorId === "aaa");
+  const zzz = backlog.find((r) => r.connectorId === "zzz");
+  assert.ok(aaa?.lastErrorAt && zzz?.lastErrorAt && zzz.lastErrorAt > aaa.lastErrorAt);
+  // The retry time is a stamp from the clock; pin that it is set exactly when a reason is.
+  const stamped = backlog.map((r) => {
+    assert.equal(r.lastErrorAt === null, r.lastError === null, r.connectorId);
+    return { ...r, lastErrorAt: null };
+  });
+  assert.deepEqual(stamped, [
+    { connectorId: "aaa", dirtyGroups: 1, failedGroups: 1, lastError: "reason aaa", lastErrorAt: null, parkedGroups: 0 },
+    { connectorId: "failed_once", dirtyGroups: 1, failedGroups: 0, lastError: null, lastErrorAt: null, parkedGroups: 0 },
+    { connectorId: "failing", dirtyGroups: 1, failedGroups: 1, lastError: "boom", lastErrorAt: null, parkedGroups: 0 },
+    { connectorId: "healthy", dirtyGroups: 1, failedGroups: 0, lastError: null, lastErrorAt: null, parkedGroups: 0 },
+    { connectorId: "multi", dirtyGroups: 4, failedGroups: 2, lastError: "reason B", lastErrorAt: null, parkedGroups: 1 },
+    { connectorId: "parked", dirtyGroups: 1, failedGroups: 0, lastError: null, lastErrorAt: null, parkedGroups: 1 },
+    { connectorId: "zzz", dirtyGroups: 1, failedGroups: 1, lastError: "reason zzz", lastErrorAt: null, parkedGroups: 0 },
   ]);
 }
 

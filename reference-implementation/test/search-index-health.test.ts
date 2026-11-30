@@ -13,7 +13,8 @@ import test from "node:test";
 import {
   BACKFILL_PROGRESS_FRESH_MS,
   classifySearchIndexHealth,
-  shortenFailureReason,
+  SEARCH_FAILURE_REASONS,
+  categorizeFailure,
   type SearchIndexHealthFacts,
 } from "../server/search-index-health.ts";
 import type { SearchIndexBacklogRow } from "../server/stores/search-index-dirty-store.ts";
@@ -32,10 +33,12 @@ const row = (connectorId: string, over: Partial<SearchIndexBacklogRow> = {}): Se
   dirtyGroups: 1,
   failedGroups: 0,
   lastError: null,
+  lastErrorAt: null,
   parkedGroups: 0,
   ...over,
 });
-const failing = (connectorId: string, lastError: string | null = null) => row(connectorId, { failedGroups: 1, lastError });
+const failing = (connectorId: string, lastError: string | null = null, lastErrorAt: string | null = lastError === null ? null : minutesAgo(10)) =>
+  row(connectorId, { failedGroups: 1, lastError, lastErrorAt });
 const stoppedRebuild = { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0 };
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 
@@ -99,7 +102,7 @@ test("SQLite's zone-less progress timestamp is read as UTC", () => {
 test("blocked sources are behind, named and counted", () => {
   assert.deepEqual(
     classifySearchIndexHealth({ ...healthy, backlog: [failing("slack", "boom"), failing("codex", "later")] }),
-    { connector_ids: ["slack", "codex"], failed_groups: 2, kind: "behind", last_reason: "boom", parked_groups: 0 }
+    { connector_ids: ["slack", "codex"], failed_groups: 2, kind: "behind", last_reason: { at: minutesAgo(10), category: "unexpected" }, parked_groups: 0 }
   );
 });
 
@@ -110,7 +113,7 @@ test("truth table: waiting only is catching up, failed is counted with a reason,
     connector_ids: ["codex"],
     failed_groups: 1,
     kind: "behind",
-    last_reason: "embedding service returned 503",
+    last_reason: { at: minutesAgo(10), category: "model_unavailable" },
     parked_groups: 0,
   });
   assert.deepEqual(classifySearchIndexHealth({ ...healthy, backlog: [row("slack", { parkedGroups: 2, dirtyGroups: 2 })] }), {
@@ -123,18 +126,42 @@ test("truth table: waiting only is catching up, failed is counted with a reason,
   assert.deepEqual(classifySearchIndexHealth(healthy), { kind: "ok" });
 });
 
-test("a failure reason is shortened and never shows a stack, a path or a URL", () => {
-  assert.equal(shortenFailureReason(null), null);
-  assert.equal(shortenFailureReason("   \n  "), null);
-  assert.equal(
-    shortenFailureReason("embedding failed for /home/me/.data/index.db: 503 from https://emb.example/v1?key=abc\n    at run (/srv/app/x.js:1:2)"),
-    "embedding failed for a file 503 from a URL"
-  );
-  assert.equal(shortenFailureReason("    at only (/srv/app/x.js:1:2)"), null);
-  assert.equal(shortenFailureReason("got 503/timeout"), "got 503/timeout");
-  const long = shortenFailureReason("x".repeat(500)) ?? "";
-  assert.equal(long.length, 120);
-  assert.ok(long.endsWith("…"));
+test("the reason shown is the latest failure across sources, not the first source alphabetically", () => {
+  // "codex" sorts first but failed earlier; "slack" failed later.
+  const backlog = [
+    failing("codex", "database is locked", minutesAgo(30)),
+    failing("slack", "embedding service returned 503", minutesAgo(5)),
+  ];
+  const health = classifySearchIndexHealth({ ...healthy, backlog });
+  assert.deepEqual(health.kind === "behind" && health.last_reason, { at: minutesAgo(5), category: "model_unavailable" });
+  // The same moment goes to the lowest connector id, whatever order the rows arrive in.
+  const tied = [failing("slack", "embedding failed", minutesAgo(5)), failing("codex", "database is locked", minutesAgo(5))];
+  for (const rows of [tied, [...tied].reverse()]) {
+    const h = classifySearchIndexHealth({ ...healthy, backlog: rows });
+    assert.deepEqual(h.kind === "behind" && h.last_reason, { at: minutesAgo(5), category: "storage" });
+  }
+  // A parked source's message is never offered as a reason for failed rows.
+  const parkedOnly = classifySearchIndexHealth({ ...healthy, backlog: [row("codex", { lastError: "database is locked", lastErrorAt: minutesAgo(1), parkedGroups: 1 }), failing("slack")] });
+  assert.deepEqual(parkedOnly.kind === "behind" && parkedOnly.last_reason, null);
+});
+
+// Stored messages are free text and may carry paths, URLs or tokens. Only a fixed sentence may leave.
+test("a stored failure message becomes one of a closed set of categories and never leaks", () => {
+  const controls: readonly [string, keyof typeof SEARCH_FAILURE_REASONS][] = [
+    ["embedding failed reading ../../private/notes/index.db for token synthetic-token-1", "model_unavailable"],
+    ["request to HtTpS://internal.example.test/v1?key=synthetic-key-2 got 503", "model_unavailable"],
+    ["Error: synthetic boom\n    at run (/srv/app/x.js:1:2)", "unexpected"],
+    ["zzz synthetic-secret-3 relative/path/only", "unexpected"],
+    ["semantic_fields is declared for this stream but no semantic backend is currently configured", "no_model"],
+    ["registered connector manifest is missing or unparseable; dirty flag retained", "connector_description"],
+  ];
+  const allowed = new Set<string>(Object.keys(SEARCH_FAILURE_REASONS));
+  for (const [message, expected] of controls) {
+    const category = categorizeFailure(message);
+    assert.equal(category, expected, message);
+    assert.ok(allowed.has(category));
+    assert.ok(!SEARCH_FAILURE_REASONS[category].includes("synthetic"));
+  }
 });
 
 test("a model mismatch is broken with its cause, not catching up", () => {

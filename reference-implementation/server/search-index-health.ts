@@ -14,23 +14,39 @@ import type { SearchIndexBacklogRow } from "./stores/search-index-dirty-store.ts
 /** A rebuild that wrote progress within this long is still moving. */
 export const BACKFILL_PROGRESS_FRESH_MS = 15 * 60 * 1000;
 
-const MAX_REASON_LENGTH = 120;
-
 /**
- * A stored failure message made safe to show: first line only, no stack
- * frames, no URLs, no file paths, one line, at most 120 characters. What is
- * left is the failure's own words ("embedding service returned 503").
+ * Why a group failed, as a small closed set. Stored failure messages are free
+ * text from providers and the server and may hold paths, URLs or tokens, so
+ * the owner never sees them: a message is matched against the patterns below
+ * and only the category's own sentence leaves this module.
  */
-export function shortenFailureReason(raw: string | null): string | null {
-  if (raw === null) return null;
-  const firstLine = raw.split("\n").find((line) => line.trim() !== "" && !/^\s*at\s/.test(line)) ?? "";
-  const text = firstLine
-    .replace(/https?:\/\/\S+/g, "a URL")
-    .replace(/(?<![\w.])(?:file:\/\/)?(?:[A-Za-z]:\\|\/)[^\s'"`]*/g, "a file")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text === "") return null;
-  return text.length > MAX_REASON_LENGTH ? `${text.slice(0, MAX_REASON_LENGTH - 1)}…` : text;
+export type SearchFailureCategory = "no_model" | "model_unavailable" | "connector_description" | "storage" | "unexpected";
+
+export const SEARCH_FAILURE_REASONS: Readonly<Record<SearchFailureCategory, string>> = {
+  connector_description: "the connector's description could not be read",
+  model_unavailable: "the search model did not respond",
+  no_model: "no search model is set up",
+  storage: "the database could not be written",
+  unexpected: "an unexpected error",
+};
+
+const NO_MODEL = /no semantic backend|semantic backend changed|semantic_fields is declared/i;
+const CONNECTOR_DESCRIPTION = /manifest/i;
+const STORAGE = /sqlite|postgres|database|ENOSPC|disk|locked|constraint/i;
+const MODEL_UNAVAILABLE = /embed|model|timeout|timed out|ETIMEDOUT|ECONN|ENOTFOUND|fetch failed|unavailable|\b5\d\d\b/i;
+
+export function categorizeFailure(message: string): SearchFailureCategory {
+  if (NO_MODEL.test(message)) return "no_model";
+  if (CONNECTOR_DESCRIPTION.test(message)) return "connector_description";
+  if (STORAGE.test(message)) return "storage";
+  if (MODEL_UNAVAILABLE.test(message)) return "model_unavailable";
+  return "unexpected";
+}
+
+/** The most recent failure across sources: its category and the time it was recorded against. */
+export interface SearchFailureReason {
+  readonly at: string;
+  readonly category: SearchFailureCategory;
 }
 
 export type SearchIndexHealth =
@@ -41,13 +57,13 @@ export type SearchIndexHealth =
    * Some sources' records are not reaching search. `connector_ids` is empty
    * (and the counts are 0) when only a rebuild that stopped moving explains it.
    * `failed_groups` failed repeatedly; `parked_groups` the operator parked.
-   * `last_reason` is already shortened for the owner.
+   * `last_reason` is the latest failure across all sources, as a category.
    */
   | {
       readonly kind: "behind";
       readonly connector_ids: readonly string[];
       readonly failed_groups: number;
-      readonly last_reason: string | null;
+      readonly last_reason: SearchFailureReason | null;
       readonly parked_groups: number;
     }
   /** The search setup itself does not match: no embedding backend, or the stored index was built by another model. */
@@ -80,6 +96,18 @@ function movedRecently(value: string | null, now: Date): boolean {
   return Number.isFinite(age) && age >= 0 && age <= BACKFILL_PROGRESS_FRESH_MS;
 }
 
+/** Latest failure by recorded time across sources; ties go to the lowest connector id. Parked rows carry no reason. */
+function latestFailureReason(rows: readonly SearchIndexBacklogRow[]): SearchFailureReason | null {
+  let best: { at: string; connectorId: string; message: string } | null = null;
+  for (const row of rows) {
+    if (row.failedGroups === 0 || row.lastError === null || row.lastErrorAt === null) continue;
+    if (best === null || row.lastErrorAt > best.at || (row.lastErrorAt === best.at && row.connectorId < best.connectorId)) {
+      best = { at: row.lastErrorAt, connectorId: row.connectorId, message: row.lastError };
+    }
+  }
+  return best === null ? null : { at: best.at, category: categorizeFailure(best.message) };
+}
+
 function failedOrParked(row: SearchIndexBacklogRow): boolean {
   return row.failedGroups + row.parkedGroups > 0;
 }
@@ -99,7 +127,7 @@ export function classifySearchIndexHealth(facts: SearchIndexHealthFacts): Search
       connector_ids: blockedRows.map((row) => row.connectorId),
       failed_groups: blockedRows.reduce((sum, row) => sum + row.failedGroups, 0),
       kind: "behind",
-      last_reason: shortenFailureReason(blockedRows.find((row) => row.lastError !== null)?.lastError ?? null),
+      last_reason: latestFailureReason(blockedRows),
       parked_groups: blockedRows.reduce((sum, row) => sum + row.parkedGroups, 0),
     };
   }

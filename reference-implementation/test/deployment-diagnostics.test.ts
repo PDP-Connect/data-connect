@@ -1273,7 +1273,7 @@ test("index health names the stuck sources by display name and never by id", () 
       connector_ids: ["https://test.pdpp.dev/connectors/a", "https://test.pdpp.dev/connectors/unknown"],
       failed_groups: 3,
       kind: "behind",
-      last_reason: "embedding service returned 503",
+      last_reason: { at: "2026-11-29T10:00:00.000Z", category: "model_unavailable" },
       parked_groups: 1,
     },
     indexState: "stale",
@@ -1286,7 +1286,8 @@ test("index health names the stuck sources by display name and never by id", () 
     cause_detail: null,
     failed_groups: 3,
     kind: "behind",
-    last_reason: "embedding service returned 503",
+    last_reason: "the search model did not respond",
+    last_reason_at: "2026-11-29T10:00:00.000Z",
     parked_groups: 1,
   });
 });
@@ -1339,7 +1340,7 @@ test("index health carries the cause when the setup is broken, and is absent whe
   };
   assert.deepEqual(
     buildDeploymentDiagnostics({ ...base, indexHealth: { cause: "profile_mismatch", detail: "built with a, now using b", kind: "broken" } }).semantic.index.health,
-    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, parked_groups: 0 }
+    { behind_sources: [], cause: "profile_mismatch", cause_detail: "built with a, now using b", failed_groups: 0, kind: "broken", last_reason: null, last_reason_at: null, parked_groups: 0 }
   );
   assert.equal(buildDeploymentDiagnostics(base).semantic.index.health, null);
 });
