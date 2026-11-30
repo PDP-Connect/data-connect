@@ -7,9 +7,10 @@ import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { buttonClass } from "../components/button.tsx";
-import { appPlaceLine } from "../grants/app-access-words.ts";
+import { appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
+import { approvedFromWait } from "./connect-status.ts";
 import { claudeCodeCommand } from "./assistant-instructions.ts";
 import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddress, selectedAssistant } from "./assistants.ts";
@@ -26,6 +27,7 @@ export function ConnectView({
   moreApprovals = 0,
   readFailed = false,
   remoteAccess,
+  waited = [],
 }: {
   origin: string;
   apps: AppAccess[];
@@ -34,6 +36,7 @@ export function ConnectView({
   moreApprovals?: number;
   readFailed?: boolean;
   remoteAccess?: ReactNode;
+  waited?: string[];
 }) {
   const assistant = selectedAssistant(appId);
   if (!assistant)
@@ -48,35 +51,36 @@ export function ConnectView({
         </RowGroup>
       </TaskPage>
     );
-  // Names are display metadata supplied by the client, not proof of identity. Exact names only; never guess from a hostname.
-  const matching = apps.filter((app) => app.name.toLowerCase() === assistant.name.toLowerCase());
-  const readingApps = matching.filter((app) => app.state === "reading");
-  const connectedApps = readingApps.filter((app) => app.verified);
-  const grantRows = readingApps.map((app) => (
+  // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
+  const approvedApps = approvedFromWait(apps, waited);
+  const grantRow = (app: AppAccess) => (
     <Row
       key={app.hrefId}
       name="What it can read"
       second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
       href={`/grants/${encodeURIComponent(app.hrefId)}`}
     />
-  ));
-  const pending = matching.filter((app) => app.state === "waiting" && app.pendingId);
+  );
+  const grantRows = approvedApps.map(grantRow);
+  // Grants are listed under the name they carry, as a label of what they are called, not as proof of who they are.
+  const namedGrants = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
       {pending.map((app) => (
         <div key={app.pendingId}>
-          <p className="rr-g-second">Asked from {app.place || "no address given"} · not verified</p>
+          <p className="rr-g-second">{waitingRequestLine(app)}</p>
           <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
         </div>
       ))}
       {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
     </>
   );
-  if (connectedApps.length) {
+  if (approvedApps.length) {
     const questions = questionsForKinds(heldKinds);
     return (
       <TaskPage
-        title={`App grants named ${assistant.name}`}
+        title="You allowed an app"
 
         intro="Review each grant to find the app and the data it can read."
         submit={
@@ -92,7 +96,7 @@ export function ConnectView({
             ))}
           </RowGroup>
         ) : null}
-        <RowGroup label={assistant.name}>
+        <RowGroup label="Approved from this page">
           {grantRows}
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         </RowGroup>
@@ -118,8 +122,8 @@ export function ConnectView({
     });
   steps.push({
     title: `Add DataConnect in ${assistant.name}`,
-    state: pending.length ? "done" : blocked ? "later" : "current",
-    content: blocked || pending.length ? undefined : (
+    state: blocked ? "later" : "current",
+    content: blocked ? undefined : (
       <>
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
@@ -152,7 +156,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
-      {readingApps.length ? <RowGroup label={`App grants named ${assistant.name}`}>{grantRows}</RowGroup> : null}
+      {namedGrants.length ? <RowGroup label={`App grants named ${assistant.name}`}>{namedGrants.map(grantRow)}</RowGroup> : null}
     </TaskPage>
   );
 }

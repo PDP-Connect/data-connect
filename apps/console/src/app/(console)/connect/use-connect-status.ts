@@ -3,7 +3,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { selectedAssistant } from "./assistants.ts";
-import { type ConnectStatus, connectedRecordKinds, connectionApps } from "./connect-status.ts";
+import { type ConnectStatus, approvedFromWait, connectedRecordKinds, connectionApps, waitedClientIds } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 import { startConnectPolling } from "./poll-connect-status.ts";
 
@@ -26,21 +26,21 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
     setShown({ appId, initial });
     setModel(initial);
   }
-  const assistant = selectedAssistant(appId);
-  const connected = initial.apps.some(
-    (app) => app.state === "reading" && app.verified && app.name.toLowerCase() === assistant?.name.toLowerCase()
-  );
+  const connected = approvedFromWait(initial.apps, initial.waited).length > 0;
   useEffect(() => {
     if (!(appId && selectedAssistant(appId)) || connected || practice) {
       return;
     }
+    let waited = initial.waited;
     return startConnectPolling({
       visibility: document,
       read: (signal) => readConnectStatus(appId, signal),
       onStatus: (status) => {
         const apps = connectionApps(status, initial.sourceNames);
-        setModel({ ...initial, apps, moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(apps, initial.heldSources) });
-        return !apps.some((app) => app.state === "reading" && app.verified);
+        waited = waitedClientIds(waited, apps);
+        const approved = approvedFromWait(apps, waited);
+        setModel({ ...initial, apps, waited, moreApprovals: status.moreApprovals, readFailed: false, heldKinds: connectedRecordKinds(approved, initial.heldSources) });
+        return approved.length === 0;
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),
     });
