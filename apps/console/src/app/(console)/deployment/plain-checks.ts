@@ -73,7 +73,7 @@ export function plainServerChecks(
               ? "Your data is stored. A search index has not been set up yet."
               : inputs.vectorIndexState === null
                 ? "Your data is stored. DataConnect could not check the search index."
-                : "Your data is stored and indexed.",
+                : "Your data is stored. No search-index problems were reported.",
       ...(inputs.vectorIndexState === "building"
         ? { action: "Check again.", href: "/deployment" }
         : inputs.vectorIndexState === "stale" || (inputs.vectorIndexKind !== null && inputs.vectorIndexState === null)
