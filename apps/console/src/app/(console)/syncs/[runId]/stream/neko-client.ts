@@ -2064,7 +2064,7 @@ function getMediaIntrinsicSize(mediaEl: HTMLElement): { height: number; width: n
   return null;
 }
 
-function getPrimaryNekoMediaElement(): HTMLElement | null {
+export function getPrimaryNekoMediaElement(): HTMLElement | null {
   return (
     ((nekoInstance?.$el?.querySelector(".neko-container video, .neko-container img") as HTMLElement | null) || null) ??
     nekoInstance?._video ??
@@ -2101,22 +2101,31 @@ function coverSize({
 }
 
 /**
- * Tells `onSignal` about the picture: "frame" for each frame shown, "stopped" when the video track reports it
- * stopped receiving. Frames come from `requestVideoFrameCallback`, not `currentTime`: a live video's clock keeps
- * running after the sender freezes, but frames stop. Returns a function that stops watching, or null when there is
- * no video element (or no frame callback) to watch.
+ * Signals image loads and rendered video frames. Track mute closes a video stream.
  */
 export function watchNekoVideoFrames(onSignal: (signal: "frame" | "stopped") => void): (() => void) | null {
-  const element = getPrimaryNekoMediaElement();
+  return watchMediaElementFrames(getPrimaryNekoMediaElement(), onSignal);
+}
+
+export function watchMediaElementFrames(
+  element: HTMLElement | null,
+  onSignal: (signal: "frame" | "stopped") => void,
+): (() => void) | null {
+  if (element?.tagName === "IMG") {
+    const image = element as HTMLImageElement;
+    const onLoad = () => onSignal("frame");
+    image.addEventListener("load", onLoad);
+    return () => image.removeEventListener("load", onLoad);
+  }
   if (element?.tagName !== "VIDEO") {
     return null;
   }
   const media = element as HTMLVideoElement;
+  let stopped = false;
+  let handle = 0;
   if (typeof media.requestVideoFrameCallback !== "function") {
     return null;
   }
-  let stopped = false;
-  let handle = 0;
   const onFrame = () => {
     if (stopped) {
       return;

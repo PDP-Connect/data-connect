@@ -104,6 +104,7 @@ import {
   setNekoRemoteInputBlocked,
   setNekoViewportLayout,
   watchNekoVideoFrames,
+  getPrimaryNekoMediaElement,
 } from "./neko-client.ts";
 import { createNekoClientApi } from "./neko-client-api-shim.ts";
 import { fetchNekoClientConfigResponse, type NekoClientConfigObservation } from "./neko-client-config.ts";
@@ -3503,7 +3504,7 @@ function StreamStage({
 
   // The one liveness state: the Live dot shows it, the veil follows it, and input is open only while it is live.
   // Connecting, reconnecting, lost and frozen all keep input closed.
-  const nekoPictureIsLive = usePictureIsLive(status.display === "live", nekoSession);
+  const { live: nekoPictureIsLive, unsupported: pictureUnsupported } = usePictureIsLive(status.display === "live", nekoSession);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
   const pictureStalled = status.display === "live" && !pictureIsLive;
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
@@ -3538,6 +3539,7 @@ function StreamStage({
           onRetry={onRetry}
           onStop={handleCloseRequest}
           pictureStalled={pictureStalled}
+          pictureUnsupported={pictureUnsupported}
           presentationViewportInfo={nekoPresentationViewportInfo}
           session={nekoSession}
           setKeyboardAffordanceVisible={setKeyboardAffordanceVisible}
@@ -3621,6 +3623,7 @@ function StreamStage({
             : undefined
         }
         pictureStalled={pictureStalled}
+        pictureUnsupported={pictureUnsupported}
         status={status}
       />
       {closeConfirmArmed ? (
@@ -3897,6 +3900,7 @@ function NekoSurface({
   onRetry,
   onStop,
   pictureStalled,
+  pictureUnsupported,
   presentationViewportInfo,
   setKeyboardAffordanceVisible,
   session,
@@ -3923,6 +3927,7 @@ function NekoSurface({
   onStop: () => void;
   /** The stream says live but the picture is frozen. */
   pictureStalled: boolean;
+  pictureUnsupported: boolean;
   presentationViewportInfo: StreamViewportInfo | null;
   setKeyboardAffordanceVisible: (visible: boolean) => void;
   session: NekoSessionInfo;
@@ -4756,7 +4761,7 @@ function NekoSurface({
     presentationMatchesRequestedViewport &&
     localSurfaceCanDisplayPresentation(localSurfaceViewportInfo, presentationViewportInfo);
   const presentationReadyForDisplay = mediaReady && presentationMatchesRequestedViewport && localSurfaceCanDisplay;
-  const showLoadingOverlay = !(error || presentationReadyForDisplay || mediaDisplayable);
+  const showLoadingOverlay = !(error || pictureUnsupported || presentationReadyForDisplay || mediaDisplayable);
 
   return (
     <div className="flex flex-1 items-center justify-center overflow-hidden">
@@ -4794,9 +4799,9 @@ function NekoSurface({
         ) : null}
         {pictureStalled && !error ? (
           <SurfaceNotice
-            actions={[...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
+            actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
             slot="stalled-veil"
-            title="Reconnecting. Nothing you type is sent until this is live again."
+            title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : "Reconnecting. Nothing you type is sent until this is live again."}
           />
         ) : null}
         {showLoadingOverlay ? (
@@ -5569,6 +5574,7 @@ function CornerControls({
   onMoveCard,
   onPaste,
   pictureStalled,
+  pictureUnsupported,
   status,
 }: {
   /** Whether the sign-in card is at the top; null when there is no card to move. */
@@ -5583,6 +5589,7 @@ function CornerControls({
   onKeyboard?: () => void;
   onPaste?: () => void;
   pictureStalled: boolean;
+  pictureUnsupported: boolean;
   status: ConnectionStatus;
 }) {
   const { expanded, rowRef, setExpanded } = useMoreActionsDisclosure();
@@ -5596,7 +5603,7 @@ function CornerControls({
     <div className="pdpp-stream-corner-controls">
       {location ? <LocationLabel location={location} /> : null}
       <div className="pdpp-stream-control-row" ref={rowRef}>
-        <StatusDot pictureStalled={pictureStalled} status={status} />
+        <StatusDot pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} status={status} />
         {hasSecondaryActions ? (
           <button
             aria-expanded={expanded}
@@ -5794,7 +5801,7 @@ function LocationLabel({ location }: { location: LocationInfo }) {
 }
 
 /** What the dot shows: the connection state, or "stalled" when the stream says live but the picture has stopped. */
-type ShownState = DisplayState | "stalled";
+type ShownState = DisplayState | "stalled" | "unsupported";
 
 function statusTone(state: ShownState): string {
   if (state === "live") {
@@ -5813,6 +5820,7 @@ function statusLabel(state: ShownState): string {
   if (state === "trouble") {
     return "Couldn't reach the browser";
   }
+  if (state === "unsupported") return "This browser cannot confirm the picture is live";
   if (state === "stalled") {
     return "Not live: reconnecting";
   }
@@ -5827,6 +5835,7 @@ function visibleStatusLabel(state: ShownState): string {
   if (state === "trouble") {
     return "Not connected";
   }
+  if (state === "unsupported") return "Not supported";
   if (state === "stalled") {
     return "Reconnecting";
   }
@@ -5839,11 +5848,13 @@ function visibleStatusLabel(state: ShownState): string {
  * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): boolean {
+function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; unsupported: boolean } {
   const [live, setLive] = useState(false);
+  const [unsupported, setPictureUnsupported] = useState(false);
   useLayoutEffect(() => {
     setNekoRemoteInputBlocked(true);
     setLive(false);
+    setPictureUnsupported(false);
     if (!streamSaysLive || !session) {
       return;
     }
@@ -5857,7 +5868,7 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
     let lastFrameAtMs = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unwatch: (() => void) | null = null;
-    let watchedVideo: HTMLVideoElement | null = null;
+    let watchedElement: HTMLElement | null = null;
     let watchedStream: MediaProvider | null = null;
     const checkQuiet = () => {
       timer = null;
@@ -5869,16 +5880,19 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
       timer = setTimeout(checkQuiet, quiet.recheckInMs);
     };
     const watch = () => {
-      const video = document.querySelector<HTMLVideoElement>(".neko-container video");
-      if (video === watchedVideo && video?.srcObject === watchedStream && unwatch) {
+      const element = getPrimaryNekoMediaElement();
+      const video = element?.tagName === "VIDEO" ? element as HTMLVideoElement : null;
+      if (element === watchedElement && (video?.srcObject ?? null) === watchedStream && unwatch) {
         return;
       }
       unwatch?.();
-      watchedVideo = video;
+      watchedElement = element;
       watchedStream = video?.srcObject ?? null;
+      setPictureUnsupported(Boolean(video && typeof video.requestVideoFrameCallback !== "function"));
       const onEpochSignal = epoch.reset();
       unwatch = watchNekoVideoFrames((signal) => {
-        if (video?.srcObject !== watchedStream) {
+        if (!active) return;
+        if (getPrimaryNekoMediaElement() !== element || (video?.srcObject ?? null) !== watchedStream) {
           watch();
           return;
         }
@@ -5893,7 +5907,8 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
     const restart = () => {
       unwatch?.();
       unwatch = null;
-      watchedVideo = null;
+      watchedElement = null;
+      setPictureUnsupported(false);
       watchedStream = null;
       epoch.reset();
       if (!document.hidden && navigator.onLine) watch();
@@ -5918,11 +5933,11 @@ function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | nu
       document.removeEventListener("visibilitychange", restart);
     };
   }, [streamSaysLive, session]);
-  return live;
+  return { live, unsupported };
 }
 
-function StatusDot({ pictureStalled, status }: { pictureStalled: boolean; status: ConnectionStatus }) {
-  const shown: ShownState = pictureStalled ? "stalled" : status.display;
+function StatusDot({ pictureStalled, pictureUnsupported, status }: { pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {
+  const shown: ShownState = pictureUnsupported ? "unsupported" : pictureStalled ? "stalled" : status.display;
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
       <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />

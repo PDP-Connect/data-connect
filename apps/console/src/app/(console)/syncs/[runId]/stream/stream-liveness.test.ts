@@ -74,7 +74,7 @@ test("the Live dot owns one timeout, driven by shown frames, and no polling inte
   assert.match(client, /requestVideoFrameCallback\(onFrame\)/);
   assert.match(client, /addEventListener\("mute", onMute\)/);
   assert.match(client, /addEventListener\("emptied", refresh/);
-  assert.match(hook, /video\?\.srcObject !== watchedStream/);
+  assert.match(hook, /video\?\.srcObject \?\? null\) !== watchedStream/);
   assert.match(hook, /\}, \[streamSaysLive, session\]\)/);
   assert.match(hook, /document\.addEventListener\("visibilitychange", restart\)/);
   assert.match(hook, /watchNekoVideoFrames\(\(signal\) => \{[^]*?onEpochSignal\(signal\)/);
