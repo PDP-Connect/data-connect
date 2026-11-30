@@ -146,8 +146,9 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	};
 
 	yield snapshot();
-	/** Calls already made in this question, by tool and arguments: asking the same thing again is not run. */
-	const asked = new Set<string>();
+	/** A successful call or second failure blocks repeats; one failed call may be retried. */
+	const doNotRepeat = new Set<string>();
+	const failedOnce = new Set<string>();
 	let tools: ToolSpec[] = [];
 	let toolsShown: ToolSpec[] = [];
 	try {
@@ -416,13 +417,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		} else {
 			const parsed = parseToolArguments(spec, call.arguments);
 			const key = `${spec.name} ${canonicalJson(parsed.ok ? parsed.value : null)}`;
-			if (parsed.ok && asked.has(key)) {
+			if (parsed.ok && doNotRepeat.has(key)) {
 				outcome = { isError: false, text: REPEATED_CALL_REPLY };
 			} else if (parsed.ok) {
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
-					if (!outcome.isError) {
-						asked.add(key);
+					if (outcome.isError) {
+						if (failedOnce.has(key)) {
+							doNotRepeat.add(key);
+						} else {
+							failedOnce.add(key);
+						}
+					} else {
+						doNotRepeat.add(key);
 					}
 				} catch (error) {
 					settle(part, began, {

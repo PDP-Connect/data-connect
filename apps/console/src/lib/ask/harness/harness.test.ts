@@ -829,6 +829,51 @@ test("twenty questions that each look something up stay inside 16k, and nothing 
 	);
 });
 
+test("large lookups in the current question are set aside before memory full, with every tool call paired", async () => {
+	const fake = bigLookup();
+	const contextTokens = 8_000;
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 6
+				? { calls: [{ arguments: { q: `lookup ${index}` }, name: "lookup" }] }
+				: { text: ["Here is the answer."] },
+		fake.fetch,
+		{
+			countRecords: (s) => (s as { hits: unknown[] }).hits.length,
+			settings: withMemory(contextTokens, 6_000),
+		},
+	);
+	const exchange = await ask(harness, "Summarize these six lookups.");
+	assert.equal(exchange.status, "answered", exchange.message ?? "");
+	assert.equal(received.length, 7);
+
+	const last = received.at(-1)?.messages ?? [];
+	const calls = last.flatMap((message) =>
+		message.role === "assistant"
+			? (message.toolCalls ?? []).map((call) => call.id)
+			: [],
+	);
+	const toolResults = last.filter((message) => message.role === "tool");
+	const results = toolResults.map((message) => message.toolCallId);
+	assert.match(
+		toolResults[0]?.content ?? "",
+		/lookup \{"q":"lookup 0"\}: 3 records found/,
+		"the oldest lookup result was set aside first",
+	);
+	assert.deepEqual(results, calls, "every tool call still has exactly one result");
+	const fixed =
+		estimateTokens(DEFAULT_SYSTEM_PROMPT) +
+		estimateTokens(JSON.stringify(received[0]?.tools ?? [])) +
+		256 +
+		6_000;
+	assert.ok(
+		fixed +
+			messageTokens({ content: "Summarize these six lookups.", role: "user" }) <
+			contextTokens,
+		"the bare question plus fixed prompt, tool list, and reply fits",
+	);
+});
+
 test("when even the set-aside conversation is too long, the oldest questions leave the model's view and the exchange says so", async () => {
 	const fake = bigLookup();
 	const { harness, received } = harnessFor(
@@ -837,7 +882,7 @@ test("when even the set-aside conversation is too long, the oldest questions lea
 				? { calls: [{ arguments: { q: "a" }, name: "lookup" }] }
 				: { text: ["ok ".repeat(300)] },
 		fake.fetch,
-		{ settings: withMemory(6000, 1000) },
+		{ settings: withMemory(4000, 1000) },
 	);
 	let said = 0;
 	for (let n = 1; n <= 12; n++) {
@@ -936,19 +981,70 @@ test("continuation trims only exact overlap of at least 20 characters and discar
 	}
 });
 
-test("a failed lookup can be retried, but a successful identical lookup is not repeated", async () => {
+test("an identical failed lookup can be retried once, then the third attempt is blocked", async () => {
 	let calls = 0;
 	const fake = createFakeMcp({
 		tools: [lookupTool("lookup", { readOnlyHint: true })],
-		call: () => ++calls === 1
-			? { isError: true, content: [{ type: "text", text: "temporary failure" }] }
-			: { content: [{ type: "text", text: "found" }] },
+		call: () => {
+			calls++;
+			return {
+				isError: true,
+				content: [{ type: "text", text: "temporary failure" }],
+			};
+		},
 	});
 	const call = { name: "lookup", arguments: { q: "same" } };
-	const { harness, received } = harnessFor([{ calls: [call] }, { calls: [call] }, { calls: [call] }, { text: ["done"] }], fake.fetch);
-	await ask(harness, "q");
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [call] },
+			{ calls: [call] },
+			{ calls: [call] },
+			{ text: ["done"] },
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
 	assert.equal(calls, 2);
-	assert.match(toolMessages(received[3]?.messages ?? []).at(-1)?.content ?? "", /You already looked this up in this question/);
+	assert.equal(exchange.details.steps, 4, "the blocked third call still counts as a step");
+	assert.match(
+		toolMessages(received[3]?.messages ?? []).at(-1)?.content ?? "",
+		/You already looked this up in this question/,
+	);
+});
+
+test("an identical lookup is blocked after its one retry succeeds", async () => {
+	let calls = 0;
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+		call: () => {
+			calls++;
+			return calls === 1
+				? {
+						isError: true,
+						content: [{ type: "text", text: "temporary failure" }],
+					}
+				: { content: [{ type: "text", text: "found" }] };
+		},
+	});
+	const call = { name: "lookup", arguments: { q: "same" } };
+	const { harness, received } = harnessFor(
+		[
+			{ calls: [call] },
+			{ calls: [call] },
+			{ calls: [call] },
+			{ text: ["done"] },
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	assert.equal(calls, 2);
+	assert.equal(exchange.details.steps, 4, "the blocked third call still counts as a step");
+	assert.match(
+		toolMessages(received[3]?.messages ?? []).at(-1)?.content ?? "",
+		/You already looked this up in this question/,
+	);
 });
 
 test("the same call made again in one question is not run again; the model is told and it counts as a step", async () => {

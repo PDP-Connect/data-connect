@@ -69,7 +69,6 @@ export function fitToMemory(
 	const work = [...messages];
 	let total = work.reduce((sum, m) => sum + messageTokens(m), 0);
 	const lastUser = work.findLastIndex((m) => m.role === "user");
-	const lastAssistant = work.findLastIndex((m) => m.role === "assistant");
 
 	const setAside = (from: number, until: number) => {
 		for (let i = from; i < until && total > room; i++) {
@@ -85,9 +84,9 @@ export function fitToMemory(
 			}
 		}
 	};
-	// Earlier questions first, oldest first; then this question's own older lookups.
+	// Earlier questions first, then this question's lookups; each group oldest first.
 	setAside(0, lastUser);
-	setAside(lastUser + 1, lastAssistant);
+	setAside(lastUser + 1, work.length);
 
 	let dropped = false;
 	while (total > room) {
