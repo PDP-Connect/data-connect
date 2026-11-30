@@ -263,12 +263,61 @@ test("a model that keeps calling tools stops at 12 steps with a clear message", 
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
-	assert.equal(received.length, 12);
+	assert.equal(received.length, 13);
 	assert.match(
 		exchange.message ?? "",
 		/I ran out of steps before I could answer/,
 	);
 	assert.equal(exchange.details.limits.maxSteps, 12);
+});
+
+test("at the step cap the model gets one last turn with no tools and the person gets its answer", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 12
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: { text: ["From what I found, ", "your wife is Ana."] },
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	assert.equal(exchange.message, undefined);
+	assert.equal(received.length, 13);
+	assert.deepEqual(received[12]?.toolNames, []);
+	const last = received[12]?.messages.at(-1);
+	assert.equal(last?.role, "user");
+	assert.match(last?.content ?? "", /could not find/);
+	assert.equal(exchange.details.steps, 12);
+	assert.ok(
+		exchange.parts.some(
+			(p) => p.type === "text" && p.text === "From what I found, your wife is Ana.",
+		),
+	);
+	// The instruction is not kept: the next question starts from tool results and the answer.
+	await ask(harness, "next");
+	const next = received.at(-1)?.messages ?? [];
+	assert.ok(!next.some((m) => m.role === "user" && /could not find/.test(m.content)));
+	assert.ok(next.some((m) => m.role === "assistant" && m.content.includes("your wife is Ana")));
+});
+
+test("if the last turn also writes nothing, the person still gets the step-cap message", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 3
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: { text: [] },
+		fake.fetch,
+		{ limits: { maxSteps: 3 } },
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.equal(received.length, 4);
 });
 
 test("an invalid call counts against the step cap", async () => {
@@ -282,7 +331,7 @@ test("an invalid call counts against the step cap", async () => {
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
-	assert.equal(received.length, 3);
+	assert.equal(received.length, 4);
 	assert.equal(fake.callsTo("lookup").length, 0);
 });
 
@@ -682,4 +731,10 @@ test("readTool: reset() discards a result that arrives late; the caller's abort 
 test("the instructions say to write dates in words and never print internal ids", () => {
 	assert.match(DEFAULT_SYSTEM_PROMPT, /dates the way a person says them/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /Never write record ids/);
+});
+
+test("the instructions say the records are the person's own and a question about their life is answered by looking", () => {
+	assert.match(DEFAULT_SYSTEM_PROMPT, /person's own records/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /answer it by looking/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /never refuse/);
 });

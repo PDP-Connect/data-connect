@@ -27,6 +27,10 @@ import type {
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
 
+/** Said to the model on the one turn after the last step, when it may not call tools. */
+export const FINAL_TURN_NUDGE =
+	"You have no steps left, and no tools. Answer now from what you found above. Say plainly what you could not find.";
+
 export interface AgentRun {
 	exchangeId: string;
 	fallbackReadToolNames: readonly string[];
@@ -161,6 +165,22 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				}
 			}
 		}
+		// The steps are spent. Rather than hand back a list, ask once more with
+		// the tools off, so what was found becomes an answer.
+		const last = yield* takeTurn(limits.maxSteps + 1, FINAL_TURN_NUDGE);
+		if (!run.isCurrent()) {
+			return;
+		}
+		if (signal.aborted) {
+			keepPartialText(last.text);
+			yield finish("stopped");
+			return;
+		}
+		if (!last.failure && last.calls.length === 0 && last.text.trim()) {
+			messages.push({ content: last.text, role: "assistant" });
+			yield finish("answered");
+			return;
+		}
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {
@@ -179,7 +199,11 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	}
 
 	/** One model generation. Text and proposed calls appear in the exchange as they stream. */
-	async function* takeTurn(step: number): AsyncGenerator<Snapshot, TurnResult> {
+	async function* takeTurn(
+		step: number,
+		/** A last instruction the model sees for this turn only, with the tools off. */
+		nudge?: string,
+	): AsyncGenerator<Snapshot, TurnResult> {
 		const calls: ToolCall[] = [];
 		let text = "";
 		let textPart: (ExchangePart & { type: "text" }) | null = null;
@@ -187,11 +211,14 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
 			: [...messages];
+		if (nudge) {
+			messagesForModel.push({ content: nudge, role: "user" });
+		}
 		const stream = run.model.generate({
 			messages: messagesForModel,
 			settings: run.settings,
 			signal,
-			tools: toolsShown,
+			tools: nudge ? [] : toolsShown,
 		});
 		try {
 			for await (const event of abortable(stream, signal)) {
