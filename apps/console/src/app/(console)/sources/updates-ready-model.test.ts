@@ -149,3 +149,13 @@ test("a made-up account suffix does not collide with a name the person gave", ()
   assert.equal(new Set(model.names).size, 3);
   assert.ok(model.names.includes("Amazon · account 1"), "the person's own name is kept");
 });
+
+test("an incomplete account inventory is unavailable even when it contains an update", async () => {
+  const { readUpdatesReadySafely } = await import("./updates-ready-model.ts");
+  const read = { existingSources: { byConnector: sourcesByConnector(["alpha"]), truncated: true }, snapshot: snapshot(["alpha"]) };
+  assert.equal(await readUpdatesReadySafely(async () => read), "unavailable");
+  const complete = await readUpdatesReadySafely(async () => ({ ...read, existingSources: { ...read.existingSources, truncated: false } }));
+  assert.ok(complete && complete !== "unavailable");
+  assert.equal(complete.namesText, "Data source 1");
+  assert.equal(await readUpdatesReadySafely(async () => ({ existingSources: { byConnector: {}, truncated: false }, snapshot: snapshot([]) })), null);
+});

@@ -22,8 +22,10 @@
  */
 
 import { statfs } from "node:fs/promises";
+import { formatConnectorNameForDisplay } from "@pdpp/display";
 import type { PostgresDerivedIndexMaintenanceReceipt } from "./postgres-derived-index-maintenance.ts";
 import type { SemanticEmbeddingWarmStatus } from "./search-semantic.ts";
+import type { SearchIndexHealth } from "./search-index-health.ts";
 
 // Shape of a connector manifest as far as diagnostics care. We do not depend
 // on the validator-strict types here — diagnostics must survive partially-
@@ -67,6 +69,18 @@ export interface DiagnosticsBackend {
 }
 
 export type SemanticIndexState = "built" | "building" | "stale";
+
+/**
+ * Owner-facing reading of the search index (see search-index-health.ts):
+ * connector ids are turned into names the owner knows. `behind_sources`
+ * lists every stuck source once: its manifest display name, else a name made
+ * from its connector id; never a stored connection id.
+ */
+export interface SemanticIndexHealthReport {
+  readonly behind_sources: readonly string[];
+  readonly cause: "no_backend" | "profile_mismatch" | null;
+  readonly kind: SearchIndexHealth["kind"];
+}
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
 
@@ -204,6 +218,7 @@ export interface DeploymentDiagnosticsInput {
   // Pre-probed by the runtime adapter. Absent/null = unmeasured.
   readonly diskHeadroom?: DiskHeadroom | null;
   readonly env: DiagnosticsEnv;
+  readonly indexHealth?: SearchIndexHealth | null;
   readonly indexState: SemanticIndexState | null;
   readonly lexicalBackend?: LexicalBackendPosture | null;
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
@@ -391,6 +406,7 @@ export interface DeploymentDiagnosticsReport {
     readonly index: {
       readonly kind: VectorIndexKind | null;
       readonly state: SemanticIndexState | null;
+      readonly health: SemanticIndexHealthReport | null;
       readonly backfill_progress: SemanticBackfillProgress | null;
     };
     readonly participation: ParticipationSummary;
@@ -1042,6 +1058,7 @@ export interface CollectDeploymentDiagnosticsOptions {
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
+  readonly computeIndexHealth?: () => SearchIndexHealth | Promise<SearchIndexHealth>;
   readonly computeIndexState: () => SemanticIndexState | Promise<SemanticIndexState>;
   readonly getBackend: () => DiagnosticsBackend | null;
   readonly getBackfillProgress?: () => SemanticBackfillProgress | null;
@@ -1116,6 +1133,7 @@ export async function collectDeploymentDiagnostics(
 
   // Index state is only meaningful when a backend is configured.
   const indexState: SemanticIndexState | null = backend === null ? null : await deps.computeIndexState();
+  const indexHealth = deps.computeIndexHealth ? await deps.computeIndexHealth() : null;
 
   const runtimeCapabilities = deps.getRuntimeCapabilityPosture
     ? await Promise.resolve(deps.getRuntimeCapabilityPosture())
@@ -1138,6 +1156,7 @@ export async function collectDeploymentDiagnostics(
     dbPath: opts.dbPath,
     diskHeadroom,
     env,
+    indexHealth,
     indexState,
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
@@ -1147,6 +1166,24 @@ export async function collectDeploymentDiagnostics(
     postgresDerivedIndexMaintenanceReceipt,
     runtimeCapabilities,
   });
+}
+
+function indexHealthReport(
+  health: SearchIndexHealth,
+  manifests: readonly DiagnosticsManifestEntry[]
+): SemanticIndexHealthReport {
+  const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
+  const behindSources =
+    health.kind === "behind"
+      ? [
+          ...new Set(
+            health.connector_ids.map((connectorId) =>
+              formatConnectorNameForDisplay({ connectorId, displayName: displayNames.get(connectorId) ?? null })
+            )
+          ),
+        ]
+      : [];
+  return { behind_sources: behindSources, cause: health.kind === "broken" ? health.cause : null, kind: health.kind };
 }
 
 export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): DeploymentDiagnosticsReport {
@@ -1194,6 +1231,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       },
       index: {
         backfill_progress: input.backfillProgress ?? null,
+        health: input.indexHealth ? indexHealthReport(input.indexHealth, input.manifests) : null,
         kind: input.db ? input.db.vectorIndexKind : null,
         state: input.indexState,
       },
