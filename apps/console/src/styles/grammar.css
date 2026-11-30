@@ -417,7 +417,7 @@ button.rr-g-row:hover {
   position: relative;
   display: flex;
   align-items: stretch;
-  column-gap: 0;
+  column-gap: var(--row-gap);
   padding-block: 0;
 }
 .rr-g-row--split > .rr-g-row {
