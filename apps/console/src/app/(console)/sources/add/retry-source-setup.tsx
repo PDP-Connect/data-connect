@@ -16,8 +16,8 @@ export function RetrySourceSetup() {
 		<Button
 			disabled={pending}
 			onClick={() =>
-				startTransition(async () => {
-					await router.refresh();
+				startTransition(() => {
+					router.refresh();
 				})
 			}
 			tone="filled"

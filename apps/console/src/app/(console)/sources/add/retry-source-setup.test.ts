@@ -5,14 +5,32 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
-import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { act, createElement, Suspense } from "react";
+import { createRoot, type Root } from "react-dom/client";
 
 (globalThis as Record<string, unknown>).React = React;
-let refresh: () => Promise<void>;
+let refresh: () => undefined;
 mock.module("next/navigation", {
 	namedExports: { useRouter: () => ({ refresh: () => refresh() }) },
 });
+
+function deferred<T>() {
+	let resolve!: (value: T) => void;
+	let settled = false;
+	let value: T;
+	const promise = new Promise<T>((done) => { resolve = done; }).then((result) => {
+		settled = true;
+		value = result;
+		return result;
+	});
+	return { promise, resolve, read: () => {
+		if (!settled) throw promise;
+		return value;
+	} };
+}
+
+let currentRoot: Root;
+let renderRefreshResult: (result: () => string) => void;
 
 async function mount() {
 	const dom = new JSDOM("<!doctype html><div id=root></div>");
@@ -23,29 +41,57 @@ async function mount() {
 	const { RetrySourceSetup } = await import("./retry-source-setup.tsx");
 	const container = dom.window.document.getElementById("root");
 	assert.ok(container);
-	const root = createRoot(container);
-	await act(async () => root.render(createElement(RetrySourceSetup)));
-	return { container, dom, root };
+	currentRoot = createRoot(container);
+	function Page({ result }: { result: string | (() => string) }) {
+		const plan = typeof result === "string" ? result : result();
+		if (plan === "unchecked") return createElement("div", { role: "status" }, "Couldn't check this source's setup.", createElement(RetrySourceSetup));
+		return createElement("p", null, plan === "ready" ? "Sign in to this source" : "Set up this source");
+	}
+	await act(async () => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result: "unchecked" }))));
+	renderRefreshResult = (result) => currentRoot.render(createElement(Suspense, { fallback: null }, createElement(Page, { result })));
+	return { container, dom, root: currentRoot };
 }
 
-test("Try again disables itself and says Checking until the setup refresh finishes", async () => {
-	let finishRefresh!: () => void;
-	let reads = 0;
+for (const result of ["ready", "needs setup"] as const) {
+	test(`Try again stays pending until the refreshed ${result} plan renders`, async () => {
+		const response = deferred<string>();
+		let calls = 0;
+		refresh = () => {
+			calls += 1;
+			renderRefreshResult(response.read);
+			return undefined;
+		};
+		const { container, dom, root } = await mount();
+		const button = () => container.querySelector("button");
+
+		act(() => button()?.click());
+		assert.equal(calls, 1);
+		assert.equal(button()?.textContent, "Checking…");
+		assert.equal(button()?.disabled, true);
+
+		await act(async () => response.resolve(result));
+		assert.equal(container.textContent, result === "ready" ? "Sign in to this source" : "Set up this source");
+		assert.equal(button(), null, "a usable setup plan removes the retry control");
+		await act(async () => root.unmount());
+		dom.window.close();
+	});
+}
+
+test("an unavailable refreshed plan returns to the enabled retry state", async () => {
+	const response = deferred<string>();
 	refresh = () => {
-		reads += 1;
-		return new Promise<void>((resolve) => {
-			finishRefresh = resolve;
-		});
+		renderRefreshResult(response.read);
+		return undefined;
 	};
 	const { container, dom, root } = await mount();
 	const button = () => container.querySelector("button");
 
-	await act(async () => button()?.click());
-	assert.equal(reads, 1, "a press requests a fresh server-rendered setup plan");
+	act(() => button()?.click());
 	assert.equal(button()?.textContent, "Checking…");
 	assert.equal(button()?.disabled, true);
 
-	await act(async () => finishRefresh());
+	await act(async () => response.resolve("unchecked"));
+	assert.match(container.textContent ?? "", /Couldn't check this source's setup\./);
 	assert.equal(button()?.textContent, "Try again");
 	assert.equal(button()?.disabled, false);
 	await act(async () => root.unmount());

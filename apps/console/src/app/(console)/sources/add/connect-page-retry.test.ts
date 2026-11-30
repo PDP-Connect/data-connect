@@ -82,38 +82,3 @@ test("an unchecked setup plan offers a button that retries this source check", a
   assert.match(html, /<button[^>]*>Try again<\/button>/);
   assert.doesNotMatch(html, /href="\/sources\/add\/ynab"/);
 });
-
-test("a fresh setup plan replaces the unavailable state with the source's real setup state", async () => {
-  const unchecked = { blockers: [], guidance: null, reason: "settings_read_failed", state: "unchecked" } as const;
-  read = transientRead({ catalog: [{ ...ynab, deploymentReadiness: unchecked }] });
-  const { default: ConnectServicePage } = await page;
-  const first = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(first, /check this source&#x27;s setup/);
-
-  read = transientRead({
-    catalog: [{ ...ynab, deploymentReadiness: { blockers: [], guidance: null, state: "ready" } }],
-    catalogTransientlyUnavailable: false,
-  });
-  await assert.rejects(
-    ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }),
-    (error: Error & { digest?: string }) => error.digest?.includes("/connect/static-secret/ynab") === true,
-    "a recovered plan follows the real sign-in setup route",
-  );
-});
-
-test("a fresh failed setup plan keeps the retry available", async () => {
-  const unchecked = { blockers: [], guidance: null, reason: "settings_read_failed", state: "unchecked" } as const;
-  read = transientRead({ catalog: [{ ...ynab, deploymentReadiness: unchecked }] });
-  const { default: ConnectServicePage } = await page;
-  const first = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(first, /<button[^>]*>Try again<\/button>/);
-
-  read = transientRead({
-    catalog: [{ ...ynab, deploymentReadiness: unchecked }],
-    catalogTransientlyUnavailable: false,
-  });
-  const retried = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(retried, /check this source&#x27;s setup/);
-  assert.match(retried, /<button[^>]*>Try again<\/button>/);
-  assert.doesNotMatch(retried, /href="\/sources\/add\/ynab"/);
-});
