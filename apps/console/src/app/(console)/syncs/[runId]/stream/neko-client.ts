@@ -1270,7 +1270,15 @@ function bridgeClipboardShortcut(event: KeyboardEvent): void {
 }
 
 export async function pasteLocalClipboardIntoNeko(): Promise<boolean> {
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
+  const stillSameLivePeriod = remoteInputGate.startLivePeriodGuard();
   const text = await readNavigatorClipboard();
+  // The read can finish after the picture froze and came back; text read for the old period is dropped.
+  if (!stillSameLivePeriod()) {
+    return false;
+  }
   const pasted = pasteTextIntoNeko(text || "");
   emitNekoDebug("neko.clipboard_local_to_remote", {
     length: (text || "").length,

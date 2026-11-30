@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createRemoteInputGate } from "./stream-input-gate.ts";
+import { remoteInputAllowed } from "./stream-liveness.ts";
 
 const client = readFileSync(fileURLToPath(new URL("./neko-client.ts", import.meta.url)), "utf8");
 const viewer = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
@@ -45,6 +46,45 @@ function sendEverything(control: ReturnType<typeof fakeControl>["control"]) {
   control.paste();
 }
 
+test("the gate starts closed: nothing reaches the remote page before the picture is declared live", () => {
+  const { control, sent } = fakeControl();
+  const gate = createRemoteInputGate();
+  gate.install(control);
+  assert.equal(gate.isBlocked(), true);
+  sendEverything(control);
+  assert.deepEqual(sent, []);
+});
+
+test("input is allowed only while the stream says live and the picture is moving, in every other state it is not", () => {
+  for (const streamDisplay of ["connecting", "trouble"] as const) {
+    for (const pictureIsLive of [true, false]) {
+      assert.equal(remoteInputAllowed({ pictureIsLive, streamDisplay }), false, `${streamDisplay} / picture ${pictureIsLive}`);
+    }
+  }
+  assert.equal(remoteInputAllowed({ pictureIsLive: false, streamDisplay: "live" }), false, "frozen");
+  assert.equal(remoteInputAllowed({ pictureIsLive: true, streamDisplay: "live" }), true, "live");
+});
+
+test("a clipboard read that started in one live period is dropped when it finishes in a later one", () => {
+  const gate = createRemoteInputGate();
+  gate.setBlocked(false);
+  const sameLivePeriod = gate.startLivePeriodGuard();
+  assert.equal(sameLivePeriod(), true);
+  gate.setBlocked(true);
+  assert.equal(sameLivePeriod(), false, "frozen");
+  gate.setBlocked(false);
+  assert.equal(sameLivePeriod(), false, "live again, but not the period the read started in");
+  assert.equal(gate.startLivePeriodGuard()(), true);
+});
+
+test("the viewer opens the gate only from remoteInputAllowed, closes it on unmount, and gates the clipboard sheet's paste", () => {
+  assert.match(viewer, /const inputAllowed = remoteInputAllowed\(\{ pictureIsLive, streamDisplay: status\.display \}\);/);
+  assert.match(viewer, /setNekoRemoteInputBlocked\(!inputAllowed\);\s*return \(\) => setNekoRemoteInputBlocked\(true\);/);
+  assert.match(viewer, /getPasteText=\{\(\) => \{\s*if \(!inputAllowed\) \{\s*return null;/);
+  const read = client.slice(client.indexOf("export async function pasteLocalClipboardIntoNeko"));
+  assert.match(read, /startLivePeriodGuard\(\);\s*const text = await readNavigatorClipboard\(\);\s*[^]*?if \(!stillSameLivePeriod\(\)\) \{\s*return false;/);
+});
+
 test("while the picture is not live, no key, tap, touch, scroll or paste reaches the remote page", () => {
   const { control, sent } = fakeControl();
   const gate = createRemoteInputGate();
@@ -71,6 +111,7 @@ test("the gate passes the arguments through and puts the original methods back w
   const control = { paste: (...args: unknown[]) => void calls.push(args) };
   const original = control.paste;
   const gate = createRemoteInputGate();
+  gate.setBlocked(false);
   const restore = gate.install(control);
   control.paste("abc");
   assert.deepEqual(calls, [["abc"]]);
@@ -84,7 +125,6 @@ test("the typed-text and paste helpers refuse while blocked, and the viewer sets
   assert.match(client, /export function pasteTextIntoNeko[\s\S]*?remoteInputGate\.isBlocked\(\)/);
   assert.match(client, /remoteInputGate\.install\(neko\.control\)/);
   assert.match(viewer, /const pictureStalled = status\.display === "live" && !pictureIsLive;/);
-  assert.match(viewer, /setNekoRemoteInputBlocked\(pictureStalled\)/);
   assert.match(viewer, /<StatusDot pictureStalled=\{pictureStalled\}/);
 });
 

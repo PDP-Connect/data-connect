@@ -144,7 +144,7 @@ import { parseAttachedMessage } from "./stream-viewer-protocol.ts";
 import { mountBrowserSurfaceViewer } from "./stream-viewer-browser-surface-lifecycle.ts";
 import type { PdppRemoteSurfaceTransport } from "./stream-viewer-remote-surface-transport.ts";
 import { getMountedNekoViewerSession } from "./stream-viewer-session-readiness.ts";
-import { FROZEN_AFTER_MS, framesGoneQuiet } from "./stream-liveness.ts";
+import { FROZEN_AFTER_MS, framesGoneQuiet, remoteInputAllowed } from "./stream-liveness.ts";
 import { decideViewportPost } from "./stream-viewport-post-policy.ts";
 import { createViewportWriters } from "./stream-viewport-writer.ts";
 import { sampleVideoSharpnessTelemetry } from "./stream-visual-quality.ts";
@@ -3500,14 +3500,15 @@ function StreamStage({
     [interactionId]
   );
 
-  // The one liveness state: the Live dot shows it and the veil follows it. While the stream says live but the
-  // picture is frozen, nothing a person types or taps is sent to the remote page.
+  // The one liveness state: the Live dot shows it, the veil follows it, and input is open only while it is live.
+  // Connecting, reconnecting, lost and frozen all keep input closed.
   const pictureIsLive = usePictureIsLive(status.display === "live");
   const pictureStalled = status.display === "live" && !pictureIsLive;
+  const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
   useEffect(() => {
-    setNekoRemoteInputBlocked(pictureStalled);
-    return () => setNekoRemoteInputBlocked(false);
-  }, [pictureStalled]);
+    setNekoRemoteInputBlocked(!inputAllowed);
+    return () => setNekoRemoteInputBlocked(true);
+  }, [inputAllowed]);
 
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
   const nekoLocalSurfaceViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, localSurfaceViewportInfo);
@@ -3655,6 +3656,9 @@ function StreamStage({
           capabilities={clipboardCapabilities}
           connectorName={connectorName}
           getPasteText={() => {
+            if (!inputAllowed) {
+              return null;
+            }
             if (readyBackend === "neko") {
               const adapter = nekoSurfaceAdapterRef.current;
               return adapter?.getLifecycleState() === "mounted" ? (text) => adapter.pasteText(text) : null;

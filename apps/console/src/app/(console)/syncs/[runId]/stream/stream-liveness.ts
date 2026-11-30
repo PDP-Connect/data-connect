@@ -19,3 +19,8 @@ export function framesGoneQuiet({
   const sinceFrameMs = nowMs - lastFrameAtMs;
   return sinceFrameMs >= FROZEN_AFTER_MS ? { quiet: true } : { quiet: false, recheckInMs: FROZEN_AFTER_MS - sinceFrameMs };
 }
+
+/** Input reaches the remote page only while the stream says live and the picture is moving. */
+export function remoteInputAllowed({ pictureIsLive, streamDisplay }: { pictureIsLive: boolean; streamDisplay: "connecting" | "live" | "trouble" }): boolean {
+  return streamDisplay === "live" && pictureIsLive;
+}
