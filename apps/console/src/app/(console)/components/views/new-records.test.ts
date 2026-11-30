@@ -34,3 +34,12 @@ test("the first document groups newest records by the viewer's day near midnight
   assert.match(html, />Today</);
   assert.match(html, />Yesterday</);
 });
+
+test("a long timeline source label keeps its full text available", () => {
+  const label = "Archive for weekly purchases and games across family accounts. ".repeat(3);
+  const html = renderToStaticMarkup(React.createElement(NewRecords, {
+    entries: [{ ...entry("first", "2026-11-29T12:00:00Z"), connectionDisplayName: label }],
+    failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
+  }));
+  assert.ok(html.includes(`title="${label}"`), "the full source label remains reachable after truncation");
+});

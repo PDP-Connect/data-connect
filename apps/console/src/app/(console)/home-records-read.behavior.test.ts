@@ -34,9 +34,16 @@ mock.module(new URL("./components/views/standing-view-model.ts", import.meta.url
 mock.module("@pdpp/operator-ui/explore/explore-data-assembler", { exports: {
   presentTimelineRecords: async (_rows: unknown[], sources: { connection_id: string }[]) => { presentations++; if (blocked === "presentation") await gate; assert.equal(sources[0]?.connection_id, "account-1"); return [{ recordId: "record-1" }]; },
 } });
-mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records, recordsFailed }: { records: unknown[]; recordsFailed: boolean }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }) } });
+mock.module(new URL("./components/views/standing-overview.tsx", import.meta.url).href, { exports: { StandingOverview: ({ records = [], recordsFailed, recordsSlot }: { records?: unknown[]; recordsFailed: boolean; recordsSlot?: React.ReactNode }) => React.createElement("div", { "data-records": records.length, "data-failed": recordsFailed }, recordsSlot) } });
 mock.module(new URL("./components/views/home-setup.tsx", import.meta.url).href, { exports: { HomeSetup: () => React.createElement("p", null, "Setup") } });
 mock.module(new URL("./components/recordroom-shell-with-palette.tsx", import.meta.url).href, { exports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
+mock.module(new URL("./components/views/new-records.tsx", import.meta.url).href, { exports: { NewRecords: ({ entries, failed }: { entries: unknown[]; failed: boolean }) => React.createElement("div", { "data-records": entries.length, "data-failed": failed }) } });
+async function recordsHtml(result: any) {
+  const slot = result.props.children.props.recordsSlot;
+  if (!slot) return renderToStaticMarkup(result);
+  const recordComponent = slot.props.children.props.children;
+  return renderToStaticMarkup(await recordComponent.type(recordComponent.props));
+}
 const page = import("./page.tsx");
 for (const delayed of ["summary", "sources"]) {
   test(`Home starts one newest-records read while ${delayed} is pending`, async () => {
@@ -51,7 +58,7 @@ for (const delayed of ["summary", "sources"]) {
       assert.equal(timelineCalls, 1, "the independent record query must start before the standing read finishes");
       assert.equal(presentations, 0, "record labels still wait for the source list");
     } finally { release(); result = await pending; }
-    const html = renderToStaticMarkup(result);
+    const html = await recordsHtml(result);
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 1);
     assert.match(html, /data-records="1"/);
@@ -72,33 +79,27 @@ test("a failed newest-records read keeps the existing unavailable result", async
   const { default: Page } = await page;
   blocked = ""; timelineCalls = 0; presentations = 0; timelineFails = true;
   try {
-    const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+    const html = await recordsHtml(await Page({ searchParams: Promise.resolve({}) }));
     assert.equal(timelineCalls, 1);
     assert.equal(presentations, 0);
     assert.match(html, /data-failed="true"/);
   } finally { timelineFails = false; }
 });
 
-for (const delayed of ["records", "presentation"]) {
-test(`pending ${delayed} cannot hold independent Home sections past 1.5 seconds`, async () => {
+test("Home returns its standing sections while newest records remain pending", async () => {
   const { default: Page } = await page;
-  blocked = delayed; timelineCalls = 0; presentations = 0; timelineFails = false;
+  blocked = "records"; timelineCalls = 0; presentations = 0; timelineFails = false;
   let release!: () => void;
   gate = new Promise<void>(resolve => { release = resolve; });
-  mock.timers.enable({ apis: ["setTimeout"] });
   let settled = false;
-  const pending = Page({ searchParams: Promise.resolve({}) });
-  const completed = pending.then(value => { settled = true; return value; });
+  const pending = Page({ searchParams: Promise.resolve({}) }).then(value => { settled = true; return value; });
   try {
     await new Promise(resolve => setImmediate(resolve));
-    mock.timers.tick(1500);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(settled, true, "a pending record request must not hold the rest of Home");
-    const result = await completed;
-    assert.match(renderToStaticMarkup(result), /data-failed="true"/);
-    assert.match(renderToStaticMarkup(result), /data-records="0"/);
-    release(); await new Promise(resolve => setImmediate(resolve));
-    assert.match(renderToStaticMarkup(result), /data-failed="true"/);
-  } finally { release(); await completed; await new Promise(resolve => setImmediate(resolve)); mock.timers.reset(); blocked = ""; }
+    assert.equal(settled, true, "standing Home must render before the timeline resolves");
+    const result = await pending;
+    const standing = result.props.children;
+    assert.ok(standing.props.recordsSlot, "the timeline has its own render boundary");
+    assert.match(renderToStaticMarkup(standing.props.recordsSlot.props.children.props.fallback), /aria-busy="true"/);
+    assert.equal(presentations, 0);
+  } finally { release(); await pending; blocked = ""; }
 });
-}

@@ -8,10 +8,11 @@ import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
 export function RecordRow({ entry, now, underDayHeading = false }: { entry: ExplorerFeedEntry; now: number; underDayHeading?: boolean }) {
   const row = exploreRecordRow(entry, now);
+  const second = exploreRecordSecond(entry);
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={exploreRecordSecond(entry)}
+      second={<span title={second}>{second}</span>}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={

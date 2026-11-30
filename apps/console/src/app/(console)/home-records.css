@@ -1,0 +1,11 @@
+/* Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+.rr-home-records {
+  min-height: calc(8 * var(--row-min) + 2 * var(--row-mark) + var(--row-gap));
+}
+.rr-home-records .rr-g-row__second {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
