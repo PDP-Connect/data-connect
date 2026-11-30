@@ -6,7 +6,7 @@ import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
-import { appSourceName } from "./app-access.ts";
+import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
 
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
@@ -29,6 +29,14 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
 export function appPlaceLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
   const place = !app.place || app.place === "no address given" || app.place === app.name ? "" : app.place;
   return [place, app.verified ? "" : "not verified"].filter(Boolean).join(" · ");
+}
+
+/** A waiting request as it describes itself: its name, and the address this server verified or "not verified". */
+export function waitingRequestLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
+  if (app.verified) {
+    return `${app.name} · verified at ${app.place}`;
+  }
+  return app.name === UNKNOWN_APP_NAME ? `${app.name} · not verified` : `says it is ${app.name} · not verified`;
 }
 
 /**

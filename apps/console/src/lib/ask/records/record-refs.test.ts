@@ -68,7 +68,6 @@ test("rows carry the date when the record has one and skip things that are not r
 		results: [{ id: "bare", title: "no connector or stream" }],
 	});
 	assert.equal(refs.length, 1);
-	assert.equal(refs[0]?.displayAt, "2026-11-12T10:00:00Z");
 	assert.equal(refs[0]?.preview?.title, "T");
 });
 

@@ -23,7 +23,7 @@ const lifecycles: Record<string, ConnectorInstallLifecycle> = {
 function build(existing: Record<string, readonly string[]> = {}, catalog: readonly ConnectorCatalogEntry[] = ALL_ENTRIES) {
   return buildAddSourceList({
     catalog,
-    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
     existingConnectionIds: existing,
     lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
   });
@@ -118,7 +118,7 @@ test("fresh Core offers install-before-proof only for supported or preview local
   assert.ok(catalog.every((entry) => entry.disposition === "local_collector_unproven"));
   const model = buildAddSourceList({
     catalog,
-    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
     existingConnectionIds: {},
     lifecycleFor: (entry) => lifecycle[entry.connectorKey] ?? null,
   });
@@ -195,7 +195,7 @@ test("list and route lookup choose the connectable alias in either input order",
   for (const catalog of [[blocked, usable], [usable, blocked]]) {
     const read = {
       catalog,
-      catalogTransientlyUnavailable: false,
+      existingAccountsUnavailable: false, catalogTransientlyUnavailable: false,
       existingConnectionIds: {},
       lifecycleFor: () => notInstalled("my-service"),
     };

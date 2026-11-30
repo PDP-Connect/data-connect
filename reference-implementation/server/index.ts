@@ -1105,6 +1105,11 @@ interface OwnerDeviceAuthStore {
   getByApprovalId: (approvalId: string) => Promise<unknown>;
   getByUserCode: (userCode: string) => Promise<unknown>;
   initiate: (clientId: string, opts?: Record<string, unknown>) => Promise<unknown>;
+  issueFirstPartyBearer: (
+    clientId: string,
+    subjectId?: string,
+    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+  ) => Promise<unknown>;
 }
 
 const AS_PORT = Number.parseInt(process.env.AS_PORT || "7662", 10);
@@ -5145,6 +5150,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
     getByUserCode: (userCode: string) => ownerDeviceAuthStore.getByUserCode(userCode),
+    issueFirstPartyBearer: (
+      clientId: string,
+      subjectId: string,
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+    ) => ownerDeviceAuthStore.issueFirstPartyBearer(clientId, subjectId, authorizationFence),
     oauthError,
     ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     ownerAuthEnabled: ownerAuth.enabled,

@@ -14,8 +14,6 @@ import { explorerPeekParam } from "@pdpp/operator-ui/components/views/explorer-u
 export interface RecordRef {
 	connectionId: string | null;
 	connectorId: string;
-	/** The record's own time as the server wrote it (ISO), when the result carries one. */
-	displayAt: string | null;
 	href: string;
 	/**
 	 * What Explore's row reads its title from: the result's own title, else the
@@ -30,21 +28,6 @@ export interface RecordRef {
 }
 
 const MAX_DEPTH = 4;
-/**
- * Where a record carries its own time when its stream declares none, best
- * first. The ingest time (`emitted_at`) is not on the list: it says when
- * DataConnect copied the record, not when it happened.
- */
-export const RECORD_DATE_FIELDS = [
-	"display_at",
-	"source_created_at",
-	"timestamp",
-	"date",
-	"created_at",
-	"saved_at",
-	"played_at",
-	"updated_at",
-];
 
 
 export function extractRecordRefs(structured: unknown): RecordRef[] {
@@ -112,10 +95,6 @@ function toRef(object: Record<string, unknown>): RecordRef | null {
 	return {
 		connectionId,
 		connectorId,
-		displayAt:
-			RECORD_DATE_FIELDS.map((field) => text(object[field]) ?? text(data[field])).find(
-				Boolean,
-			) ?? null,
 		href: `/explore?${params.toString()}`,
 		preview:
 			ownTitle || snippet

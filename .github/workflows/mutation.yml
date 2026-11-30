@@ -284,7 +284,11 @@ jobs:
       # everything" and would run exactly the tests that were withheld. The
       # decision lives in selection-outcome.ts so it is testable; this step only
       # carries it. When the engine does not start, `engine_exit=not_run` reaches
-      # the receipt through the projection step below.
+      # the receipt through the projection step below. That covers an attempt
+      # bound that left no changed file to sample (`no_traceable_test`,
+      # `no_candidate_fits_bound`): the intent records the reason, the projection
+      # and summary steps print `Not applicable: <reason>` with the file, line and
+      # test counts, and the step exits successfully.
       - name: Decide whether the engine runs
         id: plan
         if: steps.intent.outputs.applicability == 'applicable'

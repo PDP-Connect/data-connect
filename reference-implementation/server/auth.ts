@@ -76,7 +76,7 @@ import {
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
-import { REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
@@ -116,6 +116,8 @@ import {
 
 interface AuthError extends Error {
   code?: string;
+  /** Set when the stored pending request cannot be read; the request can be denied but never approved. */
+  pending_request_damaged?: true;
   fresh_authorization_required?: boolean;
   param?: string;
   request_id?: string;
@@ -496,7 +498,7 @@ interface OwnerDeviceAuthRow extends DbRow {
   user_code: string;
 }
 
-export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void;
+export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
 
 export type AuthorizationDecisionFaultStage = "after_cas_before_event" | "after_event_before_commit";
 export type AuthorizationDecisionFaultHook = (stage: AuthorizationDecisionFaultStage) => void;
@@ -511,6 +513,11 @@ interface OwnerDeviceApprovalInput {
   deviceCode: string;
   expiresAt: string;
   faultHook?: OwnerDeviceApprovalFaultHook | undefined;
+  /**
+   * Insert `pendingSnapshot` as the pending row inside the approval
+   * transaction, so the request is never visible as pending.
+   */
+  insertPending?: boolean | undefined;
   pendingSnapshot: OwnerDeviceAuthRow;
   /**
    * Set for `REUSED_OWNER_BEARER_CLIENT_IDS`: approve with the subject's live
@@ -1975,6 +1982,50 @@ function normalizeParentPackageIdInput(value: unknown): string | null {
   return value.trim();
 }
 
+/**
+ * The stored pending request as an object. Anything else is an `invalid_request` error flagged
+ * `pending_request_damaged`, so the consent route can still let the owner deny it.
+ */
+function parsePendingConsentRequest(paramsJson: unknown): Record<string, unknown> {
+  const damaged = (message: string): AuthError => {
+    const err = bindingError("invalid_request", message);
+    err.pending_request_damaged = true;
+    return err;
+  };
+  if (!isNonEmptyString(paramsJson)) {
+    throw damaged("Pending consent request payload is missing");
+  }
+  let request: unknown;
+  try {
+    request = JSON.parse(paramsJson);
+  } catch {
+    throw damaged("Pending consent request payload is not valid JSON");
+  }
+  if (!isRecord(request)) {
+    throw damaged("Pending consent request payload must be an object");
+  }
+  return request;
+}
+
+/**
+ * The stored pending request, or null when it is damaged: unreadable, or failing the same shape and
+ * binding checks that display, approve and deny apply (`describeStoredPendingRequest`). One
+ * definition of "damaged" for every reader of `pending_consents.params_json`.
+ */
+export function readPendingConsentRequest(paramsJson: unknown): Record<string, unknown> | null {
+  try {
+    const request = parsePendingConsentRequest(paramsJson);
+    describeStoredPendingRequest(request);
+    return request;
+  } catch {
+    return null;
+  }
+}
+
+export function isDamagedPendingRequestError(err: unknown): boolean {
+  return err instanceof Error && (err as AuthError).pending_request_damaged === true;
+}
+
 function isStagedBatchRequest(request: unknown): request is StagedBatchRequest {
   return isRecord(request) && request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries);
 }
@@ -2173,7 +2224,10 @@ function requireStructuredPendingRequestShape(request: unknown): asserts request
   if (!isNonEmptyString(request.selection.access_mode)) {
     throw bindingError("invalid_request", "selection.access_mode is required");
   }
-  const selectedStreams = Array.isArray(request.selection.streams) ? request.selection.streams : [];
+  if (request.selection.streams !== undefined && !Array.isArray(request.selection.streams)) {
+    throw bindingError("invalid_request", "selection.streams must be an array");
+  }
+  const selectedStreams = request.selection.streams ?? [];
   for (const stream of selectedStreams) {
     if (!stream || typeof stream !== "object") {
       throw bindingError("invalid_request", "selection.streams entries must be objects");
@@ -2906,6 +2960,27 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
       }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        await client.query(
+          `INSERT INTO owner_device_auth(
+             device_code, user_code, client_id, status, interval_seconds,
+             created_at, expires_at, request_id, trace_id, scenario_id, approval_id
+           ) VALUES($1, $2, $3, 'pending', $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            p.device_code,
+            p.user_code,
+            p.client_id,
+            p.interval_seconds,
+            p.created_at,
+            p.expires_at,
+            p.request_id,
+            p.trace_id,
+            p.scenario_id,
+            p.approval_id,
+          ]
+        );
+      }
       const existing = await client.query<OwnerDeviceAuthRow>(
         `SELECT *
          FROM owner_device_auth
@@ -2974,13 +3049,13 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         : null;
       const tokenId = reusedTokenId ?? input.tokenId;
       if (!reusedTokenId) {
-        input.faultHook?.("before_token_insert");
+        await input.faultHook?.("before_token_insert");
         await client.query(
           `INSERT INTO tokens(token_id, grant_id, subject_id, client_id, token_kind, expires_at)
            VALUES($1, NULL, $2, $3, 'owner', $4)`,
           [input.tokenId, input.subjectId, input.clientId, input.expiresAt]
         );
-        input.faultHook?.("after_token_insert");
+        await input.faultHook?.("after_token_insert");
       }
       await postgresEmitSpineEventInTransaction(
         client,
@@ -3118,6 +3193,21 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
         } else if (!hasRevisionFence) {
           throw buildOwnerDeviceApprovalSessionConflictError();
         }
+      }
+      if (input.insertPending) {
+        const p = input.pendingSnapshot;
+        exec(referenceQueries.authOwnerDeviceAuthInsert, [
+          p.device_code,
+          p.user_code,
+          p.client_id,
+          p.interval_seconds,
+          p.created_at,
+          p.expires_at,
+          p.request_id,
+          p.trace_id,
+          p.scenario_id,
+          p.approval_id ?? null,
+        ]);
       }
       const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByDeviceCode, [input.deviceCode]);
       if (!row) {
@@ -7432,6 +7522,8 @@ async function resolveApprovedBatchEntries(
   opts: ApproveStagedGrantBatchOptions
 ): Promise<{ approvedEntries: BatchEntry[]; approvedIndexes: number[] }> {
   try {
+    // A damaged entry the owner did not pick still makes the request damaged: it cannot be approved.
+    describeBatchRequest(request);
     const approvedIndexes = resolveApprovedEntryIndexes(request, opts);
     const isApproveAll = opts.approvedSourceIndexes === undefined || opts.approvedSourceIndexes === null;
     if (isApproveAll) {
@@ -8160,13 +8252,23 @@ export async function getPendingConsent(
     await markPendingConsentExpired(deviceCode);
     return null;
   }
-  if (!isNonEmptyString(row.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
+  try {
+    return await displayPendingConsent(deviceCode, row, opts);
+  } catch (err) {
+    // Whatever refuses display, a request that fails the damaged check can still be denied.
+    if (err instanceof Error && readPendingConsentRequest(row.params_json) === null) {
+      (err as AuthError).pending_request_damaged = true;
+    }
+    throw err;
   }
-  const request: unknown = JSON.parse(row.params_json);
-  if (!isRecord(request)) {
-    throw bindingError("invalid_request", "Pending consent request payload must be an object");
-  }
+}
+
+async function displayPendingConsent(
+  deviceCode: string,
+  row: PendingConsentRow,
+  opts: PendingConsentDisplayOptions
+): Promise<Record<string, unknown> | null> {
+  const request = parsePendingConsentRequest(row.params_json);
   request.trace_context = requirePersistedPendingTraceContext(row);
   if (hasPersistedApprovalReview(row)) {
     return getReviewedPendingConsentProjection(deviceCode, row, request, opts);
@@ -8280,10 +8382,7 @@ export async function approveGrant(
     throw err;
   }
 
-  if (!isNonEmptyString(pending.params_json)) {
-    throw bindingError("invalid_request", "Pending consent request payload is missing");
-  }
-  const request: unknown = JSON.parse(pending.params_json);
+  const request = parsePendingConsentRequest(pending.params_json);
   if (isStagedBatchRequest(request)) {
     return approveStagedGrantBatch(deviceCode, pending, request, opts);
   }
@@ -12015,31 +12114,30 @@ export async function consumeConsentExchangeCode(
 /**
  * Deny and clear a pending grant request
  */
-function buildPendingConsentDeniedEventContext(
-  request: unknown,
-  userCode: string | null | undefined
-): { clientId: string; data: Record<string, unknown> } {
+/**
+ * The one check of a staged batch request: a named client and, for every entry (approved or not),
+ * a valid slice and bindings. Listing, deny and approval all use it, so they cannot disagree.
+ */
+function describeBatchRequest(request: StagedBatchRequest): { clientId: string; data: Record<string, unknown> } {
+  if (!(isRecord(request.client) && isNonEmptyString(request.client.client_id)) || request.entries.length === 0) {
+    throw bindingError("invalid_request", "Batch pending request is malformed");
+  }
+  const sources = request.entries.map((entry) => {
+    const slice = asSingleEntryRequestSlice(request, entry);
+    requireStructuredPendingRequestShape(slice);
+    return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
+  });
+  return { clientId: request.client.client_id, data: { sources } };
+}
+
+function describeStoredPendingRequest(request: unknown): { clientId: string; data: Record<string, unknown> } {
   if (isStagedBatchRequest(request)) {
-    if (!isNonEmptyString(request.client.client_id) || request.entries.length === 0) {
-      throw bindingError("invalid_request", "Batch pending request is malformed");
-    }
-    const sources = request.entries.map((entry) => {
-      const slice = asSingleEntryRequestSlice(request, entry);
-      requireStructuredPendingRequestShape(slice);
-      return describeSourceBinding(requireStructuredPendingRequestBindings(slice).sourceBinding);
-    });
-    return {
-      clientId: request.client.client_id,
-      data: { sources, user_code: userCode },
-    };
+    return describeBatchRequest(request);
   }
   requireStructuredPendingRequestShape(request);
   return {
     clientId: request.client.client_id,
-    data: {
-      source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding),
-      user_code: userCode,
-    },
+    data: { source: describeSourceBinding(requireStructuredPendingRequestBindings(request).sourceBinding) },
   };
 }
 
@@ -12055,9 +12153,16 @@ export async function denyGrant(
     await markPendingConsentExpired(deviceCode);
     return false;
   }
-  const request: unknown = JSON.parse(pending.params_json);
-  const traceContext = requirePersistedPendingTraceContext(pending);
-  const deniedContext = buildPendingConsentDeniedEventContext(request, pending.user_code);
+  // Denying needs nothing from the request body. A damaged request is denied with what is known:
+  // the client is "unknown" and the record carries no request data.
+  const request = readPendingConsentRequest(pending.params_json);
+  const traceContext = request
+    ? requirePersistedPendingTraceContext(pending)
+    : (getPersistedPendingTraceContext(pending) ?? createTraceContext({}));
+  const described = request ? describeStoredPendingRequest(request) : null;
+  const deniedContext = described
+    ? { clientId: described.clientId, data: { ...described.data, user_code: pending.user_code } }
+    : { clientId: "unknown", data: {} };
   const deniedEvent: AuthSpineEventInput = {
     actor_id: pending.subject_id || "owner_local",
     actor_type: "subject",
@@ -12222,16 +12327,18 @@ export async function getOwnerDeviceAuthorizationByUserCode(
   };
 }
 
+interface OwnerDeviceApprovalOptions {
+  authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
+  faultHook?: OwnerDeviceApprovalFaultHook;
+}
+
 /**
  * Approve an owner-device authorization and mint an owner token.
  */
 export async function approveOwnerDeviceAuthorization(
   userCode: unknown,
   subjectId = "owner_local",
-  opts: {
-    authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
-    faultHook?: OwnerDeviceApprovalFaultHook;
-  } = {}
+  opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
   const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
   if (!pending) {
@@ -12239,7 +12346,52 @@ export async function approveOwnerDeviceAuthorization(
     err.code = "not_found";
     throw err;
   }
+  return await approveOwnerDevicePending(pending, subjectId, opts, false);
+}
 
+/**
+ * Issue the subject's owner bearer to the console, the owner's own first-party
+ * client, in one step. The device request is created
+ * already approved, inside the approval transaction, so no pending request
+ * exists for the owner to see; a failure rolls the request back with it.
+ */
+export async function issueFirstPartyOwnerBearer(
+  clientId: unknown,
+  subjectId = "owner_local",
+  opts: OwnerDeviceApprovalOptions = {}
+): Promise<Record<string, unknown>> {
+  if (clientId !== CONSOLE_OWNER_CLIENT_ID) {
+    const err: AuthError = new Error("client_id cannot be issued an owner bearer this way");
+    err.code = "invalid_client";
+    throw err;
+  }
+  const traceContext = createTraceContext({});
+  const created = nowIso();
+  const pending: OwnerDeviceAuthRow = {
+    approval_id: generateId("appr"),
+    client_id: clientId,
+    created_at: created,
+    device_code: generateId("dc_owner"),
+    expires_at: expiresInIso(300),
+    interval_seconds: 1,
+    last_polled_at: null,
+    request_id: traceContext.request_id,
+    scenario_id: traceContext.scenario_id ?? null,
+    status: "pending",
+    subject_id: null,
+    token_id: null,
+    trace_id: traceContext.trace_id,
+    user_code: randomBytes(3).toString("hex").toUpperCase(),
+  };
+  return await approveOwnerDevicePending(pending, subjectId, opts, true);
+}
+
+async function approveOwnerDevicePending(
+  pending: OwnerDeviceAuthRow,
+  subjectId: string,
+  opts: OwnerDeviceApprovalOptions,
+  insertPending: boolean
+): Promise<Record<string, unknown>> {
   const traceContext = ownerDeviceTraceContext(pending);
   const token = generateToken();
   const now = Date.now();
@@ -12257,12 +12409,14 @@ export async function approveOwnerDeviceAuthorization(
       consentApprovedEvent: buildOwnerDeviceConsentApprovedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         traceContext,
       }),
       deviceCode: pending.device_code,
       expiresAt: tokenExpiresAt,
       faultHook: opts.faultHook,
+      insertPending,
       pendingSnapshot: pending,
       reuseLiveTokenExpiringAfter,
       subjectId,
@@ -12270,6 +12424,7 @@ export async function approveOwnerDeviceAuthorization(
       tokenIssuedEvent: buildOwnerDeviceTokenIssuedEvent({
         clientId: pending.client_id,
         pending,
+        selfIssued: insertPending,
         subjectId,
         token,
         traceContext,
@@ -12415,25 +12570,31 @@ function consentApprovedEventFor(event: AuthSpineEventInput, reusedTokenId: stri
   return reusedTokenId ? { ...event, data: { ...(event.data as Record<string, unknown>), reused: true } } : event;
 }
 
+/** `issuance_path` and `reason` of a bearer the app issued to itself; no person was asked to approve it. */
+const FIRST_PARTY_SELF_ISSUE = "first_party_self_issue";
+
 function buildOwnerDeviceConsentApprovedEvent({
   clientId,
   pending,
+  selfIssued,
   subjectId,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   traceContext: TraceContext | null;
 }): AuthSpineEventInput {
   return {
-    actor_id: subjectId,
-    actor_type: "subject",
+    // A self-issued bearer is the app's own act for the signed-in owner, so the
+    // actor is the client, not the person.
+    actor_id: selfIssued ? clientId : subjectId,
+    actor_type: selfIssued ? "client" : "subject",
     client_id: clientId,
-    data: {
-      issuance_path: "owner_device_flow",
-      user_code: pending.user_code,
-    },
+    data: selfIssued
+      ? { issuance_path: FIRST_PARTY_SELF_ISSUE, reason: FIRST_PARTY_SELF_ISSUE }
+      : { issuance_path: "owner_device_flow", user_code: pending.user_code },
     event_type: "consent.approved",
     object_id: pending.device_code,
     object_type: "owner_device_auth",
@@ -12446,12 +12607,14 @@ function buildOwnerDeviceConsentApprovedEvent({
 
 function buildOwnerDeviceTokenIssuedEvent({
   clientId,
+  selfIssued,
   subjectId,
   token,
   traceContext,
 }: {
   clientId: string;
   pending: OwnerDeviceAuthRow;
+  selfIssued: boolean;
   subjectId: string;
   token: string;
   traceContext: TraceContext | null;
@@ -12461,7 +12624,7 @@ function buildOwnerDeviceTokenIssuedEvent({
     actor_type: "authorization_server",
     client_id: clientId,
     data: {
-      issuance_path: "owner_device_flow",
+      issuance_path: selfIssued ? FIRST_PARTY_SELF_ISSUE : "owner_device_flow",
       token_kind: "owner",
     },
     event_type: "token.issued",
