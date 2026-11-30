@@ -4798,13 +4798,13 @@ function NekoSurface({
             title={errorKind === "viewport" ? "The browser opened, but its view could not be fitted." : COULDNT_REACH_BROWSER}
           />
         ) : null}
-        {pictureStalled && !error ? (
-          <SurfaceNotice
-            actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
-            slot="stalled-veil"
-            title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : "Reconnecting. Nothing you type is sent until this is live again."}
-          />
-        ) : null}
+        <PictureStalledNotice
+          error={error}
+          onRetry={onRetry}
+          onStop={onStop}
+          pictureStalled={pictureStalled}
+          pictureUnsupported={pictureUnsupported}
+        />
         {showLoadingOverlay ? (
           <div
             aria-hidden="true"
@@ -4836,6 +4836,23 @@ function NekoSurface({
         />
       </div>
     </div>
+  );
+}
+
+export function PictureStalledNotice({ error, onRetry, onStop, pictureStalled, pictureUnsupported }: {
+  error: string | null;
+  onRetry?: (() => void) | undefined;
+  onStop: () => void;
+  pictureStalled: boolean;
+  pictureUnsupported: boolean;
+}) {
+  if (!pictureStalled || error) return null;
+  return (
+    <SurfaceNotice
+      actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
+      slot="stalled-veil"
+      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : "Reconnecting. Nothing you type is sent until this is live again."}
+    />
   );
 }
 
@@ -5849,7 +5866,7 @@ function visibleStatusLabel(state: ShownState): string {
  * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; unsupported: boolean } {
+export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; unsupported: boolean } {
   const [live, setLive] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
   useLayoutEffect(() => {

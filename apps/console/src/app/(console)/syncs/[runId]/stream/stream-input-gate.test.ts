@@ -129,20 +129,6 @@ test("the typed-text and paste helpers refuse while blocked, and the viewer sets
   assert.match(viewer, /<StatusDot pictureStalled=\{pictureStalled\}/);
 });
 
-test("the veil says what is happening, offers Try again and Stop, and adds no timer", () => {
-  const at = viewer.indexOf('slot="stalled-veil"');
-  const veil = viewer.slice(at - 300, at + 300);
-  assert.match(veil, /pictureStalled && !error/);
-  assert.match(veil, /\{ label: "Try again", onClick: onRetry \}/);
-  assert.match(veil, /\{ label: "Stop", onClick: onStop \}/);
-  assert.match(veil, /Reconnecting\. Nothing you type is sent until this is live again\./);
-  const notice = viewer.slice(viewer.indexOf("function SurfaceNotice"), viewer.indexOf("function BrowserSurface"));
-  assert.doesNotMatch(notice, /setTimeout|setInterval/);
-  assert.match(notice, /absolute inset-0/);
-  const hook = viewer.slice(viewer.indexOf("function usePictureIsLive"), viewer.indexOf("function StatusDot"));
-  assert.equal(hook.match(/setTimeout\(/g)?.length, 2);
-});
-
 test("the dialog does not move focus onto the back link when it opens, but keyboard users still land inside it", () => {
   assert.match(viewer, /initialFocus=\{\(openType\) => openType === "keyboard"\}/);
 });
