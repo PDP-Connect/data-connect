@@ -19,13 +19,18 @@ export function recordRowText(
 	line: string;
 	title: string;
 } {
-	const row = exploreRecordRow({
+	const row = exploreRecordRow(
+		{
 		connectionDisplayName:
 			record.source ?? humanizeFieldLabel(record.connectorId),
 		displayAt: displayAt ?? "",
 		preview: record.preview ?? undefined,
 		stream: record.stream,
-	});
+		},
+		Date.now(),
+		// Chat is drawn only in the browser, so a date is in the viewer's own zone.
+		true,
+	);
 	return {
 		line: [row.source, row.kind, row.time].filter(Boolean).join(" · "),
 		title: row.title,

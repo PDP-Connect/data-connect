@@ -9,7 +9,6 @@ import { recordRowText } from "./record-row-text.ts";
 const ref: RecordRef = {
 	connectionId: "cin_a",
 	connectorId: "reddit",
-	displayAt: null,
 	href: "/explore",
 	preview: { kind: "generic", title: "Great protocol post" },
 	recordId: "c1",

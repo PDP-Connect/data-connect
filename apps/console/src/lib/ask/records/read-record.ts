@@ -3,7 +3,8 @@
 
 import { formatRecordFieldValue } from "@pdpp/display";
 import type { AskHarness } from "../harness/harness.ts";
-import { RECORD_DATE_FIELDS, type RecordRef } from "./record-refs.ts";
+import { pickSemanticTimestamp } from "../../../app/(console)/lib/semantic-timestamp.ts";
+import type { RecordRef } from "./record-refs.ts";
 
 /**
  * Reads one record for the record sheet, through the harness's guarded read
@@ -131,7 +132,15 @@ export function buildRecordView(
 	if (metadata) {
 		addFields(data, metadata);
 	}
-	return capFields(data, limit, recordTime(declaredField, metadata, parsed));
+	// The record page's own rule: the stream's declared time field, shown once (in the header), never beside the fields.
+	const semantic = pickSemanticTimestamp(
+		{ cursor_field: declaredField },
+		{ ...metadata, ...parsed },
+	);
+	if (semantic) {
+		delete data[semantic.field];
+	}
+	return capFields(data, limit, semantic?.value ?? null);
 }
 
 function addFields(into: Record<string, string>, source: Record<string, unknown>) {
@@ -180,54 +189,6 @@ function parseObject(text: string): Record<string, unknown> | null {
 	} catch {
 		return null;
 	}
-}
-
-/** Fields that say when DataConnect copied a record, not when it happened: never a record's date. */
-const INGEST_FIELDS = new Set(["emitted_at"]);
-
-/**
- * The first valid time: the stream's declared field in any source (the metadata's, then the record's own text), then
- * RECORD_DATE_FIELDS in the same order. A declared ingest field is ignored.
- */
-function recordTime(
-	declaredField: string | null,
-	...sources: (Record<string, unknown> | null)[]
-): string | null {
-	const declared =
-		declaredField && !INGEST_FIELDS.has(declaredField) ? [declaredField] : [];
-	for (const field of declared) {
-		const found = firstDate(sources, field);
-		if (found) {
-			return found;
-		}
-	}
-	for (const source of sources) {
-		for (const field of RECORD_DATE_FIELDS) {
-			const found = firstDate([source], field);
-			if (found) {
-				return found;
-			}
-		}
-	}
-	return null;
-}
-
-function firstDate(
-	sources: (Record<string, unknown> | null)[],
-	field: string,
-): string | null {
-	for (const source of sources) {
-		const value = source?.[field];
-		if (typeof value === "string" && isDateText(value)) {
-			return value;
-		}
-	}
-	return null;
-}
-
-/** A date or a date-time: starts with a year-month-day and parses. */
-function isDateText(value: string): boolean {
-	return /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function capFields(

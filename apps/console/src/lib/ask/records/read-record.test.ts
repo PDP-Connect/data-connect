@@ -18,7 +18,6 @@ import type { RecordRef } from "./record-refs.ts";
 const ref: RecordRef = {
 	connectionId: "cin_a",
 	connectorId: "amazon",
-	displayAt: null,
 	href: "/explore?peek=x",
 	preview: { kind: "generic", title: "Melitta filters" },
 	recordId: "o1",
@@ -120,99 +119,35 @@ test("against the real server: one fetch with the handle returns the record's fi
 	}
 });
 
-test("the display date is the first valid one: metadata display_at beats a payload date, and non-dates are skipped", () => {
+test("a record's date is the stream's declared field, picked by the record page's own function, and shown once", () => {
 	const view = buildRecordView(
 		{
-			metadata: { display_at: "2026-11-29T21:31:28.455Z" },
-			text: JSON.stringify({ created_at: "2020-01-01T00:00:00Z", date: "n/a" }),
+			metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
+			text: JSON.stringify({
+				source_created_at: "2026-10-01T01:52:25.210Z",
+				subreddit: "privacy",
+			}),
 		},
 		6000,
-	);
-	assert.equal(view.displayAt, "2026-11-29T21:31:28.455Z");
-	const skipped = buildRecordView(
-		{
-			metadata: { emitted_at: "soon" },
-			text: JSON.stringify({ date: "see notes", created_at: "2026-03-04" }),
-		},
-		6000,
-	);
-	assert.equal(skipped.displayAt, "2026-03-04");
-	assert.equal(
-		buildRecordView({ text: JSON.stringify({ date: "n/a" }) }, 6000).displayAt,
-		null,
-	);
-});
-
-test("metadata wins across fields: a valid metadata date beats a higher-priority valid payload date", () => {
-	const view = buildRecordView(
-		{
-			metadata: { created_at: "2026-11-01T00:00:00Z" },
-			text: JSON.stringify({ display_at: "2020-01-01T00:00:00Z" }),
-		},
-		6000,
-	);
-	assert.equal(view.displayAt, "2026-11-01T00:00:00Z");
-});
-
-test("a reddit-shaped record shows its source date, never the ingest time", () => {
-	const structured = {
-		metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
-		text: JSON.stringify({ source_created_at: "2026-10-01T01:52:25.210Z", title: "Post" }),
-	};
-	assert.equal(
-		buildRecordView(structured, 6000).displayAt,
-		"2026-10-01T01:52:25.210Z",
-	);
-	assert.equal(
-		buildRecordView({ metadata: { emitted_at: "2026-11-30T09:44:00.000Z" }, text: "{}" }, 6000)
-			.displayAt,
-		null,
-	);
-});
-
-test("the stream's declared time field wins over the fallback list", () => {
-	const structured = {
-		text: JSON.stringify({
-			created_at: "2020-01-01T00:00:00Z",
-			listened_on: "2026-05-06T07:08:09Z",
-		}),
-	};
-	assert.equal(
-		buildRecordView(structured, 6000, "listened_on").displayAt,
-		"2026-05-06T07:08:09Z",
-	);
-});
-
-test("the declared time field comes from the stream's schema", () => {
-	assert.equal(
-		declaredTimeField({ streams: [{ cursor_field: "source_created_at", name: "posts" }] }),
 		"source_created_at",
 	);
-	assert.equal(declaredTimeField({ streams: [{ name: "posts" }] }), null);
-	assert.equal(declaredTimeField(null), null);
+	assert.equal(view.displayAt, "2026-10-01T01:52:25.210Z");
+	// Not repeated among the fields, where another rule could write it as the day before.
+	assert.equal(view.data.source_created_at, undefined);
+	assert.equal(view.data.subreddit, "privacy");
 });
 
-test("a declared ingest field is never the date, and a declared field in the record beats a metadata date", () => {
+test("with no declared field there is no date, whatever the record carries", () => {
+	const structured = {
+		metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
+		text: JSON.stringify({ created_at: "2026-10-01T01:52:25Z" }),
+	};
+	assert.equal(buildRecordView(structured, 6000).displayAt, null);
+});
+
+test("zero-shaped dates are not a date", () => {
 	assert.equal(
-		buildRecordView(
-			{
-				metadata: { emitted_at: "2026-11-30T09:44:00.000Z" },
-				text: JSON.stringify({ emitted_at: "2026-11-30T09:44:00.000Z" }),
-			},
-			6000,
-			"emitted_at",
-		).displayAt,
+		buildRecordView({ text: JSON.stringify({ played_at: "0001-01-01T00:00:00Z" }) }, 6000, "played_at").displayAt,
 		null,
-	);
-	assert.equal(
-		buildRecordView(
-			{
-				metadata: { date: "2026-11-01" },
-				text: JSON.stringify({ listened_on: "2026-05-06T07:08:09Z" }),
-			},
-			6000,
-			"listened_on",
-		).displayAt,
-		"2026-05-06T07:08:09Z",
 	);
 });
