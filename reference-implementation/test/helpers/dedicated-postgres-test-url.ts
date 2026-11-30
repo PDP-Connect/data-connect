@@ -37,34 +37,68 @@ export function isDedicatedPostgresTestDatabaseName(candidate: string): boolean 
 }
 
 /**
- * Returns the caller-supplied URL only when it targets the dedicated,
- * loopback-only PostgreSQL test listener and either the fixed test database
- * or a unique per-file database allocated by `scripts/run-tests.js`.
- * Credentials stay in the process environment instead of being repeated in
- * source, reports, or receipts.
+ * Why `candidate` is not the dedicated test listener's address, naming the rule
+ * it breaks, or null when it is that address: scheme `postgresql://`, host
+ * 127.0.0.1, port 55447, user `postgres`, no query string or fragment, and the
+ * fixed database or a per-file database name. The reason never repeats the URL,
+ * which can carry a password.
  */
-export function dedicatedPostgresTestUrl(candidate: string | undefined): string | null {
-  if (!candidate) {
-    return null;
-  }
+export function dedicatedPostgresTestUrlRejection(candidate: string): string | null {
   try {
     const parsed = new URL(candidate);
-    if (
-      parsed.protocol !== "postgresql:" ||
-      parsed.hostname !== "127.0.0.1" ||
-      parsed.port !== "55447" ||
-      decodeURIComponent(parsed.username) !== "postgres" ||
-      // `pg` applies query-string connection options after parsing authority
-      // and the path. Reject them entirely so they cannot redirect the
-      // effective host, port, user, or database for a real-Postgres lane.
-      parsed.search ||
-      parsed.hash ||
-      !isDedicatedPostgresTestDatabaseName(decodeURIComponent(parsed.pathname.slice(1)))
-    ) {
-      return null;
+    if (parsed.protocol !== "postgresql:") {
+      return `the scheme must be postgresql:// (got ${parsed.protocol}//)`;
     }
-    return candidate;
+    if (parsed.hostname !== "127.0.0.1") {
+      return "the host must be 127.0.0.1";
+    }
+    if (parsed.port !== "55447") {
+      return `the port must be 55447 (got ${parsed.port || "none"})`;
+    }
+    if (decodeURIComponent(parsed.username) !== "postgres") {
+      return "the user must be postgres";
+    }
+    // `pg` applies query-string connection options after parsing authority
+    // and the path. Reject them entirely so they cannot redirect the
+    // effective host, port, user, or database for a real-Postgres lane.
+    if (parsed.search || parsed.hash) {
+      return "it must have no query string or fragment";
+    }
+    if (!isDedicatedPostgresTestDatabaseName(decodeURIComponent(parsed.pathname.slice(1)))) {
+      return "the database must be pdpp_test or a per-file pdpp_test_<name>_<8 hex>_<counter> name";
+    }
+    return null;
   } catch {
+    return "it is not a URL";
+  }
+}
+
+/**
+ * The address a PostgreSQL test may use, from the value of a test-URL
+ * environment variable.
+ *
+ * - Not set (undefined): returns null. The PostgreSQL tests skip, which
+ *   is right when no PostgreSQL was asked for.
+ * - Set and the dedicated listener's address: returns it unchanged. The tests run.
+ * - Set but rejected: throws, naming the rule it broke. A set address is a
+ *   request for PostgreSQL tests, so skipping them would report a pass that
+ *   proved nothing (a wrong port or `postgres://` once cut a run to 24 pass
+ *   and 2 skipped instead of 27 pass). Credentials stay in the process
+ *   environment instead of being repeated in source, reports, or receipts.
+ */
+export function dedicatedPostgresTestUrl(
+  candidate: string | undefined,
+  variable = "PDPP_TEST_POSTGRES_URL"
+): string | null {
+  if (candidate === undefined) {
     return null;
   }
+  const rejection = candidate.trim() === "" ? "the address is blank" : dedicatedPostgresTestUrlRejection(candidate);
+  if (rejection) {
+    throw new Error(
+      `${variable} is set but is not the dedicated PostgreSQL test address: ${rejection}. ` +
+        "Unset it to skip the PostgreSQL tests, or use the URL scripts/ci/setup-ci-env.sh --postgres provides."
+    );
+  }
+  return candidate;
 }
