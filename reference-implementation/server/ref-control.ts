@@ -17,10 +17,12 @@ import { isIP } from "node:net";
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
 import { allowUnboundedReadAcknowledged, iterateDynamicSqlAcknowledged, referenceQueries } from "../lib/db.ts";
+import { redirectHost } from "../lib/app-access.ts";
 import { isNullish } from "../lib/nullish.ts";
 import type { SpineSummary } from "../lib/spine.ts";
 import { normalizeTerminalCoverageFacts } from "../operations/local-device-terminal-collection.ts";
 import type { RefApprovalDetail } from "../operations/ref-approval-detail/index.ts";
+import type { RefApprovalClient } from "../operations/ref-approvals-list/index.ts";
 import {
   buildLiveConsentApprovalDetail,
   buildOwnerDeviceApprovalDetail,
@@ -109,6 +111,7 @@ import {
   getOwnerDeviceAuthRowByApprovalId,
   getPendingConsent,
   getPendingConsentRowByApprovalId,
+  getRegisteredClient,
 } from "./auth.ts";
 import {
   type EnrollmentShellLike,
@@ -154,6 +157,7 @@ import {
   resolveCanonicalConnectorInstanceId,
 } from "./connector-instance-canonicalization.ts";
 import { isLocalDeviceConnection, LOCAL_DEVICE_ACTOR_TYPE } from "./connector-instance-placement.ts";
+import { resolveClientTrust } from "./client-trust-registry.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
   type HeartbeatRow,
@@ -1276,6 +1280,7 @@ interface ConsentApproval {
   readonly approval_id: string;
   /** The console must send batch rows through hosted source review. */
   readonly batch: boolean;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string | null;
   readonly created_at: string;
   readonly grant_preview: {
@@ -1301,6 +1306,7 @@ interface ConsentApproval {
 
 interface OwnerDeviceApproval {
   readonly approval_id: string;
+  readonly client: RefApprovalClient | null;
   readonly client_id: string;
   readonly created_at: string;
   readonly grant_preview: null;
@@ -9630,6 +9636,7 @@ function buildConsentApproval(row: PendingConsentRow): ConsentApproval | null {
   return {
     approval_id: row.approval_id,
     batch: request.request_kind === "pdpp_selection_request_batch" && Array.isArray(request.entries),
+    client: null,
     client_id: request.client?.client_id || null,
     created_at: row.created_at,
     grant_preview: {
@@ -9663,6 +9670,7 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
   }
   return {
     approval_id: row.approval_id,
+    client: null,
     client_id: row.client_id,
     created_at: row.created_at,
     grant_preview: null,
@@ -9673,7 +9681,70 @@ function buildOwnerDeviceApproval(row: PendingOwnerDeviceRow): OwnerDeviceApprov
   };
 }
 
-export function listPendingApprovals(): Promise<Approval[]> {
+interface RegisteredClientFacts {
+  readonly client_id: string;
+  readonly created_at: string | null;
+  readonly metadata: { client_name?: string | null; redirect_uris?: unknown };
+  readonly registration_mode: string;
+}
+
+/** The one place a registered client becomes the facts an approval row may carry. */
+export function projectRefApprovalClient(registered: RegisteredClientFacts): RefApprovalClient {
+  return {
+    display_name: registered.metadata.client_name?.trim() || null,
+    registered_at: registered.created_at,
+    return_host: redirectHost(registered.metadata.redirect_uris),
+    verified_domain: resolveClientTrust({
+      client_id: registered.client_id,
+      registration_mode: registered.registration_mode,
+    }).verifiedDomain,
+  };
+}
+
+/** How long the approvals list waits for one app's identity before showing it nameless. */
+const CLIENT_IDENTITY_LOOKUP_DEADLINE_MS = 2000;
+
+/** Rejects, and leaves no timer behind, when `lookup` has not settled by `deadlineMs`. */
+async function withLookupDeadline<T>(lookup: Promise<T>, deadlineMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("deadline")), deadlineMs);
+  });
+  try {
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A client whose identity cannot be read in time is shown nameless; it must not hide or delay the
+ * other pending approvals. `lookup` and `deadlineMs` are test seams.
+ */
+export async function listPendingApprovals(
+  lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient,
+  deadlineMs = CLIENT_IDENTITY_LOOKUP_DEADLINE_MS
+): Promise<Approval[]> {
+  const approvals = await readPendingApprovals();
+  const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
+  const clients = new Map<string, RefApprovalClient | null>(
+    await Promise.all(
+      clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
+        try {
+          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
+          return [clientId, registered ? projectRefApprovalClient(registered) : null];
+        } catch {
+          // Fixed text: nothing from the error or the client is written to the log.
+          console.warn("[approvals] an app's identity could not be read; listing it without a name");
+          return [clientId, null];
+        }
+      })
+    )
+  );
+  return approvals.map((approval) => ({ ...approval, client: clients.get(approval.client_id ?? "") ?? null }));
+}
+
+function readPendingApprovals(): Promise<Approval[]> {
   const now = new Date().toISOString();
   if (isPostgresStorageBackend()) {
     return Promise.all([

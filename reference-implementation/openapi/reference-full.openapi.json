@@ -28274,6 +28274,45 @@
                           "approval_id": {
                             "type": "string"
                           },
+                          "client": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "display_name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "registered_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "return_host": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "verified_domain": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "display_name",
+                              "registered_at",
+                              "return_host",
+                              "verified_domain"
+                            ],
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
                           "client_id": {
                             "type": [
                               "string",

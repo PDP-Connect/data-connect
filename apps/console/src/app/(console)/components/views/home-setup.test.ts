@@ -16,7 +16,7 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
     deployment: "/deployment",
     deploymentTokens: "/deployment/tokens",
     grant: (id: string) => `/grants/${id}`,
-    grants: "/grants",
+    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
@@ -42,7 +42,7 @@ function homeData() {
   return buildHomeViewModel(buildDemoInputs("calm", {
     addSource: "/sources/add", connect: "/connect", deployment: "/deployment",
     deploymentTokens: "/deployment/tokens", grant: (id) => `/grants/${id}`,
-    grants: "/grants", source: (id) => `/sources/${id}`, sources: "/sources",
+    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants", source: (id) => `/sources/${id}`, sources: "/sources",
   }));
 }
 for (const [count, state, expected] of [

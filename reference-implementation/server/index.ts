@@ -6990,15 +6990,23 @@ function buildOwnerAgentOnboardingMetadata({
   };
 }
 
+type ConnectorRegistryDependencies = Pick<
+  Parameters<typeof createConnectorInstallService>[0],
+  "catalogLoader" | "installArtifact" | "fetchCatalogManifest"
+>;
+
 /**
  * The install service every production server uses. Its uninstall hooks remove
  * the connector's activation and refuse while a run is active or a source still
  * uses the connector; without them uninstall answers "Connector uninstall is
  * unavailable.", so every server path builds the service here.
  */
-function createOwnerConnectorInstallService(): ReturnType<typeof createConnectorInstallService> {
+function createOwnerConnectorInstallService(
+  registryDependencies: ConnectorRegistryDependencies = {}
+): ReturnType<typeof createConnectorInstallService> {
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
+    ...registryDependencies,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -8295,7 +8303,10 @@ function buildRsApp(opts: ServerOpts = {}) {
 // ─── Main ────────────────────────────────────────────────────────────────────
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
-export async function startServer(opts: ServerOpts = {}) {
+export async function startServer(
+  opts: ServerOpts = {},
+  dependencies: { connectorRegistry?: ConnectorRegistryDependencies } = {}
+) {
   const introspectionCredentials = resolveIntrospectionCredentials(opts);
   const logger = opts.logger ?? buildLogger({ quiet: !!opts.quiet });
   const requestedAsPort = opts.asPort ?? AS_PORT;
@@ -9007,7 +9018,7 @@ export async function startServer(opts: ServerOpts = {}) {
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
+  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,

@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Fragment } from "react";
 import { Check } from "lucide-react";
 import { appSourceName } from "../../app-access.ts";
+import { pendingClientLine } from "../../app-access-words.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
@@ -18,6 +19,7 @@ import type {
   ApprovalReviewJson,
   BatchConsentApprovalArtifact,
   ConsentApprovalArtifact,
+  PendingApprovalClient,
   ReviewedStreamArtifact,
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
@@ -267,6 +269,8 @@ export function ApprovalReview({
   denyAction,
   detail,
   error,
+  client,
+  clientUnreadable = false,
   connectorIcons = {},
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
@@ -274,6 +278,10 @@ export function ApprovalReview({
   denyAction: (formData: FormData) => void | Promise<void>;
   detail: ApprovalReviewData;
   error?: string;
+  /** Who is asking, from the approvals list; absent when that read failed. */
+  client?: PendingApprovalClient | null;
+  /** True when the approvals list could not be read, as opposed to the request not being on it. */
+  clientUnreadable?: boolean;
   connectorIcons?: ConnectorIconMap;
 }) {
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
@@ -296,9 +304,19 @@ export function ApprovalReview({
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
-  // This view has no fetched-and-matched result; a displayed URL cannot establish it.
+  // This view has no fetched-and-matched result; a displayed URL cannot establish it, so a domain the list
+  // projection claims is not shown as verified here.
   const verified = artifact ? false : null;
-  const askingLine = [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
+  const checkedClient = client && verified === false ? { ...client, verified_domain: null } : client;
+  const askingLine = checkedClient
+    ? pendingClientLine(checkedClient)
+    : [
+        site ? new URL(site).host : "",
+        verified === false ? "Not verified." : "",
+        clientUnreadable ? "Could not check who is asking." : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
   const howLong = artifact
     ? artifact.expires_at
       ? <>Access ends <IcTimestamp value={artifact.expires_at} />.</>

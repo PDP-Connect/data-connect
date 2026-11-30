@@ -936,7 +936,7 @@ type InstallArtifactResult =
   | void;
 
 /** Legacy installers report a config digest string or nothing; the sidecar digest is then optional. */
-type InstallArtifact = (
+export type InstallArtifact = (
   root: string,
   entry: ConnectorCatalogEntry,
   signal: AbortSignal
@@ -1034,6 +1034,8 @@ export function createConnectorInstallService(options: {
   readonly catalogRetryQuietMs?: number;
   /** Test seam; production always delegates OCI verification to the pinned core. */
   readonly installArtifact?: InstallArtifact;
+  /** Test seam; production fetches and verifies the latest artifact's manifest through the pinned core. */
+  readonly fetchCatalogManifest?: (entry: ConnectorCatalogEntry) => Promise<unknown>;
   readonly localSourceStore?: LocalConnectorSourceStore;
   /** Runs inside the install locks, so it must be bounded: persist the manifest, nothing O(records). */
   readonly registerManifest: RegisterInstalledManifest;
@@ -1441,6 +1443,13 @@ export function createConnectorInstallService(options: {
     );
     if (!entry) {
       return null;
+    }
+    if (options.fetchCatalogManifest) {
+      const fetched = await options.fetchCatalogManifest(entry);
+      if (!isRecord(fetched) || canonicalManifestKey(fetched) !== entry.connector_key) {
+        throw new Error("Signed connector manifest identity does not match the catalog entry.");
+      }
+      return fetched;
     }
     const core = await loadPinnedCore();
     const identityResolver = ({ registry, repository }: { registry: string; repository: string }) => {

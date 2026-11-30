@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { appPlaceLine } from "./app-access-words.ts";
+import { appPlaceLine, pendingClientLine } from "./app-access-words.ts";
 
 test("the place line carries the not-verified mark the same way on the list and the page", () => {
   assert.equal(appPlaceLine({ name: "Scene Assistant", place: "this computer", verified: false }), "this computer · not verified");
@@ -34,4 +34,18 @@ test("the app's page reads a row's kinds from the same function as the list", as
   const page = readFileSync(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
   assert.match(page, /appAccessKinds\(source\)/);
   assert.doesNotMatch(page, /isOwnerRecordKind/);
+});
+
+test("a request from an app with no name is never described by 'not verified' alone", () => {
+  const now = Date.parse("2026-11-29T12:00:00Z");
+  const registered_at = "2026-11-29T11:57:00Z";
+  assert.equal(
+    pendingClientLine({ display_name: null, registered_at, return_host: "tools.example", verified_domain: null }, now),
+    "Sends you back to tools.example · not verified · registered 3 minutes ago"
+  );
+  assert.equal(
+    pendingClientLine({ display_name: null, registered_at, return_host: "claude.ai", verified_domain: "claude.ai" }, now),
+    "claude.ai · verified domain · registered 3 minutes ago"
+  );
+  assert.equal(pendingClientLine(null, now), "not verified");
 });

@@ -112,6 +112,10 @@ interface ChildSession {
   fenced: boolean;
   finalized: boolean;
   readonly generation: number;
+  // Last matched reply only; these are observations, not a live child probe.
+  lastActive: number | null;
+  lastQueueDepth: number | null;
+  lastReplyAt: number | null;
   readonly reader: Interface;
   readonly resolveExited: () => void;
   termination: Promise<void> | null;
@@ -323,6 +327,7 @@ export class LocalTransformerExecutor {
    * healthy work must not eat the run budget.
    */
   #deadlineTimer(session: ChildSession, jobId: string): ReturnType<typeof setTimeout> {
+    const dueAt = Date.now() + this.#deadlineMs;
     return setTimeout(() => {
       const pending = this.#pending.get(jobId);
       if (pending && pending.startedAt === null && this.#childIsRunningAJob(session)) {
@@ -336,10 +341,24 @@ export class LocalTransformerExecutor {
         const startedAt = pending.startedAt;
         console.warn(
           `[local-transformer] deadline ${JSON.stringify({
+            child_state: {
+              active: session.lastActive,
+              exit_confirmed: session.exitConfirmed,
+              fenced: session.fenced,
+              generation: session.generation,
+              last_reply_age_ms: session.lastReplyAt === null ? null : now - session.lastReplyAt,
+              pid: session.child.pid ?? null,
+              queue_depth: session.lastQueueDepth,
+              terminating: Boolean(session.termination),
+            },
             pending_jobs: this.#pending.size,
             queue_wait_ms: (startedAt ?? now) - pending.submittedAt,
             run_ms: startedAt === null ? 0 : now - startedAt,
+            started_jobs: [...this.#pending.values()].filter(
+              (job) => job.generation === session.generation && job.startedAt !== null
+            ).length,
             text_chars: pending.textChars,
+            timer_lag_ms: Math.max(0, now - dueAt),
           })}`
         );
       }
@@ -443,6 +462,9 @@ export class LocalTransformerExecutor {
       fenced: false,
       finalized: false,
       generation: this.#generation,
+      lastActive: null,
+      lastQueueDepth: null,
+      lastReplyAt: null,
       reader: createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input: child.stdout }),
       resolveExited,
       termination: null,
@@ -488,6 +510,9 @@ export class LocalTransformerExecutor {
     ) {
       return;
     }
+    session.lastReplyAt = Date.now();
+    session.lastActive = asPositiveInteger(reply.telemetry?.active);
+    session.lastQueueDepth = asPositiveInteger(reply.telemetry?.queueDepth);
     if (reply.started) {
       clearTimeout(pending.timer);
       pending.startedAt = Date.now();

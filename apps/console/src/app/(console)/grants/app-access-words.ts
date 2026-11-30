@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatRelative } from "@pdpp/display";
+import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -27,4 +29,20 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
 export function appPlaceLine(app: Pick<AppAccess, "name" | "place" | "verified">): string {
   const place = !app.place || app.place === "no address given" || app.place === app.name ? "" : app.place;
   return [place, app.verified ? "" : "not verified"].filter(Boolean).join(" · ");
+}
+
+/**
+ * Who a waiting request comes from, for an app that gave no name: the domain
+ * DataConnect verified, else where the app sends you back to with "not verified",
+ * then when it registered. The home notice and the approval page both say this.
+ */
+export function pendingClientLine(client: PendingApprovalClient | null | undefined, now = Date.now()): string {
+  const who = client?.verified_domain
+    ? `${client.verified_domain} · verified domain`
+    : client?.return_host
+      ? `Sends you back to ${client.return_host} · not verified`
+      : "not verified";
+  const registered = client?.registered_at ? new Date(client.registered_at) : null;
+  const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
+  return [who, when].filter(Boolean).join(" · ");
 }
