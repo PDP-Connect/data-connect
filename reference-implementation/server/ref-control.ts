@@ -9701,9 +9701,29 @@ export function projectRefApprovalClient(registered: RegisteredClientFacts): Ref
   };
 }
 
-/** A client whose identity cannot be read is shown nameless; it must not hide the other pending approvals. `lookup` is a test seam. */
+/** How long the approvals list waits for one app's identity before showing it nameless. */
+const CLIENT_IDENTITY_LOOKUP_DEADLINE_MS = 2000;
+
+/** Rejects, and leaves no timer behind, when `lookup` has not settled by `deadlineMs`. */
+async function withLookupDeadline<T>(lookup: Promise<T>, deadlineMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("deadline")), deadlineMs);
+  });
+  try {
+    return await Promise.race([lookup, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * A client whose identity cannot be read in time is shown nameless; it must not hide or delay the
+ * other pending approvals. `lookup` and `deadlineMs` are test seams.
+ */
 export async function listPendingApprovals(
-  lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient
+  lookup: (clientId: string) => Promise<RegisteredClientFacts | null> = getRegisteredClient,
+  deadlineMs = CLIENT_IDENTITY_LOOKUP_DEADLINE_MS
 ): Promise<Approval[]> {
   const approvals = await readPendingApprovals();
   const clientIds = [...new Set(approvals.flatMap((approval) => (approval.client_id ? [approval.client_id] : [])))];
@@ -9711,10 +9731,11 @@ export async function listPendingApprovals(
     await Promise.all(
       clientIds.map(async (clientId): Promise<[string, RefApprovalClient | null]> => {
         try {
-          const registered = await lookup(clientId);
+          const registered = await withLookupDeadline(lookup(clientId), deadlineMs);
           return [clientId, registered ? projectRefApprovalClient(registered) : null];
-        } catch (error) {
-          console.warn(`[approvals] client identity lookup failed: ${error instanceof Error ? error.name : "unknown error"}`);
+        } catch {
+          // Fixed text: nothing from the error or the client is written to the log.
+          console.warn("[approvals] an app's identity could not be read; listing it without a name");
           return [clientId, null];
         }
       })

@@ -93,31 +93,64 @@ test(
   }
 );
 
+async function listWithFailingLookups(
+  lookupFor: (clientId: string) => Promise<Awaited<ReturnType<typeof getRegisteredClient>>>,
+  deadlineMs?: number
+): Promise<{ approvals: Awaited<ReturnType<typeof listPendingApprovals>>; warnings: string[]; ms: number }> {
+  await seedPreRegisteredClients([
+    { client_id: "named_client", metadata: { client_name: "Acme Notes", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" } },
+    { client_id: "broken_client", metadata: { client_name: "Broken", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" } },
+  ]);
+  await initiateOwnerDeviceAuthorization("named_client", { expiresIn: 300, interval: 1 });
+  await initiateOwnerDeviceAuthorization("broken_client", { expiresIn: 300, interval: 1 });
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(" "));
+  };
+  const started = Date.now();
+  try {
+    const approvals = await listPendingApprovals(lookupFor, deadlineMs);
+    return { approvals, ms: Date.now() - started, warnings };
+  } finally {
+    console.warn = warn;
+  }
+}
+
+function assertOnlyTheBrokenOneIsNameless({ approvals, warnings }: Awaited<ReturnType<typeof listWithFailingLookups>>): void {
+  const byClient = new Map(approvals.map((approval) => [approval.client_id, approval]));
+  assert.equal(approvals.length, 2);
+  assert.equal(byClient.get("named_client")?.client?.display_name, "Acme Notes");
+  assert.equal(byClient.get("broken_client")?.client, null);
+  assert.equal(warnings.length, 1, "one warning for the one unreadable app");
+  assert.ok(!/broken_client|Broken|store unavailable|Acme/.test(warnings[0]), "the warning carries no client or error data");
+}
+
 test("one client whose identity lookup fails is listed nameless; other approvals still list", async () => {
   initDb(":memory:");
   try {
-    await seedPreRegisteredClients([
-      { client_id: "named_client", metadata: { client_name: "Acme Notes", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" } },
-      { client_id: "broken_client", metadata: { client_name: "Broken", redirect_uris: [REDIRECT], token_endpoint_auth_method: "none" } },
-    ]);
-    await initiateOwnerDeviceAuthorization("named_client", { expiresIn: 300, interval: 1 });
-    await initiateOwnerDeviceAuthorization("broken_client", { expiresIn: 300, interval: 1 });
-    const warn = console.warn;
-    console.warn = () => undefined;
-    try {
-      const approvals = await listPendingApprovals(async (clientId) => {
+    assertOnlyTheBrokenOneIsNameless(
+      await listWithFailingLookups(async (clientId) => {
         if (clientId === "broken_client") {
-          throw new Error("store unavailable");
+          throw new Error("store unavailable: broken_client");
         }
         return getRegisteredClient(clientId);
-      });
-      const byClient = new Map(approvals.map((approval) => [approval.client_id, approval]));
-      assert.equal(approvals.length, 2);
-      assert.equal(byClient.get("named_client")?.client?.display_name, "Acme Notes");
-      assert.equal(byClient.get("broken_client")?.client, null);
-    } finally {
-      console.warn = warn;
-    }
+      })
+    );
+  } finally {
+    closeDb();
+  }
+});
+
+test("one client whose identity lookup never answers is listed nameless after the deadline", async () => {
+  initDb(":memory:");
+  try {
+    const result = await listWithFailingLookups(
+      (clientId) => (clientId === "broken_client" ? new Promise<never>(() => undefined) : getRegisteredClient(clientId)),
+      20
+    );
+    assertOnlyTheBrokenOneIsNameless(result);
+    assert.ok(result.ms < 1000, `the list answered after the short deadline, not after the lookup (${String(result.ms)} ms)`);
   } finally {
     closeDb();
   }
