@@ -71,15 +71,6 @@ function sourceDeclarationEvidenceLabel(sourceDeclaration: SourceDeclarationArti
   return evidence.join("; ");
 }
 
-/** The app's client id is an https address (a client metadata document DataConnect fetched and matched). */
-function confirmedClient(clientId: string): boolean {
-  try {
-    return new URL(clientId).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 function DisplayLink({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) {
     return null;
@@ -305,7 +296,8 @@ export function ApprovalReview({
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
   // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
-  const verified = artifact ? confirmedClient(artifact.client.client_id) : null;
+  // This view has no fetched-and-matched result; a displayed URL cannot establish it.
+  const verified = artifact ? false : null;
   const askingLine = [site ? new URL(site).host : "", verified === false ? "Not verified." : ""].filter(Boolean).join(" · ");
   const howLong = artifact
     ? artifact.expires_at

@@ -209,3 +209,13 @@ test("reviewed requests humanize record kinds and connector names", () => {
   // DIRECTION.md, PAGE-RULES 6: raw connector and kind names do not appear outside Details.
   assert.doesNotMatch(visible, /top_artists|spotify/);
 });
+
+test("an HTTPS display id without verification evidence retains the identity warning", () => {
+  const original = artifact();
+  const detail = consent({ approval_review: artifact({ client: { ...original.client, client_id: "https://app.example/client.json" } }) });
+  for (const confirm of [false, true]) {
+    const visible = visibleMarkup(render(detail, confirm));
+    assert.match(visible, /Not verified/);
+    assert.match(visible, /DataConnect could not confirm who runs this app/);
+  }
+});
