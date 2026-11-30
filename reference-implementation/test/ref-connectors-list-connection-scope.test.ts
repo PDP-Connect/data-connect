@@ -178,6 +178,7 @@ function buildHarness({
     },
     requireOwnerSession: (_req: unknown, _res: unknown, next: unknown) =>
       typeof next === "function" ? next() : undefined,
+    requireReadAuthority: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
     resolveOwnerConnectorNamespace: () => unusedByThisRoute("resolveOwnerConnectorNamespace"),
     resolveRegisteredConnectorManifest: () => unusedByThisRoute("resolveRegisteredConnectorManifest"),
     // Mirror the production helper: take the first string value, ignore arrays

@@ -152,6 +152,7 @@ function buildHarness(
       throw err;
     },
     requireOwnerSession: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
+    requireReadAuthority: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
     ...(harnessOptions.resumeHistoricalArchiveConnectionIfPaused ? { resumeHistoricalArchiveConnectionIfPaused } : {}),
     resolveOwnerConnectorNamespace(_req, connectorId, options = {}) {
       calls.resolveOwnerConnectorNamespace.push({ connectorId, options });

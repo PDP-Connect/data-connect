@@ -64,6 +64,7 @@ import {
 } from "./contract-validation.ts";
 import { recordReceivedHead } from "./continuation-budget.ts";
 import { HOSTED_INGEST_MAX_REQUEST_BYTES } from "./hosted-ingest-limits.ts";
+import { READS_THROUGH_READ_AUTHORITY } from "./read-authority.ts";
 
 // Header name the reference sets on responses to expose the protocol trace
 // ID (handler-set via setReferenceTraceId in server/index.js).
@@ -133,6 +134,8 @@ type RouteArgument = ExpressHandler | { contract?: string; bodyLimit?: number };
 interface RegisteredRoute {
   contractOp: string | null;
   method: HttpMethod;
+  /** True when the route's middleware chain includes `readAuthorityMiddleware`. */
+  readsThroughReadAuthority: boolean;
   url: string;
 }
 interface RouteMethods {
@@ -1156,6 +1159,9 @@ export function createApp({ logger, __requestValidationAllowlistForTest }: Creat
     registeredRoutes.push({
       contractOp: contractOpId,
       method,
+      readsThroughReadAuthority: middleware.some(
+        (fn) => (fn as { [READS_THROUGH_READ_AUTHORITY]?: true })[READS_THROUGH_READ_AUTHORITY] === true
+      ),
       url: normalizePath(path),
     });
   }

@@ -208,6 +208,7 @@ import {
 } from "./stores/collection-revision-store.ts";
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
+import { type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
 import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
 import {
@@ -6135,6 +6136,12 @@ export interface ListConnectorSummariesOptions {
   /** Owner whose configured, owner-visible connections are projected. */
   readonly ownerSubjectId?: string;
   /**
+   * Who is reading and whose data it is (`read-authority.ts`). Concurrent reads are
+   * coalesced only when this is present, and only with an equal reader and data
+   * owner; a read without it always runs on its own.
+   */
+  readonly readAuthority?: ReadAuthority;
+  /**
    * A previously read owner-visible inventory. Supplying it makes inventory
    * reconciliation and summary projection consume one exact visibility set.
    */
@@ -6172,7 +6179,12 @@ export function decideConnectorSummariesCacheRead(
 function shouldCacheConnectorSummaries(options: ListConnectorSummariesOptions): boolean {
   // Coalesce only the all-list path. Hook/concurrency calls are explicit
   // diagnostics that must observe real worker behavior.
-  return isNullish(options.concurrency) && isNullish(options.onInFlightChange) && isNullish(options.visibleConnections);
+  return (
+    isNullish(options.concurrency) &&
+    isNullish(options.onInFlightChange) &&
+    isNullish(options.visibleConnections) &&
+    !isNullish(options.readAuthority)
+  );
 }
 
 function connectorSummariesCacheStorageKey(): string {
@@ -6212,8 +6224,9 @@ export function connectorSummariesCacheKey(
   } else if (options.includeRunSummaries === "singleton-active") {
     runDepth = "singleton-active-runs";
   }
-  const ownerSubjectId = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
-  return `${storageKey}:${controllerKey}:${runDepth}:owner:${ownerSubjectId}`;
+  const authorityKey = options.readAuthority ? readAuthorityCacheKey(options.readAuthority) : "reader:none";
+  const listedOwner = options.ownerSubjectId ?? REFERENCE_OWNER_SUBJECT_ID;
+  return `${storageKey}:${controllerKey}:${runDepth}:${authorityKey}:listed:${listedOwner}`;
 }
 
 /**

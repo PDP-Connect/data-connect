@@ -56,6 +56,22 @@
 				"harness is broken"
 			],
 			"why": "Every people risk test needs a reviewed status."
+		},
+		{
+			"file": "test/people-access-manifest.test.ts",
+			"mustContain": [
+				"claims the function but its middleware chain lacks readAuthorityMiddleware",
+				"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file"
+			],
+			"why": "A route may say it goes through the read authority function only if its middleware chain does, and the pending count cannot grow unseen. Added with the read authority function (S2a)."
+		},
+		{
+			"file": "test/people-read-seam-ratchet.test.ts",
+			"mustContain": [
+				"old owner resolver call sites do not grow",
+				"bare setTimeout and setInterval call sites are all listed as known_red against lane 4"
+			],
+			"why": "New code must not use the resolvers that fall back to the install's owner, and no background timer appears without an owner. Added with the read authority function (S2a)."
 		}
 	],
 	"manifestNeverWeaker": {

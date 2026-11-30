@@ -19,6 +19,7 @@ import { after, before, test } from "node:test";
 import { replayRoutes } from "./helpers/people/access-replay.ts";
 import {
 	consoleKeys,
+	readAuthorityRouteKeys,
 	consoleProxyKeys,
 	jobKeys,
 	serverRouteKeys,
@@ -35,6 +36,12 @@ type RouteClass = "person" | "admin" | "public";
 
 type Entry = {
 	class?: RouteClass;
+	/**
+	 * How a server route reaches the read authority function (server/read-authority.ts).
+	 * `function`: its middleware chain includes it, checked against the route table.
+	 * `pending:S2` or `pending:S3`: it does not yet; the named slice converts it.
+	 */
+	readAuthority?: "function" | "pending:S2" | "pending:S3";
 	/** A wildcard proxy's upstream: listener and path prefix whose routes have their own entries. */
 	upstream?: string;
 } & (
@@ -99,13 +106,20 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 263, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
-const SETTLED_BUDGET = { green_guard: 43, not_applicable: 112, refused: 98 };
+const SETTLED_BUDGET = { green_guard: 45, not_applicable: 108, refused: 98 };
+
+/**
+ * Server routes still waiting to go through the read authority function, by the
+ * slice that converts them. Converting a route changes its entry and lowers
+ * this number; a new route cannot start as pending without a reviewer raising it.
+ */
+const READ_AUTHORITY_BUDGET = { function: 1, "pending:S2": 135, "pending:S3": 62 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -384,4 +398,42 @@ test("replayed entries still behave as recorded when B acts on A's things", asyn
 		}
 	}
 	assert.deepEqual(problems, []);
+});
+
+test("a server route that reads a person's data goes through the read authority function, and the manifest says so truthfully", () => {
+	const usesFunction = new Set(readAuthorityRouteKeys(world.server as never));
+	const problems: string[] = [];
+	const counts: Record<string, number> = {};
+	for (const [key, entry] of Object.entries(manifest.entries)) {
+		if (!/^(AS|RS) /.test(key)) continue;
+		const readsData =
+			entry.class === "person" ||
+			entry.class === "admin" ||
+			entry.result === "known_red" ||
+			entry.result === "green_guard";
+		if (!readsData) {
+			if (entry.readAuthority !== undefined)
+				problems.push(`${key}: reads no person data, so it needs no readAuthority`);
+			if (usesFunction.has(key))
+				problems.push(`${key}: uses the function but the manifest calls it data-free`);
+			continue;
+		}
+		if (entry.readAuthority === undefined) {
+			problems.push(`${key}: needs readAuthority (function, pending:S2 or pending:S3)`);
+			continue;
+		}
+		counts[entry.readAuthority] = (counts[entry.readAuthority] ?? 0) + 1;
+		if (entry.readAuthority === "function" && !usesFunction.has(key))
+			problems.push(`${key}: claims the function but its middleware chain lacks readAuthorityMiddleware`);
+		if (entry.readAuthority !== "function" && usesFunction.has(key))
+			problems.push(`${key}: uses the function, so mark it readAuthority "function"`);
+	}
+	for (const key of usesFunction)
+		if (!manifest.entries[key]) problems.push(`${key}: uses the function but has no manifest entry`);
+	assert.deepEqual(problems, []);
+	assert.deepEqual(
+		{ function: 0, "pending:S2": 0, "pending:S3": 0, ...counts },
+		READ_AUTHORITY_BUDGET,
+		"the pending read-authority routes changed: a reviewer must change READ_AUTHORITY_BUDGET in this file",
+	);
 });

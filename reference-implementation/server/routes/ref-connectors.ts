@@ -48,6 +48,7 @@ import {
 } from "../../operations/ref-connectors-list/pagination.ts";
 import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -234,6 +235,7 @@ export interface MountRefConnectorsContext {
   purgeBrowserProfile?: BrowserProfilePurger;
   rearmSearchIndexDirtyScope?: (key: { connectorInstanceId: string; stream: string }) => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
     connectorId: string | null,
@@ -641,9 +643,10 @@ export function mountRefConnectionsList(app: AppLike, ctx: MountRefConnectorsCon
     "/_ref/connections",
     { contract: "refListConnections" },
     ctx.requireOwnerSession,
-    async (req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest & { readAuthority?: ReadAuthority }, res: RouteResponse) => {
       try {
-        const ownerSubjectId = ctx.getOwnerSubjectId(req);
+        const ownerSubjectId = ownDataOwner(req);
         const rawConnectorId = ctx.resolveSingleConnectorIdQueryValue(req.query.connector_id);
         // Canonicalize the owner-supplied connector_id filter so a URL-shaped
         // value (e.g. https://registry.pdpp.dev/connectors/spotify) matches the

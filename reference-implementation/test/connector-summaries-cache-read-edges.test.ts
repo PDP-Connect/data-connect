@@ -9,6 +9,12 @@ import {
   connectorSummariesCacheKey,
   decideConnectorSummariesCacheRead,
 } from "../server/ref-control.ts";
+import type { ReaderKind, ReadAuthority } from "../server/read-authority.ts";
+
+/** A scope as `resolveReadAuthority` would answer it (the brand cannot be made here). */
+function scopeOf(kind: ReaderKind, reader: string, dataOwner = reader): ReadAuthority {
+  return { access: "own_data", dataOwner, reader: { kind, subjectId: reader } } as unknown as ReadAuthority;
+}
 
 // Mutation-killing complement for the connector-summaries in-flight-
 // coalescing READ decision (`decideConnectorSummariesCacheRead`) and its
@@ -78,34 +84,48 @@ test("cache key encodes controller presence and run-inclusion depth distinctly",
     const ownerA = "owner_cache_a";
     const ownerB = "owner_cache_b";
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.match(connectorSummariesCacheKey(null, { ownerSubjectId: ownerA }), /:deep-runs:owner:owner_cache_a$/);
+    assert.match(connectorSummariesCacheKey(null, { ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }), /:deep-runs:reader:person_session:owner_cache_a:owner:owner_cache_a:listed:owner_cache_a$/);
     assert.match(
-      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA }),
+      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
       // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-      /:deep-runs:owner:owner_cache_a$/
+      /:deep-runs:reader:person_session:owner_cache_a:owner:owner_cache_a:listed:owner_cache_a$/
     );
     assert.match(
-      connectorSummariesCacheKey(null, { includeRunSummaries: false, ownerSubjectId: ownerA }),
+      connectorSummariesCacheKey(null, { includeRunSummaries: false, ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
       // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-      /:shallow-runs:owner:owner_cache_a$/
+      /:shallow-runs:reader:person_session:owner_cache_a:owner:owner_cache_a:listed:owner_cache_a$/
     );
     assert.match(
-      connectorSummariesCacheKey(null, { includeRunSummaries: "singleton-active", ownerSubjectId: ownerA }),
+      connectorSummariesCacheKey(null, { includeRunSummaries: "singleton-active", ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
       // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-      /:singleton-active-runs:owner:owner_cache_a$/
+      /:singleton-active-runs:reader:person_session:owner_cache_a:owner:owner_cache_a:listed:owner_cache_a$/
     );
     assert.notEqual(
-      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA }),
-      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerB }),
+      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
+      connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerB, readAuthority: scopeOf("person_session", ownerB) }),
       "owner scope isolates otherwise-identical summary reads"
     );
 
+    // The same data owner read by a different reader kind, or by a different
+    // reader, is a different key: no entry is shared across readers.
+    assert.notEqual(
+      connectorSummariesCacheKey(null, { ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
+      connectorSummariesCacheKey(null, { ownerSubjectId: ownerA, readAuthority: scopeOf("app_approval", ownerA) }),
+      "reader kind is part of the key"
+    );
+    assert.notEqual(
+      connectorSummariesCacheKey(null, { ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) }),
+      connectorSummariesCacheKey(null, { ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerB, ownerA) }),
+      "reader identity is part of the key"
+    );
+
     // The three run-depths under the same controller state are mutually distinct.
-    const deep = connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA });
-    const shallow = connectorSummariesCacheKey(null, { includeRunSummaries: false, ownerSubjectId: ownerA });
+    const deep = connectorSummariesCacheKey(null, { includeRunSummaries: true, ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) });
+    const shallow = connectorSummariesCacheKey(null, { includeRunSummaries: false, ownerSubjectId: ownerA, readAuthority: scopeOf("person_session", ownerA) });
     const singleton = connectorSummariesCacheKey(null, {
       includeRunSummaries: "singleton-active",
       ownerSubjectId: ownerA,
+      readAuthority: scopeOf("person_session", ownerA),
     });
     assert.equal(new Set([deep, shallow, singleton]).size, 3, "all three run-depths yield distinct keys");
   } finally {
@@ -144,12 +164,12 @@ test("cache key uses the storage identity as its leading segment (sqlite here)",
     const key = connectorSummariesCacheKey(null, {});
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
     assert.match(key, /^sqlite:/, "storage backend identity leads the key");
-    // Structure is <storage-identity>:<controller>:<run-depth>:owner:<owner>.
+    // Structure is <storage-identity>:<controller>:<run-depth>:reader:<kind>:<reader>:owner:<owner>:listed:<owner>.
     // The sqlite storage identity is itself `sqlite:<path>:<gen>`, so assert the shape by
     // its documented controller + run-depth SUFFIX rather than a raw segment
     // count (the identity contains its own colons).
     // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
-    assert.match(key, /:no-controller:deep-runs:owner:owner_local$/);
+    assert.match(key, /:no-controller:deep-runs:reader:none:listed:owner_local$/);
   } finally {
     closeDb();
   }

@@ -64,6 +64,21 @@ export function serverRouteKeys(server: ListeningServer): string[] {
 	return [...keys].sort();
 }
 
+/** Routes whose middleware chain includes the read authority middleware, as `serverRouteKeys` names them. */
+export function readAuthorityRouteKeys(server: ListeningServer): string[] {
+	const keys = new Set<string>();
+	for (const [listener, routes] of [
+		["AS", server.asServer.__pdppRegisteredRoutes],
+		["RS", server.rsServer.__pdppRegisteredRoutes],
+	] as const) {
+		for (const route of routes) {
+			if (route.readsThroughReadAuthority)
+				keys.add(`${listener} ${route.method} ${route.url}`);
+		}
+	}
+	return [...keys].sort();
+}
+
 function walk(dir: string, visit: (path: string) => void): void {
 	for (const name of readdirSync(dir).sort()) {
 		if (name === "node_modules" || name.startsWith(".")) continue;

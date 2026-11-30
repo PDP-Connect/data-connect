@@ -123,6 +123,17 @@ peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 		.approval_review_revision;
 	assert.ok(revision, "control: A's review must return a revision");
 	const refused = (status: number) => [401, 403, 404].includes(status);
+	// A broken session of B answers 401, which would read as "refused" below.
+	const bOwn = await asB().as("/_ref/connections");
+	assert.equal(
+		bOwn.status,
+		200,
+		`control: B's own session must read B's own list before the refusals mean anything, got ${bOwn.status}`,
+	);
+	assert.ok(
+		bOwn.text.includes(B().connectionId),
+		"control: B's own list must show B's connection",
+	);
 
 	const review = await asB().as("/consent/review", {
 		body: { request_uri: pending.requestUri },
@@ -142,6 +153,21 @@ peopleTest("P2-consent-approval-is-by-the-person-signed-in", async () => {
 	assert.ok(
 		refused(approve.status),
 		`B approved A's pending request over A's connection with A's review revision (approve ${approve.status})`,
+	);
+	// A status alone is not the effect: A's request must still be pending.
+	const after = await asA.as("/consent/review", {
+		body: { request_uri: pending.requestUri },
+		method: "POST",
+	});
+	assert.equal(
+		after.status,
+		200,
+		`B's approval changed A's pending request (A's review now ${after.status})`,
+	);
+	assert.equal(
+		(after.body as { approval_review_revision?: string }).approval_review_revision,
+		revision,
+		"B's review or approval changed A's pending request",
 	);
 });
 
@@ -397,6 +423,13 @@ peopleTest(
 		assert.ok(
 			[403, 404].includes(removed.status),
 			`B deleted A's webhook (status ${removed.status})`,
+		);
+		// Status alone is not the effect: a delete that answered 404 but still
+		// removed the row would pass the assertion above.
+		const afterDelete = await aToken.rs("/v1/event-subscriptions");
+		assert.ok(
+			afterDelete.text.includes(id),
+			"B's delete answered refused but A's webhook is gone",
 		);
 	},
 );

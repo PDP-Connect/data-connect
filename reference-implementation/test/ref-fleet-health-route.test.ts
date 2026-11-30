@@ -56,6 +56,7 @@ function fleetHealthTestContext(
     resolveRegisteredConnectorManifest: unusedContextMember("resolveRegisteredConnectorManifest"),
     resolveSingleConnectorIdQueryValue: unusedContextMember("resolveSingleConnectorIdQueryValue"),
     runNow: unusedContextMember("runNow"),
+    requireReadAuthority: unusedContextMember("requireReadAuthority"),
     setReferenceTraceId: unusedContextMember("setReferenceTraceId"),
     setScheduleEnabled: unusedContextMember("setScheduleEnabled"),
     updateConnectorInstanceStatus: unusedContextMember("updateConnectorInstanceStatus"),
