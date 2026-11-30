@@ -260,3 +260,17 @@ export function derivePackageLifecycle(
 	}
 	return sawExpired ? "expired" : "revoked";
 }
+
+/** Authorization gates require affirmative liveness in both member rows. */
+export function hasLivePackageMember(
+	members: readonly (PackageMemberLifecycleInput & {
+		readonly tokenRevoked: boolean;
+		readonly tokenExpiresAt: string | null | undefined;
+	})[],
+	nowMs: number,
+): boolean {
+	return members.some((member) => member.memberStatus === "active" &&
+		!member.tokenRevoked &&
+		isGrantLive(member.grantStatus, member.expiresAt, nowMs) &&
+		isGrantLive("active", member.tokenExpiresAt, nowMs));
+}

@@ -32,6 +32,7 @@ import {
 	issueOAuthAuthorizationCodeForDeviceCode,
 	issueToken,
 } from "../server/auth.ts";
+import { hasLivePackageMember } from "../server/grant-lifecycle.ts";
 import { getDb } from "../server/db.ts";
 import {
 	closePostgresStorage,
@@ -41,6 +42,7 @@ import {
 	approveAndStageOAuthRequest,
 	approveReviewedConsent,
 	closeStorage,
+	createPackage,
 	OAUTH_CLIENT_ID,
 	OAUTH_REDIRECT_URI,
 	openStorage,
@@ -275,4 +277,48 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				);
 			}),
 	);
+
+	test(
+		`a package whose every member grant has ended is not served by its package token or approval code, while another package is [${backend}]`,
+		{ skip },
+		() =>
+			withStorage(backend, async (spec) => {
+				const ended = await createPackage(spec, 2);
+				const live = await createPackage(spec, 2);
+				const codeFor = (pkg: typeof ended) =>
+					createConsentExchangeCode({
+						grant: { package_id: pkg.packageId },
+						grantId: pkg.packageId,
+						token: pkg.packageToken,
+					});
+				const endedCode = await codeFor(ended);
+				const liveCode = await codeFor(live);
+				await Promise.all(
+					ended.childGrantIds.map((grantId) =>
+						setGrantEndDate(spec, grantId, pastDate()),
+					),
+				);
+
+				assert.equal((await introspect(ended.packageToken)).active, false);
+				assert.equal((await introspect(live.packageToken)).active, true);
+				assert.equal((await consumeConsentExchangeCode(endedCode)).ok, false);
+				assert.equal((await consumeConsentExchangeCode(liveCode)).ok, true);
+				await assert.rejects(() => codeFor(ended));
+			}),
+	);
 }
+
+test("package liveness requires an active member, grant, and token", () => {
+	const now = Date.parse("2026-01-01T00:00:00Z");
+	const live = { expiresAt: null, grantStatus: "active", memberStatus: "active", tokenRevoked: false, tokenExpiresAt: null };
+	const terminal = [
+		{ ...live, memberStatus: "revoked" },
+		{ ...live, tokenRevoked: true },
+		{ ...live, grantStatus: "revoked" },
+		{ ...live, expiresAt: "2025-12-31T00:00:00Z" },
+		{ ...live, tokenExpiresAt: "2025-12-31T00:00:00Z" },
+	];
+	assert.equal(hasLivePackageMember([], now), false);
+	assert.equal(hasLivePackageMember(terminal, now), false);
+	assert.equal(hasLivePackageMember([...terminal, live], now), true);
+});
