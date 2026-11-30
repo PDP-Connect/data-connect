@@ -153,7 +153,9 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
         commandId, kind: "set_autostart_enabled", desiredEnabled,
         createdAt: new Date(lastAcceptedAt).toISOString(), status: "accepted",
       })
-      onWrite()
+      // The command is already visible. Observe the desktop's actual result
+      // even if the local wake callback fails after publication.
+      try { onWrite() } catch { /* the regular result wait still owns the outcome */ }
     })
     publishQueue = published.catch(() => undefined)
     await published
