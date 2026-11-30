@@ -322,7 +322,11 @@ test("choosing a longer memory loads the model again once, with the new length",
 	await tick();
 	assert.deepEqual(
 		r.calls.filter((c) => c === "unload" || c.startsWith("load ")),
-		[`load ${stock.engineModel} 16384`, "unload", `load ${stock.engineModel} 32768`],
+		[
+			`load ${stock.engineModel} 16384`,
+			"unload",
+			`load ${stock.engineModel} 32768`,
+		],
 	);
 	assert.equal(m.contextTokens(stock.id), 32_768);
 	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "ready");
@@ -337,5 +341,8 @@ test("a memory chosen while the model is not loaded is used by the next load", a
 	const { m, r } = await loadedRig();
 	m.setSettings(stock.id, { conversationMemory: "longest" });
 	await m.load();
-	assert.deepEqual(r.calls.filter((c) => c.startsWith("load ")), [`load ${stock.engineModel} 65536`]);
+	assert.deepEqual(
+		r.calls.filter((c) => c.startsWith("load ")),
+		[`load ${stock.engineModel} 65536`],
+	);
 });

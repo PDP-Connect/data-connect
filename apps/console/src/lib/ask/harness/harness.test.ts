@@ -803,13 +803,13 @@ test("when even the set-aside conversation is too long, the oldest questions lea
 		fake.fetch,
 		{ settings: withMemory(6000, 1000) },
 	);
-	let said = false;
+	let said = 0;
 	for (let n = 1; n <= 12; n++) {
 		const exchange = await ask(harness, `question number ${n}`);
 		assert.equal(exchange.status, "answered");
-		said = said || exchange.droppedEarlier === true;
+		said += exchange.droppedEarlier === true ? 1 : 0;
 	}
-	assert.equal(said, true);
+	assert.equal(said, 1, "the thread says so once, where it first happened");
 	const last = received.at(-1)?.messages ?? [];
 	assert.ok(!last.some((m) => m.content === "question number 1"));
 	assert.ok(last.some((m) => m.content === "question number 12"));

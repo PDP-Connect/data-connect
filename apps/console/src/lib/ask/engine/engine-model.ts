@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { MEMORY_FULL_MESSAGE } from "../harness/memory.ts";
 import type {
 	GenerateInput,
 	Model,
@@ -8,7 +9,6 @@ import type {
 	ModelMessage,
 	Usage,
 } from "../harness/types.ts";
-import { MEMORY_FULL_MESSAGE } from "../harness/memory.ts";
 import type {
 	ChatChunk,
 	ChatClient,

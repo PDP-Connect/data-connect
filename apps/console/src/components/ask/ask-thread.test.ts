@@ -533,7 +533,7 @@ test("when the oldest questions leave the model's memory the thread says so once
 		await ui.settle(120);
 	}
 	const notes = ui.container.querySelectorAll("[data-ask-memory-note]");
-	assert.ok(notes.length >= 1, "the note appears");
+	assert.equal(notes.length, 1, "the note appears once");
 	assert.equal(notes[0]?.textContent, "Earlier messages are no longer in the model's memory.");
 	assert.equal(ui.container.querySelectorAll("[data-ask-question]").length, 8, "every question stays on screen");
 	assert.doesNotMatch(ui.text(), /[Cc]lear the thread/);

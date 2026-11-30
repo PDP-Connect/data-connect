@@ -74,7 +74,11 @@ export function fitToMemory(
 	const setAside = (from: number, until: number) => {
 		for (let i = from; i < until && total > room; i++) {
 			const m = work[i];
-			if (m?.role === "tool" && m.summary !== undefined && m.content !== m.summary) {
+			if (
+				m?.role === "tool" &&
+				m.summary !== undefined &&
+				m.content !== m.summary
+			) {
 				const shorter = { ...m, content: m.summary };
 				total += messageTokens(shorter) - messageTokens(m);
 				work[i] = shorter;

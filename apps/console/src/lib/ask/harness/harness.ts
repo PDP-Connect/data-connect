@@ -160,7 +160,10 @@ export function createAskHarness(options: HarnessOptions): AskHarness {
 			const exchangeId = `x${++counter}`;
 			try {
 				for await (const { exchange, messages } of runAgent({
-					...(options.countRecords ? { countRecords: options.countRecords } : {}),
+					...(options.countRecords
+						? { countRecords: options.countRecords }
+						: {}),
+					droppedBefore: exchanges.some((e) => e.droppedEarlier),
 					exchangeId,
 					fallbackReadToolNames: options.fallbackReadToolNames ?? [],
 					history,

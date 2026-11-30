@@ -41,7 +41,8 @@ async function browserFacts(): Promise<
 		mobile:
 			nav.userAgentData?.mobile ??
 			/Android|iPhone|iPad|Mobile/i.test(nav.userAgent),
-		...(typeof screen === "undefined" || !(screen.width > 0 && screen.height > 0)
+		...(typeof screen === "undefined" ||
+		!(screen.width > 0 && screen.height > 0)
 			? {}
 			: { screenShortSidePx: Math.min(screen.width, screen.height) }),
 		...(nav.maxTouchPoints === undefined

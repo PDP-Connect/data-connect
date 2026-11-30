@@ -121,7 +121,11 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 
 	/** Loads the model again with a new memory length. The conversation in the engine is not kept. */
 	async function reload(entry: ModelEntry) {
-		if (busy || loaded !== entry.id || contextTokensOf(entry) === loadedContext) {
+		if (
+			busy ||
+			loaded !== entry.id ||
+			contextTokensOf(entry) === loadedContext
+		) {
 			return;
 		}
 		await host.unload();

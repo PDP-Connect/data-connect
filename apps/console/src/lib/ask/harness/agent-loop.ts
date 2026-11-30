@@ -47,6 +47,8 @@ const TEMPLATE_TOKENS = 256;
 export interface AgentRun {
 	/** How many records a tool's own result holds, for the line that replaces a set-aside result; the caller knows the result shapes. */
 	countRecords?: (structured: unknown) => number;
+	/** The thread has already said that the oldest messages left the model's view; it says so once. */
+	droppedBefore: boolean;
 	exchangeId: string;
 	fallbackReadToolNames: readonly string[];
 	history: readonly ModelMessage[];
@@ -152,7 +154,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				context - (run.settings.maxTokens ?? 0) - fixedTokens - extra;
 			const fit = fitToMemory(messages, room);
 			messages.splice(0, messages.length, ...fit.messages);
-			if (fit.dropped) {
+			if (fit.dropped && !run.droppedBefore) {
 				exchange.droppedEarlier = true;
 			}
 			return fit.fits;
@@ -180,7 +182,11 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			if (turn.calls.length === 0) {
 				let text = turn.text;
 				let cutOff = turn.cutOff === true;
-				if (cutOff && text.trim().length > 0 && makeRoom(estimateTokens(text))) {
+				if (
+					cutOff &&
+					text.trim().length > 0 &&
+					makeRoom(estimateTokens(text))
+				) {
 					// Cut at the length limit: go on once, in the same answer.
 					const more = yield* takeTurn(step, { partial: text });
 					if (!run.isCurrent()) {
@@ -224,10 +230,17 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		// The steps are spent. Rather than hand back a list, ask once more with
 		// the tools off, so what was found becomes an answer.
-		const nudgeTokens = messageTokens({ content: FINAL_TURN_NUDGE, role: "user" });
+		const nudgeTokens = messageTokens({
+			content: FINAL_TURN_NUDGE,
+			role: "user",
+		});
 		const last = makeRoom(nudgeTokens)
 			? yield* takeTurn(limits.maxSteps + 1, { nudge: FINAL_TURN_NUDGE })
-			: ({ calls: [], failure: MEMORY_FULL_MESSAGE, text: "" } satisfies TurnResult);
+			: ({
+					calls: [],
+					failure: MEMORY_FULL_MESSAGE,
+					text: "",
+				} satisfies TurnResult);
 		if (!run.isCurrent()) {
 			return;
 		}

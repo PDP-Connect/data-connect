@@ -131,13 +131,22 @@ test("the conversation memory setting names three choices in words, marks the cu
 	});
 	assert.match(html, /Conversation memory/);
 	assert.match(html, /Standard[\s\S]*Long[\s\S]*Longest/);
-	assert.match(html, /<input class="size-4" type="radio" name="ask-conversation-memory" checked=""\/><span>Long<\/span>/);
-	assert.match(html, /Longer memory keeps more of the conversation but long chats take longer to start answering\./);
+	assert.match(
+		html,
+		/<input class="size-4" type="radio" name="ask-conversation-memory" checked=""\/><span>Long<\/span>/,
+	);
+	assert.match(
+		html,
+		/Longer memory keeps more of the conversation but long chats take longer to start answering\./,
+	);
 	assert.doesNotMatch(html, /16,?384|32,?768|65,?536/);
 });
 
 test("while the model loads again for a new memory length, the page says so", () => {
 	const html = render(provider({ kind: "loading", progress: 0.2 }));
 	assert.match(html, /Loading the model again with the new memory/);
-	assert.doesNotMatch(render(provider({ kind: "ready", verified: true })), /Loading the model again/);
+	assert.doesNotMatch(
+		render(provider({ kind: "ready", verified: true })),
+		/Loading the model again/,
+	);
 });
