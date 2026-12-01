@@ -59,7 +59,7 @@ export function ServerUnreachableView({
     try {
       const previousLaunch = markerFromCookie(window.document.cookie);
       if (!previousLaunch) {
-        window.document.cookie = `${UNREACHABLE_MARKER_KEY}=${encodeURIComponent(launchId)}; Path=/; SameSite=Lax`;
+        window.document.cookie = `${UNREACHABLE_MARKER_KEY}=${encodeURIComponent(launchId)}; Path=/; Max-Age=86400; SameSite=Lax`;
       }
     } catch {
       // Restricted cookies do not block this screen.
@@ -95,7 +95,7 @@ export function ServerUnreachableView({
           </li>
         </ul>
       ) : null}
-      {desktop && state === "after-restart" ? (
+      {desktop ? (
         <div>
           <CopyReportButton
             className="underline underline-offset-2"

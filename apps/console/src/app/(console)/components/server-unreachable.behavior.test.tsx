@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,6 +10,11 @@ import { CookieJar, JSDOM } from "jsdom";
 import { test } from "node:test";
 
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
+
+test("audit failure shows the server address, not the trace endpoint", () => {
+  const page = readFileSync(new URL("../audit/[traceId]/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /<ServerUnreachableView[\s\S]*?url=\{getAsInternalUrl\(\)\}/);
+});
 
 async function renderDetectedHost(desktop: boolean): Promise<string> {
   const env = {
@@ -81,7 +87,7 @@ test("desktop unreachable copy is plain and never shows deployment advice or a s
   assert.match(text(), /DataConnect needs to restart/);
   assert.match(text(), /Part of the app stopped running in the background\. Quit DataConnect and open it again\./);
   assert.doesNotMatch(text(), /http:\/\/rs\.internal|deployment|Docker|logs|Reference server/);
-  assert.equal(dom.window.document.querySelector("button"), null, "there is no restart bridge");
+  assert.match(text(), /Copy report/);
   assert.equal(dom.window.document.cookie, `${MARKER_KEY}=launch-a`);
   await act(async () => root.unmount());
 });
@@ -149,6 +155,27 @@ test("a launch marker survives a port change on the same loopback host", () => {
   assert.equal(nextPort.window.document.cookie, `${MARKER_KEY}=launch-a`);
   firstPort.window.close();
   nextPort.window.close();
+});
+
+test("a fresh cookie jar still offers a report", async () => {
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b" });
+  assert.match(text(), /Copy report/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
+test("the launch marker is persistent", async () => {
+  const { dom, root } = await mount({ desktop: true, launchId: "launch-a" });
+  const cookies = await dom.cookieJar.getCookies("http://localhost");
+  assert.equal(cookies.find((cookie) => cookie.key === MARKER_KEY)?.maxAge, 86400);
+  const serialized = dom.cookieJar.serializeSync();
+  assert.ok(serialized);
+  const freshJar = CookieJar.deserializeSync(serialized);
+  const next = new JSDOM("", { url: "http://localhost", cookieJar: freshJar });
+  assert.match(next.window.document.cookie, /launch-a/);
+  next.window.close();
+  await act(async () => root.unmount());
+  dom.window.close();
 });
 
 test("copy failure shows a selectable report", async () => {
