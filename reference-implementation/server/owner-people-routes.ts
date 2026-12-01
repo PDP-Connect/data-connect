@@ -50,6 +50,7 @@ import {
 	redeemPeopleInvite,
 	setPersonAdmin,
 	SIGN_IN_NAME_PATTERN,
+	sqlAll,
 } from "./stores/people-store.ts";
 
 interface Req {
@@ -366,11 +367,25 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		// The delivery worker records a send after it finishes, including when
+		// removal happened while the request was in flight.
+		const sends = await sqlAll<{ subject_id: string; attempted_at: string }>(
+			`SELECT s.subject_id, a.attempted_at FROM client_event_attempts a
+			 JOIN client_event_queue q ON q.queue_id = a.queue_id
+			 JOIN client_event_subscriptions s ON s.subscription_id = q.subscription_id
+			 JOIN people p ON p.subject_id = s.subject_id
+			 WHERE p.removed_at IS NOT NULL ORDER BY a.attempted_at DESC`,
+		);
 		const csrf = escapeHtml(deps.ensureCsrfToken(req, res));
 		const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 		const numbers = new Intl.NumberFormat("en");
 		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
+			const subject = people.find((candidate) => candidate.personId === person.id)?.subjectId;
+			const removedAt = person.removedAt;
+			const removedSends = removedAt === null ? [] : sends.filter((send) =>
+				send.subject_id === subject && Date.parse(send.attempted_at) >= removedAt * 1000,
+			);
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
 			const self = person.id === actor?.personId;
@@ -392,7 +407,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				inactive ? "" :
 					`<details><summary>Pause</summary><p>They lose access now. Nothing is deleted.</p>${accessForm("pause", "Pause access")}</details>`,
 				person.removedAt === null ?
-					`<details><summary>Remove</summary><p>Syncs and access stop now. You can bring them back for seven days. Backups and apps may still hold copies.</p>${accessForm("remove", "Remove person")}</details>` : "",
+					`<details><summary>Remove</summary><p>Access stops now and queued events are dropped. Webhook sends already under way may still be sent. You can bring them back for seven days. Backups and apps may still hold copies.</p>${accessForm("remove", "Remove person")}</details>` : "",
 			].join("");
 			const status = person.removedAt !== null ? " · Removed" : person.pausedAt !== null ? " · Paused" : "";
 			return `<section class="hosted-ui-surface">
@@ -403,6 +418,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					<dt>Last signed in</dt><dd>${person.lastSignedInAt === null ? "Never" : dates.format(person.lastSignedInAt * 1000)}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
+				${removedSends.length ? `<p>Webhook sends recorded at or after removal:</p><ul>${removedSends.map((send) => `<li><time datetime="${escapeHtml(send.attempted_at)}">${escapeHtml(send.attempted_at)}</time></li>`).join("")}</ul>` : ""}
 				${roleForm}
 				${inactiveActions}
 			</section>`;
