@@ -26,7 +26,7 @@ import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
-import { registerConnector } from "../server/auth.ts";
+import { introspect, registerConnector } from "../server/auth.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
@@ -572,6 +572,74 @@ peopleTest("P1-console-bearer-belongs-to-the-asking-person", async () => {
 		text.includes(B().connectionId),
 		"after the fix, B's bearer must read B's own connection",
 	);
+});
+
+// Exercise each console transport with a real cached token. The downstream response
+// is stubbed so unavailable search backends do not hide which bearer was sent;
+// the reference server's real token store resolves that bearer to its person.
+async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>): Promise<string | null | undefined> {
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	const originalFetch = globalThis.fetch;
+	let bearer: string | undefined;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		if (url.origin === world.rsUrl && url.pathname === path) {
+			bearer = new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "");
+			return Response.json({ data: [], warnings: [] });
+		}
+		return originalFetch(input, init);
+	};
+	try {
+		await consoleHarness.asRequest("B", invoke);
+	} finally {
+		globalThis.fetch = originalFetch;
+		consoleHarness.ownerToken.clearOwnerToken();
+	}
+	assert.ok(bearer, `control: console sent a bearer to ${path}`);
+	const token = await introspect(bearer);
+	assert.equal(token.active, true, "control: outbound bearer is active");
+	return token.subject_id;
+}
+
+const consoleLibUrl = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
+async function consoleReaders() {
+	const rsPath: string = new URL("rs-client.ts", consoleLibUrl).href;
+	const configPath: string = new URL("connection-config-client.ts", consoleLibUrl).href;
+	const rs = await import(rsPath) as {
+		queryRecords: (connector: string, stream: string) => Promise<unknown>;
+		searchRecordsLexical: (q: string) => Promise<unknown>;
+		searchRecordsSemantic: (q: string) => Promise<unknown>;
+		searchRecordsHybrid: (q: string) => Promise<unknown>;
+	};
+	const config = await import(configPath) as { getConnectionConfig: (id: string) => Promise<unknown> };
+	return { ...rs, ...config };
+}
+
+peopleTest("console-connection-config-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject(`/v1/owner/connections/${B().connectionId}/config`, () => client.getConnectionConfig(B().connectionId));
+	assert.equal(subject, B().subject, "connection config used another person's bearer");
+});
+peopleTest("console-stream-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/streams/messages/records", () => client.queryRecords(B().connectorId, "messages"));
+	assert.equal(subject, B().subject, "stream read used another person's bearer");
+});
+peopleTest("console-lexical-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search", () => client.searchRecordsLexical("fixture"));
+	assert.equal(subject, B().subject, "lexical search used another person's bearer");
+});
+peopleTest("console-semantic-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search/semantic", () => client.searchRecordsSemantic("fixture"));
+	assert.equal(subject, B().subject, "semantic search used another person's bearer");
+});
+peopleTest("console-hybrid-search-bearer-belongs-to-caller", async () => {
+	const client = await consoleReaders();
+	const subject = await consoleBearerSubject("/v1/search/hybrid", () => client.searchRecordsHybrid("fixture"));
+	assert.equal(subject, B().subject, "hybrid search used another person's bearer");
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.

@@ -115,6 +115,12 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"console-connection-config-bearer-belongs-to-caller",
+	"console-stream-bearer-belongs-to-caller",
+	"console-lexical-search-bearer-belongs-to-caller",
+	"console-semantic-search-bearer-belongs-to-caller",
+	"console-hybrid-search-bearer-belongs-to-caller",
+
 	"sign-out-removes-this-browsers-push-registration",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"review-12-saved-explore-views-do-not-survive-sign-out",

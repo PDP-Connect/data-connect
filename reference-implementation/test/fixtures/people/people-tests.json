@@ -144,6 +144,41 @@
 			"reason": "Does not reproduce in the Node-reachable part: queue files and browser profiles are keyed by source instance and connection id, unique per person. The Rust host credential and vault (src-tauri) are not testable here; S6 walks them on a device.",
 			"slice": "S6",
 			"status": "green_guard"
+		},
+		"console-connection-config-bearer-belongs-to-caller": {
+			"failsWith": "connection config used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console connection config transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-stream-bearer-belongs-to-caller": {
+			"failsWith": "stream read used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console stream read transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-lexical-search-bearer-belongs-to-caller": {
+			"failsWith": "lexical search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console lexical search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-semantic-search-bearer-belongs-to-caller": {
+			"failsWith": "semantic search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console semantic search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-hybrid-search-bearer-belongs-to-caller": {
+			"failsWith": "hybrid search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console hybrid search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
 		}
 	}
 }
