@@ -3,6 +3,7 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
 import { ConnectView } from "./connect-page.tsx";
+import { isConnectRequestId } from "../lib/connect-request-id.ts";
 import type { ConnectModel } from "./load-connect.ts";
 import { useConnectRead, useConnectStatus } from "./use-connect-status.ts";
 /** Approvals and app access have no owner-live topic. Refresh a visible page every five seconds. */
@@ -25,7 +26,7 @@ export function RefreshConnect({
     const load = () => {
       const current = ++generation;
       const request = new URL(window.location.href).searchParams.get("request");
-      if (!request) { setOutcome(null); return; }
+      if (!isConnectRequestId(request)) { setOutcome(null); return; }
       fetch(`/api/connect-outcome?request=${encodeURIComponent(request)}`, { cache: "no-store" })
         .then((response) => response.ok && !response.redirected ? response.json() : null)
         .then((value) => { if (generation === current) setOutcome(value); })
