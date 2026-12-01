@@ -9,7 +9,7 @@ type SourceRead = AppReadDay["sources"][number];
 const serviceKey = (source: SourceAccess) => canonicalConnectorKey(source.source.connector_id ?? source.source.id);
 const latest = (values: (string | null | undefined)[]) => values.filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
 
-function matchesSource(read: SourceRead, source: SourceAccess, sources: SourceAccess[]): boolean {
+export function matchesSource(read: SourceRead, source: SourceAccess, sources: SourceAccess[]): boolean {
   if (read.source_kind && read.source_kind !== source.source.kind) return false;
   if (read.connection_id) {
     return source.source.connection_id === read.connection_id || Boolean(source.connection_ids?.includes(read.connection_id)) ||

@@ -59,15 +59,17 @@ export function ConnectView({
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
-  const grantRow = (app: AppAccess) => (
+  const grantRow = (
+    app: AppAccess,
+    second = [appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")
+  ) => (
     <Row
       key={app.hrefId}
       name="What it can read"
-      second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
+      second={second}
       href={`/grants/${encodeURIComponent(app.hrefId)}`}
     />
   );
-  const grantRows = approvedApps.map(grantRow);
   // Grants are listed under the name they carry, as a label of what they are called, not as proof of who they are.
   const namedGrants = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
   const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
@@ -130,7 +132,14 @@ export function ConnectView({
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
         <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
-          {grantRows}
+          {approvedApps.map((app) => {
+            const names = app.sources.slice(0, 2);
+            const remaining = app.sources.length - names.length;
+            const summary = remaining > 0
+              ? `${names.join(", ")} and ${remaining} more data sources`
+              : names.join(" and ");
+            return grantRow(app, summary);
+          })}
         </RowGroup>
         {pendingRows}
       </TaskPage>
@@ -194,7 +203,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
-      {namedGrants.length ? <RowGroup label={`Apps listed as ${assistant.name}`}>{namedGrants.map(grantRow)}</RowGroup> : null}
+      {namedGrants.length ? <RowGroup label={`Apps listed as ${assistant.name}`}>{namedGrants.map((app) => grantRow(app))}</RowGroup> : null}
     </TaskPage>
   );
 }
