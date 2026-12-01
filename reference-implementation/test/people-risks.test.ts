@@ -60,6 +60,25 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+test("foreign record reads never map another person's connection", async (t) => {
+	if (world.backend !== "sqlite") return t.skip("SQLite permits malformed binding JSON for this mapping probe");
+	const [row] = await sqlAll<{ source_binding_json: string }>("SELECT source_binding_json FROM connector_instances WHERE connector_instance_id = ?", [A().connectionId]);
+	assert.ok(row);
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	const path = `/v1/streams/messages/records?connector_id=gmail&connector_instance_id=${A().connectionId}`;
+	assert.equal((await a.rs(path)).status, 200, "control: A can read the connection");
+	await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", ["invalid-json", A().connectionId]);
+	try {
+		const foreign = await b.rs(path);
+		const missing = await b.rs(path.replace(A().connectionId, "missing-unmapped-connection"));
+		assert.equal(missing.status, 404);
+		assert.equal(foreign.status, missing.status, "foreign row was loaded and mapped");
+	} finally {
+		await sqlAll("UPDATE connector_instances SET source_binding_json = ? WHERE connector_instance_id = ? RETURNING connector_instance_id", [row.source_binding_json, A().connectionId]);
+	}
+});
+
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
 	const a = actAs(world, personActor(world, "A"));
 	const before = await a.as("/_ref/web-push/subscriptions");

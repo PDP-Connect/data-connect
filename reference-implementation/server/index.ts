@@ -626,7 +626,6 @@ import {
   ConnectorInstanceResolutionError,
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
-  foreignConnectionAsUnknown,
   isExpectedMissingConnectorInstance,
   makeConnectorInstanceSourceBindingKey,
   resolveOwnerConnectorInstanceNamespace,
@@ -3210,18 +3209,14 @@ async function resolveOwnerReadScope(req: ReqLike, opts: ServerOpts = {}) {
   const requestedConnection = resolveRequestConnectionId(req.query ?? {});
   if (requestedConnection.connectionId) {
     const connectorKey = connectorId ? (canonicalConnectorKey(connectorId) ?? connectorId) : null;
-    let namespace: Awaited<ReturnType<typeof resolveOwnerConnectorInstanceNamespace>>;
-    try {
-      namespace = await resolveOwnerConnectorInstanceNamespace({
-        allowDefaultAccount: false,
-        connectorId: connectorKey,
-        connectorInstanceId: requestedConnection.connectionId,
-        connectorInstanceStore: createRequestConnectorInstanceStore(),
-        ownerSubjectId,
-      });
-    } catch (err) {
-      throw foreignConnectionAsUnknown(err, requestedConnection.connectionId);
-    }
+    const store = createRequestConnectorInstanceStore();
+    const namespace = await resolveOwnerConnectorInstanceNamespace({
+      allowDefaultAccount: false,
+      connectorId: connectorKey,
+      connectorInstanceId: requestedConnection.connectionId,
+      connectorInstanceStore: { ...store, get: (id) => store.getForOwner(id, ownerSubjectId) },
+      ownerSubjectId,
+    });
     return {
       owner_subject_id: ownerSubjectId,
       public_scope: "polyfill",
