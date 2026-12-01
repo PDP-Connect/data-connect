@@ -51,6 +51,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
       lastSignedInAt: stored?.lastSignedInAt,
       isAdmin: person.admin,
       removedAt: null,
+      pausedAt: null,
       storageBytes: entry.storageBytes,
     });
     assert.ok(entry.storageBytes > 0, person.id);

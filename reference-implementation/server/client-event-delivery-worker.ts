@@ -220,7 +220,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
     const [subscription] = await sqlAll<{ status: string }>(
       `SELECT s.status FROM client_event_subscriptions s
        LEFT JOIN people p ON p.subject_id = s.subject_id
-       WHERE s.subscription_id = ? AND p.removed_at IS NULL`,
+       WHERE s.subscription_id = ? AND p.removed_at IS NULL AND p.paused_at IS NULL`,
       [row.subscription_id]
     );
     return subscription?.status === row.subscription_status;

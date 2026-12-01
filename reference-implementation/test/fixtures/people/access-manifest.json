@@ -6,7 +6,8 @@
 		"collector_upload",
 		"webhook",
 		"alert",
-		"search_index"
+		"search_index",
+		"person_purge"
 	],
 	"entries": {
 		"AS DELETE /_ref/cimd-client-documents/:documentId": {
@@ -1273,6 +1274,13 @@
 			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
+		"AS POST /owner/people/:personId/access": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
+		},
 		"AS POST /owner/people/:personId/role": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -1300,6 +1308,13 @@
 			"result": "refused",
 			"status": 403,
 			"readAuthority": "function"
+		},
+		"AS POST /owner/people/leave": {
+			"class": "person",
+			"evidence": "test",
+			"result": "claimed_not_tested",
+			"reason": "Deletes the current signed-in person. Concurrent self-deletion and the last-admin refusal are tested in people-lifecycle.test.ts.",
+			"readAuthority": "pending:S3"
 		},
 		"AS POST /owner/recover": {
 			"evidence": "test",
@@ -3303,6 +3318,12 @@
 			"status": 403,
 			"evidence": "probed once",
 			"note": "B's collector credential on A's device gets 403 permission_error; a session gets 401. Ingestion checks the device owner against the connection."
+		},
+		"job kind person_purge": {
+			"kind": "person_purge",
+			"evidence": "test",
+			"result": "not_applicable",
+			"reason": "Maintenance selects only expired removals. people-purge.test.ts checks the removed person's markers are deleted and the other person's markers survive."
 		},
 		"job kind schedule": {
 			"kind": "schedule",

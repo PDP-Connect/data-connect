@@ -282,6 +282,7 @@ import {
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
+import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -881,7 +882,9 @@ interface ServerOpts {
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   browserSurfaceLeaseStore?: BrowserSurfaceLeaseStore;
   browserSurfaceReadinessProbe?: BrowserSurfaceReadinessProbe;
-  cancelScheduledRun?: ((runId: string) => unknown) | null;
+  cancelScheduledRun?: ((runId: string, ownerSubjectId: string) => unknown) | null;
+  hasOtherPersonPassword?: boolean;
+  onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
   clientLogoFetchDependencies?: import("./client-logo-cache.ts").FetchClientLogoOptions;
@@ -2489,6 +2492,54 @@ async function isOnlyConnectionOfItsConnector(connectorInstanceId: string): Prom
 
 function createRequestConnectorInstanceStore() {
   return isPostgresStorageBackend() ? createPostgresConnectorInstanceStore() : createSqliteConnectorInstanceStore();
+}
+
+type DeleteOwnedConnectionOptions = Omit<Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1], "purge">;
+
+function deleteOwnedConnection(connectorInstanceId: string, options: DeleteOwnedConnectionOptions) {
+  return createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
+    ...options,
+    purge: {
+      deleteRecordRejectionsPostgres: (client, id, ownerSubjectId) =>
+        deletePostgresRecordRejectionsForConnectionWithClient(
+          client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
+          { connectorInstanceId: id, ownerSubjectId }
+        ),
+      deleteRecordRejectionsSqlite: (id, ownerSubjectId) =>
+        deleteSqliteRecordRejectionsForConnectionWithinTransaction({ connectorInstanceId: id, ownerSubjectId }),
+      deleteRecordRowsPostgres: (client, id) =>
+        deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
+      deleteRecordRowsSqlite: deleteConnectionRecordRowsSqlite,
+      enumerateStreams: enumerateConnectionStreams,
+      teardownProjection: teardownConnectionSearchProjection,
+    },
+  });
+}
+
+function manualUploadImportBaseDir(dbPath = DB_PATH): string {
+  return dbPath === ":memory:" ? path.join(os.tmpdir(), "pdpp-imports") : path.join(path.dirname(dbPath), "imports");
+}
+
+export async function sweepExpiredPeople({
+  importBaseDir = manualUploadImportBaseDir(),
+  now = Math.floor(Date.now() / 1000),
+  purgeBrowserProfile = createOwnerBrowserProfilePurger({}),
+}: {
+  importBaseDir?: string;
+  now?: number;
+  purgeBrowserProfile?: BrowserProfilePurger;
+} = {}): Promise<void> {
+  await purgeExpiredPeople({
+    importBaseDir,
+    now,
+    async deleteConnection({ connectorId, connectorInstanceId, ownerSubjectId }) {
+      const connectorKey = canonicalConnectorKey(connectorId) ?? connectorId;
+      // Only the exact connection's profile can be attributed to this person.
+      const profile = await purgeBrowserProfile({ connectorInstanceId, connectorKey });
+      if (profile.status === "failed") throw new Error(profile.error_code);
+      await deleteOwnedConnection(connectorInstanceId, { ownerSubjectId });
+    },
+  });
 }
 
 async function resetOwnerConnectionAndStartFullSync({
@@ -4558,7 +4609,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
           sameSite: ownerAuthConfig.sameSite as import("./owner-session.ts").OwnerSessionSameSite,
         }),
     allowUnauthenticatedWhenDisabled: allowUnauthenticatedOwnerWhenDisabled,
+    hasOtherPersonPassword: opts.hasOtherPersonPassword ?? false,
     loginRateLimit: ownerAuthConfig.loginRateLimit,
+    ...(opts.onPersonAccessChanged ? { onPersonAccessChanged: opts.onPersonAccessChanged } : {}),
     providerName,
     // Same resolver as OAuth metadata: PDPP_REFERENCE_ORIGIN on a hosted server,
     // otherwise the configured public URL, then the request.
@@ -5793,7 +5846,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           ? R
           : never;
       }
-      return ((await opts.cancelScheduledRun?.(runId)) ?? controllerResult) as unknown as Parameters<
+      return ((await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId)) ?? controllerResult) as unknown as Parameters<
         typeof mountRefRunCancel
       >[1]["cancelRun"] extends (id: string, owner: string) => Promise<infer R>
         ? R
@@ -5922,29 +5975,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       createRequestConnectorInstanceStore().clearDefaultAccountTombstone(input),
     createRequestConnectorInstanceStore,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      createRequestConnectorInstanceStore().deleteConnection(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
-      } as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["deleteConnection"]>[1]),
+    deleteConnection: deleteOwnedConnection,
     deleteSchedule: (connectorId: string, options: unknown) =>
       controller?.deleteSchedule(
         connectorId,
@@ -6404,11 +6435,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
 
   {
-    const resolvedDbPath = opts.dbPath || DB_PATH;
-    const importBaseDir =
-      resolvedDbPath === ":memory:"
-        ? path.join(os.tmpdir(), "pdpp-imports")
-        : path.join(path.dirname(resolvedDbPath), "imports");
+    const importBaseDir = manualUploadImportBaseDir(opts.dbPath || undefined);
     mountRefManualUploadDraftConnection(app, {
       canonicalConnectorKey,
       createRequestAcquisitionBatchStore,
@@ -7118,7 +7145,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // connector instance, or else the ordinary owner bearer. The credential is
   // recognised only here; every other route authenticates through
   // `requireToken`, where it is an unknown bearer and gets 401.
-  const requireBlobUploadAuth = (req: ReqLike, res: ResLike, next: () => void) => {
+  const requireBlobUploadAuth = async (req: ReqLike, res: ResLike, next: () => void) => {
     const auth = req.headers?.authorization;
     const presented = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : null;
     const binding = presented ? (opts.blobUploadCredentials?.verify(presented) ?? null) : null;
@@ -7138,6 +7165,9 @@ function buildRsApp(opts: ServerOpts = {}) {
         "permission_error",
         "Run upload credential is bound to a different connector instance"
       );
+    }
+    if (await isPersonDisabled(binding.ownerSubjectId)) {
+      return pdppError(res, 401, "authentication_error", "Run upload credential was revoked");
     }
     req.tokenInfo = {
       active: true,
@@ -7931,32 +7961,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     AmbiguousConnectionError,
     canonicalConnectorKey,
     createTraceContext,
-    deleteConnection: (connectorInstanceId: string, options: unknown) =>
-      // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-      (
-        createRequestConnectorInstanceStore() as unknown as Record<string, (...args: unknown[]) => unknown>
-      ).deleteConnection?.(connectorInstanceId, {
-        ...(options as Record<string, unknown>),
-        purge: {
-          deleteRecordRejectionsPostgres: (client: unknown, id: string, ownerSubjectId: string) =>
-            deletePostgresRecordRejectionsForConnectionWithClient(
-              client as Parameters<typeof deletePostgresRecordRejectionsForConnectionWithClient>[0],
-              { connectorInstanceId: id, ownerSubjectId }
-            ),
-          deleteRecordRejectionsSqlite: (id: string, ownerSubjectId: string) =>
-            deleteSqliteRecordRejectionsForConnectionWithinTransaction({
-              connectorInstanceId: id,
-              ownerSubjectId,
-            }),
-          deleteRecordRowsPostgres: (client: unknown, id: string) =>
-            deleteConnectionRecordRowsPostgres(client as Parameters<typeof deleteConnectionRecordRowsPostgres>[0], id),
-          deleteRecordRowsSqlite: (id: string) => deleteConnectionRecordRowsSqlite(id),
-          enumerateStreams: (storageTarget: unknown) =>
-            enumerateConnectionStreams(storageTarget as Parameters<typeof enumerateConnectionStreams>[0]),
-          teardownProjection: (args: unknown) =>
-            teardownConnectionSearchProjection(args as Parameters<typeof teardownConnectionSearchProjection>[0]),
-        },
-      }),
+    deleteConnection: deleteOwnedConnection,
     emitSpineEvent,
     ensureRequestId,
     getOwnerTokenSubjectId,
@@ -8380,14 +8385,15 @@ export async function startServer(opts: ServerOpts = {}) {
   // The install's existing owner becomes person #1 and admin, keeping their
   // subject, before anything reads a password verifier.
   const installOwnerSubjectId = earlyOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
-  await createPeopleStore().adoptInstallOwner(installOwnerSubjectId);
+  const people = createPeopleStore();
+  const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;
   const suppliedOwnerPasswordVerifier = opts.ownerAuthPasswordVerifier
     ? parseOwnerPasswordVerifier(opts.ownerAuthPasswordVerifier)
     : null;
   const ownerPasswordDatabaseIsDurable = ownerPasswordStore.isDurable();
-  if (ownerPasswordDatabaseIsDurable) {
+  if (originalOwner.purgedAt === null && ownerPasswordDatabaseIsDurable) {
     const ownerPasswordDbPath = opts.dbPath || process.env.PDPP_DB_PATH || process.env.DB_PATH;
     const legacyOwnerPasswordPath =
       ownerPasswordDbPath && ownerPasswordDbPath !== ":memory:"
@@ -8403,17 +8409,20 @@ export async function startServer(opts: ServerOpts = {}) {
   } else {
     ownerPasswordVerifier = suppliedOwnerPasswordVerifier ?? (await ownerPasswordStore.read());
   }
+  const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
+    (person) => person.subjectId !== installOwnerSubjectId &&
+      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+  );
+  const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
   const ownerExposurePosture = resolveOwnerExposurePosture({
     bindHost: reachabilityContract.bindHost,
     env: process.env,
-    hasOwnerPassword:
-      (typeof earlyOwnerAuthConfig.password === "string" && earlyOwnerAuthConfig.password.length > 0) ||
-      ownerPasswordVerifier !== null,
+    hasOwnerPassword,
     referenceOrigin: reachabilityContract.referenceOrigin,
   });
   const ownerAuthRequired = ownerExposurePosture.ownerAuthRequired ?? ownerExposurePosture.hosted === true;
   const ownerSetupToken =
-    ownerAuthRequired && !configuredOwnerPassword && ownerPasswordVerifier === null
+    ownerAuthRequired && !hasOwnerPassword
       ? (opts.ownerSetupToken ?? randomBytes(32).toString("base64url"))
       : null;
   if (ownerSetupToken) {
@@ -8866,7 +8875,13 @@ export async function startServer(opts: ServerOpts = {}) {
         "connector-maintenance sweep tick failed"
       );
     },
-    sweep: () => connectorMaintenanceSweep.run(),
+    sweep: async () => {
+      await connectorMaintenanceSweep.run();
+      await sweepExpiredPeople({
+        importBaseDir: manualUploadImportBaseDir(opts.dbPath || undefined),
+        purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
+      });
+    },
   });
   function stopConnectorMaintenanceSweep() {
     connectorMaintenanceSweepTimer.stop();
@@ -8908,7 +8923,8 @@ export async function startServer(opts: ServerOpts = {}) {
     postgresDerivedIndexMaintenanceTimer?.stop();
   }
   let schedulerManager: {
-    cancelRun: (runId: string) => { status: string; run_id: string };
+    cancelRun: (runId: string, ownerSubjectId: string) => { status: string; run_id: string };
+    cancelRunsForPerson: (subjectId: string) => void;
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
@@ -9049,6 +9065,7 @@ export async function startServer(opts: ServerOpts = {}) {
     ownerAuthPassword: opts.ownerAuthPassword,
     ownerPasswordManagedByDesktop: opts.ownerPasswordManagedByDesktop,
     ownerAuthPasswordVerifier: ownerPasswordVerifier,
+    hasOtherPersonPassword,
     ownerDeviceApprovalBeforeDecision: opts.ownerDeviceApprovalBeforeDecision,
     ownerSetupToken: ownerSetupToken ?? undefined,
     ownerPasswordVerifierStore: ownerPasswordStore,
@@ -9078,7 +9095,15 @@ export async function startServer(opts: ServerOpts = {}) {
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
-    cancelScheduledRun: (runId: string) => schedulerManager?.cancelRun?.(runId) ?? null,
+    cancelScheduledRun: (runId: string, ownerSubjectId: string) => schedulerManager?.cancelRun(runId, ownerSubjectId) ?? null,
+    onPersonAccessChanged: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => {
+      if (action === "restore") {
+        schedulerManager?.refresh().catch((err) => logger.error({ err }, "could not resume schedules after restoring access"));
+        return;
+      }
+      controller.cancelRunsForPerson(subjectId);
+      schedulerManager?.cancelRunsForPerson(subjectId);
+    },
     configuredProviderAuthConnectorKeys,
     logger,
     onScheduleMutation: () => schedulerManager?.refresh(),
@@ -9942,13 +9967,18 @@ function createReferenceSchedulerManager({
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
-  const directRunCancellations = new Map<string, { runId: string; cancel: () => void }>();
+  type ScheduledRun = import("../runtime/scheduler-domain-types.ts").RunCancellationRegistration;
+  const directRunCancellations = new Map<string, ScheduledRun>();
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
 
-  function registerRunCancellation(registration: { runId: string; cancel: () => void }) {
+  function registerRunCancellation(registration: ScheduledRun) {
     directRunCancellations.set(registration.runId, registration);
+    isPersonDisabled(registration.ownerSubjectId).then(
+      (disabled) => { if (disabled) registration.cancel(); },
+      () => registration.cancel()
+    );
     return () => {
       if (directRunCancellations.get(registration.runId) === registration) {
         directRunCancellations.delete(registration.runId);
@@ -9956,13 +9986,19 @@ function createReferenceSchedulerManager({
     };
   }
 
-  function cancelRun(runId: string) {
+  function cancelRun(runId: string, ownerSubjectId: string) {
     const registration = directRunCancellations.get(runId);
-    if (!registration) {
+    if (!registration || registration.ownerSubjectId !== ownerSubjectId) {
       return { run_id: runId, status: "no_active_run" };
     }
     registration.cancel();
     return { run_id: runId, status: "cancel_requested" };
+  }
+
+  function cancelRunsForPerson(subjectId: string): void {
+    for (const run of directRunCancellations.values()) {
+      if (run.ownerSubjectId === subjectId) run.cancel();
+    }
   }
 
   // The SAME connection-scoped setup-material resolver the controller uses for
@@ -10536,7 +10572,7 @@ function createReferenceSchedulerManager({
     scheduler = null;
   }
 
-  return { cancelRun, refresh, start: refresh, stop };
+  return { cancelRun, cancelRunsForPerson, refresh, start: refresh, stop };
 }
 
 export interface ShutdownStorageCloseDependencies {

@@ -39,9 +39,12 @@ import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import {
 	cancelPeopleInvite,
+	changePersonAccess,
 	createPeopleInvite,
 	listPeopleInvites,
 	type PeopleStore,
+	PERSON_REMOVAL_RETENTION_SECONDS,
+	type PersonAccessAction,
 	type PersonRecord,
 	previewPeopleInvite,
 	redeemPeopleInvite,
@@ -89,6 +92,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 		person: PersonRecord,
 		submitted: string,
 	) => Promise<{ matched: boolean }>;
+	readonly onPersonAccessChanged?: (subjectId: string, action: PersonAccessAction) => void;
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
@@ -341,7 +345,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			listPeopleRetainedBytes(),
 			listPeopleInvites(),
 		]);
-		const entries = people.map((person) => ({
+		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
 			name: person.name,
 			signInName: person.signInName,
@@ -349,6 +353,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			lastSignedInAt: person.lastSignedInAt,
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,
+			pausedAt: person.pausedAt,
 			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
 		}));
 		res.setHeader("Cache-Control", "no-store");
@@ -360,16 +365,34 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const csrf = escapeHtml(deps.ensureCsrfToken(req, res));
 		const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
 		const numbers = new Intl.NumberFormat("en");
+		const now = Math.floor(Date.now() / 1000);
 		const rows = entries.map((person) => {
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
-			const roleForm = person.id === actor?.personId || person.removedAt !== null ? "" :
+			const self = person.id === actor?.personId;
+			const inactive = person.removedAt !== null || person.pausedAt !== null;
+			const roleForm = self || inactive ? "" :
 				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/role">
 					<input type="hidden" name="csrf_token" value="${csrf}" />
 					<button type="submit" name="role" value="${role}" class="hosted-ui-button">${action}</button>
 				</form>`;
+			const accessForm = (action: PersonAccessAction, label: string) =>
+				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/access">
+					<input type="hidden" name="csrf_token" value="${csrf}" />
+					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
+				</form>`;
+			const canRestore = inactive &&
+				(person.removedAt === null || person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now);
+			const inactiveActions = self ? "" : [
+				canRestore ? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back") : "",
+				inactive ? "" :
+					`<details><summary>Pause</summary><p>They lose access now. Nothing is deleted.</p>${accessForm("pause", "Pause access")}</details>`,
+				person.removedAt === null ?
+					`<details><summary>Remove</summary><p>Syncs and access stop now. You can bring them back for seven days. Backups and apps may still hold copies.</p>${accessForm("remove", "Remove person")}</details>` : "",
+			].join("");
+			const status = person.removedAt !== null ? " · Removed" : person.pausedAt !== null ? " · Paused" : "";
 			return `<section class="hosted-ui-surface">
-				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}</h2>
+				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}${status}</h2>
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
 					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
@@ -377,6 +400,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
 				${roleForm}
+				${inactiveActions}
 			</section>`;
 		});
 		const pending = invites.map((invite) =>
@@ -414,6 +438,56 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				if (wantsHtml(req)) res.status(303).setHeader("Location", "/owner/people").end();
 				else res.status(204).end();
 		}
+	});
+
+	async function updateAccess(
+		req: R,
+		res: S,
+		input: Parameters<typeof changePersonAccess>[0],
+	): Promise<void> {
+		const result = await changePersonAccess(input);
+		switch (result.kind) {
+			case "forbidden":
+				error(res, 403, "access_change_forbidden", "This sign-in cannot change the person's access.");
+				return;
+			case "not_found":
+				error(res, 404, "person_not_found", "This person could not be found.");
+				return;
+			case "last_admin":
+				error(res, 409, "last_admin", "At least one admin must be able to manage this server.");
+				return;
+			case "invalid_state":
+				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
+				return;
+			case "changed":
+				deps.onPersonAccessChanged?.(result.subjectId, input.action);
+				if (wantsHtml(req)) {
+					res.status(303).setHeader("Location", input.targetPersonId ? "/owner/people" : "/owner/login").end();
+				} else {
+					res.status(204).end();
+				}
+		}
+	}
+
+	post("/owner/people/:personId/access", requireAdmin, async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const action = field(req, "action");
+		if (action !== "pause" && action !== "remove" && action !== "restore") {
+			error(res, 400, "invalid_action", "Choose how to change this person's access.");
+			return;
+		}
+		await updateAccess(req, res, {
+			action,
+			actorSubject: adminSubject(req),
+			targetPersonId: req.params?.personId ?? "",
+		});
+	});
+
+	post("/owner/people/leave", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		await updateAccess(req, res, { action: "remove", actorSubject: current.sub });
 	});
 
 	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {

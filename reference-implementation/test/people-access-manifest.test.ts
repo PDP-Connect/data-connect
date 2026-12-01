@@ -128,10 +128,10 @@ const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 47,
+	claimed_not_tested: 48,
 	green_guard: 1,
-	not_applicable: 108,
-	refused: 104,
+	not_applicable: 109,
+	refused: 105,
 };
 
 /**
@@ -139,7 +139,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 33, "pending:S2": 126, "pending:S3": 60 };
+const READ_AUTHORITY_BUDGET = { function: 34, "pending:S2": 126, "pending:S3": 61 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -326,7 +326,7 @@ test("the reviewed settled counts hold", () => {
 	);
 });
 
-test("each of the six background job kinds has an entry, and every job names its kind", () => {
+test("each of the seven background job kinds has an entry, and every job names its kind", () => {
 	assert.deepEqual(manifest.jobKinds, [
 		"sync",
 		"schedule",
@@ -334,6 +334,7 @@ test("each of the six background job kinds has an entry, and every job names its
 		"webhook",
 		"alert",
 		"search_index",
+		"person_purge",
 	]);
 	for (const kind of manifest.jobKinds) {
 		assert.ok(
@@ -498,6 +499,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+		"AS POST /owner/people/:personId/access",
 		"AS POST /owner/people/:personId/role",
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
