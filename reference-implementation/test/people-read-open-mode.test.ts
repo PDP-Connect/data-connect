@@ -27,6 +27,7 @@ import {
 	initPostgresStorage,
 } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import {
 	closeTestServer,
@@ -279,8 +280,44 @@ peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
 		assert.equal((await list(server)).status, 401, "control: ordinary reads refuse ambiguous open mode");
 		const picker = await hostedPicker(server);
 		const accepted = await acceptHostedPicker(server, picker);
+		assert.notEqual(accepted, null, "the picker never reached the decision handler, so the refusal below was not tested");
 		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (approval ${accepted})`);
 		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "ambiguous picker exposed a person's connection");
 	} finally { await closeTestServer(server); }
 });
+// The decision handler (the accept POST) must refuse on its own, without the
+// picker: a challenge parked for another person is not found by the request's
+// identity, so nothing is decided or issued for it.
+async function parkChallenge(ownerSubjectId: string, id: string): Promise<void> {
+	await createConsentChallengeStore().create({
+		authorizeParams: { client_id: "direct-decision-client", redirect_uri: "https://client.example.test/cb", response_type: "code" },
+		client: { application_type: "web", client_id: "direct-decision-client", client_name: "Direct decision test", grant_types: ["authorization_code"], redirect_uris: ["https://client.example.test/cb"], response_types: ["code"], token_endpoint_auth_method: "none" },
+		createdAt: Date.now(),
+		expiresAt: Date.now() + 10 * 60_000,
+		id,
+		ownerSubjectId,
+		renderModelInputs: {},
+	});
+}
+
+test("the decision handler refuses another person's challenge without the picker", async () => {
+	const server = await open();
+	try {
+		await connectionFor(FIRST, "cin_direct_first");
+		await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-direct-second-password") });
+		await connectionFor(SECOND, "cin_direct_second");
+		await parkChallenge(FIRST, "cc_direct_own");
+		await parkChallenge(SECOND, "cc_direct_other");
+		const decide = (challenge: string) => fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${challenge}/accept`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({}), redirect: "manual" });
+		const own = await decide("cc_direct_own");
+		const ownText = await own.text();
+		assert.notEqual(own.status, 404, `control: the request's own challenge reaches the decision, got ${own.status} ${ownText}`);
+		const other = await decide("cc_direct_other");
+		const otherText = await other.text();
+		assert.equal(other.status, 404, `the decision handler admitted another person's challenge (${other.status}: ${otherText})`);
+		assert.ok(!otherText.includes("redirect_url") && !otherText.includes("code="), "a refused decision issued no redirect, code or token");
+		assert.ok(await createConsentChallengeStore().readPending("cc_direct_other", SECOND), "the refused challenge is still pending for its own person, not consumed");
+	} finally { await closeTestServer(server); }
+});
+
 registerCompletenessCheck("people-read-open-mode.test.ts");
