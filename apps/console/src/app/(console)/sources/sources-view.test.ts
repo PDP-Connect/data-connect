@@ -190,7 +190,6 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
           reactivateAction: noopFormAction,
           resumeAction: noopFormAction,
           resumeScheduleAction: noopFormAction,
-          resumeSetupAction: noopFormAction,
           revokeAction: noopFormAction,
           runNowAction: noopRunNowAction,
         })
@@ -228,7 +227,6 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        resumeSetupAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
       })
@@ -422,4 +420,27 @@ test("a short page with a continuation keeps its local filter", () => {
   const html = renderSourcesView(instances.slice(0, 1), true);
   assert.match(html, /id="sources-filter"/);
   assert.match(html, /Filtering the 1 data sources on this page/);
+});
+
+test("Data sources leaves out retired setup attempts and still opens live sources", () => {
+  const [example] = buildSourcesDemoSummaries("mixed");
+  assert.ok(example);
+  const live = {
+    ...example,
+    connection_id: "live-source",
+    connector_instance_id: "live-source",
+    revoked_at: null,
+    source_visibility: "active" as const,
+    status: "active",
+  };
+  const retired = {
+    ...live,
+    connection_id: "retired-attempt",
+    connector_instance_id: "retired-attempt",
+    source_visibility: "setup_failed" as const,
+    status: "revoked",
+  };
+  const html = renderSourcesView(toSourcesView([retired, live], { now: NOW }));
+  assert.ok(!html.includes('href="/sources/retired-attempt"'), "retired setup attempt has a source detail link");
+  assert.ok(html.includes(`href="/sources/${live.connection_id}"`));
 });

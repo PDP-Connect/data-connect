@@ -95,7 +95,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/sources/[connector]/technical/page.tsx": [183, 172, 2, 13, 16],
   "(console)/sources/add/[connector]/page.tsx": [26, 17, 0, 1, 4],
   "(console)/sources/add/page.tsx": [15, 5, 0, 0, 0],
-  "(console)/sources/page.tsx": [9, 6, 0, 1, 10],
+  "(console)/sources/page.tsx": [9, 6, 0, 1, 9],
   "(console)/sources/technical/history/page.tsx": [26, 16, 1, 0, 2],
   "(console)/stream-playground/page.tsx": [58, 39, 0, 1, 10],
   "(console)/syncs/[runId]/page.tsx": [128, 65, 2, 3, 7],

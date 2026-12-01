@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { historySourceDetailHref } from "../../history/source-names.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { buttonClass } from "../../components/button.tsx";
 import { SyncNowButton } from "../../sources/[connector]/sync-now-button.tsx";
@@ -18,6 +19,9 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
   const m = model; const took = durationWords(m.started,m.completed);
   // The one sentence and tone the source page uses for this state, from the shared status words.
   const answer = m.currentSource?.currentAnswer;
+  const sourceHref = practice && m.connection
+    ? `/sources/${encodeURIComponent(m.connection)}`
+    : historySourceDetailHref(m.currentSource);
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const sentence = m.outcome === "finished" ? `Finished.${took ? ` It took ${took}.` : ""}`
     : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
@@ -42,12 +46,12 @@ export function OneSyncView({ model, offset, practice = false }: { model: OneSyn
     </div>}
     technical={`/syncs/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
     title={`${m.name}${m.at ? `, ${sentenceDayLabel(personDay(m.at,offset),offset)} at ${clockLabel(m.at,offset)}` : ""}`}
-    trail={navTrail("/syncs", { href: m.connection ? `/sources/${encodeURIComponent(m.connection)}` : "/sources", label: m.name })}
+    trail={navTrail("/syncs", { href: sourceHref ?? "/sources", label: m.name })}
   >
     {m.kinds?.some(kind => kind.count > 0) ? <RowGroup label="What it brought">{m.kinds.filter(kind=>kind.count>0 && isOwnerRecordKind(kind.kind,m.connector)).map(kind => <Row href={`/sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(kind.kind)}`} key={kind.kind} name={m.kindNames?.[kind.kind] ?? recordKindName(kind.kind)} time={copiedRecords(kind.count)} />)}</RowGroup> : m.total !== null && (["finished","stopped","interrupted"].includes(m.outcome) || m.total > 0) ? <p>{m.total === 0 ? "Nothing to copy." : `Copied ${m.total.toLocaleString("en-US")} record${m.total === 1 ? "" : "s"}.`}</p> : null}
     {m.currentSource?.currentKinds ? <RowGroup label={hereNowTitle(m.outcome, Boolean(m.kinds?.some(kind => kind.count > 0)))}>{Object.entries(m.currentSource.currentKinds).map(([kind,value])=><Row key={kind} name={m.kindNames?.[kind] ?? recordKindName(kind)} second={value.line} />)}</RowGroup> : null}
     {m.missing.some(row=>row.name === "records") ? <p>Some records didn’t come.</p> : null}
     {m.missing.some(row=>row.name !== "records") ? <RowGroup label="Didn't come">{m.missing.filter(row=>row.name!=="records").map(row => <Row key={row.name} name={row.name} second="Didn’t come at this sync." />)}</RowGroup> : null}
-    {m.connection ? <RowGroup><Row href={`/sources/${encodeURIComponent(m.connection)}`} name={`See ${m.name}`} /></RowGroup> : null}
+    {sourceHref ? <RowGroup><Row href={sourceHref} name={`See ${m.name}`} /></RowGroup> : null}
   </ThingPage>;
 }

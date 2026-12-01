@@ -71,7 +71,6 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
     ["L5 disconnected group", /label="Disconnected"/],
     ["L6 archived group", /label="Archived"/],
-    ["L7 setup group", /label="Setup never completed"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],
@@ -105,10 +104,8 @@ test("status actions use their existing handlers and the remaining actions use a
   assert.match(view, /const variant = primary \? "default" : "ghost";/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
-  assert.match(view, /action\.kind === "continue_setup" && instance\.setupFailed[\s\S]*action=\{resumeSetupAction\}/);
   assert.match(page, /resumeAction=\{resumeConnectionAction\}/);
   assert.match(page, /resumeScheduleAction=\{resumeConnectorScheduleAction\}/);
-  assert.match(page, /resumeSetupAction=\{resumeSetupConnectionAction\}/);
   assert.match(page, /runNowAction=\{runConnectorNowAction\}/);
   // DIRECTION.md, status row 3: “Set up again” keeps the detail page's existing Add address.
   assert.match(view, /action\.kind === "set_up_again"[\s\S]*source_q=\$\{encodeURIComponent\(instance\.connectorId\)\}/);

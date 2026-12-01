@@ -52,7 +52,6 @@ import {
   reactivateConnectionAction,
   resumeConnectionAction,
   resumeConnectorScheduleAction,
-  resumeSetupConnectionAction,
   revokeConnectionAction,
 } from "./[connector]/actions.ts";
 import { runConnectorNowAction } from "./actions.ts";
@@ -132,7 +131,6 @@ export default async function RecordsIndexPage({
           reactivateAction={reactivateConnectionAction}
           resumeAction={resumeConnectionAction}
           resumeScheduleAction={resumeConnectorScheduleAction}
-          resumeSetupAction={resumeSetupConnectionAction}
           revokeAction={revokeConnectionAction}
           runNowAction={runConnectorNowAction}
           updatesReadyDemo={updatesReadyDemo}
@@ -197,7 +195,6 @@ export default async function RecordsIndexPage({
         reactivateAction={reactivateConnectionAction}
         resumeAction={resumeConnectionAction}
         resumeScheduleAction={resumeConnectorScheduleAction}
-        resumeSetupAction={resumeSetupConnectionAction}
         revokeAction={revokeConnectionAction}
         runNowAction={runConnectorNowAction}
         runtimeAdvisory={runtimeAdvisory}

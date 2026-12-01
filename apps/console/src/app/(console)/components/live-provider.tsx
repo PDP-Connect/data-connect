@@ -23,7 +23,6 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { LIVE_TOPICS, type LiveTopic } from "pdpp-reference-implementation/live-topics"
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react"
-import { mintLiveChannelAction } from "../lib/live-channel-actions.ts"
 import {
   changedTopics,
   isSilent,
@@ -157,10 +156,10 @@ function runChannel({ invalidate, mint, onState }: ChannelOptions): () => void {
 
 export function LiveProvider({
   children,
-  mint = mintLiveChannelAction,
+  mintAction,
 }: {
   children: ReactNode
-  mint?: () => Promise<{ eventsPath: string }>
+  mintAction: () => Promise<{ eventsPath: string }>
 }) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 0 } } }))
   const [state, setState] = useState<LiveState>("connecting")
@@ -177,10 +176,10 @@ export function LiveProvider({
     setState("connecting")
     return runChannel({
       invalidate: topic => void queryClient.invalidateQueries({ queryKey: [topic] }),
-      mint,
+      mint: mintAction,
       onState: setState,
     })
-  }, [active, mint, queryClient])
+  }, [active, mintAction, queryClient])
 
   // Machine-readable state for tests and agents: `<html data-live-state>`.
   useEffect(() => {

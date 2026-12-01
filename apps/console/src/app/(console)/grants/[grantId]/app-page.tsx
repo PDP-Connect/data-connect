@@ -1,4 +1,5 @@
 "use client";
+import { historySourceDetailHref } from "../../history/source-names.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { appAccessKinds } from "../app-access-words.ts";
 // Copyright The PDP-Connect Contributors
@@ -105,6 +106,10 @@ export function AppPage({
         <RowGroup label={reading ? "What it can read" : "What it could read"}>
           {visibleRows.map((source) => {
             const key = JSON.stringify(source.source);
+            const connectionId = source.source.connection_id;
+            const sourceHref = connectionId
+              ? historySourceDetailHref(recent?.sources.find((candidate) => candidate.id === connectionId))
+              : "/sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const kinds = appAccessKinds(source);
             const canRead = reading;
@@ -122,11 +127,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={
-                  <Link href={source.source.connection_id ? `/sources/${encodeURIComponent(source.source.connection_id)}` : "/sources"}>
-                    {name}
-                  </Link>
-                }
+                name={sourceHref ? <Link href={sourceHref}>{name}</Link> : name}
                 second={lines.join(" · ")}
               >
                 {question(
