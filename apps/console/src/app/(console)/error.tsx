@@ -55,15 +55,7 @@ const MAX_QUIET_ATTEMPTS = 5;
  */
 const retryCounter = createRetryCounter();
 
-export default function DashboardError({
-  error,
-  reset,
-  retry,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-  retry: () => void;
-}) {
+export default function DashboardError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const [gaveUp, setGaveUp] = useState(() => retryCounter.attempts >= MAX_QUIET_ATTEMPTS);
 
   useEffect(() => {
@@ -116,7 +108,7 @@ export default function DashboardError({
             onClick={() => {
               retryCounter.attempts = 0;
               setGaveUp(false);
-              retry();
+              reset();
             }}
             type="button"
           >
@@ -128,7 +120,7 @@ export default function DashboardError({
         </div>
         {details ? (
           <details className="mt-2 w-full">
-            <summary className="pdpp-caption cursor-pointer text-muted-foreground">Technical details</summary>
+            <summary className="pdpp-caption cursor-pointer text-muted-foreground">Details</summary>
             <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap font-mono text-muted-foreground text-xs">
               {details}
             </pre>
