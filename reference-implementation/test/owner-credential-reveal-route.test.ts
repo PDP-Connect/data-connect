@@ -120,3 +120,11 @@ test("GET reveal registers requireAdmin ahead of the handler", async () => {
   });
   assert.equal(registeredArgs.length, 2, "expected requireAdmin and the handler");
 });
+
+test("the reveal offer rule is one shared predicate: one person yes, two or more no", async () => {
+  const { ownerCredentialRevealPeopleAllowed } = await import("../server/routes/owner-credential-reveal.ts");
+  assert.equal(ownerCredentialRevealPeopleAllowed(0), true);
+  assert.equal(ownerCredentialRevealPeopleAllowed(1), true);
+  assert.equal(ownerCredentialRevealPeopleAllowed(2), false);
+  assert.equal(ownerCredentialRevealPeopleAllowed(5), false);
+});

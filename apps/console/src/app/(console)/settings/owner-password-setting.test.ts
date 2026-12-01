@@ -51,7 +51,7 @@ async function render(
 }
 
 test("desktop password copy describes local storage without naming a storage mechanism", async () => {
-  const html = await render({ canReveal: true, source: "desktop" })
+  const html = await render({ canReveal: true, credentialRevealAvailable: true, source: "desktop" })
   assert.match(html, /stores this password on this computer for signing in\s+on other devices/)
   assert.match(html, /Reveal password/)
   assert.match(html, /Change password/)
@@ -71,6 +71,7 @@ test("reveal appears only where the desktop webview can prove it is local", asyn
 test("the desktop copy omits the Linux OS prompt message and change stays available", async () => {
   const html = await render({
     canReveal: true,
+    credentialRevealAvailable: true,
     source: "desktop",
   })
   assert.match(html, /Reveal password/)

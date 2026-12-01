@@ -69,6 +69,7 @@ import {
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import type { ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
@@ -1638,6 +1639,8 @@ export function createOwnerAuthPlaceholder({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
+        // Same predicate the reveal route uses; see routes/owner-credential-reveal.ts.
+        credential_reveal_available: ownerCredentialRevealPeopleAllowed(await context.people.count()),
       });
     });
 

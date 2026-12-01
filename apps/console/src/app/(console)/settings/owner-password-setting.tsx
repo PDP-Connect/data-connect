@@ -21,11 +21,14 @@ import type { OwnerPasswordSource } from "./owner-password-data.ts"
  */
 export function OwnerPasswordSetting({
   canReveal = false,
+  credentialRevealAvailable = false,
   managedDesktop = false,
   passwordSet = true,
   source,
 }: {
   canReveal?: boolean
+  /** The server's `credential_reveal_available`; false shows the per-person sentence instead of a reveal button. */
+  credentialRevealAvailable?: boolean
   managedDesktop?: boolean
   /** False while the owner has not chosen a password yet (desktop only). */
   passwordSet?: boolean
@@ -151,7 +154,7 @@ export function OwnerPasswordSetting({
           other devices. Changing it signs out other browser sessions and
           command-line tokens and restarts the server.
         </p>
-        {canReveal ? <OwnerCredentialSetting /> : null}
+        {canReveal ? <OwnerCredentialSetting revealAvailable={credentialRevealAvailable} /> : null}
         {message ? (
           <p className="pdpp-caption text-muted-foreground" role="status">
             {message}

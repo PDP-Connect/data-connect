@@ -17,7 +17,7 @@ test("the settings page mounts one Owner password section that holds reveal", as
   assert.match(page, /export default async function SettingsPage/)
   assert.equal(page.match(/title="Owner password"/g)?.length, 1)
   assert.doesNotMatch(page, /<OwnerCredentialSetting/)
-  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting \/> : null/)
+  assert.match(passwordSetting, /canReveal \? <OwnerCredentialSetting revealAvailable=\{credentialRevealAvailable\} \/> : null/)
   assert.doesNotMatch(page, /Sign in from another device, such as your phone over remote access/)
 })
 

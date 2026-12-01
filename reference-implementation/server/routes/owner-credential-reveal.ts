@@ -78,6 +78,17 @@ const OWNER_AUTH_DISABLED_MESSAGE = "Owner auth is not enabled on this deploymen
 const OWNER_CREDENTIAL_REVEAL_UNAVAILABLE_MESSAGE = "Owner credential reveal is not available on this deployment."
 const LOCAL_REVEAL_PROOF_HEADER = "x-pdpp-local-owner-credential-reveal-proof"
 
+/**
+ * The one rule for offering the owner-credential reveal by people count: only
+ * while the install has at most one person, because with several there is no
+ * single owner password to show. Used by the reveal route's eligibility check
+ * and by GET /owner/password, so the console's offer and the server's refusal
+ * cannot drift apart.
+ */
+export function ownerCredentialRevealPeopleAllowed(peopleCount: number): boolean {
+  return peopleCount <= 1;
+}
+
 export function localOwnerCredentialRevealProofHeader(proof: string): Record<string, string> {
   return { [LOCAL_REVEAL_PROOF_HEADER]: proof }
 }

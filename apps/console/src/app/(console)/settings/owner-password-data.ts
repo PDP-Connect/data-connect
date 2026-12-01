@@ -16,7 +16,18 @@ export type OwnerPasswordSource = "app" | "env" | "desktop"
  * rather than reading its own environment: in v0.7.59 the two disagreed and
  * the desktop showed the env-var message.
  */
-export async function loadOwnerPasswordSource(): Promise<OwnerPasswordSource | null> {
+export interface OwnerPasswordState {
+  source: OwnerPasswordSource | null
+  /**
+   * The RI's own decision (`credential_reveal_available` on GET /owner/password)
+   * on whether the installer credential can be revealed. False once the
+   * install has several people: each person then signs in with their own password.
+   */
+  credentialRevealAvailable: boolean
+}
+
+/** One read of GET /owner/password: who manages the password, and whether reveal is offered. */
+export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   await requireDashboardAccess("/settings")
   const response = await fetch(
     `${getAsInternalUrl()}/owner/password`,
@@ -27,8 +38,15 @@ export async function loadOwnerPasswordSource(): Promise<OwnerPasswordSource | n
   )
   if (response.status === 401) await redirectToOwnerLogin("/settings")
   if (!response.ok) throw new Error(`Could not load owner password settings (${response.status}).`)
-  const body = (await response.json()) as { source?: unknown }
-  return body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null
+  const body = (await response.json()) as { source?: unknown; credential_reveal_available?: unknown }
+  return {
+    source: body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null,
+    credentialRevealAvailable: body.credential_reveal_available === true,
+  }
+}
+
+export async function loadOwnerPasswordSource(): Promise<OwnerPasswordSource | null> {
+  return (await loadOwnerPasswordState()).source
 }
 
 /**

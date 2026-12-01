@@ -423,7 +423,11 @@ import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
 import { mountOwnerRecoveryKey } from "./routes/owner-recovery-key.ts";
 import { createServerRecoveryKitExporter, mountOwnerRecoveryKit, recoveryKitAdminRefusal } from "./routes/owner-recovery-kit.ts";
-import { hasLocalOwnerCredentialRevealProof, mountOwnerCredentialReveal } from "./routes/owner-credential-reveal.ts";
+import {
+  hasLocalOwnerCredentialRevealProof,
+  mountOwnerCredentialReveal,
+  ownerCredentialRevealPeopleAllowed,
+} from "./routes/owner-credential-reveal.ts";
 import {
   mountRefApprovals,
   mountRefCimdClientDocuments,
@@ -8321,7 +8325,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     isEligibleForReveal: async (req: { headers?: Record<string, string | string[] | undefined> }) =>
       ownerCredentialRevealEnabled &&
       hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
-      (await createPeopleStore().count()) <= 1,
+      ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
     readOwnerPassword,
     requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
