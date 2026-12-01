@@ -34,6 +34,14 @@ export async function purgeExpiredPeople({
   const failures: unknown[] = [];
   for (const { subject_id: subject } of expired) {
     try {
+      const ready = await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+        const [person] = await tx.query(
+          "SELECT 1 FROM people WHERE subject_id = ? AND removed_at <= ? AND purged_at IS NULL",
+          [subject, cutoff]
+        );
+        return Boolean(person);
+      });
+      if (!ready) continue;
       // The deadline closes the bring-back route before any deletion is
       // attempted. Fragments go before their canonical connection; the
       // normal connection deletion refuses to orphan a fragment.

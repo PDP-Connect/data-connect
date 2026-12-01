@@ -8280,6 +8280,9 @@ function buildRsApp(opts: ServerOpts = {}) {
             connectorInstanceStore: createRequestConnectorInstanceStore(),
             ownerSubjectId,
           });
+          if (await isPersonDisabled(namespace.ownerSubjectId)) {
+            throw new ConnectorInstanceResolutionError("person_inactive", "This person cannot receive source webhooks.");
+          }
           return {
             connectorId: namespace.connectorId,
             connectorInstanceId: namespace.connectorInstanceId,

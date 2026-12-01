@@ -121,6 +121,7 @@ interface AuthResponse {
   json: (body: Record<string, unknown>) => AuthResponse;
   redirect: (url: string) => void;
   send: (body: string) => AuthResponse;
+  sendNotFound: () => AuthResponse;
   setHeader: (name: string, value: string | string[]) => AuthResponse;
   status: (code: number) => AuthResponse;
 }
