@@ -63,11 +63,10 @@ test("practice draws the real full-screen dialog, controls and panel without a b
   } finally { globalThis.fetch = originalFetch; await render(null); }
 });
 
-test("Page A, Page B and Page C put the step below the heading in the same header", async () => {
+test("the shared heading counts sign-in steps only before confirmation and copying", async () => {
   const views = [
     React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }),
     ...["card", "opening", "needs-details", "approve"].map(state => React.createElement(SignInPreview, { key: state, state })),
-    React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction() {} }),
   ];
   for (const view of views) {
     await render(view);
@@ -76,9 +75,14 @@ test("Page A, Page B and Page C put the step below the heading in the same heade
     assert.ok(header.querySelector("h1"));
     assert.match(header.innerHTML, /<\/h1>[\s\S]*Step [12] of 2/);
   }
-  // Once sign-in has succeeded there is no step to count: the page must not say "Step 1 of 2".
   await render(React.createElement(SignInPreview, { state: "signed-in" }));
-  assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Step [12] of 2/);
+  const signedIn = dom.window.document.querySelector("header");
+  assert.equal(signedIn?.querySelector("h1")?.textContent, "You're signed in to Northwind.");
+  assert.doesNotMatch(signedIn?.textContent ?? "", /Step [12] of 2/);
+  await render(React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction: () => undefined }));
+  const copying = dom.window.document.querySelector("header");
+  assert.equal(copying?.querySelector("h1")?.textContent, "Copying Northwind records.");
+  assert.ok(!copying?.textContent?.includes("Step "));
   await render(React.createElement(SignInPreview, { state: "needs-details" }));
   assert.ok(dom.window.document.querySelector('[data-testid="normal-frame"] form input[type="password"]'));
   assert.equal(dom.window.document.querySelectorAll("h1,h2").length, 1);
@@ -149,17 +153,16 @@ test("finished pages keep the shared heading wrapper, button gaps and missing-ro
     assert.ok(header.querySelector("h1"));
     assert.doesNotMatch(header.textContent ?? "", /Step /);
     if (state === "connected-missing-some") {
-      // The missing kind is a Row in the "What arrived and what did not" group (grammar.css draws its indent).
-      const group = Array.from(dom.window.document.querySelectorAll(".rr-g-group")).find(node => /What arrived and what did not/.test(node.querySelector(".rr-g-group__label")?.textContent ?? ""));
-      assert.ok(group);
-      const missingRow = Array.from(group.querySelectorAll(".rr-g-row")).find(item => /Not copied/.test(item.textContent ?? ""));
-      assert.ok(missingRow);
-      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Didn't come(?! at)/);
-      assert.match(missingRow.textContent ?? "", /Nothing is scheduled for Northwind, so it will not try again by itself/);
+      const groups = Array.from(dom.window.document.querySelectorAll(".rr-g-group"));
+      assert.deepEqual(groups.map(node => node.querySelector(".rr-g-group__label")?.textContent), ["Copied", "Still missing"]);
+      assert.ok(groups[1]?.querySelector(".rr-g-row")?.textContent?.includes("Returns"));
+      const text = dom.window.document.body.textContent ?? "";
+      assert.equal(text.includes("Not copied"), false);
+      assert.equal(text.includes("will try again"), false);
     } else {
-      const start = Array.from(dom.window.document.querySelectorAll("a")).find(node => node.textContent === "Start again");
+      const start = Array.from(dom.window.document.querySelectorAll("a, button")).find(node => node.textContent === "Start again");
       assert.ok(start);
-      const buttons = start.parentElement;
+      const buttons = start.closest(".rr-g-buttons");
       assert.ok(buttons);
       assert.ok(buttons.classList.contains("rr-g-buttons"));
     }

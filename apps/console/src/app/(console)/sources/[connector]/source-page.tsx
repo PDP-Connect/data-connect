@@ -1,3 +1,4 @@
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
@@ -163,12 +164,12 @@ function updateCredentialHref(connectorId: string, connectionId: string): string
 /**
  * Build the "Reconnect" href for a browser-bound connection that needs
  * re-authentication. Uses the browser-session connect page in repair mode
- * (?connectionId=<existing>), so the owner's records, history, and schedule
+ * (?connection_id=<existing>), so the owner's records, history, and schedule
  * are preserved (Plaid update-mode equivalent).
  */
 function browserSessionReconnectHref(connectorId: string, connectionId: string): string {
   const key = canonicalConnectorKey(connectorId);
-  const params = new URLSearchParams({ connectionId });
+  const params = new URLSearchParams({ [BROWSER_SESSION_CONNECTION_PARAM]: connectionId });
   return `/connect/browser-session/${encodeURIComponent(key)}?${params.toString()}`;
 }
 

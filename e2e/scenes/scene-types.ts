@@ -76,6 +76,8 @@ export type SceneStep =
   | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
+  /** Stop an ongoing run through the owner route. */
+  | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /**
@@ -133,6 +135,8 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Fail this reference-server read with HTTP 503 while photographing the page. */
+  readonly failRead?: string
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
   /** Approve while the Connect page is open, then optionally read as the app. */

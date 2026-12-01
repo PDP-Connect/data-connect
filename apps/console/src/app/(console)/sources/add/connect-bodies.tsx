@@ -4,6 +4,7 @@
 import { type ConnectorIconLike } from "@pdpp/brand-react";
 import type { ReactNode } from "react";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { browserSetupBlock, connectHeading, fileCopy, keyCopy, keyStorageSetupGuide, signInCopy } from "./connect-copy.ts";
 import {
   AccountNameField,
@@ -80,7 +81,7 @@ export function SignInConnectBody({
         name={name}
         title={repairMode ? `Reconnect ${name}` : connectHeading(name)}
     >
-      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?connectionId=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
+      {captureUnavailable ? <div><p role="alert"><StateMark tone="attention">Sign-in options could not be loaded.</StateMark></p><a href={`/connect/browser-session/${encodeURIComponent(service.connectorKey)}${repairConnectionId ? `?${BROWSER_SESSION_CONNECTION_PARAM}=${encodeURIComponent(repairConnectionId)}` : ""}`}>Try again</a></div> : <div className="grid max-w-xl gap-4 py-4">
         {error ? <StartFailed message={error} sentence="The sign-in could not start. Try again." /> : null}
         <ExistingAccountsNote accounts={accounts} connectorKey={service.connectorKey} />
         <form

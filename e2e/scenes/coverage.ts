@@ -38,12 +38,14 @@ const notYet = (how: string) => ({ none: `Not yet: ${how}` })
 export const coverage = {
   FirstSyncOutcome: {
     empty: ["first-sync-empty"],
-    failed: ["first-sync-failed"],
+    failed: ["first-sync-failed", "first-sync-failed-after-records", "first-sync-stopped"],
     "needs-you": ["first-sync-needs-you"],
-    partial: ["first-sync-partial-after-security-check", "first-sync-failed-after-records"],
+    partial: ["first-sync-partial-after-security-check"],
     paused: ["first-sync-paused"],
     revoked: ["first-sync-revoked"],
-    running: ["first-sync-running"],
+    running: ["first-sync-queued", "first-sync-running"],
+    unavailable: ["first-sync-result-read-failed"],
+    unverified: ["first-sync-unverified"],
     worked: ["first-sync-worked"],
   } satisfies Record<FirstSyncOutcome["kind"], Entry>,
   // Pages an owner meets most. These states have no console type to key on, so the keys are listed here.
