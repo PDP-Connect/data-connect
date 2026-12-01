@@ -910,7 +910,9 @@ test("Copy report on a failed run carries only our failure code", async () => {
 });
 
 test("an unknown model failure shows a plain sentence and keeps its detail in Details", async () => {
-	const ui = await mountTraced([{ error: "provider-private failure text" }]);
+	const ui = await mountTraced([
+		{ error: "provider-private failure text", errorSource: "diagnostic" },
+	]);
 	await ui.type("q");
 	await ui.click("Send");
 	await ui.settle(80);

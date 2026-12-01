@@ -760,7 +760,25 @@ test("Copy report uses our provider diagnostic and never includes the provider e
 		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
 		"So far",
 	);
-	assert.match(report, /provider_error: The model provider failed while generating an answer\./);
+	assert.match(report, /Result: error - The model provider failed while generating an answer\./);
+	assert.match(report, /Detail: provider_error/);
+});
+
+test("a local model diagnostic is coded and appears only in the report Detail", async () => {
+	const diagnostic = "LOCAL-DIAGNOSTIC-SENTINEL";
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor(
+		[{ error: diagnostic, errorSource: "diagnostic" }],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	const report = buildReport(exchange);
+	assert.equal(exchange.failureCode, "model_error");
+	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
+	assert.equal(exchange.detail, diagnostic);
+	assert.match(report, new RegExp(`Detail: model_error: ${diagnostic}`));
+	assert.equal(report.split(diagnostic).length - 1, 1);
+	assert.doesNotMatch(exchange.message ?? "", new RegExp(diagnostic));
 });
 
 test("one question at a time", async () => {

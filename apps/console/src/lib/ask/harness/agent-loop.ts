@@ -153,9 +153,15 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			if (turn.failure) {
 				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
 					yield finish("error", turn.failure.message);
+				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
+					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
 				} else {
-					exchange.diagnostic = `${turn.failure.code}: ${turn.failure.message}`;
-					yield finish("error", turn.failure.message);
+					yield finish(
+						"error",
+						failureSentence("unknown"),
+						turn.failure.message,
+						"model_error",
+					);
 				}
 				return;
 			}
@@ -209,9 +215,16 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			return;
 		}
 		exchange.parts.splice(finalStart);
-		exchange.diagnostic = last.failure
-			? `Final answer failed (${last.failure.code}): ${last.failure.message}`
-			: last.calls.length ? "Final answer requested a tool when none were available." : "Final answer was empty.";
+		if (last.failure?.code === PROVIDER_ERROR_CODE) {
+			exchange.diagnostic = `Final answer failed (${last.failure.code}): ${last.failure.message}`;
+		} else if (last.failure) {
+			exchange.failureCode = "model_error";
+			exchange.detail = last.failure.message;
+		} else {
+			exchange.diagnostic = last.calls.length
+				? "Final answer requested a tool when none were available."
+				: "Final answer was empty.";
+		}
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
 		if (!run.isCurrent()) {

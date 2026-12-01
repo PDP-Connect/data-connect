@@ -4,8 +4,10 @@
 import { type Exchange, promptTokensWords } from "./exchange.ts";
 import { resultWords, stepWords } from "../records/step-words.ts";
 
-function failureLabel(code: string, status?: number): string {
-	return `Detail: ${code}${status === undefined ? "" : `, HTTP ${status}`}`;
+function failureLabel(code: string, status?: number, detail?: string): string {
+	const statusText = status === undefined ? "" : `, HTTP ${status}`;
+	const detailText = detail ? `: ${detail}` : "";
+	return `Detail: ${code}${statusText}${detailText}`;
 }
 
 function stepStatus(
@@ -44,7 +46,11 @@ export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 		(part) => part.type === "tool" && part.isError,
 	);
 	if (exchange.failureCode && !hasFailedStep) {
-		lines.push(failureLabel(exchange.failureCode, exchange.failureStatus));
+		const modelDetail =
+			exchange.failureCode === "model_error" || exchange.failureCode === "provider_error"
+				? exchange.detail
+				: undefined;
+		lines.push(failureLabel(exchange.failureCode, exchange.failureStatus, modelDetail));
 	}
 	if (exchange.marked) {
 		lines.push("Marked: not right");
