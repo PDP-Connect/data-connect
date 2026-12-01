@@ -133,9 +133,8 @@ const CONNECTOR_DISPLAY_NAME_PATTERN = /connector_display_name: connectorDisplay
 const RUN_ID_PATTERN = /run_id:\s*runId/;
 const PENDING_INTERACTION_FANOUT_PATTERN = /fanoutPendingInteractionWebPush/;
 const WEB_PUSH_STORE_PATTERN = /webPushSubscriptionStore: webPushStore/;
-const OWNER_SUBJECT_PATTERN = /ownerSubjectId: ownerAuthSubjectId/;
 const STORE_PATTERN = /store: webPushSubscriptionStore/;
-const ROUTE_TO_RUN_PATTERN = /routeTo: "run"/;
+const ROUTE_TO_RUN_PATTERN = /routeTo: instanceOwner \? "run" : "connector"/;
 const TRANSPORT_PATTERN = /transport:/;
 const GONE_PATTERN = /410 gone/;
 
@@ -1548,7 +1547,7 @@ test("reference scheduler Web Push fanout uses the server subscription store and
   const src = await readFile(new URL("../server/index.ts", import.meta.url), "utf8");
   assert.match(src, PENDING_INTERACTION_FANOUT_PATTERN);
   assert.match(src, WEB_PUSH_STORE_PATTERN);
-  assert.match(src, OWNER_SUBJECT_PATTERN);
+  assert.match(src, /const \{ ownerSubjectId: instanceOwner, recipients \} = await resolvePushRecipients\(\{ connectorId, instanceId: typeof instanceId === "string" \? instanceId : null, store: createRequestConnectorInstanceStore\(\), log: logger \}\);[\s\S]*?recipients\.map\(\(ownerSubjectId\) => fanoutPendingInteractionWebPush\(\{[\s\S]*?ownerSubjectId,[\s\S]*?store: webPushSubscriptionStore,/);
   assert.match(src, STORE_PATTERN);
   assert.match(src, ROUTE_TO_RUN_PATTERN);
 });
@@ -1996,4 +1995,17 @@ test("fanoutPendingInteractionWebPush: recordOutcome callback fires with suppres
     store: createMemoryWebPushSubscriptionStore(),
   });
   assert.deepEqual(outcomes, [{ reason: "channel_unavailable", state: "suppressed" }]);
+});
+
+test("connector-wide interaction push contains no run or account details", () => {
+  const payload = buildPendingInteractionPushPayload({
+    connectorDisplayName: "Example",
+    interaction: { kind: "manual_action", request_id: "private-request", message: "private-account" },
+    routeTo: "connector",
+    runId: "private-run",
+  });
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes("private-"), false);
+  assert.equal(payload.url, "/deployment");
+  assert.match(payload.body, /action|input/u);
 });

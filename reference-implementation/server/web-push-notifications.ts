@@ -801,7 +801,7 @@ export interface PendingInteractionInput {
   [key: string]: unknown;
 }
 
-export type PushRouteTo = "interaction" | "run";
+export type PushRouteTo = "interaction" | "run" | "connector";
 
 export interface BuildPendingInteractionPushPayloadArgs {
   connectorDisplayName: string;
@@ -825,6 +825,16 @@ export function buildPendingInteractionPushPayload({
       ? `/syncs/${encodedRunId}/stream?interaction_id=${encodedInteractionId}`
       : `/syncs/${encodedRunId}`;
   const sensitivity = classifyInteractionSensitivity(kind);
+  if (routeTo === "connector") {
+    return Object.freeze({
+      body: interactionPushBody(sensitivity),
+      connector_display_name: connectorDisplayName,
+      interaction_sensitivity: sensitivity,
+      title: `PDPP ${connectorDisplayName}: action needed`,
+      type: "pdpp.pending_interaction",
+      url: "/deployment",
+    });
+  }
   // Freeze the payload shape so a future contributor cannot accidentally
   // attach connector-supplied free text (`interaction.message`, `.schema`,
   // `.data`) by spreading the interaction object in.

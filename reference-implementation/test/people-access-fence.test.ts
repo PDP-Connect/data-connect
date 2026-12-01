@@ -133,6 +133,7 @@ test("a removal after admission but before dispatch drops the delivery", async (
     const [row] = await sqlAll<{ status: string }>("SELECT status FROM client_event_queue WHERE event_id = ?", [B.webhook.queuedEventId]);
     assert.equal(row?.status, "dropped");
   } finally {
+    // Later tests use this person's connection and require an active owner.
     await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
   }
 });
@@ -159,42 +160,85 @@ test("removal during a delivery records the attempt without requeueing it", asyn
   const { A, B } = world.people;
   const person = await createPeopleStore().findBySubject(B.subject);
   assert.ok(person);
-  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
-  let entered!: () => void;
-  let release!: () => void;
-  const started = new Promise<void>((resolve) => { entered = resolve; });
-  const resumed = new Promise<void>((resolve) => { release = resolve; });
-  const worker = createDeliveryWorker({
-    async transport() {
-      entered();
-      await resumed;
-      return { bodyText: "unavailable", errorMessage: null, latencyMs: 1, statusCode: 503 };
-    },
-  });
-  const tick = worker.tick();
-  await Promise.race([started, tick.then(() => { throw new Error("delivery did not start"); })]);
   try {
-    assert.equal((await changePersonAccess({ action: "remove", actorSubject: A.subject, targetPersonId: person.personId })).kind, "changed");
+    await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const resumed = new Promise<void>((resolve) => { release = resolve; });
+    const worker = createDeliveryWorker({
+      async transport() {
+        entered();
+        await resumed;
+        return { bodyText: "unavailable", errorMessage: null, latencyMs: 1, statusCode: 503 };
+      },
+    });
+    const tick = worker.tick();
+    await Promise.race([started, tick.then(() => { throw new Error("delivery did not start"); })]);
+    try {
+      assert.equal((await changePersonAccess({ action: "remove", actorSubject: A.subject, targetPersonId: person.personId })).kind, "changed");
+    } finally {
+      release();
+    }
+    await tick;
+    const [row] = await sqlAll<{ status: string; attempts: number }>(
+      "SELECT q.status, COUNT(a.attempt_id) AS attempts FROM client_event_queue q LEFT JOIN client_event_attempts a ON a.queue_id = q.queue_id WHERE q.event_id = ? GROUP BY q.queue_id, q.status",
+      [B.webhook.queuedEventId],
+    );
+    assert.equal(row?.status, "dropped");
+    assert.equal(Number(row?.attempts), 1);
+    const page = await fetch(new URL("/owner/people", world.asUrl), {
+      headers: { Accept: "text/html", Cookie: A.sessionCookie },
+    });
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /webhook sends recorded at or after removal/iu);
+    const [attempt] = await sqlAll<{ attempted_at: string }>(
+      "SELECT a.attempted_at FROM client_event_attempts a JOIN client_event_queue q ON q.queue_id = a.queue_id WHERE q.event_id = ?",
+      [B.webhook.queuedEventId],
+    );
+    assert.ok(attempt);
+    assert.ok(html.includes(attempt.attempted_at));
   } finally {
-    release();
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
   }
-  await tick;
-  const [row] = await sqlAll<{ status: string; attempts: number }>(
-    "SELECT q.status, COUNT(a.attempt_id) AS attempts FROM client_event_queue q LEFT JOIN client_event_attempts a ON a.queue_id = q.queue_id WHERE q.event_id = ? GROUP BY q.queue_id, q.status",
-    [B.webhook.queuedEventId],
-  );
-  assert.equal(row?.status, "dropped");
-  assert.equal(Number(row?.attempts), 1);
-  const page = await fetch(new URL("/owner/people", world.asUrl), {
-    headers: { Accept: "text/html", Cookie: A.sessionCookie },
-  });
-  assert.equal(page.status, 200);
-  const html = await page.text();
-  assert.match(html, /webhook sends recorded at or after removal/iu);
-  const [attempt] = await sqlAll<{ attempted_at: string }>(
-    "SELECT a.attempted_at FROM client_event_attempts a JOIN client_event_queue q ON q.queue_id = a.queue_id WHERE q.event_id = ?",
-    [B.webhook.queuedEventId],
-  );
-  assert.ok(attempt);
-  assert.ok(html.includes(attempt.attempted_at));
+});
+
+test("connector-wide push recipients include only active people with that connector", async () => {
+  const { resolvePushRecipients } = await import("../server/push-recipients.ts");
+  const store = world.backend === "sqlite" ? createSqliteConnectorInstanceStore() : createPostgresConnectorInstanceStore();
+  const { A, B } = world.people;
+  await createPeopleStore().createPerson({ isAdmin: false, name: "No connection", signInName: "no-connection", subjectId: "person_no_connection", verifier: null });
+  const recipients = async (instanceId: string | null, connectorId = A.connectorId) => (await resolvePushRecipients({
+    connectorId, instanceId, store, log: { warn: () => undefined },
+  })).recipients;
+  assert.deepEqual(new Set(await recipients(null)), new Set([A.subject, B.subject]));
+  assert.deepEqual(await recipients(A.scheduleConnectionId), [A.subject]);
+  for (const field of ["removed_at", "paused_at"]) {
+    await sqlAll(`UPDATE people SET ${field} = ? WHERE subject_id = ? RETURNING subject_id`, [1, B.subject]);
+    try { assert.deepEqual(await recipients(null), [A.subject]); }
+    finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
+  }
+  const logs: string[] = [];
+  await sqlAll("UPDATE people SET paused_at = ? WHERE subject_id IN (?, ?) RETURNING subject_id", [1, A.subject, B.subject]);
+  try {
+    assert.deepEqual((await resolvePushRecipients({ connectorId: A.connectorId, instanceId: null, store, log: { warn: (s: string) => logs.push(s) } })).recipients, []);
+    assert.equal(logs.length, 1);
+  } finally {
+    await sqlAll("UPDATE people SET paused_at = NULL WHERE subject_id IN (?, ?) RETURNING subject_id", [A.subject, B.subject]);
+  }
+});
+
+test("scheduled connection admission rejects paused and removed owners without falling back", async () => {
+  const store = world.backend === "sqlite" ? createSqliteConnectorInstanceStore() : createPostgresConnectorInstanceStore();
+  const { A, B } = world.people;
+  const admit = (subject: string) => admitOwnerRunConnection({ connectorId: B.connectorId, connectorInstanceId: B.scheduleConnectionId, connectorInstanceStore: store, ownerSubjectId: subject });
+  assert.equal((await admit(B.subject)).ownerSubjectId, B.subject);
+  for (const field of ["removed_at", "paused_at"]) {
+    await sqlAll(`UPDATE people SET ${field} = ? WHERE subject_id = ? RETURNING subject_id`, [1, B.subject]);
+    try {
+      await assert.rejects(admit(B.subject), { code: "person_inactive" });
+      await assert.rejects(admit(A.subject));
+    } finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
+  }
 });
