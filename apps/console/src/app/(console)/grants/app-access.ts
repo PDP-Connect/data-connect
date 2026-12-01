@@ -28,6 +28,7 @@ export interface AppAccess {
   since: string | null;
   sourceAccess: (import("../lib/ref-client.ts").AppAccessSource & {
     name?: string;
+    declaredSourceId?: string;
     kindNames?: string[];
     neverRead?: boolean;
   })[];

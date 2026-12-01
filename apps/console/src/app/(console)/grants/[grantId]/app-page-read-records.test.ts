@@ -54,7 +54,7 @@ test("app detail shows latest records above the day rows only when records resol
 const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
 
 for (const [sourceId, expectedName] of [
-  ["notebook", "Field journal"],
+  ["https://registry.pdpp.dev/sources/field_notes", "Field journal"],
   ["unknown-source", "A data source"],
 ] as const) {
   test(`the app's day row shows ${expectedName} for a read`, async () => {
@@ -67,6 +67,7 @@ for (const [sourceId, expectedName] of [
     app.sourceAccess = [{
       ...access,
       name: "Field journal",
+      declaredSourceId: "https://registry.pdpp.dev/sources/field_notes",
       source: { kind: "connector", id: "notebook", connector_id: "notebook", connection_id: "cin_notes" },
     }];
     const recent = {

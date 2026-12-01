@@ -11,13 +11,18 @@ const latest = (values: (string | null | undefined)[]) => values.filter((value):
 
 export function matchesSource(read: SourceRead, source: SourceAccess, sources: SourceAccess[]): boolean {
   if (read.source_kind && read.source_kind !== source.source.kind) return false;
+  const readKey = canonicalConnectorKey(read.source_id);
+  const matchesService = (candidate: SourceAccess) =>
+    read.source_id === candidate.declaredSourceId || readKey === serviceKey(candidate);
   if (read.connection_id) {
     return source.source.connection_id === read.connection_id || Boolean(source.connection_ids?.includes(read.connection_id)) ||
-      (!source.source.connection_id && canonicalConnectorKey(read.source_id) === serviceKey(source));
+      (!source.source.connection_id && matchesService(source));
   }
-  if (canonicalConnectorKey(read.source_id) !== serviceKey(source)) return false;
+  if (!matchesService(source)) {
+    return false;
+  }
   // A service-only read cannot identify one of several accounts.
-  return !source.source.connection_id || sources.filter(candidate => serviceKey(candidate) === serviceKey(source)).length === 1;
+  return !source.source.connection_id || sources.filter(matchesService).length === 1;
 }
 
 /** Reading comes only from disclosure history, including reads with no named data source. */

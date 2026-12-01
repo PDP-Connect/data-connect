@@ -58,8 +58,8 @@ export function RecentReading({
               row={row}
               sources={sources}
               sourceLabel={(read) => {
-                const access = row.app.sourceAccess.find((source) => matchesSource(read, source, row.app.sourceAccess));
-                return access?.name || "A data source";
+                const [access, other] = row.app.sourceAccess.filter((source) => matchesSource(read, source, row.app.sourceAccess));
+                return !other && access?.name ? access.name : "A data source";
               }}
             />
           )}
