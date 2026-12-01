@@ -3,6 +3,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildOwnerConnectorCatalog } from "../lib/connection-catalog.ts";
+import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { buildPackageRows } from "../settings/packages/package-rows-model.ts";
 import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
 import { buildUpdatesReadyDemo, buildUpdatesReadyModel, readUpdatesReadySafely } from "./updates-ready-model.ts";
 
@@ -32,24 +35,16 @@ function snapshot(connectorIds: readonly string[]): ConnectorInstallSnapshot {
   };
 }
 
-function sourcesByConnector(connectorIds: readonly string[]) {
-  return Object.fromEntries(connectorIds.map((connectorId, index) => [
-    connectorId,
-    [{ displayName: `Data source ${index + 1}` }],
-  ]));
+function read(packages: ConnectorInstallSnapshot, existingConnectionCounts: Record<string, number> = {}) {
+  const lifecycles = buildConnectorInstallLifecycleByConnector(packages.catalog, packages.status);
+  return {
+    catalog: buildOwnerConnectorCatalog([], [], packages.catalog),
+    existingConnectionCounts,
+    lifecycleFor: (entry: { connectorKey: string }) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null,
+  };
 }
 
-test("counts one update for several accounts and aliases of the same service", () => {
-  const packages = snapshot(["alpha", "beta", "gamma"]);
-  assert.deepEqual(buildUpdatesReadyModel(packages, {
-    alpha: [{ displayName: "Main" }, { displayName: "Work" }],
-    "ghcr.io/library/alpha": [{ displayName: "" }],
-    beta: [{ displayName: "Beta" }],
-    gamma: [],
-  }), { serviceCount: 2 });
-});
-
-test("counts only updates the install lifecycle can offer", () => {
+test("counts only packages the Settings table can update", () => {
   const packages = snapshot(["alpha", "beta", "gamma"]);
   const [alpha, beta, gamma] = packages.catalog;
   const catalog = [
@@ -57,7 +52,7 @@ test("counts only updates the install lifecycle can offer", () => {
     { ...beta!, digest: packages.status[1]!.digest },
     { ...gamma!, bindings: { browser: { available: false } } },
   ];
-  assert.equal(buildUpdatesReadyModel({ ...packages, catalog }, sourcesByConnector(["alpha", "beta", "gamma"])), null);
+  assert.equal(buildUpdatesReadyModel(read({ ...packages, catalog })), null);
 });
 
 test("the demo covers singular and plural notice counts", () => {
@@ -65,20 +60,21 @@ test("the demo covers singular and plural notice counts", () => {
   assert.equal(buildUpdatesReadyDemo("update-four").serviceCount, 4);
 });
 
-test("an incomplete account inventory is unavailable even when it contains an update", async () => {
-  const read = { existingSources: { byConnector: sourcesByConnector(["alpha"]), truncated: true }, snapshot: snapshot(["alpha"]) };
-  assert.equal(await readUpdatesReadySafely(async () => read), "unavailable");
-  const complete = await readUpdatesReadySafely(async () => ({ ...read, existingSources: { ...read.existingSources, truncated: false } }));
-  assert.ok(complete && complete !== "unavailable");
-  assert.equal(complete.serviceCount, 1);
-  assert.equal(await readUpdatesReadySafely(async () => ({ existingSources: { byConnector: {}, truncated: false }, snapshot: snapshot([]) })), null);
+test("an incomplete or offline package inventory cannot claim counts", async () => {
+  const packages = read(snapshot(["alpha"]));
+  assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, packageInventoryIncomplete: true })), "unavailable");
+  assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, catalogTransientlyUnavailable: true })), "unavailable");
+  assert.deepEqual(await readUpdatesReadySafely(async () => packages), { serviceCount: 1 });
 });
 
-
-test("an offline catalog with no reported update is unavailable", async () => {
-  const packages = { ...snapshot([]), catalogUnavailableReason: "registry_unreachable" as const };
-  assert.equal(await readUpdatesReadySafely(async () => ({
-    existingSources: { byConnector: {}, truncated: false },
-    snapshot: packages,
-  })), "unavailable");
+test("the banner counts the same packages as Settings, including unconnected packages", () => {
+  const packages = read(snapshot(["apple-contacts", "unconnected"]), {
+    apple_contacts: 1,
+    "https://registry.pdpp.dev/connectors/apple-contacts": 1,
+  });
+  const rows = buildPackageRows(packages);
+  assert.equal(rows.find((row) => row.connectorKey === "apple-contacts")?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+  assert.equal(rows.find((row) => row.connectorKey === "unconnected")?.canUninstall, true);
+  assert.equal(rows.filter((row) => row.canUpdate).length, 2);
+  assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2 });
 });

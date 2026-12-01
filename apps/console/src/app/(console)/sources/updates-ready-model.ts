@@ -1,14 +1,5 @@
 import { readServerData } from "../lib/server-read.ts";
-// Copyright The PDP-Connect Contributors
-// SPDX-License-Identifier: Apache-2.0
-
-import type { ConnectorCatalogEntry } from "../lib/connection-catalog.ts";
-import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
-import {
-  buildConnectorInstallLifecycleByConnector,
-  connectorInstallRowModel,
-  connectorLookupKey,
-} from "../lib/connector-install-presentation.ts";
+import { countPackageUpdates, type PackageRowsInput } from "../settings/packages/package-rows-model.ts";
 
 export interface UpdatesReadyModel {
   serviceCount: number;
@@ -16,57 +7,22 @@ export interface UpdatesReadyModel {
 
 export type UpdatesReadyDemoScenario = "update-one" | "update-two" | "update-four" | "update-finished-one-failure";
 
-/** Count each installed service with an update once, even if several accounts use it. */
-export function buildUpdatesReadyModel(
-  snapshot: ConnectorInstallSnapshot | null,
-  sourcesByConnector: Readonly<Record<string, readonly { displayName: string }[]>>
-): UpdatesReadyModel | null {
-  if (!snapshot) return null;
-
-  const activeKeys = new Set(
-    Object.keys(sourcesByConnector)
-      .filter((key) => sourcesByConnector[key]?.length)
-      .map(connectorLookupKey)
-  );
-  const lifecycles = Object.values(buildConnectorInstallLifecycleByConnector(snapshot.catalog, snapshot.status));
-  let serviceCount = 0;
-
-  for (const lifecycle of lifecycles) {
-    const { catalog, installed } = lifecycle;
-    if (!catalog || !installed) continue;
-    const aliases = [catalog.connector_id, catalog.connector_key, catalog.catalog_connector_id, installed.connector_id];
-    if (!aliases.some((key) => key && activeKeys.has(connectorLookupKey(key)))) continue;
-
-    const row = connectorInstallRowModel(
-      {
-        connectorKey: catalog.connector_key,
-        publicTier: catalog.tier ?? installed.tier ?? "supported",
-      } as ConnectorCatalogEntry,
-      lifecycle
-    );
-    if (row.action?.kind === "update") serviceCount += 1;
-  }
-  return serviceCount > 0 ? { serviceCount } : null;
+interface UpdatesPackageRead extends PackageRowsInput {
+  readonly catalogTransientlyUnavailable?: boolean;
+  readonly packageInventoryIncomplete?: boolean;
 }
 
-export interface ConnectorUpdatesRead {
-  existingSources: {
-    byConnector: Readonly<Record<string, readonly { displayName: string }[]>>;
-    truncated: boolean;
-  };
-  snapshot: ConnectorInstallSnapshot | null;
+/** The Settings table defines which packages can update. */
+export function buildUpdatesReadyModel(read: UpdatesPackageRead): UpdatesReadyModel | null | "unavailable" {
+  if (read.catalogNotFresh || read.catalogTransientlyUnavailable || read.packageInventoryIncomplete) return "unavailable";
+  const serviceCount = countPackageUpdates(read);
+  return serviceCount ? { serviceCount } : null;
 }
 
 /** The separate update read can fail without replacing the data sources list. */
-export function readUpdatesReadySafely(read: () => Promise<ConnectorUpdatesRead>): Promise<UpdatesReadyModel | null | "unavailable"> {
-  return readServerData(Promise.resolve().then(read)).then((result) => {
-    if (!result.available) return "unavailable" as const;
-    const { existingSources, snapshot } = result.data;
-    if (existingSources.truncated || snapshot?.catalogNotFresh || snapshot?.catalogUnavailableReason) {
-      return "unavailable";
-    }
-    return buildUpdatesReadyModel(snapshot, existingSources.byConnector);
-  });
+export async function readUpdatesReadySafely(read: () => Promise<UpdatesPackageRead>): Promise<UpdatesReadyModel | null | "unavailable"> {
+  const result = await readServerData(Promise.resolve().then(read).then(buildUpdatesReadyModel));
+  return result.available ? result.data : "unavailable";
 }
 
 export function isUpdatesReadyDemoScenario(value: string): value is UpdatesReadyDemoScenario {
