@@ -85,7 +85,8 @@ interface StartServerOptions {
   rsPort?: number;
 }
 
-const typedStartServer = startServer as unknown as (opts: StartServerOptions) => Promise<ClosableServer>;
+const typedStartServer = (opts: StartServerOptions) =>
+  startServer({ ...opts, ownerAuthSubjectId: "test_user" }) as unknown as Promise<ClosableServer>;
 
 type RunConnectorTestOptions = Omit<Parameters<typeof runConnector>[0], "detailGapStore"> & {
   detailGapStore?: unknown;

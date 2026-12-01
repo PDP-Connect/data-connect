@@ -8,6 +8,7 @@
 // route and it never returns the submitted secret. Owner-agent intent may point
 // at the owner-session capture page, but it never carries the credential itself.
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type ConnectorManifestLike,
   expectedStaticSecretCredentialKind,
@@ -82,6 +83,7 @@ interface AutoResumeResult {
 }
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -229,7 +231,6 @@ export interface MountRefStaticSecretCredentialsContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   // Credential capture changes the owner-facing connector summary state and
   // must invalidate any in-flight summary projection before the response.
@@ -249,6 +250,7 @@ export interface MountRefStaticSecretCredentialsContext {
     secret: string;
   }) => Promise<StaticSecretProbeResult>;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
     connectorId: string | null,
@@ -1293,7 +1295,7 @@ async function runStaticSecretCredentialCapture(
   connectorInstanceId: string,
   state: CaptureRequestState
 ): Promise<void> {
-  const ownerSubjectId = ctx.getOwnerSubjectId(req);
+  const ownerSubjectId = ownDataOwner(req);
   state.ownerSubjectId = ownerSubjectId;
   const capture = parseCaptureBody(ctx, res, req.body);
   if (!capture) {
@@ -1470,6 +1472,7 @@ export function mountRefStaticSecretCredentialCapture(app: AppLike, ctx: MountRe
   app.post(
     "/_ref/connections/:connectorInstanceId/static-secret-credential",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) =>
       handleStaticSecretCredentialCapture(ctx, req, res, decodeURIComponent(req.params.connectorInstanceId as string))
   );

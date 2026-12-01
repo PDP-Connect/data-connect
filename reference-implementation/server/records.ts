@@ -8230,11 +8230,22 @@ export function getDatasetRecordChangesBytes() {
 }
 
 /** Sum of `blobs` table bytes. */
-export function getDatasetBlobBytes() {
-  if (isPostgresStorageBackend()) {
+export function getDatasetBlobBytes(subjectId?: string) {
+  const postgres = isPostgresStorageBackend();
+  if (subjectId) {
+    const owner = postgres ? "$1" : "?";
+    const sql = `SELECT COALESCE(SUM(size_bytes), 0) AS blob_bytes FROM blobs
+        WHERE connector_instance_id IN (
+          SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${owner}
+        )`;
+    if (postgres) {
+      return postgresQuery<DatasetBytesRow>(sql, [subjectId]).then(({ rows }) => Number(rows.at(0)?.blob_bytes ?? 0));
+    }
+    return Number(getDb().prepare(sql).get<DatasetBytesRow>(subjectId)?.blob_bytes ?? 0);
+  }
+  if (postgres) {
     return postgresGetDatasetBlobBytes();
   }
-
   const blobAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetBlobBytes);
   return Number(blobAgg?.blob_bytes || 0);
 }
@@ -8275,7 +8286,7 @@ export function listDatasetTopConnectorCandidates() {
   return candidates;
 }
 
-export function listDatasetSummaryStreamProjectionSeeds() {
+export function listDatasetSummaryStreamProjectionSeeds(subjectId?: string) {
   if (isPostgresStorageBackend()) {
     return [];
   }
@@ -8291,14 +8302,17 @@ export function listDatasetSummaryStreamProjectionSeeds() {
               0 AS dirty_record_time_bounds
          FROM records
         WHERE deleted = 0
+          AND (? IS NULL OR connector_instance_id IN (
+            SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ?
+          ))
         GROUP BY connector_id, stream`
     )
-    .all<SqliteDatasetProjectionRow>()
-    .map(seedDatasetSummaryStreamProjection);
+    .all<SqliteDatasetProjectionRow>(subjectId ?? null, subjectId ?? null)
+    .map((row) => seedDatasetSummaryStreamProjection(row, subjectId));
   return streamRows;
 }
 
-export function getDatasetSummaryStreamRecordTimeBounds(connectorId: string, stream: string, consentTimeField: string) {
+export function getDatasetSummaryStreamRecordTimeBounds(connectorId: string, stream: string, consentTimeField: string, { subjectId }: { subjectId?: string | undefined; signal?: AbortSignal | undefined } = {}) {
   if (isPostgresStorageBackend()) {
     return { earliest: null, latest: null };
   }
@@ -8312,6 +8326,8 @@ export function getDatasetSummaryStreamRecordTimeBounds(connectorId: string, str
     jsonPath,
     connectorId,
     stream,
+    subjectId ?? null,
+    subjectId ?? null,
   ]);
   return {
     earliest: typeof result?.min_time === "string" ? result.min_time : null,
@@ -8351,6 +8367,8 @@ function recordTimeBoundsForManifest(
       jsonPathForTopLevelField(field),
       connectorId,
       streamName,
+      null,
+      null,
     ]);
     if (!result) {
       continue;
@@ -8396,10 +8414,10 @@ function getRealWorldTimeBounds() {
   return { earliest, latest };
 }
 
-function seedDatasetSummaryStreamProjection(row: SqliteDatasetProjectionRow) {
+function seedDatasetSummaryStreamProjection(row: SqliteDatasetProjectionRow, subjectId?: string) {
   const consentTimeField = getManifestConsentTimeField(row.connector_id, row.stream);
   const recordTimeBounds = consentTimeField
-    ? getDatasetSummaryStreamRecordTimeBounds(row.connector_id, row.stream, consentTimeField)
+    ? getDatasetSummaryStreamRecordTimeBounds(row.connector_id, row.stream, consentTimeField, { subjectId })
     : { earliest: null, latest: null };
   return {
     connector_id: row.connector_id,

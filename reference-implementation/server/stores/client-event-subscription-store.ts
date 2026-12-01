@@ -461,6 +461,7 @@ export async function insertAttempt(
 //       reference-implementation-architecture/spec.md
 
 export interface ListAllSubscriptionsFilters {
+  readonly subjectId: string;
   readonly clientId?: string | null;
   readonly grantId?: string | null;
   readonly status?: SubscriptionStatus | null;
@@ -499,10 +500,12 @@ export interface SubscriptionAttemptRow {
   readonly status_code: number | null;
 }
 
-export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters = {}): Promise<SubscriptionRow[]> {
+export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters): Promise<SubscriptionRow[]> {
+  if (!filters.subjectId) throw new Error("Subject required");
   const clientId = filters.clientId ?? null;
   const grantId = filters.grantId ?? null;
   const status = filters.status ?? null;
+  const subjectId = filters.subjectId ?? null;
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery<SubscriptionRow>(
       `SELECT subscription_id, authority_kind, grant_id, client_id, subject_id, callback_url,
@@ -513,8 +516,9 @@ export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters 
           AND ($1::text IS NULL OR client_id = $1)
           AND ($2::text IS NULL OR grant_id = $2)
           AND ($3::text IS NULL OR status = $3)
+          AND ($4::text IS NULL OR subject_id = $4)
         ORDER BY created_at DESC, subscription_id ASC`,
-      [clientId, grantId, status]
+      [clientId, grantId, status, subjectId]
     );
     return result.rows.map((row) => pgSubscriptionRow(row as unknown as Record<string, unknown>));
   }
@@ -526,6 +530,8 @@ export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters 
       grantId,
       status,
       status,
+      subjectId,
+      subjectId,
     ]),
   ];
 }
@@ -558,7 +564,8 @@ function pgSummaryRow(raw: Record<string, unknown>): SubscriptionSummaryRow {
   };
 }
 
-export async function getSubscriptionSummary(subscriptionId: string): Promise<SubscriptionSummaryRow | null> {
+export async function getSubscriptionSummary(subscriptionId: string, subjectId: string): Promise<SubscriptionSummaryRow | null> {
+  if (!subjectId) throw new Error("Subject required");
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `SELECT s.subscription_id,
@@ -593,8 +600,9 @@ export async function getSubscriptionSummary(subscriptionId: string): Promise<Su
                  ORDER BY a.attempt_id DESC LIMIT 1) AS last_attempt_status_code
          FROM client_event_subscriptions s
         WHERE s.subscription_id = $1
+          AND ($2::text IS NULL OR s.subject_id = $2)
           AND s.status != 'deleted'`,
-      [subscriptionId]
+      [subscriptionId, subjectId]
     );
     if (result.rowCount === 0) {
       return null;
@@ -605,6 +613,8 @@ export async function getSubscriptionSummary(subscriptionId: string): Promise<Su
   }
   return getOne<SubscriptionSummaryRow>(referenceQueries.clientEventSubscriptionsGetSubscriptionSummary, [
     subscriptionId,
+    subjectId,
+    subjectId,
   ]);
 }
 

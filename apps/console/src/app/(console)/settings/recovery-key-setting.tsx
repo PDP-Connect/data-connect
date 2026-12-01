@@ -28,13 +28,14 @@ export function RecoveryKeySetting({
   const [code, setCode] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [password, setPassword] = useState("")
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle")
 
   const runExport = () => {
     setBusy(true)
     setError(null)
     setCopyState("idle")
-    void exportKit()
+    void exportKit(password)
       .then(result => {
         if (!result.ok) {
           setError(result.message)
@@ -43,7 +44,7 @@ export function RecoveryKeySetting({
         setCode(result.code)
       })
       .catch(reason => setError(String(reason)))
-      .finally(() => setBusy(false))
+      .finally(() => { setPassword(""); setBusy(false) })
   }
 
   const copyCode = () => {
@@ -94,9 +95,18 @@ export function RecoveryKeySetting({
         </div>
       ) : null}
 
+      <label className="grid gap-1">
+        <span>Current password</span>
+        <input
+          autoComplete="current-password"
+          onChange={event => setPassword(event.target.value)}
+          type="password"
+          value={password}
+        />
+      </label>
       <button
         className="justify-self-start rounded-md bg-foreground px-3 py-1.5 text-sm text-background hover:opacity-90 disabled:opacity-50"
-        disabled={busy}
+        disabled={busy || !password}
         onClick={runExport}
         type="button"
       >

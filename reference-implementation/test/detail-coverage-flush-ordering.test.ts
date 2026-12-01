@@ -65,6 +65,7 @@ interface ClosableServer {
 }
 
 interface StartServerOptions {
+  ownerAuthSubjectId?: string;
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
@@ -259,7 +260,7 @@ interface SpineEventRow {
 const RECORD_KEYS = ["m1", "m2", "m3", "m4", "m5"] as const;
 
 test("a DETAIL_COVERAGE claim must not outlive its records: the flush precedes the claim", async (t) => {
-  const server = await typedStartServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await typedStartServer({ ownerAuthSubjectId: "test_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   t.after(() => closeServer(server));
   const { asPort, rsPort } = server;
   const asUrl = `http://localhost:${asPort}`;

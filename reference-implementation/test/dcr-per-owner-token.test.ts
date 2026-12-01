@@ -429,13 +429,13 @@ test("DCR per owner token: owner-issued clients list and cascade-revoke owner be
       headers: { Cookie: sessionCookie },
       method: "DELETE",
     });
-    assert.equal(deleteAnonymousResp.status, 403);
+    assert.equal(deleteAnonymousResp.status, 404);
 
     const deletePreRegisteredResp = await fetch(`${asUrl}/oauth/register/pdpp-web-dashboard`, {
       headers: { Cookie: sessionCookie },
       method: "DELETE",
     });
-    assert.equal(deletePreRegisteredResp.status, 403);
+    assert.equal(deletePreRegisteredResp.status, 404);
   });
 });
 

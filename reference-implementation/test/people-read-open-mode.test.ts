@@ -25,7 +25,7 @@ import {
 	initPostgresStorage,
 } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import {
 	closeTestServer,
 	type TestServer,
@@ -99,6 +99,16 @@ async function list(server: TestServer) {
 	return { status: response.status, text: await response.text() };
 }
 
+async function enrollCode(server: TestServer) {
+	const response = await fetch(`http://localhost:${server.asPort}/_ref/device-exporters/enrollment-codes`, {
+		method: "POST",
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		body: JSON.stringify({ connector_id: "codex", local_binding_name: "test" }),
+		redirect: "manual",
+	});
+	return { status: response.status, text: await response.text() };
+}
+
 test("owner auth off: one person reads; two people make connection routes refuse", async () => {
 	const server = await open();
 	try {
@@ -109,6 +119,15 @@ test("owner auth off: one person reads; two people make connection routes refuse
 			alone.text.includes("cin_open_first"),
 			"the only person reads their own",
 		);
+		assert.equal((await enrollCode(server)).status, 201);
+		const mintLive = () => fetch(`http://localhost:${server.asPort}/_ref/owner-live/sessions`, { method: "POST" });
+		assert.equal((await mintLive()).status, 201, "one person can mint a live session");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, FIRST]);
+		try {
+			assert.equal((await mintLive()).status, 401, "no active person cannot mint a live session");
+		} finally {
+			await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+		}
 
 		await createPeopleStore().createPerson({
 			isAdmin: false,
@@ -120,7 +139,11 @@ test("owner auth off: one person reads; two people make connection routes refuse
 			),
 		});
 		await connectionFor(SECOND, "cin_open_second");
+		assert.equal((await mintLive()).status, 401, "two people cannot mint a live session without sign-in");
 		const both = await list(server);
+		const enrollment = await enrollCode(server);
+		assert.equal(enrollment.status, 401);
+		assert.match(enrollment.text, /authentication_error/);
 		assert.equal(
 			both.status,
 			401,
@@ -163,6 +186,21 @@ test("owner auth off: one person reads; two people make connection routes refuse
 		}
 		const kept = await createRequestConnectorInstanceStore().get("cin_open_first");
 		assert.equal(kept?.status, "active", "the first person's connection is untouched");
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
+test("owner sign-in on: enrollment without a session is refused", async () => {
+	const server = await startServer({
+		asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true,
+		ownerAuthPassword: "people-open-test-password",
+		autoEnrollEligibleSchedules: false, startClientEventDeliveryWorker: false,
+		...(postgresUrl ? { databaseUrl: postgresUrl } : {}),
+		storageBackend: postgresUrl ? "postgres" : "sqlite",
+	});
+	try {
+		assert.equal((await enrollCode(server)).status, 401);
 	} finally {
 		await closeTestServer(server);
 	}

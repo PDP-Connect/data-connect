@@ -1,5 +1,68 @@
 {
 	"tests": {
+		"sign-out-removes-this-browsers-push-registration": {
+			"failsWith": "sign-out left this browser's push registration active",
+			"file": "people-risks.test.ts",
+			"reason": "Sign-out does not receive the browser's push endpoint and leaves that person's registration active for the browser. The sign-out page must tell the server which endpoint this browser holds, and the service worker should drop a payload not addressed to the person currently signed in.",
+			"slice": "S5",
+			"status": "known_red"
+		},
+		"review-10-live-token-belongs-to-its-active-maker": {
+			"failsWith": "live attach token is usable by another person or after its owner was removed",
+			"file": "people-risks.test.ts",
+			"reason": "An issued live-channel token is not bound to its maker, so another signed-in person can attach even after the maker is removed.",
+			"slice": "S2 lane 2",
+			"status": "known_red"
+		},
+		"review-12-saved-explore-views-do-not-survive-sign-out": {
+			"failsWith": "B sees A's saved Explore view after sign-out",
+			"file": "people-risks.test.ts",
+			"reason": "Explore reads saved views from a browser-wide localStorage key and sign-out does not clear that storage.",
+			"slice": "S5",
+			"status": "known_red"
+		},
+		"review-8-uninstall-does-not-disclose-foreign-run": {
+			"failsWith": "uninstall disclosed another person's active run",
+			"file": "people-risks.test.ts",
+			"reason": "Connector uninstall reports the ID of a run belonging to another person.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-8-uninstall-does-not-disclose-source-count": {
+			"failsWith": "uninstall disclosed the number of sources",
+			"file": "people-risks.test.ts",
+			"reason": "Connector uninstall reports how many sources use the connector across all people.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-8-deployment-requires-admin": {
+			"failsWith": "non-admin can read deployment progress",
+			"file": "people-risks.test.ts",
+			"reason": "Deployment exposes shared search-index progress to a non-admin person's session.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-8-provider-app-settings-require-admin": {
+			"failsWith": "non-admin can access shared provider settings",
+			"file": "people-risks.test.ts",
+			"reason": "Provider app settings are shared across the install but the settings route accepts any person's session.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-13-semantic-query-cache-separates-people": {
+			"failsWith": "B reused A's cached query embedding",
+			"file": "people-risks.test.ts",
+			"reason": "Semantic query vectors are cached by backend and text without the reader or data owner, so another person reuses the same embedding.",
+			"slice": "S2 lane 4",
+			"status": "known_red"
+		},
+		"review-9-unbound-source-webhook-does-not-choose-configured-owner": {
+			"failsWith": "unbound webhook chose the configured owner",
+			"file": "source-webhook-route-namespace.test.ts",
+			"reason": "A signed legacy webhook without a person binding falls back to the configured owner and ingests into their connection.",
+			"slice": "S2",
+			"status": "known_red"
+		},
 		"P1-console-bearer-belongs-to-the-asking-person": {
 			"failsWith": "bearer that reads A's connections",
 			"file": "people-risks.test.ts",
@@ -8,25 +71,23 @@
 			"status": "known_red"
 		},
 		"P2-consent-approval-is-by-the-person-signed-in": {
-			"failsWith": "B (reviewed|approved) A's pending request",
 			"file": "people-risks.test.ts",
-			"reason": "Consent resolves the configured install owner. B's session reviews and approves a pending request that names A's connection.",
+			"reason": "Consent review and approval resolve the person signed in and refuse pending requests for another person.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P3-authorize-picker-offers-only-the-signed-in-persons-connections": {
-			"failsWith": "offered B a connection that is A's",
+			"failsWith": "B's picker or approval crossed people",
 			"file": "people-risks.test.ts",
 			"reason": "The MCP authorize adapter reads req.ownerAuth, which cookie sessions do not set, and falls back to the default owner. B's picker lists A's connection.",
 			"slice": "S2",
 			"status": "known_red"
 		},
 		"P4-activity-and-audit-reads-show-only-the-signed-in-persons": {
-			"failsWith": "read A's activity",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/runs, /_ref/traces and /_ref/grants have no acting-person filter. B sees A's runs and grants.",
+			"reason": "Runs, grants, and trace reads resolve the person signed in. Shared installs keep unowned legacy events out of both accounts.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P5-changing-my-password-does-not-change-another-persons": {
 			"file": "people-risk-password.test.ts",
@@ -49,36 +110,32 @@
 			"status": "known_red"
 		},
 		"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions": {
-			"failsWith": "shows A's subscriptions",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/event-subscriptions filters by client, grant and status, never by person. B sees A's subscription.",
+			"reason": "The webhook list includes only subscriptions belonging to the person signed in.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P11-schedule-list-shows-only-the-signed-in-persons-schedules": {
-			"failsWith": "shows A's schedules",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/schedules lists every connection's schedule, never filtered by person. B sees A's schedule.",
+			"reason": "The schedule list includes only schedules for the signed-in person's connections.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P12-resource-server-webhooks-belong-to-the-person-who-made-them": {
-			"failsWith": "B's webhook list shows A's webhook",
 			"file": "people-risks.test.ts",
-			"reason": "Owner tokens act as one trusted owner agent (client pdpp_cli), so /v1/event-subscriptions lists, reads and deletes every person's subscriptions. B sees and removes A's.",
+			"reason": "Resource-server webhook controls limit subscriptions to the person who created them, even when owner tokens share a client ID.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections": {
-			"failsWith": "read A's records",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/explore/records and /_ref/records/timeline skip connection-owner resolution. B's session reads A's record text.",
+			"reason": "Session record selectors and results include only the connections of the person signed in.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P9b-owner-token-record-reads-refuse-another-persons-connection": {
 			"file": "people-risks.test.ts",
-			"reason": "Resource-server reads resolve the connection's owner and return connector_instance_owner_mismatch (403). Records, a record, blobs and search hold today. Keep them true.",
+			"reason": "Resource-server record and blob reads answer a foreign connection like an absent one. Search remains scoped to the token owner.",
 			"slice": "S2",
 			"status": "green_guard"
 		},
@@ -87,6 +144,48 @@
 			"reason": "Does not reproduce in the Node-reachable part: queue files and browser profiles are keyed by source instance and connection id, unique per person. The Rust host credential and vault (src-tauri) are not testable here; S6 walks them on a device.",
 			"slice": "S6",
 			"status": "green_guard"
+		},
+		"console-connection-config-bearer-belongs-to-caller": {
+			"failsWith": "connection config used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console connection config transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-stream-bearer-belongs-to-caller": {
+			"failsWith": "stream read used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console stream read transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-lexical-search-bearer-belongs-to-caller": {
+			"failsWith": "lexical search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console lexical search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-semantic-search-bearer-belongs-to-caller": {
+			"failsWith": "semantic search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console semantic search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"console-hybrid-search-bearer-belongs-to-caller": {
+			"failsWith": "hybrid search used another person's bearer",
+			"file": "people-risks.test.ts",
+			"reason": "The console hybrid search transport can send a bearer cached for another person.",
+			"slice": "S2",
+			"status": "known_red"
+		},
+		"open-install-live-token-stops-when-a-second-person-joins": {
+			"failsWith": "open-install live token or stream survived a second person",
+			"file": "people-live-open.test.ts",
+			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
+			"slice": "S2 lane 2",
+			"status": "known_red"
 		}
 	}
 }

@@ -35,7 +35,7 @@ import {
   runConnector,
 } from "../runtime/index.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
-import { startServer } from "../server/index.ts";
+import { startServer as startServerUntyped } from "../server/index.ts";
 import { buildStoredCollectionScope, COLLECTION_SCOPE_STATE_KEY } from "../server/local-collection-scope.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import {
@@ -124,6 +124,10 @@ type CollectionProfileRunResult = Omit<RuntimeRunConnectorResult, "known_gaps"> 
 // different subject (e.g. the dashboard-visibility test using 'owner_local')
 // pass their own `admitRunConnection` override to `runTestConnector`.
 const DEFAULT_TEST_OWNER_SUBJECT_ID = "test_user";
+
+function startServer(opts: Parameters<typeof startServerUntyped>[0]) {
+  return startServerUntyped({ ownerAuthSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID, ...opts });
+}
 
 function fakeAdmitRunConnection(
   ownerSubjectIdDefault = DEFAULT_TEST_OWNER_SUBJECT_ID
@@ -773,6 +777,35 @@ function buildCoEmittedStreamManifest(connectorId = "test-co-emitted-stream") {
     ],
   };
 }
+
+test("a never-run connector has unresolved connection health", async () => {
+  const server = await startTestServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registration = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(withTestSourceDeclaration(MINIMAL_MANIFEST)),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.ok(
+      [200, 201].includes(registration.status),
+      `connector registration failed: ${JSON.stringify(registration.body)}`
+    );
+    const detail = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(MINIMAL_MANIFEST.connector_id)}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.connection_resolution, "unresolved");
+    assert.equal(detail.body.connection_health, null);
+  } finally {
+    await closeServer(server);
+  }
+});
 
 test("Collection Profile conformance", async (t) => {
   t.after(async () => {
@@ -3178,7 +3211,7 @@ rl.on('line', (line) => {
         method: "POST",
       });
       assert.equal(registerResp.status, 201);
-      const ownerToken = await issueOwnerToken(asUrl, "partial_checkpoint_user");
+      const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
       let stateWriteCount = 0;
       const committedStates: Record<string, unknown>[] = [];
@@ -6209,27 +6242,6 @@ rl.on('line', (line) => {
         "collection_rate must be stamped on the terminal event for post-run snapshot derivation"
       );
 
-      // This run emits zero RECORD/STATE messages, so no connector_instances
-      // row is ever materialized (reconcile-active-summary-evidence design.md
-      // "Health boundary" / spec.md "A connector-keyed catalog detail MAY
-      // expose connection health/counts only when it resolves exactly one
-      // visible connection... With zero or multiple connections it SHALL omit
-      // connection health/counts"). connection_health is correctly omitted —
-      // the collection_rate/spine-event assertions above already prove the
-      // rate data itself is captured and persisted independent of connection
-      // resolution.
-      const { body: connectorDetail } = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}`);
-      assert.ok(connectorDetail, "connector detail must be accessible");
-      assert.equal(
-        connectorDetail.connection_resolution,
-        "unresolved",
-        "zero connections resolves to the typed unresolved projection"
-      );
-      assert.equal(
-        connectorDetail.connection_health,
-        null,
-        "unresolved connector detail omits connection_health entirely, not a synthesized snapshot"
-      );
     } finally {
       cleanup();
       await closeServer(server);
@@ -6365,23 +6377,12 @@ rl.on('line', (line) => {
 
       assert.equal(result.status, "succeeded");
 
-      // This run also emits zero RECORD/STATE messages, so no
-      // connector_instances row is ever materialized and connection_health
-      // is correctly omitted entirely (see the sibling test above) — the
-      // stronger, still-honest claim: no rate value, real or fabricated,
-      // reaches the wire.
       const { body: connectorDetail } = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(connectorId)}`);
       assert.ok(connectorDetail, "connector detail must be accessible");
-      assert.equal(
-        connectorDetail.connection_resolution,
-        "unresolved",
-        "zero connections resolves to the typed unresolved projection"
-      );
-      assert.equal(
-        connectorDetail.connection_health,
-        null,
-        "no false collection_rate value reaches the wire — connection_health is honestly omitted, not a synthesized null field"
-      );
+      assert.equal(connectorDetail.connection_resolution, "resolved", "run admission creates a connection");
+      const health = connectorDetail.connection_health;
+      assert.ok(health, "connection_health is present for a resolved connection");
+      assert.equal(health.collection_rate, null, "no rate is reported when the run emitted no rate event");
     } finally {
       cleanup();
       await closeServer(server);
@@ -6389,18 +6390,16 @@ rl.on('line', (line) => {
   });
 
   await t.test(
-    "connection_health.collection_rate reflects the latest rate-change event for a genuinely materialized (resolved) connection",
+    "connection_health.collection_rate reflects the latest rate-change event for an admitted connection",
     async () => {
-      // Sol P2.5: the two zero-record tests above correctly prove the
-      // zero-record/no-instance journey resolves to `unresolved` with
-      // connection_health honestly omitted — but with no replacement test
-      // proving the ORIGINAL claim (collection_rate reaches a RESOLVED
-      // connection's connection_health), that projection path went unproven
-      // entirely. This test uses an explicitly materialized connection (a
-      // real RECORD message, so a connector_instances row genuinely exists)
-      // to restore that coverage, kept separate from the zero-record
-      // unresolved tests above.
-      const server = await startTestServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+      const ownerSubjectId = "owner_local";
+      const server = await startTestServer({
+        asPort: 0,
+        dbPath: ":memory:",
+        ownerAuthSubjectId: ownerSubjectId,
+        quiet: true,
+        rsPort: 0,
+      });
       const { asPort, rsPort } = server;
       const asUrl = `http://localhost:${asPort}`;
       const registration = await fetchJson(`${asUrl}/connectors`, {
@@ -6412,13 +6411,7 @@ rl.on('line', (line) => {
         [200, 201].includes(registration.status),
         `connector registration failed: ${JSON.stringify(registration.body)}`
       );
-      // The owner-dashboard read surface (`getConnectorDetail`) is hardcoded
-      // to REFERENCE_OWNER_SUBJECT_ID/OWNER_AUTH_DEFAULT_SUBJECT_ID
-      // ('owner_local') — a real single-owner security boundary. Unlike
-      // `setupConnector` (which issues 'test_user' for tests that don't need
-      // dashboard visibility), this test explicitly needs the materialized
-      // connection to actually resolve on the dashboard route below.
-      const ownerToken = await issueOwnerToken(asUrl, "owner_local");
+      const ownerToken = await issueOwnerToken(asUrl, ownerSubjectId);
       const connectorId = MINIMAL_MANIFEST.connector_id;
       const collectionRate = {
         ceiling_interval_ms: 1000,
@@ -6448,11 +6441,7 @@ rl.on('line', (line) => {
 
       try {
         const result = await runTestConnector({
-          // This test mints its owner token for subject 'owner_local' (see the
-          // comment above), not `runTestConnector`'s 'test_user' admission
-          // default, so it must override admission to materialize the SAME
-          // subject the dashboard-visibility assertions below depend on.
-          admitRunConnection: fakeAdmitRunConnection("owner_local"),
+          admitRunConnection: fakeAdmitRunConnection(ownerSubjectId),
           collectionMode: "full_refresh",
           connectorId,
           connectorPath,
@@ -11256,7 +11245,7 @@ rl.on('line', (line) => {
           method: "POST",
         });
         assert.equal(registerResp.status, 201);
-        const ownerToken = await issueOwnerToken(asUrl, "invalid_ingest_response_user");
+        const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
         let rejected: RuntimeRunConnectorError | undefined;
         await assert.rejects(
@@ -11451,7 +11440,7 @@ rl.on('line', (line) => {
       [200, 201].includes(registerB.status),
       `connector-b registration failed: ${JSON.stringify(registerB.body)}`
     );
-    const ownerToken = await issueOwnerToken(asUrl, "test_user");
+    const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
     // Run connector A — emits STATE
     const { connectorPath: pathA, cleanup: cleanupA } = createTestConnector([
@@ -11615,7 +11604,7 @@ async function setupConnector(_server: TestServer, asPort: number, manifest: Con
     connectorInstanceId: `cin_collection_${connectorId}`,
     createdAt: now,
     displayName: `${manifest.connector_id} test account`,
-    ownerSubjectId: "test_user",
+    ownerSubjectId: DEFAULT_TEST_OWNER_SUBJECT_ID,
     sourceBinding: { fixture: "collection-profile" },
     sourceBindingKey: "collection-profile",
     sourceKind: "account",
@@ -11623,7 +11612,7 @@ async function setupConnector(_server: TestServer, asPort: number, manifest: Con
     updatedAt: now,
   });
 
-  const ownerToken = await issueOwnerToken(asUrl, "test_user");
+  const ownerToken = await issueOwnerToken(asUrl, DEFAULT_TEST_OWNER_SUBJECT_ID);
 
   return { connectorId: manifest.connector_id, ownerToken, sourceId: testSourceIdForConnector(manifest.connector_id) };
 }

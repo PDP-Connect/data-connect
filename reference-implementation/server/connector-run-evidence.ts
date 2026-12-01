@@ -23,6 +23,7 @@ export function getConnectorRunEvidenceConnectorId(storageBinding: unknown): str
 
 export async function getLatestConnectorRunSummary(
   connectorId: string | null | undefined,
+  subjectId: string,
   status: string | null = null,
   connectorInstanceId: string | null | undefined = null
 ): Promise<{ last_at: string; status: string } | null> {
@@ -33,6 +34,7 @@ export async function getLatestConnectorRunSummary(
     limit: 1,
     sourceId: connectorId,
     sourceKind: "connector",
+    subjectId,
     ...(status ? { status } : {}),
     ...(connectorInstanceId ? { connectorInstanceId } : {}),
   };

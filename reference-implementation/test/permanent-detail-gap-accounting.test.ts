@@ -44,12 +44,13 @@ interface ClosableServer {
   stopClientEventDeliveryWorker: () => Promise<void>;
 }
 
-const typedStartServer = startServer as unknown as (opts: {
+const typedStartServer = (opts: {
   asPort?: number;
   dbPath?: string;
   quiet?: boolean;
   rsPort?: number;
-}) => Promise<ClosableServer>;
+}) =>
+  startServer({ ...opts, ownerAuthSubjectId: "test_user" }) as unknown as Promise<ClosableServer>;
 
 type RunConnectorTestOptions = Omit<Parameters<typeof runConnector>[0], "detailGapStore"> & {
   detailGapStore?: unknown;

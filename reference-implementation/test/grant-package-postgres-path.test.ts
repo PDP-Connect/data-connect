@@ -496,7 +496,7 @@ if (POSTGRES_URL) {
 
     // listGrantPackagesForOwner: grant_packages SELECT with member_count
     // subquery (Postgres listing adapter).
-    const list = await listGrantPackagesForOwner({ limit: 50 });
+    const list = await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 50 });
     assert.ok(Array.isArray(list.data));
     const listed = list.data.find((row) => row.package_id === packageId);
     assert.ok(listed, "newly issued package appears in the owner listing");
@@ -508,7 +508,7 @@ if (POSTGRES_URL) {
 
     // getGrantPackageForOwner: getGrantPackageRow SELECT + the all-members
     // join (Postgres detail adapters).
-    const detailResponse = await getGrantPackageForOwner(packageId);
+    const detailResponse = await getGrantPackageForOwner(packageId, "owner_local");
     assert.ok(detailResponse, "detail returns the package");
     const detail = grantPackageDetail(detailResponse);
     assert.equal(detail.package_id, packageId);
@@ -695,7 +695,7 @@ if (POSTGRES_URL) {
       connectorIds: [spotify.connector_id, github.connector_id],
     });
 
-    const beforeResponse = await getGrantPackageForOwner(packageId);
+    const beforeResponse = await getGrantPackageForOwner(packageId, "owner_local");
     assert.ok(beforeResponse, "the newly issued package is readable back");
     const before = grantPackageDetail(beforeResponse);
     assert.equal(before.status, "active");
@@ -715,7 +715,7 @@ if (POSTGRES_URL) {
 
     // Detail now shows revoked status on the package row and on every child
     // grant + member binding (markGrantPackageRevoked cascade UPDATEs).
-    const afterResponse = await getGrantPackageForOwner(packageId);
+    const afterResponse = await getGrantPackageForOwner(packageId, "owner_local");
     assert.ok(afterResponse, "the revoked package is still readable back");
     const after = grantPackageDetail(afterResponse);
     assert.equal(after.status, "revoked");

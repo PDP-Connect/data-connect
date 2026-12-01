@@ -1034,22 +1034,24 @@ test("_ref dataset summary", async (t) => {
 
   await t.test("reconcile route exposes residual dirty work for follow-up passes", async () => {
     await withHarness(async ({ asUrl }) => {
+      await typedIngestRecord("spotify", {
+        data: { id: "artist", name: "Fixture" },
+        emitted_at: "2026-04-20T00:00:00.000Z",
+        key: "artist",
+        stream: "top_artists",
+      });
       await rebuildDatasetSummary(asUrl);
-      const insert = typedGetDb().prepare(
-        `INSERT INTO dataset_summary_stream_projection(
-           connector_id,
-           stream,
-           record_count,
-           record_json_bytes,
-           consent_time_field,
-           dirty_record_time_bounds,
-           computed_at
-         )
-         VALUES(?, ?, 1, 1, 'created_at', 1, '2026-01-01T00:00:00.000Z')`
+      const db = typedGetDb();
+      const insert = db.prepare(
+        `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, dirty)
+         SELECT connector_instance_id, connector_id, ?, 1
+           FROM retained_size_connection
+          WHERE connector_id = 'spotify'`
       );
       for (let i = 0; i < 260; i += 1) {
-        insert.run("gmail", `route-stream-${String(i).padStart(4, "0")}`);
+        insert.run(`route-stream-${String(i).padStart(4, "0")}`);
       }
+      db.prepare("UPDATE retained_size_connection SET dirty = 1 WHERE connector_id = 'spotify'").run();
 
       const { status, body } = await fetchJson<ReconcileBody>(`${asUrl}/_ref/dataset/summary/reconcile`, {
         method: "POST",

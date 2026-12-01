@@ -121,17 +121,17 @@ const manifest = JSON.parse(
  * entry, or turning one into something else, changes these counts and fails
  * `the reviewed red budget holds` until a reviewer changes the numbers here.
  */
-const RED_BUDGET = { conflict: 0, known_red: 261, needs_decision: 0 };
+const RED_BUDGET = { conflict: 0, known_red: 212, needs_decision: 0 };
 
 /**
  * Entries that hold today. A route moves between these and the red budget only
  * with a reviewer's change to both numbers.
  */
 const SETTLED_BUDGET = {
-	claimed_not_tested: 47,
-	green_guard: 1,
-	not_applicable: 108,
-	refused: 102,
+	claimed_not_tested: 48,
+	green_guard: 28,
+	not_applicable: 106,
+	refused: 125,
 };
 
 /**
@@ -139,7 +139,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 31, "pending:S2": 126, "pending:S3": 60 };
+const READ_AUTHORITY_BUDGET = { function: 92, "pending:S2": 74, "pending:S3": 59 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -471,32 +471,93 @@ test("a server route that reads a person's data goes through the read authority 
 	assert.deepEqual(
 		[...usesFunction].sort(),
 		[
+		"AS DELETE /_ref/cimd-client-documents/:documentId",
+		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
 		"AS DELETE /_ref/connections/:connectorInstanceId",
 		"AS DELETE /_ref/connections/:connectorInstanceId/schedule",
 		"AS DELETE /_ref/connectors/:connectorId/schedule",
+		"AS DELETE /oauth/register/:clientId",
+		"AS GET /_ref/approvals",
+		"AS GET /_ref/approvals/:approvalId",
+		"AS GET /_ref/cimd-client-documents",
+		"AS GET /_ref/clients/:clientId/tokens",
 		"AS GET /_ref/connections",
 		"AS GET /_ref/connections/:connectorInstanceId",
+		"AS GET /_ref/connections/:connectorInstanceId/setup-status",
 		"AS GET /_ref/connector-instances",
 		"AS GET /_ref/connector-instances/:connectorInstanceId",
 		"AS GET /_ref/connectors",
 		"AS GET /_ref/connectors/:connectorId",
 		"AS GET /_ref/connectors/:connectorId/schedule",
+		"AS GET /_ref/dataset/size",
+		"AS GET /_ref/dataset/summary",
+		"AS GET /_ref/dataset/summary/streams",
+		"AS GET /_ref/dataset/top",
+		"AS GET /_ref/event-subscriptions",
+		"AS GET /_ref/event-subscriptions/:subscription_id",
+		"AS GET /_ref/explore/records",
+		"AS GET /_ref/explore/records/buckets",
 		"AS GET /_ref/fleet-health",
+		"AS GET /_ref/grant-packages",
+		"AS GET /_ref/grant-packages/:id",
+		"AS GET /_ref/grant-packages/:id/cumulative",
+		"AS GET /_ref/grant-packages/count",
+		"AS GET /_ref/grants",
+		"AS GET /_ref/grants/:grantId/timeline",
+		"AS GET /_ref/inbox/:runId",
+		"AS GET /_ref/inbox/:runId.json",
+		"AS GET /_ref/records/timeline",
+		"AS GET /_ref/records/version-stats",
+		"AS GET /_ref/runs",
+		"AS GET /_ref/runs/:runId",
+		"AS GET /_ref/runs/:runId/timeline",
+		"AS GET /_ref/schedules",
+		"AS GET /_ref/search",
+		"AS GET /_ref/traces",
+		"AS GET /_ref/traces/:traceId",
+		"AS GET /consent",
+		"AS GET /device",
+		"AS GET /oauth/client-metadata/:id",
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
+		"AS PATCH /oauth/register/:clientId",
+		"AS POST /_ref/cimd-client-documents",
+		"AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss",
 		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge",
+		"AS POST /_ref/connections/:connectorInstanceId/coverage-horizon",
+		"AS POST /_ref/connections/:connectorInstanceId/pause",
 		"AS POST /_ref/connections/:connectorInstanceId/reactivate",
 		"AS POST /_ref/connections/:connectorInstanceId/reset-state",
+		"AS POST /_ref/connections/:connectorInstanceId/resume",
 		"AS POST /_ref/connections/:connectorInstanceId/revoke",
 		"AS POST /_ref/connections/:connectorInstanceId/run",
 		"AS POST /_ref/connections/:connectorInstanceId/schedule/pause",
 		"AS POST /_ref/connections/:connectorInstanceId/schedule/resume",
 		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/park",
 		"AS POST /_ref/connections/:connectorInstanceId/search-index/:stream/rearm",
+		"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential",
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+		"AS POST /_ref/dataset/size/rebuild",
+		"AS POST /_ref/dataset/size/reconcile",
+		"AS POST /_ref/dataset/summary/rebuild",
+		"AS POST /_ref/dataset/summary/reconcile",
+		"AS POST /_ref/event-subscriptions/:subscription_id/disable",
+		"AS POST /_ref/grant-packages/:id/revoke",
+		"AS POST /_ref/inbox/:runId/dismiss",
+		"AS POST /_ref/inbox/:runId/respond",
+		"AS POST /_ref/owner-live/sessions",
+		"AS POST /_ref/runs/:runId/cancel",
+		"AS POST /_ref/runs/:runId/interaction",
+		"AS POST /_ref/runs/:runId/run-interaction-stream",
+		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
+		"AS POST /consent/approve",
+		"AS POST /consent/deny",
+		"AS POST /consent/review",
+		"AS POST /device/approve",
+		"AS POST /device/deny",
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",
@@ -589,6 +650,10 @@ test("route citations require an assertion on the named test's request", () => {
 });
 
 test("a green entry names a test that asserts a request to its route", () => {
+	const isolationGreen = JSON.parse(
+		readFileSync(new URL("./fixtures/people/server-expected-green.json", import.meta.url), "utf8"),
+	) as Record<string, { key: string }[]>;
+	const isolationKeys = new Set(Object.values(isolationGreen).flat().map((row) => row.key));
 	const problems: string[] = [];
 	for (const [key, entry] of Object.entries(manifest.entries)) {
 		if (entry.result !== "green_guard") continue;
@@ -602,6 +667,15 @@ test("a green entry names a test that asserts a request to its route", () => {
 			text = readFileSync(new URL(`../${named.file}`, import.meta.url), "utf8");
 		} catch {
 			problems.push(`${key}: names ${named.file}, which does not exist`);
+			continue;
+		}
+		// The manifest-driven isolation suite runs the named assertions for
+		// its route keys, without duplicating literal requests in test source.
+		if (
+			named.file === "test/people-server-isolation.test.ts" &&
+			text.includes(`test("${named.name}"`) &&
+			isolationKeys.has(key)
+		) {
 			continue;
 		}
 		if (!citesRoute(text, named.name, key))

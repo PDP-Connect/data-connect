@@ -321,7 +321,7 @@ async function reportedLifecycles(packageId: string): Promise<{
 	detailStatus: unknown;
 	listStatus: unknown;
 }> {
-	const page = (await listGrantPackagesForOwner({ limit: 200 })) as {
+	const page = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 200 })) as {
 		data: readonly { package_id: string; status?: unknown }[];
 	};
 	const listRow = page.data.find((row) => row.package_id === packageId);
@@ -329,6 +329,7 @@ async function reportedLifecycles(packageId: string): Promise<{
 
 	const detail = (await getGrantPackageForOwner(
 		packageId,
+		"owner_local",
 	)) as ReportedPackage | null;
 	assert.ok(
 		detail,
@@ -657,7 +658,7 @@ test.describe("grant lifecycle reporting (sqlite)", () => {
 		// A page that does not include the noisy package must still resolve.
 		// `limit: 1` keeps the page small while the unrelated membership table
 		// is large — precisely the shape the old code failed on.
-		const page = (await listGrantPackagesForOwner({ limit: 1 })) as {
+		const page = (await listGrantPackagesForOwner({ subjectId: "owner_local", limit: 1 })) as {
 			data: readonly { package_id: string; status?: unknown }[];
 		};
 		assert.equal(page.data.length, 1, "a one-row page must still resolve");

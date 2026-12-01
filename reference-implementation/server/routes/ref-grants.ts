@@ -25,6 +25,7 @@ import {
   RefClientEventSubscriptionsNotFoundError,
 } from "../../operations/ref-client-event-subscriptions-get/index.ts";
 import { executeRefClientEventSubscriptionsList } from "../../operations/ref-client-event-subscriptions-list/index.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type {
   ListAllSubscriptionsFilters,
   SubscriptionAttemptRow,
@@ -33,6 +34,7 @@ import type {
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   readonly params: Readonly<Record<string, string>>;
@@ -143,11 +145,11 @@ export interface GrantPackageRevokeResult {
 
 export interface MountRefGrantsContext {
   // grant-packages substrate
-  readonly countGrantPackagesForOwner: () => Promise<number> | number;
+  readonly countGrantPackagesForOwner: (subjectId: string) => Promise<number> | number;
   readonly getClientEventSubscriptionStore: () => ClientEventSubscriptionStore;
-  readonly getCumulativeClientAccessForPackage: (id: string) => Promise<CumulativeClientAccess | null>;
-  readonly getGrantPackageForOwner: (id: string) => Promise<GrantPackageSummaryRow | null>;
-  readonly getSubscriptionSummary: (subscriptionId: string) => Promise<SubscriptionSummaryRow | null>;
+  readonly getCumulativeClientAccessForPackage: (id: string, subjectId: string) => Promise<CumulativeClientAccess | null>;
+  readonly getGrantPackageForOwner: (id: string, subjectId: string) => Promise<GrantPackageSummaryRow | null>;
+  readonly getSubscriptionSummary: (subscriptionId: string, subjectId: string) => Promise<SubscriptionSummaryRow | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   // event-subscriptions substrate
   readonly listAllSubscriptions: (filters: ListAllSubscriptionsFilters) => Promise<readonly SubscriptionRow[]>;
@@ -158,10 +160,12 @@ export interface MountRefGrantsContext {
   readonly listGrantPackagesForOwner: (query: {
     limit: number;
     cursor: string | null;
+    subjectId: string;
   }) => Promise<GrantPackageListPage>;
   readonly nowIso: () => string;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
+  readonly requireReadAuthority: MiddlewareHandler;
   readonly revokeGrantPackage: (id: string, opts: { request_id?: string }) => Promise<GrantPackageRevokeResult>;
 }
 
@@ -200,9 +204,9 @@ function parseGrantPackageListQuery(query: Readonly<Record<string, unknown>>): {
 
 // GET /_ref/grant-packages
 export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsContext): void {
-  app.get("/_ref/grant-packages", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/grant-packages", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      const page = await ctx.listGrantPackagesForOwner(parseGrantPackageListQuery(req.query));
+      const page = await ctx.listGrantPackagesForOwner({ ...parseGrantPackageListQuery(req.query), subjectId: ownDataOwner(req) });
       res.json({
         data: page.data.map((pkg) => ({
           approved_at: pkg.approved_at,
@@ -233,9 +237,9 @@ export function mountRefGrantPackagesList(app: AppLike, ctx: MountRefGrantsConte
 // presence/count without paging the full list. Registered before the
 // `/:id` route so "count" is never captured as a package id.
 export function mountRefGrantPackagesCount(app: AppLike, ctx: MountRefGrantsContext): void {
-  app.get("/_ref/grant-packages/count", ctx.requireOwnerSession, async (_req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/grant-packages/count", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      const count = await ctx.countGrantPackagesForOwner();
+      const count = await ctx.countGrantPackagesForOwner(ownDataOwner(req));
       res.json({ count, object: "grant_package_count" });
     } catch (err) {
       ctx.handleError(res, err);
@@ -245,11 +249,11 @@ export function mountRefGrantPackagesCount(app: AppLike, ctx: MountRefGrantsCont
 
 // GET /_ref/grant-packages/:id
 export function mountRefGrantPackagesGet(app: AppLike, ctx: MountRefGrantsContext): void {
-  app.get("/_ref/grant-packages/:id", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/grant-packages/:id", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const id = req.params.id ?? "";
-      const pkg = await ctx.getGrantPackageForOwner(id);
+      const pkg = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
       if (!pkg) {
         ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
         return;
@@ -303,11 +307,12 @@ export function mountRefGrantPackagesCumulative(app: AppLike, ctx: MountRefGrant
   app.get(
     "/_ref/grant-packages/:id/cumulative",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const id = req.params.id ?? "";
-        const view = await ctx.getCumulativeClientAccessForPackage(id);
+        const view = await ctx.getCumulativeClientAccessForPackage(id, ownDataOwner(req));
         if (!view) {
           ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
           return;
@@ -353,11 +358,12 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
   app.post(
     "/_ref/grant-packages/:id/revoke",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const id = req.params.id ?? "";
-        const pkg = await ctx.getGrantPackageForOwner(id);
+        const pkg = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
         if (!pkg) {
           ctx.pdppError(res, 404, "not_found", `grant package not found: ${id}`);
           return;
@@ -375,7 +381,7 @@ export function mountRefGrantPackagesRevoke(app: AppLike, ctx: MountRefGrantsCon
         const xRequestId = req.headers["x-request-id"];
         const revokeOpts: { request_id?: string } = typeof xRequestId === "string" ? { request_id: xRequestId } : {};
         const result = await ctx.revokeGrantPackage(id, revokeOpts);
-        const after = await ctx.getGrantPackageForOwner(id);
+        const after = await ctx.getGrantPackageForOwner(id, ownDataOwner(req));
         const body = {
           not_revoked_child_count: result.not_revoked_child_grants.length,
           not_revoked_child_grants: result.not_revoked_child_grants,
@@ -406,6 +412,7 @@ export function mountRefEventSubscriptionsList(app: AppLike, ctx: MountRefGrants
     "/_ref/event-subscriptions",
     { contract: "refListEventSubscriptions" } as RouteArg<RouteHandler>,
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefClientEventSubscriptionsList(
@@ -415,8 +422,8 @@ export function mountRefEventSubscriptionsList(app: AppLike, ctx: MountRefGrants
             status: typeof req.query.status === "string" ? req.query.status : null,
           },
           {
-            getSubscriptionSummary: ctx.getSubscriptionSummary,
-            listAllSubscriptions: ctx.listAllSubscriptions,
+            getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
+            listAllSubscriptions: (filters) => ctx.listAllSubscriptions({ ...filters, subjectId: ownDataOwner(req) }),
           }
         );
         res.json(envelope);
@@ -433,10 +440,11 @@ export function mountRefEventSubscriptionsGet(app: AppLike, ctx: MountRefGrantsC
     "/_ref/event-subscriptions/:subscription_id",
     { contract: "refGetEventSubscription" } as RouteArg<RouteHandler>,
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const detail = await executeRefClientEventSubscriptionsGet(subscriptionIdFromParams(req.params), {
-          getSubscriptionSummary: ctx.getSubscriptionSummary,
+          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
           listAttemptsForSubscription: ctx.listAttemptsForSubscription,
         });
         res.json(detail);
@@ -457,16 +465,21 @@ export function mountRefEventSubscriptionsDisable(app: AppLike, ctx: MountRefGra
     "/_ref/event-subscriptions/:subscription_id/disable",
     { contract: "refDisableEventSubscription" } as RouteArg<RouteHandler>,
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const body = req.body as Record<string, unknown> | null | undefined;
         const reason = body && typeof body === "object" && typeof body.reason === "string" ? body.reason : null;
+        const subscriptionId = subscriptionIdFromParams(req.params);
+        if (!(await ctx.getSubscriptionSummary(subscriptionId, ownDataOwner(req)))) {
+          throw new RefClientEventSubscriptionsDisableNotFoundError(subscriptionId);
+        }
         const out = await executeRefClientEventSubscriptionsDisable(
-          { reason, subscriptionId: subscriptionIdFromParams(req.params) },
+          { reason, subscriptionId },
           { nowIso: ctx.nowIso, store: ctx.getClientEventSubscriptionStore() }
         );
         const detail = await executeRefClientEventSubscriptionsGet(out.subscriptionId, {
-          getSubscriptionSummary: ctx.getSubscriptionSummary,
+          getSubscriptionSummary: (id) => ctx.getSubscriptionSummary(id, ownDataOwner(req)),
           listAttemptsForSubscription: ctx.listAttemptsForSubscription,
         });
         res.json(detail);

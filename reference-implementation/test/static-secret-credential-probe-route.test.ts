@@ -15,6 +15,7 @@
 
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage } from "../lib/spine.ts";
@@ -372,7 +373,7 @@ function captureAuditEvents(resp: Response) {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "capture response should carry a trace id");
   assert.ok(traceId);
-  return listSpineEventsPage("trace", traceId, { limit: 20 }).events.filter(
+  return listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
     (e) => e.event_type === "owner.connection.static_secret_credential.capture"
   );
 }
@@ -1161,8 +1162,11 @@ async function captureOnPausedArchiveWithBothHooks(
   };
   let stored: Record<string, unknown> | null = null;
   let handler: ((req: unknown, res: unknown) => Promise<unknown>) | null = null;
+  const authorityGate = () => undefined;
   const app = {
-    post(_path: string, ...args: unknown[]) {
+    post(path: string, ...args: unknown[]) {
+      assert.equal(path, "/_ref/connections/:connectorInstanceId/static-secret-credential");
+      assert.equal(args.at(1), authorityGate);
       handler = args.at(-1) as typeof handler;
       return app;
     },
@@ -1203,7 +1207,6 @@ async function captureOnPausedArchiveWithBothHooks(
     createTraceContext: () => ({ scenario_id: null, trace_id: "trace_fake" }),
     emitSpineEvent: async () => undefined,
     ensureRequestId: () => "req_fake",
-    getOwnerSubjectId: () => OWNER_SUBJECT_ID,
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
@@ -1213,7 +1216,12 @@ async function captureOnPausedArchiveWithBothHooks(
       code: string
     ) => errorRes.status(status).json({ error: { code } }),
     requireOwnerSession: () => undefined,
-    resolveOwnerConnectorNamespace: async () => ({ connectorId, connectorInstanceId: connectionId }),
+    requireReadAuthority: authorityGate,
+    resolveOwnerConnectorNamespace: (_req: unknown, _connector: unknown, namespace: { connectorInstanceId: string; ownerSubjectId: string }) => {
+      assert.equal(namespace.connectorInstanceId, connectionId);
+      assert.equal(namespace.ownerSubjectId, OWNER_SUBJECT_ID);
+      return Promise.resolve({ connectorId, connectorInstanceId: connectionId });
+    },
     resolveRegisteredConnectorManifest: async () => syntheticNoProbeStaticSecretManifest(),
     // Same shape as server/index.ts: resume the row, then `controller.runNow`.
     resumeHistoricalArchiveConnectionAndRunFirstSync: options.omitArchiveResumeHook
@@ -1244,7 +1252,8 @@ async function captureOnPausedArchiveWithBothHooks(
     {
       body: { credential_kind: "personal_access_token", secret: GOOD_SECRET },
       ownerSession: { sub: OWNER_SUBJECT_ID },
-      params: { connectorInstanceId: connectionId },
+      params: { connectorInstanceId: connectionId.replace("c", "%63") },
+      readAuthority: await mintReadAuthority("person_session", OWNER_SUBJECT_ID),
     },
     res
   );

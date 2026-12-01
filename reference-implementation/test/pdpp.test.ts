@@ -29,6 +29,13 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { introspectionHeaders } from "./helpers/introspection.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
+const TEST_OWNER = "u1";
+const NATIVE_TEST_OWNER = "employee_1";
+
+function startFixtureServer(opts: Parameters<typeof startServer>[0]) {
+  return startServer({ ownerAuthSubjectId: TEST_OWNER, ...opts });
+}
+
 // Real ingest resolves the acting owner subject from the request's bearer
 // token (`getOwnerTokenSubjectId` in server/index.ts), independent of
 // `runConnector`'s own `ownerSubjectId` option (always null in this suite).
@@ -37,7 +44,7 @@ import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-cre
 // the real store — mirrors the exact production wiring in server/index.ts's
 // `createController({ admitRunConnection: ... })`.
 function fakeAdmitRunConnection(
-  ownerSubjectIdDefault = "u1"
+  ownerSubjectIdDefault = TEST_OWNER
 ): (input: {
   connectorId: string;
   connectorInstanceId: string | null;
@@ -527,7 +534,7 @@ interface GrantRequestParams {
   streams: unknown;
 }
 
-const DEFAULT_GRANT_FIXTURE_OWNER_SUBJECTS = ["u1", "owner_local", "employee_1"] as const;
+const DEFAULT_GRANT_FIXTURE_OWNER_SUBJECTS = [TEST_OWNER, "owner_local", NATIVE_TEST_OWNER] as const;
 
 function sourceIdForConnectorId(connectorId: string | undefined): string | undefined {
   if (connectorId === undefined || connectorId.includes("://")) {
@@ -1125,7 +1132,7 @@ async function postMcpJson(rsUrl: string, token: string, message: JsonRecord) {
 }
 
 async function withHarness(fn: (harness: Harness) => Promise<void>): Promise<void> {
-  const server = await startServer({
+  const server = await startFixtureServer({
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -1158,10 +1165,11 @@ async function withNativeHarness(fn: (harness: NativeHarness) => Promise<void>):
   const nativeManifest: NativeManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
   );
-  const server = await startServer({
+  const server = await startFixtureServer({
     asPort: 0,
     dbPath: ":memory:",
     nativeManifest,
+    ownerAuthSubjectId: NATIVE_TEST_OWNER,
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
@@ -1535,7 +1543,7 @@ async function seedNorthstar(nativeManifest: NativeManifest): Promise<void> {
   const storageTarget = {
     connector_id: nativeManifest.storage_binding.connector_id,
     connector_instance_id: makeDefaultAccountConnectorInstanceId(
-      "employee_1",
+      NATIVE_TEST_OWNER,
       canonicalConnectorKey(nativeManifest.storage_binding.connector_id) ?? nativeManifest.storage_binding.connector_id
     ),
   };
@@ -1601,7 +1609,7 @@ test("PDPP reference implementation integration", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
     );
 
-    let server = await startServer({
+    let server = await startFixtureServer({
       asPort: 0,
       dbPath,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -1617,7 +1625,7 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
       });
-      await seedDefaultGrantInstance(spotifyManifest.connector_id, "u1", "Spotify");
+      await seedDefaultGrantInstance(spotifyManifest.connector_id, TEST_OWNER, "Spotify");
 
       const { body: initiate } = await startGrantRequest(asUrl, {
         access_mode: "continuous",
@@ -1631,7 +1639,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.ok(initiate.request_uri);
 
       await closeServer(server);
-      server = await startServer({
+      server = await startFixtureServer({
         asPort: server.asPort,
         dbPath,
         preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -1643,7 +1651,7 @@ test("PDPP reference implementation integration", async (t) => {
       const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
       assert.equal(consentResp.status, 200);
 
-      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
+      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.ok(approved.grant_id);
       assert.ok(approved.token);
@@ -1663,7 +1671,7 @@ test("PDPP reference implementation integration", async (t) => {
     const spotifyManifest = JSON.parse(
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
     );
-    const server = await startServer({
+    const server = await startFixtureServer({
       asPort: 0,
       dbPath,
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -1679,7 +1687,7 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      await seedDefaultGrantInstance(spotifyManifest.connector_id, "u1", "Spotify");
+      await seedDefaultGrantInstance(spotifyManifest.connector_id, TEST_OWNER, "Spotify");
 
       const { body: initiate } = await startGrantRequest(asUrl, {
         access_mode: "continuous",
@@ -1692,10 +1700,11 @@ test("PDPP reference implementation integration", async (t) => {
 
       const deviceCode = parsePendingConsentRequestUri(initiate.request_uri);
       const reviewResp = await fetch(`${asUrl}/consent/review`, {
-        body: JSON.stringify({ request_uri: initiate.request_uri, subject_id: "u1" }),
+        body: JSON.stringify({ request_uri: initiate.request_uri, subject_id: TEST_OWNER }),
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
       });
+      assert.equal(reviewResp.status, 200);
       const reviewBody = requireJsonRecord(await reviewResp.json(), "consent review response");
       requireJsonRecord(reviewBody.approval_review, "consent review response.approval_review");
       const reviewRevision = requireString(
@@ -1718,7 +1727,7 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
       });
-      assert.equal(approveResp.status, 409);
+      assert.equal(approveResp.status, 404);
     } finally {
       await closeServer(server);
       cleanup();
@@ -1764,7 +1773,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.match(consentHtml, REGEXP_2);
       assert.match(consentHtml, REGEXP_3);
 
-      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
+      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.equal(approved.grant.client.client_id, "longview");
       assert.equal(approved.grant.client.client_display, null);
@@ -1803,7 +1812,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill persisted grant bindings with unsupported fields are rejected on introspection and revocation",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -1862,7 +1871,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("same-origin CIMD client_id resolves local metadata document and issues a scoped token", async () => {
     const publicOrigin = "https://pdpp.example.test";
-    const server = await startServer({
+    const server = await startFixtureServer({
       asPort: 0,
       asPublicUrl: publicOrigin,
       dbPath: ":memory:",
@@ -1884,8 +1893,8 @@ test("PDPP reference implementation integration", async (t) => {
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
-      await seedDefaultGrantInstance(spotifyManifest.connector_id, "u1", "Spotify");
-      await seedSpotify(rsUrl, spotifyManifest, await issueOwnerToken(asUrl, "u1"));
+      await seedDefaultGrantInstance(spotifyManifest.connector_id, TEST_OWNER, "Spotify");
+      await seedSpotify(rsUrl, spotifyManifest, await issueOwnerToken(asUrl, TEST_OWNER));
 
       const documentId = await createCimdDocument({
         clientName: "Codex",
@@ -1910,7 +1919,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.match(consentHtml, REGEXP_9);
       assert.doesNotMatch(consentHtml, REGEXP_10);
 
-      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
+      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.equal(approved.grant.client.client_id, clientId);
       assert.equal(approved.grant.client.client_display, null);
@@ -1989,7 +1998,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill malformed grant revocation preserves connector source when only storage binding drifts",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -2588,7 +2597,7 @@ test("PDPP reference implementation integration", async (t) => {
       });
       assert.equal(initiateResp.status, 201);
       const initiate = parseParSuccessResponse(await initiateResp.json());
-      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
+      const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
       assert.equal(approved.grant.client.client_id, registration.body.client_id);
       assert.equal(approved.grant.client.client_display, null);
@@ -2663,7 +2672,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.match(consentHtml, REGEXP_29);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
-        const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
+        const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, TEST_OWNER);
 
         assert.equal(approved.grant.client.client_display, null);
         assert.equal(approved.grant.client.registration_mode, undefined);
@@ -2714,7 +2723,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.match(consentHtml, REGEXP_31);
         assert.doesNotMatch(consentHtml, REGEXP_32);
 
-        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 200);
         assert.equal(approveResp.body.grant.client.client_display, null);
         assert.equal(approveResp.body.grant.client.registration_mode, undefined);
@@ -2761,7 +2770,7 @@ test("PDPP reference implementation integration", async (t) => {
           new RegExp(`<dt>Connector</dt><dd>${SPOTIFY_SOURCE_ID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</dd>`)
         );
 
-        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 200);
         assert.equal(approveResp.headers["request-id"], stagedRequestId);
         assert.equal(approveResp.headers["pdpp-reference-trace-id"], stagedTraceId);
@@ -2844,7 +2853,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.notEqual(consentResp.headers["request-id"], stagedRequestId);
         assert.equal(consentResp.headers["pdpp-reference-trace-id"], undefined);
 
-        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 400);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: Runtime guard protects an untyped external/test boundary.
         assert.equal(approveResp.body.error?.code, "invalid_request");
@@ -2922,7 +2931,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.body.error.code, "invalid_request");
         assert.match(consentResp.body.error.message, REGEXP_34);
 
-        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 400);
         assert.equal(approveResp.body.error.code, "invalid_request");
         assert.match(approveResp.body.error.message, REGEXP_35);
@@ -2967,7 +2976,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.body.error.code, "invalid_request");
         assert.match(consentResp.body.error.message, REGEXP_36);
 
-        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 400);
         assert.equal(approveResp.body.error.code, "invalid_request");
         assert.match(approveResp.body.error.message, REGEXP_37);
@@ -3003,7 +3012,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(initiate.status, 201);
 
         const reviewResp = await fetch(`${asUrl}/consent/review`, {
-          body: JSON.stringify({ request_uri: initiate.body.request_uri, subject_id: "u1" }),
+          body: JSON.stringify({ request_uri: initiate.body.request_uri, subject_id: TEST_OWNER }),
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           method: "POST",
         });
@@ -3130,7 +3139,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.body.error.code, "invalid_client");
         assert.match(consentResp.body.error.message, REGEXP_42);
 
-        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "u1");
+        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, TEST_OWNER);
         assert.equal(approveResp.status, 400);
         assert.equal(approveResp.body.error.code, "invalid_client");
         assert.match(approveResp.body.error.message, REGEXP_43);
@@ -3609,7 +3618,7 @@ test("PDPP reference implementation integration", async (t) => {
   });
 
   await t.test("request staging rejects time_range on streams without consent_time_field support", async () => {
-    const server = await startServer({
+    const server = await startFixtureServer({
       asPort: 0,
       dbPath: ":memory:",
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -3687,7 +3696,7 @@ test("PDPP reference implementation integration", async (t) => {
   });
 
   await t.test("connector registry rejects provider-native manifests on the polyfill connector surface", async () => {
-    const server = await startServer({
+    const server = await startFixtureServer({
       asPort: 0,
       dbPath: ":memory:",
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -3734,7 +3743,7 @@ test("PDPP reference implementation integration", async (t) => {
   await t.test(
     "connector registry rejects manifests whose primary keys or views reference unknown schema fields",
     async () => {
-      const server = await startServer({
+      const server = await startFixtureServer({
         asPort: 0,
         dbPath: ":memory:",
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -3815,7 +3824,7 @@ test("PDPP reference implementation integration", async (t) => {
   );
 
   await t.test("connector registry rejects connector manifests that include native-only storage_binding", async () => {
-    const server = await startServer({
+    const server = await startFixtureServer({
       asPort: 0,
       dbPath: ":memory:",
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -3926,7 +3935,7 @@ test("PDPP reference implementation integration", async (t) => {
   await t.test(
     "consent display and approval reject malformed persisted requests with unsupported time_range",
     async () => {
-      const server = await startServer({
+      const server = await startFixtureServer({
         asPort: 0,
         dbPath: ":memory:",
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -4195,7 +4204,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.status, 200);
         assert.match(await consentResp.text(), REGEXP_29);
 
-        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "employee_1");
+        const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, NATIVE_TEST_OWNER);
         assert.equal(approveResp.status, 200);
         assert.equal(approveResp.body.grant.source.kind, "provider_native");
         assert.equal(approveResp.body.grant.source.id, nativeManifest.provider_id);
@@ -4279,7 +4288,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("polyfill reference traces expose public source descriptors without storage_connector_id", async () => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -4331,7 +4340,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(legacyConsentResp.status, 404);
 
       const legacyApproveResp = await fetch(`${asUrl}/consent/legacy-device-code/approve`, {
-        body: JSON.stringify({ subject_id: "u1" }),
+        body: JSON.stringify({ subject_id: TEST_OWNER }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
       });
@@ -4347,7 +4356,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native provider hides connector registry and collection-profile routes", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "employee_1");
+      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
 
       const connectorsResp = await fetch(`${asUrl}/connectors`, {
         body: JSON.stringify(nativeManifest),
@@ -4406,7 +4415,7 @@ test("PDPP reference implementation integration", async (t) => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_display: { name: "Longview" },
         client_id: "longview",
@@ -4681,7 +4690,7 @@ test("PDPP reference implementation integration", async (t) => {
       await withNativeHarness(async ({ asUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
 
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -4735,7 +4744,7 @@ test("PDPP reference implementation integration", async (t) => {
       await withNativeHarness(async ({ asUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
 
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -4787,7 +4796,7 @@ test("PDPP reference implementation integration", async (t) => {
     const nativeManifest = JSON.parse(
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
-    let server = await startServer({
+    let server = await startFixtureServer({
       asPort: 0,
       dbPath,
       nativeManifest,
@@ -4802,7 +4811,7 @@ test("PDPP reference implementation integration", async (t) => {
     try {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -4820,7 +4829,7 @@ test("PDPP reference implementation integration", async (t) => {
         .run(JSON.stringify({ connector_id: "missing_native_storage_connector" }), approved.grant.grant_id);
 
       await closeServer(server);
-      server = await startServer({
+      server = await startFixtureServer({
         asPort: server.asPort,
         dbPath,
         nativeManifest,
@@ -4870,7 +4879,7 @@ test("PDPP reference implementation integration", async (t) => {
     const nativeManifest = JSON.parse(
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
-    let server = await startServer({
+    let server = await startFixtureServer({
       asPort: 0,
       dbPath,
       nativeManifest,
@@ -4885,7 +4894,7 @@ test("PDPP reference implementation integration", async (t) => {
     try {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -4903,7 +4912,7 @@ test("PDPP reference implementation integration", async (t) => {
         .run(approved.grant.grant_id);
 
       await closeServer(server);
-      server = await startServer({
+      server = await startFixtureServer({
         asPort: server.asPort,
         dbPath,
         nativeManifest,
@@ -4952,7 +4961,7 @@ test("PDPP reference implementation integration", async (t) => {
       const spotifyManifest = JSON.parse(
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
-      let server = await startServer({
+      let server = await startFixtureServer({
         asPort: 0,
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -4971,7 +4980,7 @@ test("PDPP reference implementation integration", async (t) => {
         });
         assert.equal(registerResp.status, 201);
 
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
         const ownerRecordListResp = await fetchJson(
           `${rsUrl}/v1/streams/top_artists/records?connector_id=${encodeURIComponent(spotifyManifest.connector_id)}&limit=1`,
@@ -4980,7 +4989,7 @@ test("PDPP reference implementation integration", async (t) => {
         const [visibleRecord] = ownerRecordListResp.body.data;
         assert.ok(visibleRecord, "expected an owner-visible top_artists record before corrupting the grant binding");
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/concert_recommendation",
@@ -5010,7 +5019,7 @@ test("PDPP reference implementation integration", async (t) => {
           );
 
         await closeServer(server);
-        server = await startServer({
+        server = await startFixtureServer({
           asPort: server.asPort,
           dbPath,
           dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -5110,7 +5119,7 @@ test("PDPP reference implementation integration", async (t) => {
       const nativeManifest = JSON.parse(
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
-      let server = await startServer({
+      let server = await startFixtureServer({
         asPort: 0,
         dbPath,
         nativeManifest,
@@ -5124,7 +5133,7 @@ test("PDPP reference implementation integration", async (t) => {
       try {
         await seedNorthstar(nativeManifest);
 
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -5151,7 +5160,7 @@ test("PDPP reference implementation integration", async (t) => {
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
 
         await closeServer(server);
-        server = await startServer({
+        server = await startFixtureServer({
           asPort: server.asPort,
           dbPath,
           nativeManifest,
@@ -5206,7 +5215,8 @@ test("PDPP reference implementation integration", async (t) => {
       const spotifyManifest = JSON.parse(
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
-      let server = await startServer({
+      let server = await startFixtureServer({
+        ownerAuthSubjectId: "owner_local",
         asPort: 0,
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -5253,7 +5263,8 @@ test("PDPP reference implementation integration", async (t) => {
           .run(JSON.stringify(malformedGrant), approved.grant.grant_id);
 
         await closeServer(server);
-        server = await startServer({
+        server = await startFixtureServer({
+          ownerAuthSubjectId: "owner_local",
           asPort: server.asPort,
           dbPath,
           dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -5315,7 +5326,8 @@ test("PDPP reference implementation integration", async (t) => {
       const spotifyManifest = JSON.parse(
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
-      const server = await startServer({
+      const server = await startFixtureServer({
+        ownerAuthSubjectId: "owner_local",
         asPort: 0,
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -5407,7 +5419,8 @@ test("PDPP reference implementation integration", async (t) => {
       const spotifyManifest = JSON.parse(
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
       );
-      const server = await startServer({
+      const server = await startFixtureServer({
+        ownerAuthSubjectId: "owner_local",
         asPort: 0,
         dbPath,
         dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -5498,7 +5511,7 @@ test("PDPP reference implementation integration", async (t) => {
     "native client introspection and reads reject persisted grants with stream contracts that no longer resolve against the manifest",
     async () => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -5564,7 +5577,7 @@ test("PDPP reference implementation integration", async (t) => {
     "native client introspection and reads reject persisted grants whose manifest_version no longer matches the current manifest",
     async () => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -5731,7 +5744,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(consentResp.body.error.code, "invalid_request");
       assert.match(consentResp.body.error.message, REGEXP_108);
 
-      const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "employee_1");
+      const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, NATIVE_TEST_OWNER);
       assert.equal(approveResp.status, 400);
       assert.equal(approveResp.body.error.code, "invalid_request");
       assert.match(approveResp.body.error.message, REGEXP_109);
@@ -5786,7 +5799,7 @@ test("PDPP reference implementation integration", async (t) => {
         assert.equal(consentResp.body.error.code, "invalid_request");
         assert.match(consentResp.body.error.message, REGEXP_110);
 
-        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, "employee_1");
+        const approveResp = await approveGrantRejection(asUrl, initiate.body.request_uri, NATIVE_TEST_OWNER);
         assert.equal(approveResp.status, 400);
         assert.equal(approveResp.body.error.code, "invalid_request");
         assert.match(approveResp.body.error.message, REGEXP_111);
@@ -5851,7 +5864,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native provider owner queries do not require public connector_id", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "employee_1");
+      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
       await seedNorthstar(nativeManifest);
 
       const streamsResp = await fetch(`${rsUrl}/v1/streams`, {
@@ -6005,7 +6018,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("polyfill owner reads fail connector-first when the requested connector is unknown", async () => {
     await withHarness(async ({ asUrl, rsUrl }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       const missingConnectorId = "missing_spotify_connector";
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams?connector_id=${encodeURIComponent(missingConnectorId)}`, {
@@ -6027,7 +6040,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.ok(queryReceivedEvent, "owner trace should include query.received for broken polyfill owner reads");
       assert.equal(queryReceivedEvent.data.query_shape, "stream_list");
       assert.equal(queryReceivedEvent.actor_type, "subject");
-      assert.equal(queryReceivedEvent.subject_id, "u1");
+      assert.equal(queryReceivedEvent.subject_id, TEST_OWNER);
       assert.equal(queryReceivedEvent.data.source?.kind, "connector");
       assert.equal(queryReceivedEvent.data.source?.id, missingConnectorId);
 
@@ -6053,7 +6066,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner reads reject duplicate connector_id query params instead of normalizing them into owner scope",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6103,7 +6116,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner stream metadata rejects duplicate connector_id query params and preserves null-source trace artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6149,7 +6162,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner record-list rejects duplicate connector_id query params and preserves null-source trace artifacts",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -6201,7 +6214,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner reads reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerRecordListResp = await fetchJson(
@@ -6306,7 +6319,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill state routes reject unknown connectors and manifest-unknown streams instead of creating orphaned state",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const missingConnectorId = "missing_spotify_connector";
 
         const unknownGetResp = await fetchJson(`${rsUrl}/v1/state/${encodeURIComponent(missingConnectorId)}`, {
@@ -6391,7 +6404,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill state routes reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
         getDb()
           .prepare(`
@@ -6453,7 +6466,7 @@ test("PDPP reference implementation integration", async (t) => {
           readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/github.json"), "utf8")
         );
         const githubConnectorKey = canonicalConnectorKey(githubManifest.connector_id) ?? githubManifest.connector_id;
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
         await fetchJson(`${asUrl}/connectors`, {
           body: JSON.stringify(githubManifest),
@@ -6461,7 +6474,7 @@ test("PDPP reference implementation integration", async (t) => {
           method: "POST",
         });
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6542,9 +6555,9 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state rejects malformed persisted grant bindings as invalid grants", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6624,9 +6637,9 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state stays limited to the grant stream set", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6640,7 +6653,7 @@ test("PDPP reference implementation integration", async (t) => {
       // looks up grant_connector_state rows under the canonical key. Seed both
       // the connector_id column and the instance-id derivation with the
       // canonical key (Decision 1) so the read correlates.
-      const grantConnectorInstanceId = makeDefaultAccountConnectorInstanceId("u1", SPOTIFY_CONNECTOR_KEY);
+      const grantConnectorInstanceId = makeDefaultAccountConnectorInstanceId(TEST_OWNER, SPOTIFY_CONNECTOR_KEY);
       const insertGrantState = getDb().prepare(`
         INSERT INTO grant_connector_state(grant_id, connector_id, connector_instance_id, stream, state_json, updated_at)
         VALUES(?, ?, ?, ?, ?, ?)
@@ -6802,9 +6815,9 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state admits a URL-shaped connector path against a canonically-keyed grant binding",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6876,9 +6889,9 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("grant-scoped polyfill state rejects grants missing a valid stream list as invalid grants", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6927,9 +6940,9 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state rejects persisted grants whose stream contract no longer resolves against the manifest",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -6979,9 +6992,9 @@ test("PDPP reference implementation integration", async (t) => {
     "grant-scoped polyfill state rejects single_use grants because the runtime keeps state null for them",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7039,7 +7052,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner delete routes reject unknown connectors and manifest-unknown streams instead of silently succeeding",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const missingConnectorId = "missing_spotify_connector";
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
@@ -7154,7 +7167,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("polyfill owner ingest and delete routes emit correlated mutation artifacts on success", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const ingestResp = await fetch(
@@ -7249,7 +7262,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner ingest rejects duplicate connector_id query params instead of normalizing them into mutation scope",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const duplicateQuery = new URLSearchParams();
         duplicateQuery.append("connector_id", spotifyManifest.connector_id);
         duplicateQuery.append("connector_id", "unexpected_second_value");
@@ -7309,7 +7322,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner ingest rejects malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         getDb()
@@ -7387,7 +7400,7 @@ test("PDPP reference implementation integration", async (t) => {
     "polyfill owner delete routes reject malformed persisted connector manifests instead of drifting into generic failures",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const beforeRecordsResp = await fetch(
@@ -7481,10 +7494,10 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream lists respect grant resource restrictions when reporting counts and last_updated",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7552,11 +7565,11 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream lists respect grant time_range restrictions when reporting counts and last_updated",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const since = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7620,10 +7633,10 @@ test("PDPP reference implementation integration", async (t) => {
     "client stream metadata rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7682,10 +7695,10 @@ test("PDPP reference implementation integration", async (t) => {
     "client record-list rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7741,7 +7754,7 @@ test("PDPP reference implementation integration", async (t) => {
     "client record-detail rejects streams outside the grant and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerListResp = await fetchJson(
@@ -7751,7 +7764,7 @@ test("PDPP reference implementation integration", async (t) => {
         const [hiddenRecord] = ownerListResp.body.data;
         assert.ok(hiddenRecord, "expected an owner-visible saved_tracks record outside the client grant");
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7810,10 +7823,10 @@ test("PDPP reference implementation integration", async (t) => {
     "client record detail hides records outside grant resources and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7877,11 +7890,11 @@ test("PDPP reference implementation integration", async (t) => {
     "client record detail hides records outside grant time_range and preserves the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const since = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -7976,7 +7989,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("resource-limited client pagination reports has_more only for additional visible records", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       const ownerRecordsResp = await fetch(
@@ -7991,7 +8004,7 @@ test("PDPP reference implementation integration", async (t) => {
       const mostRecentVisible = ownerRecords[0];
       assert.ok(mostRecentVisible, "expected at least one owner-visible record to scope the grant");
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "single_use",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8050,10 +8063,10 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("client stream metadata preserves source fields and marks grant usability", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "single_use",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8094,10 +8107,10 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants project record-list and record-detail disclosures to the granted field subset",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8157,10 +8170,10 @@ test("PDPP reference implementation integration", async (t) => {
     "client grants reject exact filters before current metadata and preserve the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8238,10 +8251,10 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("client grants reject query-time views without interpreting current manifest definitions", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "single_use",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8313,10 +8326,10 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants project changes_since disclosures to the granted field subset",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8425,10 +8438,10 @@ test("PDPP reference implementation integration", async (t) => {
     "field-limited client grants reject changes_since filter fields outside the grant and preserve the rejection in the timeline",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8502,7 +8515,7 @@ test("PDPP reference implementation integration", async (t) => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -8553,7 +8566,7 @@ test("PDPP reference implementation integration", async (t) => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -8577,7 +8590,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("native owner query rejections stay correlated on owner traces", async () => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "employee_1");
+      const ownerToken = await issueOwnerToken(asUrl, NATIVE_TEST_OWNER);
       await seedNorthstar(nativeManifest);
 
       const rejectedResp = await fetch(`${rsUrl}/v1/streams/not_a_stream`, {
@@ -8614,10 +8627,10 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("changes_since hides unauthorized-only changes and returns tombstones", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8769,7 +8782,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("owner sparse record-list reads always include schema-required fields", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
       // spec-core §8 `fields`: "Schema-required fields are always included."
       // top_artists requires [id, name].
@@ -8807,7 +8820,7 @@ test("PDPP reference implementation integration", async (t) => {
       }
 
       // A client sparse read stays inside the request and the frozen grant.
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8837,9 +8850,9 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("record-list rejects malformed limit values with 400 invalid_request", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8907,7 +8920,7 @@ test("PDPP reference implementation integration", async (t) => {
     "resource-limited changes_since pagination reports has_more only for additional visible changes",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
         const ownerRecordsResp = await fetch(
@@ -8921,7 +8934,7 @@ test("PDPP reference implementation integration", async (t) => {
         const visibleRecord = ownerRecords.at(-1);
         assert.ok(visibleRecord, "expected at least one owner-visible record to scope the changes_since grant");
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "single_use",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -8991,10 +9004,10 @@ test("PDPP reference implementation integration", async (t) => {
     "changes_since still returns a record when an authorized change is followed by an unauthorized change before sync",
     async () => {
       await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9078,10 +9091,10 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("single_use grants issue one token but allow reuse of that token until expiry", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "single_use",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9115,12 +9128,12 @@ test("PDPP reference implementation integration", async (t) => {
     // Any subsequent call to issueToken with the same grant_id MUST throw
     // with code 'grant_consumed'; the grant cannot be re-exchanged.
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
       // Step 1: issue the single_use grant. First token issuance happens
       // inside approveGrant (POST /consent/approve) and marks it consumed.
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "single_use",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9186,10 +9199,10 @@ test("PDPP reference implementation integration", async (t) => {
     // B1 control: a continuous grant must NOT be consumed after first token
     // issuance — repeated issuances must succeed until the grant is explicitly revoked.
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9207,7 +9220,7 @@ test("PDPP reference implementation integration", async (t) => {
       assert.equal(grantRow.consumed, 0, "continuous grant is not consumed after first token issuance");
 
       // A second token issuance must succeed for a continuous grant.
-      const secondToken = await issueToken(approved.grant.grant_id, "u1", "concert_recommendation_app", null, {
+      const secondToken = await issueToken(approved.grant.grant_id, TEST_OWNER, "concert_recommendation_app", null, {
         source: "test_second_issuance",
       });
       assert.ok(secondToken, "second token issuance on a continuous grant succeeds");
@@ -9274,8 +9287,8 @@ test("PDPP reference implementation integration", async (t) => {
           method: "POST",
         });
         assert.equal(registerResp.status, 201);
-        await seedDefaultGrantInstance(cursorManifest.connector_id, "u1", "Cursor expiry fixture");
-        const ownerToken = await issueOwnerToken(asUrl, "u1");
+        await seedDefaultGrantInstance(cursorManifest.connector_id, TEST_OWNER, "Cursor expiry fixture");
+        const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
         const initial = await fetch(
           `${rsUrl}/v1/ingest/events?connector_id=${encodeURIComponent(cursorManifest.connector_id)}`,
           {
@@ -9293,7 +9306,7 @@ test("PDPP reference implementation integration", async (t) => {
         );
         assert.equal(initial.status, 200);
 
-        const approved = await approveGrant(asUrl, "u1", {
+        const approved = await approveGrant(asUrl, TEST_OWNER, {
           access_mode: "continuous",
           client_id: "concert_recommendation_app",
           purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9349,10 +9362,10 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("revoked grants fail with grant_revoked", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
       await seedSpotify(rsUrl, spotifyManifest, ownerToken);
 
-      const approved = await approveGrant(asUrl, "u1", {
+      const approved = await approveGrant(asUrl, TEST_OWNER, {
         access_mode: "continuous",
         client_id: "concert_recommendation_app",
         purpose_code: "https://pdpp.dev/purpose/personalization",
@@ -9386,7 +9399,7 @@ test("PDPP reference implementation integration", async (t) => {
     await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
       await seedNorthstar(nativeManifest);
 
-      const approved = await approveGrant(asUrl, "employee_1", {
+      const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
         access_mode: "continuous",
         client_id: "longview",
         purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -9421,7 +9434,7 @@ test("PDPP reference implementation integration", async (t) => {
     async () => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -9517,7 +9530,7 @@ test("PDPP reference implementation integration", async (t) => {
           },
         ]) {
           // biome-ignore lint/performance/noAwaitInLoops: Sequential test setup and assertion order is intentional.
-          const approved = await approveGrant(asUrl, "employee_1", {
+          const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
             access_mode: "continuous",
             client_id: "longview",
             purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -9572,7 +9585,7 @@ test("PDPP reference implementation integration", async (t) => {
       await withNativeHarness(async ({ asUrl, rsUrl, nativeManifest }) => {
         await seedNorthstar(nativeManifest);
 
-        const approved = await approveGrant(asUrl, "employee_1", {
+        const approved = await approveGrant(asUrl, NATIVE_TEST_OWNER, {
           access_mode: "continuous",
           client_id: "longview",
           purpose_code: "https://pdpp.dev/purpose/financial_planning",
@@ -9680,7 +9693,7 @@ test("PDPP reference implementation integration", async (t) => {
 
   await t.test("runtime stages STATE and only commits it when requested", async () => {
     await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-      const ownerToken = await issueOwnerToken(asUrl, "u1");
+      const ownerToken = await issueOwnerToken(asUrl, TEST_OWNER);
 
       const uncommittedRun = await runConnector({
         admitRunConnection: fakeAdmitRunConnection(),

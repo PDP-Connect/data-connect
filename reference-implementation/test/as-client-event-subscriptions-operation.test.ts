@@ -213,6 +213,21 @@ test("list returns only matching client+grant", async () => {
   assert.equal(out.data.length, 1);
 });
 
+test("shared owner-agent client cannot manage another person's subscription", async () => {
+  const store = makeInMemoryStore();
+  const a = actor({ authorityKind: "trusted_owner_agent", grantId: null, subjectId: "A" });
+  const b = actor({ authorityKind: "trusted_owner_agent", grantId: null, subjectId: "B" });
+  const created = await executeCreateSubscription({ actor: a, callbackUrl: "https://a.example/h" }, deps(store));
+  assert.equal((await executeListSubscriptions(a, deps(store))).data.length, 1);
+  assert.equal((await executeListSubscriptions(b, deps(store))).data.length, 0);
+  await assert.rejects(executeGetSubscription(b, created.subscriptionId, deps(store)), { status: 404 });
+  await assert.rejects(executeUpdateSubscription(b, created.subscriptionId, { enabled: false }, deps(store)), { status: 404 });
+  await assert.rejects(executeEnqueueTestEvent(b, created.subscriptionId, deps(store)), { status: 404 });
+  await assert.rejects(executeDeleteSubscription(b, created.subscriptionId, deps(store)), { status: 404 });
+  assert.equal((await executeGetSubscription(a, created.subscriptionId, deps(store))).status, "pending_verification");
+  assert.equal(store.__dump().queue.length, 1);
+});
+
 test("verification handshake transitions pending_verification → active", async () => {
   const store = makeInMemoryStore();
   const created = await executeCreateSubscription(

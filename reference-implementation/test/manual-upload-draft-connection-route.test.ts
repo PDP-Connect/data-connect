@@ -412,7 +412,7 @@ function findManualUploadAudit(resp: Response, outcome: string, operation = "cre
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId, "manual-upload response should carry a trace id");
   assert.ok(traceId.startsWith("trc_"), "manual-upload response trace id should have the trc_ prefix");
-  const page = listSpineEventsPage("trace", traceId, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find(
     (entry) => entry.event_type === `owner.connection.manual_upload_draft.${operation}` && entry.status === outcome
   );

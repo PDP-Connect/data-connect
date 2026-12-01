@@ -176,7 +176,7 @@ interface RunEventsPage {
   events?: unknown;
 }
 
-type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number }) => Promise<RunEventsPage>;
+type ListRunEventsPage = (runId: string, page: { cursor: null; limit: number }, req: StreamingRequest) => Promise<RunEventsPage>;
 
 interface BrowserSurfaceLease {
   connector_id: string;
@@ -253,6 +253,7 @@ type StructuredLogger = { info: (record: RecordFields, message: string) => void 
 
 interface RegisterStreamingRoutesOptions {
   app: StreamingRouteApp;
+  canAccessRun: (runId: string, req: StreamingRequest) => Promise<boolean>;
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   clearTimeoutImpl?: (timer: Timer) => void;
   companionFactory: CompanionFactory | null;
@@ -272,7 +273,8 @@ interface RegisterStreamingRoutesOptions {
   isNekoProxyTargetApproved?:
     | ((target: NekoProxyTarget, context: { origin: URL; session: StreamingSession }) => boolean)
     | null;
-  listRunEventsPage?: ListRunEventsPage | null;
+  listRunEventsPage: ListRunEventsPage;
+  requireReadAuthority: RouteHandler;
   logger?: StructuredLogger;
   makeBrowserSessionId?: (() => string) | null;
   makePresentationAttachmentId?: () => string;
@@ -819,7 +821,7 @@ function resolveCompanionBackend(companion: StreamingCompanion): Promise<string>
  * @param {Function} deps.makeBrowserSessionId optional id minter for tests
  * @param {Function} deps.now                  optional clock for tests
  * @param {Function} deps.emitTimelineEvent    optional override for tests; defaults to emitSpineEvent
- * @param {Function} deps.listRunEventsPage    optional bounded run timeline reader for no-response assistance minting
+ * @param {Function} deps.listRunEventsPage    person-scoped bounded run timeline reader for no-response assistance minting
  * @param {Function} deps.hasDirectStreamingTargetForInteraction readiness-only
  *                                                lookup for a registered Core CDP target
  * @param {object} deps.browserSurfaceLeaseManager optional active browser-surface lease manager
@@ -843,7 +845,9 @@ export function registerStreamingRoutes({
   hasDirectStreamingTargetForInteraction = null,
   now = () => Date.now(),
   emitTimelineEvent = emitSpineEvent,
-  listRunEventsPage = null,
+  canAccessRun,
+  listRunEventsPage,
+  requireReadAuthority,
   browserSurfaceLeaseManager = null,
   forceUnregisterStreamingTarget = null,
   nekoProxyPath = DEFAULT_NEKO_PROXY_PATH,
@@ -1705,11 +1709,8 @@ export function registerStreamingRoutes({
     return null;
   }
 
-  async function isCurrentNoResponseBrowserAssistance(runId: string, assistanceId: string): Promise<boolean> {
-    if (typeof listRunEventsPage !== "function") {
-      return false;
-    }
-    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000 });
+  async function isCurrentNoResponseBrowserAssistance(runId: string, assistanceId: string, req: StreamingRequest): Promise<boolean> {
+    const page = await listRunEventsPage(runId, { cursor: null, limit: 5000 }, req);
     let rawEvents: unknown[] = [];
     if (Array.isArray(page.events)) {
       rawEvents = page.events;
@@ -1908,16 +1909,20 @@ export function registerStreamingRoutes({
 
   async function resolveMintScope(
     runId: string,
-    interactionId: string
+    interactionId: string,
+    req: StreamingRequest
   ): Promise<{ kind: string; target: BrowserSurfaceTarget | null }> {
     if (!controller) {
       throw mintError(404, "not_found", "Controller is not configured on this server");
+    }
+    if (!(await canAccessRun(runId, req))) {
+      throw mintError(409, "no_pending_interaction", "No pending interaction for this run");
     }
     const pending = controller.getPendingInteraction(runId);
     if (pending) {
       return await resolvePendingMintScope(runId, interactionId, pending);
     }
-    if (await isCurrentNoResponseBrowserAssistance(runId, interactionId)) {
+    if (await isCurrentNoResponseBrowserAssistance(runId, interactionId, req)) {
       return await resolveNoResponseMintScope(runId, interactionId);
     }
     throw mintError(409, "no_pending_interaction", "No pending interaction for this run");
@@ -2170,7 +2175,7 @@ body>p{display:none!important}
   }
 
   // ── Mint ──────────────────────────────────────────────────────────────────
-  app.post("/_ref/runs/:runId/run-interaction-stream", ownerAuth.requireOwnerSession, async (req, res) => {
+  app.post("/_ref/runs/:runId/run-interaction-stream", ownerAuth.requireOwnerSession, requireReadAuthority, async (req, res) => {
     try {
       if (!controller || typeof controller.getPendingInteraction !== "function") {
         return pdppError(res, 404, "not_found", "Controller is not configured on this server");
@@ -2181,7 +2186,7 @@ body>p{display:none!important}
       if (!interactionId) {
         return pdppError(res, 400, "invalid_request", "interaction_id is required", "interaction_id");
       }
-      const mintScope = await resolveMintScope(runId, interactionId);
+      const mintScope = await resolveMintScope(runId, interactionId, req);
       // Fail closed when no real CDP companion is configured. The viewer
       // must not receive a token that only errors at attach time; that
       // makes the dashboard primary action a dead button.
@@ -2226,11 +2231,15 @@ body>p{display:none!important}
   app.post(
     "/_ref/runs/:runId/run-interaction-stream/reach-failure",
     ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     async (req, res) => {
       if (!controller || typeof controller.getPendingInteraction !== "function") {
         return pdppError(res, 404, "not_found", "Controller is not configured on this server");
       }
       const runId = safeRunId(req);
+      if (!(await canAccessRun(runId, req))) {
+        return pdppError(res, 404, "not_found", "Run not found");
+      }
       const body = recordOrEmpty(req.body);
       const interactionId = String(body.interaction_id || "").trim();
       if (!interactionId) {

@@ -315,7 +315,7 @@ function findDraftAudit(resp: Response, outcome: string) {
   const traceId = resp.headers.get("PDPP-Reference-Trace-Id");
   assert.ok(traceId?.startsWith("trc_"), "draft response should carry a trace id");
   assert.ok(traceId);
-  const page = listSpineEventsPage("trace", traceId, { limit: 20 });
+  const page = listSpineEventsPage("trace", traceId, { subjectId: OWNER_SUBJECT_ID, limit: 20 });
   const event = page.events.find(
     (entry) => entry.event_type === "owner.connection.static_secret_draft.create" && entry.status === outcome
   );

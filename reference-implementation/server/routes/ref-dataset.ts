@@ -30,13 +30,15 @@ import {
   type RefDatasetSummaryStreamRow,
   type RefDatasetSummaryStreamsDependencies,
 } from "../../operations/ref-dataset-summary-streams/index.ts";
-import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
 // transport's `.js` ambient types. Matches the pattern established in
 // `server/routes/ref-spine-timelines.ts`.
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly params: Readonly<Record<string, string>>;
   readonly query: Readonly<Record<string, unknown>>;
 }
@@ -72,18 +74,18 @@ interface RetainedSizeGlobalRow {
 }
 
 interface RetainedSizeConnectionRow {
-  readonly connector_id: string | null;
-  readonly connector_instance_id: string | null;
+  readonly connector_id: string | null | undefined;
+  readonly connector_instance_id: string | null | undefined;
   readonly record_count: number | string | null;
 }
 
 interface RetainedSizeStreamRow {
   readonly computed_at: string | null;
-  readonly connector_id: string | null;
+  readonly connector_id: string | null | undefined;
   readonly current_record_json_bytes: number | string | null;
   readonly dirty: boolean | number | null;
   readonly record_count: number | string | null;
-  readonly stream: string | null;
+  readonly stream: string | null | undefined;
 }
 
 interface RetainedSizeTopRow {
@@ -100,21 +102,7 @@ interface DatasetRecordsAggregate {
   readonly stream_count: number;
 }
 
-const RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS = 30_000;
-
-let retainedSizeAutoReconcileRetryAfterMs = 0;
-let retainedSizeAutoReconcileNow = () => Date.now();
-
-export function __resetRetainedSizeAutoReconcileThrottleForTest(): void {
-  retainedSizeAutoReconcileRetryAfterMs = 0;
-  retainedSizeAutoReconcileNow = () => Date.now();
-}
-
-export function __setRetainedSizeAutoReconcileNowForTest(now: () => number): void {
-  retainedSizeAutoReconcileNow = now;
-}
-
-export interface MountRefDatasetContext {
+export interface RefDatasetReads {
   // record-version-stats.js
   buildRecordVersionStatsEnvelope: (
     params: {
@@ -127,6 +115,7 @@ export interface MountRefDatasetContext {
   ) => Promise<unknown>;
   createRequestAbortSignal: (req: unknown, message: string) => { signal: AbortSignal; cleanup: () => void };
   createRequestConnectorInstanceStore: () => unknown;
+  ownsConnection: (id: string) => Promise<boolean>;
 
   // dataset-summary-read-model.js
   ensureDatasetSummaryProjectionHealthy: (deps: unknown) => Promise<unknown>;
@@ -136,7 +125,7 @@ export interface MountRefDatasetContext {
   // records.js substrate reads
   getDatasetRecordsAggregate: () => Promise<DatasetRecordsAggregate>;
   getDatasetRecordTimeBounds: () => Promise<{ earliest: string | null; latest: string | null }>;
-  getDatasetSummaryProjection: () => RefDatasetSummaryProjection;
+  getDatasetSummaryProjection: () => RefDatasetSummaryProjection | Promise<RefDatasetSummaryProjection>;
   getDatasetSummaryStreamRecordTimeBounds: (
     connectorId: string,
     stream: string,
@@ -145,7 +134,6 @@ export interface MountRefDatasetContext {
 
   // retained-size-read-model.js
   getRetainedSizeGlobal: () => Promise<RetainedSizeGlobalRow>;
-  handleError: (res: unknown, err: unknown) => void;
 
   isPostgresStorageBackend: () => boolean;
   listDatasetSummaryStreamProjectionSeeds: () => Promise<unknown>;
@@ -171,7 +159,14 @@ export interface MountRefDatasetContext {
     options: { signal: AbortSignal }
   ) => Promise<{ reconciled: number; deferred: number; residual: number }>;
   reconcileDirtyRetainedSize: () => Promise<{ streams?: number } & Record<string, unknown>>;
-  requireOwnerSession: MiddlewareHandler;
+}
+
+export interface MountRefDatasetContext {
+  readonly forPerson: (subjectId: string) => RefDatasetReads;
+  readonly handleError: (res: unknown, err: unknown) => void;
+  readonly pdppError: PdppErrorFn;
+  readonly requireOwnerSession: MiddlewareHandler;
+  readonly requireReadAuthority: MiddlewareHandler;
 }
 
 // Moved from the `buildAsApp` closure in `server/index.js`. Assembles the
@@ -179,7 +174,7 @@ export interface MountRefDatasetContext {
 // `ctx`. The `streamSeeds` flag forwards the optional
 // `listStreamProjectionSeeds` dep used by the SQLite rebuild path.
 function buildDatasetSummaryDeps(
-  ctx: MountRefDatasetContext,
+  ctx: RefDatasetReads,
   aggregate: () => Promise<DatasetRecordsAggregate>,
   options: {
     projection?: (() => Promise<RefDatasetSummaryProjection | null>) | (() => RefDatasetSummaryProjection | null);
@@ -232,7 +227,7 @@ function buildDatasetSummaryDeps(
 // Postgres-backed retained-size projection that `executeRefDatasetSummary`
 // consumes when `isPostgresStorageBackend()` is true. All substrate reads
 // flow through `ctx`.
-async function buildRetainedSizeProjection(ctx: MountRefDatasetContext): Promise<RefDatasetSummaryProjection> {
+async function buildRetainedSizeProjection(ctx: RefDatasetReads): Promise<RefDatasetSummaryProjection> {
   const [global, connections, streams] = await Promise.all([
     ctx.getRetainedSizeGlobal(),
     ctx.listRetainedSizeConnections({}),
@@ -283,7 +278,7 @@ async function buildRetainedSizeProjection(ctx: MountRefDatasetContext): Promise
 // (including `listStreamProjectionSeeds`, required for a rebuild to
 // populate the per-stream table) into that call.
 async function buildAutoHealedDatasetSummaryProjection(
-  ctx: MountRefDatasetContext,
+  ctx: RefDatasetReads,
   aggregate: () => Promise<DatasetRecordsAggregate>
 ): Promise<RefDatasetSummaryProjection> {
   const deps = buildDatasetSummaryDeps(ctx, aggregate, { streamSeeds: true });
@@ -297,33 +292,18 @@ function retainedProjectionNeedsReconcile(projection: RefDatasetSummaryProjectio
   return state === "stale" || state === "failed";
 }
 
-function retainedAutoReconcileInCooldown(): boolean {
-  return retainedSizeAutoReconcileNow() < retainedSizeAutoReconcileRetryAfterMs;
-}
-
-function noteRetainedAutoReconcileFailure(): void {
-  retainedSizeAutoReconcileRetryAfterMs =
-    retainedSizeAutoReconcileNow() + RETAINED_SIZE_AUTO_RECONCILE_FAILURE_COOLDOWN_MS;
-}
-
-function noteRetainedAutoReconcileSuccess(): void {
-  retainedSizeAutoReconcileRetryAfterMs = 0;
-}
-
 async function buildAutoReconciledRetainedSizeProjection(
-  ctx: MountRefDatasetContext
+  ctx: RefDatasetReads
 ): Promise<RefDatasetSummaryProjection> {
   const before = await buildRetainedSizeProjection(ctx);
-  if (!retainedProjectionNeedsReconcile(before) || retainedAutoReconcileInCooldown()) {
+  if (!retainedProjectionNeedsReconcile(before)) {
     return before;
   }
 
   try {
     await ctx.reconcileDirtyRetainedSize();
-    noteRetainedAutoReconcileSuccess();
     return await buildRetainedSizeProjection(ctx);
   } catch {
-    noteRetainedAutoReconcileFailure();
     return before;
   }
 }
@@ -331,7 +311,7 @@ async function buildAutoReconciledRetainedSizeProjection(
 // Adapts the two retained-size read models to the one summary-streams
 // operation contract. Keeping the paired row and metadata reads together
 // makes the backend choice explicit without mixing it into HTTP handling.
-function buildDatasetSummaryStreamsDeps(ctx: MountRefDatasetContext): RefDatasetSummaryStreamsDependencies {
+function buildDatasetSummaryStreamsDeps(ctx: RefDatasetReads): RefDatasetSummaryStreamsDependencies {
   return {
     getProjectionMetadata: async () => {
       if (ctx.isPostgresStorageBackend()) {
@@ -345,7 +325,7 @@ function buildDatasetSummaryStreamsDeps(ctx: MountRefDatasetContext): RefDataset
           state: (global.metadata?.state || (global.dirty ? "stale" : "fresh")) as RefDatasetSummaryProjectionState,
         };
       }
-      return ctx.getDatasetSummaryProjection().metadata;
+      return (await ctx.getDatasetSummaryProjection()).metadata;
     },
     listStreams: async ({ connectorId }) => {
       if (ctx.isPostgresStorageBackend()) {
@@ -379,8 +359,10 @@ export function mountRefDatasetSummary(app: AppLike, ctx: MountRefDatasetContext
     "/_ref/dataset/summary",
     { contract: "refDatasetSummary" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const dataset = ctx.forPerson(ownDataOwner(req));
         // Cache the records aggregate so `record_count` and `*_ingested_at`
         // come from the same SQL snapshot — the operation calls `getCounts`
         // and `getIngestedTimeBounds` independently, but the previous native
@@ -388,15 +370,15 @@ export function mountRefDatasetSummary(app: AppLike, ctx: MountRefDatasetContext
         let cachedAggregate: DatasetRecordsAggregate | null = null;
         const aggregate = async () => {
           if (cachedAggregate === null) {
-            cachedAggregate = await ctx.getDatasetRecordsAggregate();
+            cachedAggregate = await dataset.getDatasetRecordsAggregate();
           }
           return cachedAggregate;
         };
         const summary = await executeRefDatasetSummary(
-          buildDatasetSummaryDeps(ctx, aggregate, {
-            projection: ctx.isPostgresStorageBackend()
-              ? () => buildAutoReconciledRetainedSizeProjection(ctx)
-              : () => buildAutoHealedDatasetSummaryProjection(ctx, aggregate),
+          buildDatasetSummaryDeps(dataset, aggregate, {
+            projection: dataset.isPostgresStorageBackend()
+              ? () => buildAutoReconciledRetainedSizeProjection(dataset)
+              : () => buildAutoHealedDatasetSummaryProjection(dataset, aggregate),
           })
         );
         res.json(summary);
@@ -412,8 +394,10 @@ export function mountRefDatasetSummaryStreams(app: AppLike, ctx: MountRefDataset
     "/_ref/dataset/summary/streams",
     { contract: "refDatasetSummaryStreams" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const dataset = ctx.forPerson(ownDataOwner(req));
         const connectorIdFilter =
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
           typeof req.query?.connector_id === "string" && req.query.connector_id.trim()
@@ -421,7 +405,7 @@ export function mountRefDatasetSummaryStreams(app: AppLike, ctx: MountRefDataset
             : null;
         const envelope = await executeRefDatasetSummaryStreams(
           { connector_id: connectorIdFilter },
-          buildDatasetSummaryStreamsDeps(ctx)
+          buildDatasetSummaryStreamsDeps(dataset)
         );
         res.json(envelope);
       } catch (err) {
@@ -436,28 +420,30 @@ export function mountRefDatasetSummaryRebuild(app: AppLike, ctx: MountRefDataset
     "/_ref/dataset/summary/rebuild",
     { contract: "refDatasetSummaryRebuild" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const requestAbort = ctx.createRequestAbortSignal(req, "dataset summary rebuild request closed");
+      const dataset = ctx.forPerson(ownDataOwner(req));
+      const requestAbort = dataset.createRequestAbortSignal(req, "dataset summary rebuild request closed");
       try {
         let cachedAggregate: DatasetRecordsAggregate | null = null;
         const aggregate = async () => {
           if (cachedAggregate === null) {
-            cachedAggregate = await ctx.getDatasetRecordsAggregate();
+            cachedAggregate = await dataset.getDatasetRecordsAggregate();
           }
           return cachedAggregate;
         };
-        if (ctx.isPostgresStorageBackend()) {
-          await ctx.rebuildRetainedSize();
+        if (dataset.isPostgresStorageBackend()) {
+          await dataset.rebuildRetainedSize();
           const summary = await executeRefDatasetSummary(
-            buildDatasetSummaryDeps(ctx, aggregate, {
-              projection: () => buildRetainedSizeProjection(ctx),
+            buildDatasetSummaryDeps(dataset, aggregate, {
+              projection: () => buildRetainedSizeProjection(dataset),
             })
           );
           res.json(summary);
           return;
         }
-        const projection = await ctx.rebuildDatasetSummaryProjection(
-          { ...buildDatasetSummaryDeps(ctx, aggregate, { streamSeeds: true }) },
+        const projection = await dataset.rebuildDatasetSummaryProjection(
+          { ...buildDatasetSummaryDeps(dataset, aggregate, { streamSeeds: true }) },
           { signal: requestAbort.signal }
         );
         const summary = await executeRefDatasetSummary({
@@ -493,18 +479,20 @@ export function mountRefDatasetSummaryReconcile(app: AppLike, ctx: MountRefDatas
     "/_ref/dataset/summary/reconcile",
     { contract: "refDatasetSummaryReconcile" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
-      const requestAbort = ctx.createRequestAbortSignal(req, "dataset summary reconcile request closed");
+      const dataset = ctx.forPerson(ownDataOwner(req));
+      const requestAbort = dataset.createRequestAbortSignal(req, "dataset summary reconcile request closed");
       try {
-        if (ctx.isPostgresStorageBackend()) {
-          const result = await ctx.reconcileDirtyRetainedSize();
+        if (dataset.isPostgresStorageBackend()) {
+          const result = await dataset.reconcileDirtyRetainedSize();
           const summary = await executeRefDatasetSummary(
             buildDatasetSummaryDeps(
-              ctx,
+              dataset,
               () => {
                 throw new Error("dataset summary reconcile response must use retained-size projection");
               },
-              { projection: () => buildRetainedSizeProjection(ctx) }
+              { projection: () => buildRetainedSizeProjection(dataset) }
             )
           );
           res.json({
@@ -516,10 +504,10 @@ export function mountRefDatasetSummaryReconcile(app: AppLike, ctx: MountRefDatas
           });
           return;
         }
-        const result = await ctx.reconcileDirtyDatasetSummaryRecordTimeBounds(
+        const result = await dataset.reconcileDirtyDatasetSummaryRecordTimeBounds(
           {
             getStreamRecordTimeBounds: (connectorId, stream, consentTimeField) =>
-              ctx.getDatasetSummaryStreamRecordTimeBounds(connectorId, stream, consentTimeField),
+              dataset.getDatasetSummaryStreamRecordTimeBounds(connectorId, stream, consentTimeField),
           },
           { signal: requestAbort.signal }
         );
@@ -530,7 +518,7 @@ export function mountRefDatasetSummaryReconcile(app: AppLike, ctx: MountRefDatas
           getIngestedTimeBounds: () => {
             throw new Error("dataset summary reconcile response must use projection");
           },
-          getProjection: () => ctx.getDatasetSummaryProjection(),
+          getProjection: () => dataset.getDatasetSummaryProjection(),
           getRecordTimeBounds: () => {
             throw new Error("dataset summary reconcile response must use projection");
           },
@@ -562,8 +550,10 @@ export function mountRefDatasetSize(app: AppLike, ctx: MountRefDatasetContext): 
     "/_ref/dataset/size",
     { contract: "refDatasetSize" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const dataset = ctx.forPerson(ownDataOwner(req));
         const grain = typeof req.query.grain === "string" && req.query.grain ? req.query.grain : "global";
         if (!["global", "connection", "stream"].includes(grain)) {
           throw Object.assign(new Error(`unsupported retained-size grain '${grain}'`), {
@@ -575,19 +565,19 @@ export function mountRefDatasetSize(app: AppLike, ctx: MountRefDatasetContext): 
         const stream = typeof req.query.stream === "string" ? req.query.stream : undefined;
         let rows: unknown[];
         if (grain === "global") {
-          rows = [await ctx.getRetainedSizeGlobal()];
+          rows = [await dataset.getRetainedSizeGlobal()];
         } else if (grain === "connection") {
           // exactOptionalPropertyTypes: only pass connectorInstanceId when defined
-          rows = await ctx.listRetainedSizeConnections(
+          rows = await dataset.listRetainedSizeConnections(
             connectorInstanceId === undefined ? {} : { connectorInstanceId }
           );
         } else {
-          rows = await ctx.listRetainedSizeStreams({
+          rows = await dataset.listRetainedSizeStreams({
             ...(connectorInstanceId !== undefined && { connectorInstanceId }),
             ...(stream !== undefined && { stream }),
           });
         }
-        const global = await ctx.getRetainedSizeGlobal();
+        const global = await dataset.getRetainedSizeGlobal();
         res.json({
           grain,
           object: "ref_dataset_size",
@@ -610,17 +600,19 @@ export function mountRefDatasetTop(app: AppLike, ctx: MountRefDatasetContext): v
     "/_ref/dataset/top",
     { contract: "refDatasetTop" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const dataset = ctx.forPerson(ownDataOwner(req));
         const scope = typeof req.query.scope === "string" && req.query.scope ? req.query.scope : "connection";
         const measure =
           typeof req.query.measure === "string" && req.query.measure ? req.query.measure : "total_retained_bytes";
-        const rows = await ctx.listRetainedSizeTop({
+        const rows = await dataset.listRetainedSizeTop({
           limit: req.query.limit,
           measure,
           scope,
         });
-        const global = await ctx.getRetainedSizeGlobal();
+        const global = await dataset.getRetainedSizeGlobal();
         res.json({
           measure,
           object: "ref_dataset_top",
@@ -644,17 +636,23 @@ export function mountRefRecordsVersionStats(app: AppLike, ctx: MountRefDatasetCo
     "/_ref/records/version-stats",
     { contract: "refRecordsVersionStats" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
+        const dataset = ctx.forPerson(ownDataOwner(req));
         const connectorInstanceId =
           typeof req.query.connector_instance_id === "string" && req.query.connector_instance_id.trim()
             ? req.query.connector_instance_id.trim()
             : null;
+        if (connectorInstanceId && !(await dataset.ownsConnection(connectorInstanceId))) {
+          ctx.pdppError(res, 404, "connector_instance_not_found", "Connection not found");
+          return;
+        }
         const stream = typeof req.query.stream === "string" && req.query.stream.trim() ? req.query.stream.trim() : null;
         const risk = typeof req.query.risk === "string" && req.query.risk.trim() ? req.query.risk.trim() : null;
-        const envelope = await ctx.buildRecordVersionStatsEnvelope(
+        const envelope = await dataset.buildRecordVersionStatsEnvelope(
           { connectorInstanceId, limit: req.query.limit, risk, stream },
-          { connectorInstanceStore: ctx.createRequestConnectorInstanceStore() }
+          { connectorInstanceStore: dataset.createRequestConnectorInstanceStore() }
         );
         res.json(envelope);
       } catch (err) {
@@ -669,9 +667,11 @@ export function mountRefDatasetSizeRebuild(app: AppLike, ctx: MountRefDatasetCon
     "/_ref/dataset/size/rebuild",
     { contract: "refDatasetSizeRebuild" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const projection = await ctx.rebuildRetainedSize();
+        const dataset = ctx.forPerson(ownDataOwner(req));
+        const projection = await dataset.rebuildRetainedSize();
         res.json({ object: "ref_dataset_size_rebuild", projection });
       } catch (err) {
         ctx.handleError(res, err);
@@ -685,10 +685,12 @@ export function mountRefDatasetSizeReconcile(app: AppLike, ctx: MountRefDatasetC
     "/_ref/dataset/size/reconcile",
     { contract: "refDatasetSizeReconcile" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const result = await ctx.reconcileDirtyRetainedSize();
-        const projection = await ctx.getRetainedSizeGlobal();
+        const dataset = ctx.forPerson(ownDataOwner(req));
+        const result = await dataset.reconcileDirtyRetainedSize();
+        const projection = await dataset.getRetainedSizeGlobal();
         res.json({
           object: "ref_dataset_size_reconcile",
           ...result,

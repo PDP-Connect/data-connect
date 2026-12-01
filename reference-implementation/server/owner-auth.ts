@@ -241,6 +241,7 @@ export interface OwnerAuthPlaceholder {
    * `issuer_subject_id`).
    */
   readOwnerSession: (req: AuthRequest) => Promise<OwnerSessionPayload | null>;
+  verifyCurrentPassword: (req: AuthRequest, person: PersonRecord, password: string) => Promise<boolean>;
   readOwnerAuthorizationFence: (
     req: AuthRequest
   ) => Promise<{ credentialRevision?: string | null; sessionIdHash?: string } | null>;
@@ -1908,6 +1909,12 @@ export function createOwnerAuthPlaceholder({
     ensureCsrfToken,
     onSessionLogout,
     readOwnerSession: async (req) => await session.readSession(req),
+    verifyCurrentPassword: async (req, person, submitted) => {
+      if (!submitted || loginRateLimiter.check(req, person.signInName ?? undefined) !== null) return false;
+      const result = await passwordMatches(person, submitted);
+      if (result.matched) loginRateLimiter.recordSuccess(req, person.signInName ?? undefined);
+      return result.matched;
+    },
     readOwnerAuthorizationFence: async (req) => {
       const record = await session.readSessionRecord(req);
       if (!record) return null;

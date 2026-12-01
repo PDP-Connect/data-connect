@@ -278,7 +278,7 @@ function failureOf(outcome: RunOutcome): string {
 }
 
 async function setup(t: { after: (fn: () => Promise<void>) => void }, manifest: Record<string, unknown>) {
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({ ownerAuthSubjectId: "test_user", asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
   t.after(() => closeTestServer(server as never));
   const registered = await fetch(`http://localhost:${server.asPort}/connectors`, {
     body: JSON.stringify(manifest),

@@ -518,9 +518,9 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
   // `null` (no evidence) — this probe may only ever SURFACE a real success to
   // break a wedge, never fabricate one (which would suppress a legitimate
   // back-off).
-  async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string): Promise<number | null> {
+  async function probeLastSuccessfulRunAt(connectorId: string, connectorInstanceId: string, ownerSubjectId: string): Promise<number | null> {
     try {
-      const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId);
+      const observed = await getLastSuccessfulRunAt(connectorId, connectorInstanceId, ownerSubjectId);
       return typeof observed === "number" && Number.isFinite(observed) ? observed : null;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -713,7 +713,7 @@ export function createDispatchGovernor(deps: DispatchGovernorDeps): DispatchGove
     // invisible to `history` (only the scheduler's own dispatches land there).
     // Threading it into the back-off math lets a genuine recent success clear an
     // otherwise-immortal failure streak so automation resumes — the live wedge.
-    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key);
+    const lastSuccessAtMs = await probeLastSuccessfulRunAt(connectorId, key, schedule.ownerSubjectId);
     const decision = computeNextRunWithBackoff(history, scheduleIntervalMs, lastRun, { lastSuccessAtMs });
     const scheduleAnchor = resolveScheduleAnchor(lastRun, lastSuccessAtMs, now);
 

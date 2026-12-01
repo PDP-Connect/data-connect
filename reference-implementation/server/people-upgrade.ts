@@ -69,6 +69,7 @@ export const ROOTS: readonly Root[] = [
 	{ noun: "source settings", subject: "owner_subject_id", table: "connector_instance_groups" },
 	{ noun: "source credentials", subject: "owner_subject_id", table: "connector_instance_credentials" },
 	{ distinct: "client_id", noun: "apps", subject: "subject_id", table: "grants" },
+	{ noun: "client metadata documents", subject: "owner_subject_id", table: "cimd_client_documents" },
 	{ noun: "app packages", subject: "subject_id", table: "grant_packages" },
 	{
 		noun: "app registrations",

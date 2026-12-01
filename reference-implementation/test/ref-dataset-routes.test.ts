@@ -14,12 +14,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { startServer } from "../server/index.ts";
 import {
-  __resetRetainedSizeAutoReconcileThrottleForTest,
-  __setRetainedSizeAutoReconcileNowForTest,
   type MountRefDatasetContext,
   mountRefDatasetSummary,
+  type RefDatasetReads,
 } from "../server/routes/ref-dataset.ts";
 
 // `startServer` lives in the untyped `server/index.js`. It is not migrated
@@ -128,13 +128,17 @@ test("GET /_ref/dataset/summary returns dataset_summary envelope", async () => {
 
 function captureDatasetSummaryHandler(
   ctx: MountRefDatasetContext
-): (req: unknown, res: { json: (value: unknown) => unknown }) => unknown | Promise<unknown> {
-  let captured: ((req: unknown, res: { json: (value: unknown) => unknown }) => unknown | Promise<unknown>) | null =
-    null;
+): (
+  req: { readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>> },
+  res: { json: (value: unknown) => unknown }
+) => unknown | Promise<unknown> {
+  const capture: {
+    handler?: (req: unknown, res: { json: (value: unknown) => unknown }) => unknown | Promise<unknown>;
+  } = {};
   mountRefDatasetSummary(
     {
       get(_path: string, ...args: unknown[]) {
-        captured = args.at(-1) as (
+        capture.handler = args.at(-1) as (
           req: unknown,
           res: { json: (value: unknown) => unknown }
         ) => unknown | Promise<unknown>;
@@ -146,9 +150,13 @@ function captureDatasetSummaryHandler(
     },
     ctx
   );
-  assert.equal(typeof captured, "function");
-  assert.ok(captured);
-  return captured;
+  const { handler } = capture;
+  assert.equal(typeof handler, "function");
+  assert.ok(handler);
+  return async (req, res) => handler({
+    ...req,
+    readAuthority: req.readAuthority ?? await mintReadAuthority("person_session", "owner_local"),
+  }, res);
 }
 
 // Mirrors the shape `MountRefDatasetContext.getRetainedSizeGlobal` resolves
@@ -172,8 +180,9 @@ interface RetainedGlobal {
   record_history_json_bytes: number;
 }
 
-function retainedSizeRouteContext(overrides: Partial<MountRefDatasetContext> = {}): {
+function retainedSizeRouteContext(overrides: Partial<RefDatasetReads> = {}): {
   ctx: MountRefDatasetContext;
+  dataset: RefDatasetReads;
   state: { global: RetainedGlobal; reconcileCalls: number };
 } {
   const freshGlobal: RetainedGlobal = {
@@ -207,12 +216,12 @@ function retainedSizeRouteContext(overrides: Partial<MountRefDatasetContext> = {
     global: staleGlobal,
     reconcileCalls: 0,
   };
-  return {
-    ctx: {
-      buildRecordVersionStatsEnvelope: async () => ({}),
+  const dataset: RefDatasetReads = {
+    buildRecordVersionStatsEnvelope: async () => ({}),
       // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
       createRequestAbortSignal: () => ({ cleanup() {}, signal: new AbortController().signal }),
       createRequestConnectorInstanceStore: () => ({}),
+      ownsConnection: () => Promise.resolve(true),
       // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
       ensureDatasetSummaryProjectionHealthy: async () => {
         throw new Error("read path must not auto-heal the SQLite dataset summary projection in retained-size mode");
@@ -233,9 +242,6 @@ function retainedSizeRouteContext(overrides: Partial<MountRefDatasetContext> = {
       },
       getDatasetSummaryStreamRecordTimeBounds: async () => ({ earliest: null, latest: null }),
       getRetainedSizeGlobal: async () => state.global,
-      handleError(_res: unknown, err: unknown) {
-        throw err;
-      },
       isPostgresStorageBackend: () => true,
       listDatasetSummaryStreamProjectionSeeds: async () => [],
       listDatasetTopConnectorCandidates: async () => [],
@@ -273,6 +279,16 @@ function retainedSizeRouteContext(overrides: Partial<MountRefDatasetContext> = {
         state.global = freshGlobal;
         return { connections: 0, streams: 0 };
       },
+    ...overrides,
+  };
+  return {
+    ctx: {
+      forPerson: () => dataset,
+      handleError(_res: unknown, err: unknown) {
+        throw err;
+      },
+      requireReadAuthority: () => undefined,
+      pdppError: () => undefined,
       requireOwnerSession: (..._args: unknown[]) => {
         // biome-ignore lint/style/useDestructuring: index access documents the asserted ordered position
         const next = _args[2];
@@ -280,14 +296,13 @@ function retainedSizeRouteContext(overrides: Partial<MountRefDatasetContext> = {
           (next as () => void)();
         }
       },
-      ...overrides,
     },
+    dataset,
     state,
   };
 }
 
 test("GET /_ref/dataset/summary auto-reconciles stale retained-size projection metadata", async () => {
-  __resetRetainedSizeAutoReconcileThrottleForTest();
   const { ctx, state } = retainedSizeRouteContext();
   const handler = captureDatasetSummaryHandler(ctx);
   const captured: { body: DatasetSummaryEnvelope | null } = { body: null };
@@ -311,10 +326,9 @@ test("GET /_ref/dataset/summary auto-reconciles stale retained-size projection m
 });
 
 test("GET /_ref/dataset/summary leaves retained-size projection stale when auto-reconcile fails", async () => {
-  __resetRetainedSizeAutoReconcileThrottleForTest();
-  const { ctx, state } = retainedSizeRouteContext();
+  const { ctx, dataset, state } = retainedSizeRouteContext();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-  ctx.reconcileDirtyRetainedSize = async () => {
+  dataset.reconcileDirtyRetainedSize = async () => {
     state.reconcileCalls += 1;
     throw new Error("simulated reconcile failure");
   };
@@ -338,24 +352,25 @@ test("GET /_ref/dataset/summary leaves retained-size projection stale when auto-
   assert.equal(body.projection.last_error, "bulk write on unknown connection");
 });
 
-test("GET /_ref/dataset/summary throttles repeated retained-size auto-reconcile failures", async () => {
-  __resetRetainedSizeAutoReconcileThrottleForTest();
-  __setRetainedSizeAutoReconcileNowForTest(() => 1000);
-  const { ctx, state } = retainedSizeRouteContext();
+test("GET /_ref/dataset/summary reconciles each person's projection after another person's reconciliation failure", async () => {
+  const failing = retainedSizeRouteContext();
+  const succeeding = retainedSizeRouteContext();
   // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-  ctx.reconcileDirtyRetainedSize = async () => {
-    state.reconcileCalls += 1;
+  failing.dataset.reconcileDirtyRetainedSize = async () => {
+    failing.state.reconcileCalls += 1;
     throw new Error("simulated reconcile failure");
   };
-  const handler = captureDatasetSummaryHandler(ctx);
-
-  // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
-  await handler({}, { json() {} });
-  // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
-  await handler({}, { json() {} });
-
-  assert.equal(state.reconcileCalls, 1);
-  __resetRetainedSizeAutoReconcileThrottleForTest();
+  const handler = captureDatasetSummaryHandler({
+    ...failing.ctx,
+    forPerson: (subjectId) => subjectId === "person_a" ? failing.dataset : succeeding.dataset,
+  });
+  const summaries: DatasetSummaryEnvelope[] = [];
+  const response = { json(value: unknown) { summaries.push(value as DatasetSummaryEnvelope); } };
+  await handler({ readAuthority: await mintReadAuthority("person_session", "person_a") }, response);
+  await handler({ readAuthority: await mintReadAuthority("person_session", "person_b") }, response);
+  assert.equal(failing.state.reconcileCalls, 1);
+  assert.equal(succeeding.state.reconcileCalls, 1);
+  assert.deepEqual(summaries.map((summary) => summary.projection.state), ["stale", "fresh"]);
 });
 
 test("GET /_ref/dataset/summary/streams returns dataset_summary_streams envelope", async () => {

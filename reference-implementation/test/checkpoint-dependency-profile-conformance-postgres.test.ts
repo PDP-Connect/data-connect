@@ -38,6 +38,7 @@ import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import {
+  CHECKPOINT_TEST_OWNER,
   runHydratedKeyCreditingScenario,
   runMultiParentScenario,
   runStaticParentEmitsCoverageScenario,
@@ -66,6 +67,7 @@ interface StartServerOptions {
   asPort?: number;
   databaseUrl?: string;
   dbPath?: string;
+  ownerAuthSubjectId?: string;
   quiet?: boolean;
   rsPort?: number;
   storageBackend?: "postgres";
@@ -89,6 +91,7 @@ async function withScenarioServer(baseUrl: string, scenario: (server: ClosableSe
       const server = await startServer({
         asPort: 0,
         databaseUrl,
+        ownerAuthSubjectId: CHECKPOINT_TEST_OWNER,
         quiet: true,
         rsPort: 0,
         storageBackend: "postgres",

@@ -24,7 +24,7 @@
  *     Column/table names come from the fixed schema.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
 import type {
   ExploreRecordBucketGranularity,
@@ -45,6 +45,7 @@ import type {
 } from "../operations/rs-explore-timeline/index.ts";
 import { mapWithConcurrency } from "./concurrency.ts";
 import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { ownDataOwner, type ReadAuthority, readAuthorityCacheKey } from "./read-authority.ts";
 
 // Wall-clock helper. Isolated so the cursor TTL has a single time source.
 function nowMs(): number {
@@ -256,11 +257,26 @@ function parsePostgresRecordJson(recordJson: unknown): unknown {
   return parseSqliteRecordJson(recordJson);
 }
 
-function sqliteListPartitions(scope?: ExploreTimelineScope): readonly ExploreTimelinePartition[] {
+function appendExploreOwner(
+  where: string[],
+  parameters: (string | number | readonly string[])[],
+  subjectId: string | undefined,
+  postgres: boolean
+): void {
+  if (subjectId === undefined) {
+    return;
+  }
+  parameters.push(subjectId);
+  const owner = postgres ? `$${parameters.length}` : "?";
+  where.push(`connector_instance_id IN (SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${owner})`);
+}
+
+function sqliteListPartitions(scope?: ExploreTimelineScope, subjectId?: string): readonly ExploreTimelinePartition[] {
   // REVIEWED-DYNAMIC: SELECT DISTINCT query with no caller-controlled values.
   // No LIMIT: all partitions must be enumerable so every record is reachable.
   const whereParts = ["deleted = 0"];
   const binds: (string | number)[] = [];
+  appendExploreOwner(whereParts, binds, subjectId, false);
   appendSqliteScope(whereParts, binds, scope);
   const sql = `
     SELECT DISTINCT connector_instance_id AS connectorId, connector_id AS connectorType, stream
@@ -427,12 +443,13 @@ function sqliteFetchPartitionPage(input: PartitionPageInput): PartitionPageResul
   return { hasMore, rows };
 }
 
-function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput): number {
+function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, subjectId?: string): number {
   // REVIEWED-DYNAMIC: aggregate query, value is parameterized.
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
   const whereParts = ["deleted = 0", "id > ?"];
   const binds: (string | number)[] = [input.snapshotSeq];
+  appendExploreOwner(whereParts, binds, subjectId, false);
   appendSqliteScope(whereParts, binds, input);
   const sql = `SELECT COUNT(*) AS cnt FROM records WHERE ${whereParts.join(" AND ")}`;
   for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) {
@@ -709,10 +726,10 @@ function compareUpcomingAsc(a: PartitionRow, b: PartitionRow): number {
   return byTime === 0 ? a.recordKey.localeCompare(b.recordKey) : byTime;
 }
 
-export function buildSqliteExploreTimelineDeps(): ExploreTimelineDependencies {
+export function buildSqliteExploreTimelineDeps(subjectId?: string): ExploreTimelineDependencies {
   return {
     countNewSinceSnapshot(input) {
-      return Promise.resolve(sqliteCountNewSinceSnapshot(input));
+      return Promise.resolve(sqliteCountNewSinceSnapshot(input, subjectId));
     },
     fetchPartitionPage(input) {
       return Promise.resolve(sqliteFetchPartitionPage(input));
@@ -724,7 +741,7 @@ export function buildSqliteExploreTimelineDeps(): ExploreTimelineDependencies {
       return Promise.resolve(sqliteFetchUpcoming(input));
     },
     listPartitions(scope) {
-      return Promise.resolve(sqliteListPartitions(scope));
+      return Promise.resolve(sqliteListPartitions(scope, subjectId));
     },
     loadCursorBlob(handle) {
       return Promise.resolve(sqliteLoadCursorBlob(handle));
@@ -758,7 +775,7 @@ export function buildSqliteExploreTimelineDeps(): ExploreTimelineDependencies {
  * in Postgres when values are properly formatted. Membership stays anchored on
  * the ingest sequence (id <= snapshotSeq).
  */
-async function postgresListPartitions(scope?: ExploreTimelineScope): Promise<readonly ExploreTimelinePartition[]> {
+async function postgresListPartitions(scope?: ExploreTimelineScope, subjectId?: string): Promise<readonly ExploreTimelinePartition[]> {
   // No LIMIT: all (connector_instance_id, stream) pairs must be returned so
   // every record is reachable.
   //
@@ -787,6 +804,7 @@ async function postgresListPartitions(scope?: ExploreTimelineScope): Promise<rea
   // seek predicate needs the outer `t.` qualifier to name the previous row.
   const whereParts = ["deleted = FALSE"];
   const params: (string | number | readonly string[])[] = [];
+  appendExploreOwner(whereParts, params, subjectId, true);
   appendPostgresScope(whereParts, params, scope);
   const whereClause = whereParts.join(" AND ");
   const result = await postgresQuery<{ connectorId: string; connectorType: string; stream: string }>(
@@ -930,11 +948,12 @@ async function postgresFetchPartitionPage(input: PartitionPageInput): Promise<Pa
   return { hasMore, rows };
 }
 
-async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput): Promise<number> {
+async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, subjectId?: string): Promise<number> {
   // Uses id > snapshotSeq (ingest sequence) not emitted_at, so backfilled records
   // with old emitted_at are correctly counted as "new since snapshot".
   const whereParts = ["deleted = FALSE", "id > $1"];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
+  appendExploreOwner(whereParts, params, subjectId, true);
   appendPostgresScope(whereParts, params, input);
   const result = await postgresQuery(
     `SELECT COUNT(*)::bigint AS cnt FROM records WHERE ${whereParts.join(" AND ")}`,
@@ -1081,13 +1100,13 @@ async function postgresFetchUpcomingPartition(
   return { overflow, tagged, total };
 }
 
-export function buildPostgresExploreTimelineDeps(): ExploreTimelineDependencies {
+export function buildPostgresExploreTimelineDeps(subjectId?: string): ExploreTimelineDependencies {
   return {
-    countNewSinceSnapshot: postgresCountNewSinceSnapshot,
+    countNewSinceSnapshot: (input) => postgresCountNewSinceSnapshot(input, subjectId),
     fetchPartitionPage: postgresFetchPartitionPage,
     fetchSnapshotAnchor: postgresFetchSnapshotAnchor,
     fetchUpcoming: postgresFetchUpcoming,
-    listPartitions: postgresListPartitions,
+    listPartitions: (scope) => postgresListPartitions(scope, subjectId),
     loadCursorBlob: postgresLoadCursorBlob,
     saveCursorBlob: postgresSaveCursorBlob,
   };
@@ -1147,7 +1166,7 @@ function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): stri
   END`;
 }
 
-function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput): readonly ExploreRecordBucketSparseRow[] {
+function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput, subjectId?: string): readonly ExploreRecordBucketSparseRow[] {
   const semExpr = EXPLORE_SEMANTIC_TIME_SQL;
   const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`];
   const binds: (string | number)[] = [input.until];
@@ -1155,6 +1174,7 @@ function sqliteFetchExploreBucketRows(input: ExploreRecordBucketQueryInput): rea
     whereParts.push(`${semExpr} >= ?`);
     binds.push(input.since);
   }
+  appendExploreOwner(whereParts, binds, subjectId, false);
   appendSqliteScope(whereParts, binds, input);
 
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
@@ -1235,7 +1255,8 @@ function postgresGranularityExpression(
 }
 
 async function postgresFetchExploreBucketRows(
-  input: ExploreRecordBucketQueryInput
+  input: ExploreRecordBucketQueryInput,
+  subjectId?: string
 ): Promise<readonly ExploreRecordBucketSparseRow[]> {
   const semText = EXPLORE_SEMANTIC_TIME_SQL;
   const semTs = `(${semText})::timestamptz`;
@@ -1247,6 +1268,7 @@ async function postgresFetchExploreBucketRows(
     params.push(input.since);
     whereParts.push(`${semText} >= $${params.length}`);
   }
+  appendExploreOwner(whereParts, params, subjectId, true);
   appendPostgresScope(whereParts, params, input);
   const granularityExpr = postgresGranularityExpression(input, params);
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts");
@@ -1300,23 +1322,23 @@ async function postgresFetchExploreBucketRows(
   );
 }
 
-export function buildSqliteExploreRecordBucketsDeps(): ExploreRecordBucketsDependencies {
+export function buildSqliteExploreRecordBucketsDeps(subjectId?: string): ExploreRecordBucketsDependencies {
   return {
-    fetchBucketRows: sqliteFetchExploreBucketRows,
+    fetchBucketRows: (input) => sqliteFetchExploreBucketRows(input, subjectId),
   };
 }
 
-export function buildPostgresExploreRecordBucketsDeps(): ExploreRecordBucketsDependencies {
+export function buildPostgresExploreRecordBucketsDeps(subjectId?: string): ExploreRecordBucketsDependencies {
   return {
-    fetchBucketRows: postgresFetchExploreBucketRows,
+    fetchBucketRows: (input) => postgresFetchExploreBucketRows(input, subjectId),
   };
 }
 
-export function buildExploreRecordBucketsDeps(): ExploreRecordBucketsDependencies {
-  if (isPostgresStorageBackend()) {
-    return buildPostgresExploreRecordBucketsDeps();
-  }
-  return buildSqliteExploreRecordBucketsDeps();
+export function buildExploreRecordBucketsDeps(authority?: ReadAuthority): ExploreRecordBucketsDependencies {
+  const subjectId = authority && ownDataOwner({ readAuthority: authority });
+  return isPostgresStorageBackend()
+    ? buildPostgresExploreRecordBucketsDeps(subjectId)
+    : buildSqliteExploreRecordBucketsDeps(subjectId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1327,9 +1349,40 @@ export function buildExploreRecordBucketsDeps(): ExploreRecordBucketsDependencie
  * Build the explore timeline dependency implementation for the active
  * storage backend (Postgres or SQLite).
  */
-export function buildExploreTimelineDeps(): ExploreTimelineDependencies {
-  if (isPostgresStorageBackend()) {
-    return buildPostgresExploreTimelineDeps();
+export function buildExploreTimelineDeps(authority?: ReadAuthority): ExploreTimelineDependencies {
+  const subjectId = authority && ownDataOwner({ readAuthority: authority });
+  const deps = isPostgresStorageBackend()
+    ? buildPostgresExploreTimelineDeps(subjectId)
+    : buildSqliteExploreTimelineDeps(subjectId);
+  if (!authority) {
+    return deps;
   }
-  return buildSqliteExploreTimelineDeps();
+
+  // The cursor blob can carry connection IDs and a snapshot position. Bind it
+  // to the authority even though the handle is opaque.
+  const scope = `${createHash("sha256").update(readAuthorityCacheKey(authority)).digest("hex")}\n`;
+  const { fetchUpcoming } = deps;
+  return {
+    ...deps,
+    ...(fetchUpcoming && {
+      fetchUpcoming: async (input: UpcomingFetchInput) => {
+        const visible = await deps.listPartitions();
+        const keys = new Set(visible.map(({ connectorId, stream }) => JSON.stringify([connectorId, stream])));
+        const partitions = input.partitions.filter(({ connectorId, stream }) =>
+          keys.has(JSON.stringify([connectorId, stream]))
+        );
+        return fetchUpcoming({ ...input, partitions });
+      },
+    }),
+    loadCursorBlob: async (handle) => {
+      const blob = await deps.loadCursorBlob?.(handle);
+      return blob?.startsWith(scope) ? blob.slice(scope.length) : null;
+    },
+    saveCursorBlob: (blob) => {
+      if (!deps.saveCursorBlob) {
+        throw new Error("Explore cursor store is unavailable");
+      }
+      return deps.saveCursorBlob(scope + blob);
+    },
+  };
 }

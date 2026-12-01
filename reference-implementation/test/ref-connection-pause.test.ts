@@ -260,7 +260,7 @@ test("owner-session pauses an active connection (200) and emits an audit event",
 
     const traceId = pause.resp.headers.get("PDPP-Reference-Trace-Id");
     assert.ok(traceId, "expected a trace id header");
-    const events = listSpineEventsPage("trace", traceId as string, { limit: 20 }).events.filter(
+    const events = listSpineEventsPage("trace", traceId as string, { subjectId: OWNER_SUBJECT_ID, limit: 20 }).events.filter(
       (e) => e.event_type === "owner.connection.pause"
     );
     const succeeded = events.find((e) => e.status === "succeeded");
@@ -339,10 +339,7 @@ test("owner-session pause cannot cross owners", async () => {
 
     const pause = await postPause(asUrl, cookie, "cin_session_pause_other_owner");
 
-    // The store's namespace resolver reports a cross-owner target as
-    // `connector_instance_owner_mismatch` (403), not a 404 — the row exists,
-    // it just isn't this owner's. Either way, pause must not proceed.
-    assert.equal(pause.status, 403);
+    assert.equal(pause.status, 404);
     const row = await store.get("cin_session_pause_other_owner");
     assert.equal(row?.status, "active", "a cross-owner pause attempt must not mutate the foreign row");
   });

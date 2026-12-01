@@ -116,7 +116,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
       source_id: [source.id],
       stream: [stream.id],
     };
-    const initialCount = await countGrantPackagesForOwner();
+    const initialCount = await countGrantPackagesForOwner("owner_local");
 
     for (const contentType of ["text/plain", "application/x-www-form-urlencoded"]) {
       await t.test(
@@ -142,7 +142,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
             assert.equal(response.status, 403, await response.clone().text());
             const error = (await response.json()) as { error: { code: string } };
             assert.equal(error.error.code, "csrf_token_invalid");
-            assert.equal(await countGrantPackagesForOwner(), initialCount);
+            assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount);
             assert.equal(
               getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
                 ?.status,
@@ -180,7 +180,7 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
         assert.equal(callback.origin, "https://client.example");
         assert.equal(callback.searchParams.get("state"), "consent-csrf-state");
         assert.ok(callback.searchParams.get("code"));
-        assert.equal(await countGrantPackagesForOwner(), initialCount + 1);
+        assert.equal(await countGrantPackagesForOwner("owner_local"), initialCount + 1);
         assert.equal(
           getDb().prepare("SELECT status FROM consent_challenges WHERE id = ?").get<{ status: string }>(challenge)
             ?.status,

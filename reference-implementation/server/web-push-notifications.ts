@@ -106,8 +106,8 @@ export interface WebPushSubscriptionStore {
     options?: WebPushListOptions
   ) => (PublicWebPushSubscription | null)[] | Promise<(PublicWebPushSubscription | null)[]>;
   listActiveRaw: (ownerSubjectId: unknown) => RawWebPushSubscription[] | Promise<RawWebPushSubscription[]>;
-  markFailure: (endpoint: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
-  markSuccess: (endpoint: string) => void | Promise<void>;
+  markFailure: (id: string, reason: string, options?: WebPushMarkFailureOptions) => void | Promise<void>;
+  markSuccess: (id: string) => void | Promise<void>;
   revoke: (
     ownerSubjectId: string,
     endpoint: unknown
@@ -327,7 +327,7 @@ function buildSubscriptionRecord(
     auth: normalized.keys.auth,
     created_at: timestamp,
     endpoint: normalized.endpoint,
-    id: `wps_${createHash("sha256").update(normalized.endpoint).digest("base64url").slice(0, 32)}`,
+    id: `wps_${createHash("sha256").update(JSON.stringify([ownerSubjectId, normalized.endpoint])).digest("base64url").slice(0, 32)}`,
     last_failure_at: null,
     last_failure_reason: null,
     last_success_at: null,
@@ -342,6 +342,7 @@ function buildSubscriptionRecord(
 
 export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore {
   const byEndpoint = new Map<string, RawWebPushSubscription>();
+  const key = (owner: string, endpoint: string) => JSON.stringify([owner, endpoint]);
 
   return {
     clearForTests() {
@@ -366,8 +367,8 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
         (record) => record.owner_subject_id === normalizedOwnerSubjectId && !record.revoked_at
       );
     },
-    markFailure(endpoint: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
-      const record = byEndpoint.get(endpoint);
+    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      const record = [...byEndpoint.values()].find((item) => item.id === id);
       if (!record) {
         return;
       }
@@ -380,8 +381,8 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       }
       record.updated_at = timestamp;
     },
-    markSuccess(endpoint: string): void {
-      const record = byEndpoint.get(endpoint);
+    markSuccess(id: string): void {
+      const record = [...byEndpoint.values()].find((item) => item.id === id);
       if (!record) {
         return;
       }
@@ -396,7 +397,7 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       if (!normalizedEndpoint) {
         return null;
       }
-      const existing = byEndpoint.get(normalizedEndpoint);
+      const existing = byEndpoint.get(key(ownerSubjectId, normalizedEndpoint));
       if (!existing || existing.owner_subject_id !== ownerSubjectId) {
         return null;
       }
@@ -410,7 +411,7 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
       platform: WebPushPlatformInput = {}
     ): PublicWebPushSubscription | null {
       const recordInput = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
-      const existing = byEndpoint.get(recordInput.endpoint);
+      const existing = byEndpoint.get(key(ownerSubjectId, recordInput.endpoint));
       const record = {
         ...recordInput,
         created_at: existing?.created_at || recordInput.created_at,
@@ -422,15 +423,15 @@ export function createMemoryWebPushSubscriptionStore(): WebPushSubscriptionStore
         last_used_at: existing?.last_used_at || null,
         revoked_at: null,
       };
-      byEndpoint.set(record.endpoint, record);
+      byEndpoint.set(key(ownerSubjectId, record.endpoint), record);
       return publicRecord(record);
     },
   };
 }
 
 export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore {
-  function getByEndpoint(endpoint: string): WebPushSubscriptionRecord | null {
-    return getOne<WebPushSubscriptionRecord>(referenceQueries.webPushGetByEndpoint, [endpoint]);
+  function getByEndpoint(ownerSubjectId: string, endpoint: string): WebPushSubscriptionRecord | null {
+    return getOne<WebPushSubscriptionRecord>(referenceQueries.webPushGetByEndpoint, [ownerSubjectId, endpoint]);
   }
 
   return {
@@ -458,9 +459,9 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         [normalizedOwnerSubjectId]
       ).map(rawSubscriptionRecord);
     },
-    markFailure(endpoint: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    markFailure(id: string, reason: string, { revoke = false }: WebPushMarkFailureOptions = {}): void {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -470,16 +471,16 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         timestamp,
         revoke ? timestamp : null,
         timestamp,
-        normalizedEndpoint,
+        normalizedId,
       ]);
     },
-    markSuccess(endpoint: string): void {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    markSuccess(id: string): void {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
-      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedEndpoint]);
+      exec(referenceQueries.webPushMarkSuccess, [timestamp, timestamp, timestamp, normalizedId]);
     },
     revoke(ownerSubjectId: string, endpoint: unknown): PublicWebPushSubscription | null {
       const normalizedEndpoint = nonEmptyString(endpoint);
@@ -496,7 +497,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
       if (!result.changes) {
         return null;
       }
-      return publicRecord(getByEndpoint(normalizedEndpoint));
+      return publicRecord(getByEndpoint(ownerSubjectId, normalizedEndpoint));
     },
     upsert(
       ownerSubjectId: string,
@@ -516,18 +517,18 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.platform,
         record.device_label,
       ]);
-      return publicRecord(getByEndpoint(record.endpoint));
+      return publicRecord(getByEndpoint(ownerSubjectId, record.endpoint));
     },
   };
 }
 
 export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionStore {
-  async function getByEndpoint(endpoint: string): Promise<WebPushSubscriptionRecord | null> {
+  async function getByEndpoint(ownerSubjectId: string, endpoint: string): Promise<WebPushSubscriptionRecord | null> {
     const result = await postgresQuery(
       `SELECT id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at, last_success_at, last_failure_at, last_failure_reason, last_used_at, user_agent, platform, device_label
        FROM web_push_subscriptions
-       WHERE endpoint = $1`,
-      [endpoint]
+       WHERE owner_subject_id = $1 AND endpoint = $2`,
+      [ownerSubjectId, endpoint]
     );
     return (result.rows[0] as WebPushSubscriptionRecord | undefined) || null;
   }
@@ -566,12 +567,12 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       return result.rows.map((record: WebPushSubscriptionRecord) => rawSubscriptionRecord(record));
     },
     async markFailure(
-      endpoint: string,
+      id: string,
       reason: string,
       { revoke = false }: WebPushMarkFailureOptions = {}
     ): Promise<void> {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -582,20 +583,20 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $3,
              revoked_at = COALESCE($4, revoked_at),
              updated_at = $5
-         WHERE endpoint = $6`,
+         WHERE id = $6`,
         [
           timestamp,
           String(reason || "push_send_failed").slice(0, 240),
           timestamp,
           revoke ? timestamp : null,
           timestamp,
-          normalizedEndpoint,
+          normalizedId,
         ]
       );
     },
-    async markSuccess(endpoint: string): Promise<void> {
-      const normalizedEndpoint = nonEmptyString(endpoint);
-      if (!normalizedEndpoint) {
+    async markSuccess(id: string): Promise<void> {
+      const normalizedId = nonEmptyString(id);
+      if (!normalizedId) {
         return;
       }
       const timestamp = nowIso();
@@ -605,8 +606,8 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
              last_used_at = $2,
              last_failure_reason = NULL,
              updated_at = $3
-         WHERE endpoint = $4`,
-        [timestamp, timestamp, timestamp, normalizedEndpoint]
+         WHERE id = $4`,
+        [timestamp, timestamp, timestamp, normalizedId]
       );
     },
     async revoke(ownerSubjectId: string, endpoint: unknown): Promise<PublicWebPushSubscription | null> {
@@ -625,7 +626,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       if (!result.rowCount) {
         return null;
       }
-      return publicRecord(await getByEndpoint(normalizedEndpoint));
+      return publicRecord(await getByEndpoint(ownerSubjectId, normalizedEndpoint));
     },
     async upsert(
       ownerSubjectId: string,
@@ -638,8 +639,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
            user_agent, platform, device_label
          ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
-         ON CONFLICT(endpoint) DO UPDATE SET
-           owner_subject_id = EXCLUDED.owner_subject_id,
+         ON CONFLICT(owner_subject_id, endpoint) DO UPDATE SET
            p256dh = EXCLUDED.p256dh,
            auth = EXCLUDED.auth,
            updated_at = EXCLUDED.updated_at,
@@ -660,7 +660,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.device_label,
         ]
       );
-      return publicRecord(await getByEndpoint(record.endpoint));
+      return publicRecord(await getByEndpoint(ownerSubjectId, record.endpoint));
     },
   };
 }
@@ -1077,12 +1077,12 @@ async function sendPayloadToOwnerSubscriptions({
     subscriptions.map(async (record) => {
       try {
         await sender({ endpoint: record.endpoint, keys: record.keys }, payload, config);
-        await store.markSuccess(record.endpoint);
+        await store.markSuccess(record.id);
         sent += 1;
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         failures.push(reason);
-        await store.markFailure(record.endpoint, reason, { revoke: shouldRevokeForWebPushError(err) });
+        await store.markFailure(record.id, reason, { revoke: shouldRevokeForWebPushError(err) });
         log.warn?.(`[controller] web push ${logContext} failed: ${reason}`);
       }
     })
