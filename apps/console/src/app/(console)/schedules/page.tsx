@@ -97,7 +97,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           </ul>
         ) : (
           <RowGroup>
-            <EmptyRows add={{ href: "/sources/new", label: "Add a data source" }} note="No data sources yet." />
+            <EmptyRows add={{ href: "/sources/add", label: "Add a data source" }} note="No data sources yet." />
           </RowGroup>
         )}
         <ConnectorSummaryPager
