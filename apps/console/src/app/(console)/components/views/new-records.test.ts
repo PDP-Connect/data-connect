@@ -13,52 +13,101 @@ const entry = (recordId: string, at: string): ExplorerFeedEntry => ({
   displayAt: at, emittedAt: at, displayIsSemantic: true, feedRole: "row",
 });
 
-test("Home sends its newest record rows and day headings in the first document", () => {
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
-    entries: [entry("first", "2026-11-29T12:00:00Z"), entry("second", "2026-11-29T11:00:00Z")],
-    failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
-  }));
-  assert.ok(html.includes('href="/explore?connection=scene-steam"'));
-  assert.ok(html.includes("2 new records"));
-  assert.equal((html.match(/rr-g-record-day/g) ?? []).length, 1);
-  assert.match(html, />Today</);
-  assert.doesNotMatch(html, /Loading your newest records/);
+const NOW = Date.parse("2026-11-30T13:00:00Z");
+const DAY = "2026-11-30";
+const named = (id: string, hour: string, source = "Library", day = DAY): ExplorerFeedEntry => ({
+  ...entry(id, `${day}T${hour}:00Z`),
+  connectionId: source,
+  connectionDisplayName: source,
+  preview: { title: id, kind: "generic" },
+});
+const show = (entries: ExplorerFeedEntry[], timezoneOffset = 0) => renderToStaticMarkup(
+  React.createElement(NewRecords, { entries, failed: false, now: NOW, timezoneOffset }),
+);
+const RECORD_NAMES = /rr-g-record-name/g;
+const FIGURE = /class="rr-g-record-figure">\$12\.34/;
+const TODAY = />Today</;
+const YESTERDAY = />Yesterday</;
+
+test("Today gives dated records their declared names, authors, amounts and time", () => {
+  const message = { ...named("Shelf delivery", "12:00"), preview: { title: "Shelf delivery", kind: "message" as const, author: "Cedar Books" } };
+  const payment = { ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"), preview: { title: "Workshop deposit", kind: "money" as const, amount: "$12.34", amountHasCurrency: true } };
+  const html = show([message, payment]);
+  assert.ok(html.includes('href="/sources/Library/owned_games/Shelf%20delivery"'));
+  assert.ok(html.includes("Shelf delivery") && html.includes("Cedar Books"));
+  assert.ok(html.includes("Workshop deposit"));
+  assert.match(html, FIGURE);
+  assert.ok(html.includes("12:00") && html.includes("10:15"));
+  assert.match(html, TODAY);
+  assert.match(html, YESTERDAY);
 });
 
-test("the first document groups newest records by the viewer's day near midnight", () => {
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
-    entries: [entry("first", "2026-11-29T23:30:00Z"), entry("second", "2026-11-29T21:30:00Z")],
-    failed: false, now: Date.parse("2026-11-30T00:00:00Z"), timezoneOffset: -120,
-  }));
-  assert.equal((html.match(/rr-g-record-day/g) ?? []).length, 2);
-  assert.match(html, />Today</);
-  assert.match(html, />Yesterday</);
+test("day headings use the viewer’s timezone near midnight", () => {
+  const html = show([named("First", "23:30", "Library", "2026-11-29"), named("Second", "21:30", "Library", "2026-11-29")], -120);
+  assert.match(html, TODAY);
+  assert.match(html, YESTERDAY);
 });
 
-test("Home shows one row per source per day and never titles it with a record kind", () => {
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
-    entries: [
-      entry("first", "2026-11-29T12:00:00Z"),
-      entry("second", "2026-11-29T11:00:00Z"),
-      { ...entry("single", "2026-11-29T10:00:00Z"), connectionId: "library", connectionDisplayName: "Library", preview: { title: "On the shelf", kind: "generic" } },
-    ],
-    failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
-  }));
-  assert.ok(html.includes(">Steam<"));
-  assert.ok(html.includes("2 new records"));
-  assert.ok(html.includes(">Library<"));
-  assert.ok(html.includes("On the shelf"));
-  assert.ok(!html.toLowerCase().includes(">owned games<"));
+test("Today shows at most six records and two newest from a source each day", () => {
+  const html = show([
+    named("Mail third", "09:00", "Mail"),
+    named("Mail first", "12:00", "Mail"),
+    named("Mail second", "11:30", "Mail"),
+    named("Mail earlier day", "12:00", "Mail", "2026-11-29"),
+    named("Pay first", "11:45", "Pay"),
+    named("Game first", "11:00", "Games"),
+    named("Music first", "10:15", "Music"),
+    named("Order first", "09:15", "Orders"),
+  ]);
+  assert.equal((html.match(RECORD_NAMES) ?? []).length, 6);
+  assert.ok(!html.includes("Mail third"));
+  assert.ok(!html.includes("Mail earlier day"));
+  assert.ok(html.indexOf("Mail first") < html.indexOf("Pay first") && html.indexOf("Pay first") < html.indexOf("Mail second"));
+  assert.ok(html.includes('href="/explore?connection=Mail"'));
+  assert.ok(html.includes("and 1 more from Mail"));
+  assert.ok(!html.includes("at least"));
+  const twoDays = show([named("Mail today", "11:30", "Mail"), named("Mail yesterday", "12:00", "Mail", "2026-11-29")]);
+  assert.equal((twoDays.match(RECORD_NAMES) ?? []).length, 2);
 });
 
-test("a partial read caps recent source days and labels counts as lower bounds", () => {
-  const entries = Array.from({ length: 6 }, (_, index) => ({
-    ...entry(`record-${index}`, "2026-11-29T12:00:00Z"),
-    connectionId: `source-${index}`, connectionDisplayName: `Library ${index}`,
+test("parts, facets and accounts are never promoted to Today rows", () => {
+  const excluded = (["part", "facet", "account"] as const).map(role => ({
+    ...named(role, "12:05"), feedRole: role,
   }));
-  const html = renderToStaticMarkup(React.createElement(NewRecords, {
-    entries, hasMore: true, failed: false, now: Date.parse("2026-11-29T13:00:00Z"), timezoneOffset: 0,
-  }));
-  assert.equal(html.split("At least 1 new record").length - 1, 5);
-  assert.ok(!html.includes("Library 5"));
+  assert.equal((show(excluded).match(RECORD_NAMES) ?? []).length, 0);
+  assert.ok(show(excluded).includes("Your newest records will appear here."));
+  const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
+  const html = show([...excluded, titleFallback]);
+  assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);
+  assert.ok(html.includes(">Book<"));
+});
+
+test("only an eligible lookahead from the same source and day proves an overflow is incomplete", () => {
+  const sample = [
+    ...Array.from({ length: 4 }, (_, index) => named(`Mail ${index}`, `12:0${index}`, "Mail")),
+    ...Array.from({ length: 28 }, (_, index) => named(`Library ${index}`, "11:00")),
+  ];
+  const html = show([...sample, named("Next mail", "10:00", "Mail")]);
+  assert.ok(html.includes("and at least 2 more from Mail"));
+  assert.ok(html.includes("and 26 more from Library"));
+  assert.ok(!html.includes("Next mail"));
+  for (const beyond of [
+    named("Other day", "10:00", "Mail", "2026-11-29"),
+    { ...named("Next body", "10:00", "Mail"), feedRole: "part" as const },
+  ]) {
+    const complete = show([...sample, beyond]);
+    assert.ok(!complete.includes("at least") && complete.includes("and 2 more from Mail"));
+  }
+});
+
+test("a matching lookahead alone can supply one more record", () => {
+  const sample = [
+    named("Latest mail", "12:00", "Mail"),
+    named("Earlier mail", "11:00", "Mail"),
+    ...Array.from({ length: 30 }, (_, index) => named(`Hidden part ${index}`, "10:30"))
+      .map(item => ({ ...item, feedRole: "part" as const })),
+  ];
+  const html = show([...sample, named("Next mail", "10:00", "Mail")]);
+  assert.ok(html.includes("and 1 more from Mail"));
+  assert.ok(!html.includes("Next mail"));
 });
