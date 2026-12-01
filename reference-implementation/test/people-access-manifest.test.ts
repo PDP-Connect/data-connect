@@ -139,7 +139,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 79, "pending:S2": 82, "pending:S3": 61 };
+const READ_AUTHORITY_BUDGET = { function: 80, "pending:S2": 81, "pending:S3": 61 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -543,6 +543,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable",
 		"AS POST /_ref/grant-packages/:id/revoke",
 		"AS POST /_ref/runs/:runId/cancel",
+		"AS POST /_ref/runs/:runId/run-interaction-stream",
 		"AS POST /consent/approve",
 		"AS POST /consent/deny",
 		"AS POST /consent/review",

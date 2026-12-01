@@ -1095,10 +1095,10 @@
 		"AS POST /_ref/runs/:runId/run-interaction-stream": {
 			"class": "person",
 			"evidence": "read",
-			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
+			"note": "Uses read authority and checks run access before resolving the interaction (streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure": {
 			"class": "person",
