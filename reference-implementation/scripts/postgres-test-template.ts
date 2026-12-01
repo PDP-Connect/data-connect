@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
-import { assertTestDatabaseMarker, provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
+import { assertTestDatabaseMarker, isDedicatedPostgresTestDatabaseName, provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Client } = pg;
 
@@ -338,16 +338,27 @@ function quotedIdentifier(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`;
 }
 
-const TEMPLATE_NAME_PREFIX = "pdpp_test_template_";
-const TEMPLATE_RUNNER_ID = /^[a-z0-9_]+$/;
+const TEMPLATE_NAME_PREFIX = "pdpp_test_tpl_";
+const TEMPLATE_NAME_SUFFIX = "_00000000_0";
 
 /** Derive the per-run template database name from the same runnerId used for per-file names, so concurrent runs on a shared cluster never collide. */
 export function deriveDedicatedPostgresTemplateName(runnerId: string): string {
-  return `${TEMPLATE_NAME_PREFIX}${runnerId}`;
+  const name = `${TEMPLATE_NAME_PREFIX}${runnerId}${TEMPLATE_NAME_SUFFIX}`;
+  if (!runnerId || !isDedicatedPostgresTestDatabaseName(name)) {
+    throw new Error("Postgres test template runner ID is invalid");
+  }
+  return name;
 }
 
 function runnerIdFromTemplateName(templateName: string): string | null {
-  return templateName.startsWith(TEMPLATE_NAME_PREFIX) ? templateName.slice(TEMPLATE_NAME_PREFIX.length) : null;
+  if (
+    !templateName.startsWith(TEMPLATE_NAME_PREFIX) ||
+    !templateName.endsWith(TEMPLATE_NAME_SUFFIX) ||
+    !isDedicatedPostgresTestDatabaseName(templateName)
+  ) {
+    return null;
+  }
+  return templateName.slice(TEMPLATE_NAME_PREFIX.length, -TEMPLATE_NAME_SUFFIX.length) || null;
 }
 
 async function withAdminClient<T>(
@@ -684,7 +695,7 @@ export async function dropPostgresTestTemplate(
   createdOid?: string
 ): Promise<void> {
   const runnerId = runnerIdFromTemplateName(templateName);
-  if (!runnerId || !TEMPLATE_RUNNER_ID.test(runnerId) || templateName.length > 63) {
+  if (!runnerId) {
     throw new Error("REFUSING to drop a database outside the PostgreSQL test template naming pattern");
   }
   await withAdminClient(baseConnectionString, async (admin) => {

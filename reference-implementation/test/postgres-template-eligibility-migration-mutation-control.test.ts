@@ -63,9 +63,9 @@ function name(label: string): string {
   return `pdpp_test_mmc_${label}_${process.pid}_${counter}`;
 }
 
-function templateDatabaseName(label: string): string {
+function templateRunnerId(label: string): string {
   counter += 1;
-  return deriveDedicatedPostgresTemplateName(`mmc_${label}_${process.pid}_${counter}`);
+  return `mmc_${label}_${process.pid}_${counter}`;
 }
 
 function adminUrlFor(base: string): string {
@@ -95,8 +95,8 @@ async function withAdmin<T>(base: string, fn: (client: InstanceType<typeof Clien
  * outcome this test needs. Its metadata remains valid so a selection mutation
  * reaches the real clone path instead of being stopped by identity validation.
  */
-async function buildBrokenMigrationTemplate(baseUrl: string, templateName: string): Promise<void> {
-  await ensurePostgresTestTemplate(baseUrl, templateName.slice("pdpp_test_template_".length));
+async function buildBrokenMigrationTemplate(baseUrl: string, runnerId: string): Promise<string> {
+  const { templateName } = await ensurePostgresTestTemplate(baseUrl, runnerId);
   await withAdmin(baseUrl, async (admin) => {
     await admin.query(`ALTER DATABASE "${templateName}" WITH IS_TEMPLATE false ALLOW_CONNECTIONS true`);
   });
@@ -111,6 +111,7 @@ async function buildBrokenMigrationTemplate(baseUrl: string, templateName: strin
   await withAdmin(baseUrl, async (admin) => {
     await admin.query(`ALTER DATABASE "${templateName}" WITH IS_TEMPLATE true ALLOW_CONNECTIONS false`);
   });
+  return templateName;
 }
 
 async function completedAtIsNullable(url: string): Promise<boolean> {
@@ -144,10 +145,11 @@ test("COUNTERFACTUAL: a plain template clone silently carries a broken migration
   skip: POSTGRES_SKIP,
 }, async () => {
   const baseUrl = POSTGRES_URL as string;
-  const templateName = templateDatabaseName("broken_template");
+  const runnerId = templateRunnerId("broken_template");
+  const templateName = deriveDedicatedPostgresTemplateName(runnerId);
   const cloneName = name("broken_clone");
   try {
-    await buildBrokenMigrationTemplate(baseUrl, templateName);
+    await buildBrokenMigrationTemplate(baseUrl, runnerId);
     await withAdmin(baseUrl, async (admin) => {
       await admin.query(`DROP DATABASE IF EXISTS "${cloneName}" WITH (FORCE)`);
       await admin.query(`CREATE DATABASE "${cloneName}" TEMPLATE "${templateName}"`);
@@ -170,8 +172,7 @@ test("REPAIR: a cold-required file's real default selection ignores an existing,
   skip: POSTGRES_SKIP,
 }, async () => {
   const baseUrl = POSTGRES_URL as string;
-  const templateName = templateDatabaseName("broken_template_gate");
-  await buildBrokenMigrationTemplate(baseUrl, templateName);
+  const templateName = await buildBrokenMigrationTemplate(baseUrl, templateRunnerId("broken_template_gate"));
   const priorEnv = process.env.PDPP_TEST_POSTGRES_TEMPLATE;
   const priorIdentity = process.env.PDPP_TEST_POSTGRES_TEMPLATE_IDENTITY;
   process.env.PDPP_TEST_POSTGRES_TEMPLATE = templateName;

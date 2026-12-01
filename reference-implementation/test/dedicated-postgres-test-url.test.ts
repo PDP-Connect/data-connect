@@ -32,6 +32,7 @@ test("PostgreSQL test address set but rejected: it throws and names the rule it 
     ["postgresql://postgres:pw@192.0.2.1:55447/pdpp_test", /host must be 127\.0\.0\.1/],
     ["postgresql://admin:pw@127.0.0.1:55447/pdpp_test", /user must be postgres/],
     [`${LOOPBACK_PREFIX}postgres`, /database must be pdpp_test or a per-file/],
+    [`${LOOPBACK_PREFIX}pdpp%5Ftest`, /database must be pdpp_test or a per-file/],
     [`${LOOPBACK_PREFIX}pdpp_test_unbounded_name_without_runner_counter`, /database must be pdpp_test or a per-file/],
     [`${LOOPBACK_PREFIX}pdpp_test?host=192.0.2.1`, /no query string or fragment/],
     [`${LOOPBACK_PREFIX}pdpp_test?host=%2Fvar%2Frun%2Fpostgresql`, /no query string or fragment/],

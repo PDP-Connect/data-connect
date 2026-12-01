@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
 
@@ -27,7 +28,7 @@ async function assertDatabaseDropped(targetDatabaseName) {
 }
 
 function databaseName(suffix) {
-  return `pdpp_temp_helper_${suffix}_${process.pid}_${Date.now()}`;
+  return `pdpp_test_temp_helper_${suffix}_${randomBytes(4).toString("hex")}_0`;
 }
 
 if (POSTGRES_URL) {

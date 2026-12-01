@@ -17,9 +17,8 @@
  */
 
 import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
-import { dedicatedPostgresTestUrl } from "../test/helpers/dedicated-postgres-test-url.ts";
 
-const databaseUrl = dedicatedPostgresTestUrl(process.argv[2], "PostgreSQL provisioning URL");
+const databaseUrl = process.argv[2];
 if (!databaseUrl) {
   console.error("usage: provision-test-database.ts <postgres-connection-url>");
   process.exit(1);

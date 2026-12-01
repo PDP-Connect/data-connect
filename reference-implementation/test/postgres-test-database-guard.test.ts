@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
-import { dropPostgresTestTemplate } from "../scripts/postgres-test-template.ts";
+import { deriveDedicatedPostgresTemplateName, dropPostgresTestTemplate } from "../scripts/postgres-test-template.ts";
 import {
   assertTestDatabase,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
@@ -94,6 +94,17 @@ async function exec(url: string, sql: string) {
 }
 
 // --- Direction 1: REFUSE a production-shaped database -----------------------
+
+test("provisioning refuses a non-test database name before connecting", async (t) => {
+  const connect = t.mock.method(pg.Client.prototype, "connect", () => {
+    throw new Error("unexpected PostgreSQL connection attempt");
+  });
+  await assert.rejects(
+    provisionTestDatabase("postgresql://postgres@127.0.0.1:55447/non_test_database"),
+    ProductionDatabaseRefusedError
+  );
+  assert.equal(connect.mock.callCount(), 0);
+});
 
 test("guard REFUSES a production-shaped database that carries no test sentinel", { skip: POSTGRES_SKIP }, async () => {
   assert.ok(POSTGRES_URL);
@@ -398,7 +409,7 @@ test("temporary and template helpers refuse unmarked bases before dropping an ex
   skip: POSTGRES_SKIP,
 }, async () => {
   assert.ok(POSTGRES_URL);
-  const templateName = `pdpp_test_template_guardproof_${randomBytes(4).toString("hex")}`;
+  const templateName = deriveDedicatedPostgresTemplateName(randomBytes(4).toString("hex"));
   await withScratchDatabase(POSTGRES_URL, async (url, databaseName) => {
     await exec(url, "CREATE TABLE public.keep_me (id integer)");
     await assert.rejects(
