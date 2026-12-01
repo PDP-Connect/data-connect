@@ -8,6 +8,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import AuditError from "./audit/error.tsx";
+import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import DeploymentError from "./deployment/error.tsx";
 import DeviceExportersError from "./device-exporters/error.tsx";
 import EventSubscriptionsError from "./event-subscriptions/error.tsx";
@@ -89,3 +90,49 @@ for (const [page, Boundary] of pages) {
     assert.equal(reset.mock.callCount(), 6);
   });
 }
+
+test("a read failure after a minute of recovery gets the full quiet retry window", async (t) => {
+  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  Object.assign(globalThis, { React, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  t.mock.method(console, "error", () => undefined);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+
+  const container = window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const name of ["React", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  });
+
+  const Boundary = createReadErrorBoundary("Test page", { loading: "Loading" });
+  let failures = 0;
+  const renderFailure = () => {
+    failures += 1;
+    root.render(createElement(Boundary, { error: new Error("Read failed"), key: failures, reset }));
+  };
+  const reset = t.mock.fn(renderFailure);
+  const delays = [300, 600, 1200, 2400, 4800];
+
+  await act(renderFailure);
+  for (const delay of delays) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each retry schedules the next timer.
+    await act(() => t.mock.timers.tick(delay));
+  }
+  assert.equal(failures, 5);
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+
+  await act(() => root.render("Read recovered"));
+  t.mock.timers.tick(61_000);
+  await act(renderFailure);
+  for (const delay of delays) {
+    assert.equal(container.textContent, "Loading");
+    // biome-ignore lint/performance/noAwaitInLoops: Each retry schedules the next timer.
+    await act(() => t.mock.timers.tick(delay));
+  }
+  assert.equal(failures, 10);
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+});

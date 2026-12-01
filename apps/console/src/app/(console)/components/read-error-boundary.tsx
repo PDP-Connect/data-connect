@@ -8,6 +8,7 @@ import { buttonClass } from "./button.tsx";
 import { createRetryCounter, nextRetryDelayMs } from "./read-resilient-retry.ts";
 
 const MAX_QUIET_ATTEMPTS = 5;
+const RETRY_WINDOW_IDLE_MS = 60_000;
 
 export type ReadErrorProps = {
   error: Error & { digest?: string };
@@ -30,11 +31,21 @@ type ReadErrorOptions = {
  */
 export function createReadErrorBoundary(pageName: string, options: ReadErrorOptions) {
   const retryCounter = createRetryCounter();
+  const retryWindowExpired = (now: number) =>
+    retryCounter.lastFailureAt !== null && now - retryCounter.lastFailureAt > RETRY_WINDOW_IDLE_MS;
 
   return function ReadErrorBoundary({ error, reset }: ReadErrorProps) {
-    const [gaveUp, setGaveUp] = useState(() => retryCounter.attempts >= MAX_QUIET_ATTEMPTS);
+    const [gaveUp, setGaveUp] = useState(
+      () => retryCounter.attempts >= MAX_QUIET_ATTEMPTS && !retryWindowExpired(Date.now())
+    );
 
     useEffect(() => {
+      const now = Date.now();
+      if (retryWindowExpired(now)) {
+        retryCounter.attempts = 0;
+        setGaveUp(false);
+      }
+      retryCounter.lastFailureAt = now;
       // Logged for operator diagnostics only — never surfaced to the owner.
       console.error(error);
     }, [error]);

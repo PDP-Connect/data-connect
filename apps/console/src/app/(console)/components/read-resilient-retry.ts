@@ -16,11 +16,14 @@ export const RETRY_MAX_DELAY_MS = 15_000;
  * A single segment boundary's consecutive-failure counter. Create one per route
  * and reuse it across catches, including when the boundary remounts.
  */
-export type RetryCounter = { attempts: number };
+export interface RetryCounter {
+  attempts: number;
+  lastFailureAt: number | null;
+}
 
 /** Create a fresh, independent module-scoped retry counter for one segment boundary. */
 export function createRetryCounter(): RetryCounter {
-  return { attempts: 0 };
+  return { attempts: 0, lastFailureAt: null };
 }
 
 /** Capped exponential backoff. */
