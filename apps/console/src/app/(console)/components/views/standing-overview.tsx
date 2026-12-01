@@ -262,25 +262,43 @@ function AppsBlock({ data }: { data: HomeData }) {
 }
 
 export function StandingOverview({ data, notice, records = [], recordsFailed = false, now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; now?: number; timezoneOffset?: number }) {
-
+  // Today leads with the next setup action and what it does. Once setup is complete,
+  // show what needs attention, recent records, data sources, then app access.
+  const addSourceFirst = data.firstRun || data.noSources;
+  const connectAppFirst = data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+  let nextStep: { href: string; label: string } | undefined;
+  if (addSourceFirst) {
+    nextStep = { href: data.addSourceHref, label: "Add a data source" };
+  } else if (connectAppFirst) {
+    nextStep = { href: data.appsHref, label: "Connect an app" };
+  }
 
   return (
     <ListPage
-      action={data.noSources ? <Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link> : undefined}
+      action={nextStep ? (
+        <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
+      ) : undefined}
       summary={[data.title, data.subtitle].filter(Boolean).join(" · ")}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
       {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
-      <div className="rr-g-split">
+      {addSourceFirst && data.appsEmpty ? (
+        <RowGroup>
+          <Row href={data.appsHref} name="Connect an app" second="Choose which apps and assistants may read your data." />
+        </RowGroup>
+      ) : null}
+      <div className={addSourceFirst ? undefined : "rr-g-split"}>
         <div className="min-w-0">
           <NeedsBlock data={data} />
-          <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
-          <DataSourcesBlock data={data} />
+          {!addSourceFirst || recordsFailed || records.length > 0 ? (
+            <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
+          ) : null}
+          {addSourceFirst ? null : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
-          <AppsBlock data={data} />
+          {connectAppFirst || (addSourceFirst && data.appsEmpty) ? null : <AppsBlock data={data} />}
         </div>
       </div>
     </ListPage>

@@ -424,9 +424,12 @@ export function ApprovalReview({
 
   if (detail.kind === "consent" && isBatch) {
     decisionControl = (
-      <a className={buttonClass({ size: "large", tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
-        Review what to share
-      </a>
+      <>
+        <p>Open this request in the hosted approval page to choose which data sources to share.</p>
+        <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
+          Review what to share
+        </a>
+      </>
     );
   }
 

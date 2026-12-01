@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { CopyReportButton } from "../copy-report-button.tsx";
 import { type Exchange, promptTokensWords } from "../../lib/ask/harness/exchange.ts";
 import { buildReport } from "../../lib/ask/harness/report.ts";
 
@@ -19,16 +19,7 @@ export function AnswerFooter({
 	/** What the model ran on, as the page's device check read it. */
 	runsOn?: string;
 }) {
-	const [copied, setCopied] = useState(false);
 	const { details } = exchange;
-	const copy = async () => {
-		try {
-			await navigator.clipboard.writeText(buildReport(exchange, runsOn));
-			setCopied(true);
-		} catch {
-			setCopied(false);
-		}
-	};
 	return (
 		<div className="mt-1 text-xs">
 			<div className="flex flex-wrap items-center gap-x-5">
@@ -56,13 +47,7 @@ export function AnswerFooter({
 					{exchange.marked ? "Marked as not right" : "Not right"}
 				</button>
 				{exchange.marked ? (
-					<button
-						className="min-h-11 text-primary"
-						onClick={copy}
-						type="button"
-					>
-						{copied ? "Copied" : "Copy report"}
-					</button>
+					<CopyReportButton className="min-h-11 text-primary" report={buildReport(exchange)} />
 				) : null}
 			</div>
 		</div>

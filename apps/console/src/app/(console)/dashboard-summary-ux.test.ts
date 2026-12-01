@@ -23,12 +23,6 @@ const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPush
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
 const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
-// JSX text may wrap across lines; any run of whitespace renders as one space.
-const FIRST_RUN_COPY = new RegExp(
-  "DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
-    .replaceAll(".", "\\.")
-    .replaceAll(" ", "\\s+"),
-);
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
 const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: "filled" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
@@ -79,7 +73,9 @@ test("first run uses bundled marks and copy that does not guess the installation
   const overview = await readFile(SETUP_FILE, "utf8");
 
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the setup sentence uses the safe computer-you-choose wording.
-  assert.match(overview, FIRST_RUN_COPY);
+  assert.ok(overview.includes("{ADD_SOURCE_INTRO} Later you choose which apps and assistants may read it."));
+  const copy = await readFile(`${HERE}components/views/home-copy.ts`, "utf8");
+  assert.ok(copy.includes("DataConnect keeps a copy of your own data on a computer you choose and shows how current it is."));
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the visible logo row uses only services this install's catalog offers.
   assert.match(overview, FIRST_RUN_LOGOS);
   // First-answer brief B keeps DIRECTION.md’s first-run facts: the only setup button opens source setup.

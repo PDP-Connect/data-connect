@@ -7,6 +7,7 @@ import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+import { madeDate } from "../deployment/tokens/token-model.ts";
 import { UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
@@ -51,7 +52,18 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
-        {keys.length ? <RowGroup label="Full access">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name={client.client_name?.trim() || "Unnamed app"} second="Can read everything" />)}</RowGroup> : null}
+        {keys.length ? (
+          <RowGroup label="Full access">
+            {keys.map((client) => (
+              <Row
+                href="/deployment/tokens"
+                key={client.client_id}
+                name={client.client_name?.trim() || "Unnamed app"}
+                second={`Can read everything · ${madeDate(client.created_at)}`}
+              />
+            ))}
+          </RowGroup>
+        ) : null}
         {empty ? (
           <RowGroup label="No app can read your data yet.">
             <p>Ask an app about your data.</p>

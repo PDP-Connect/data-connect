@@ -22,6 +22,7 @@ const OWNER_DEVICE_CONTROL_RE = /Owner device control/;
 const OWNER_DEVICE_WARNING_RE = /There is no data access to review/;
 const REVIEW_CONTINUE_RE = /\?confirm=1">Allow/;
 const BATCH_REVIEW_LINK_RE = /href="\/consent\?approval_id=apr_review_safe">Review what to share/;
+const BATCH_APPROVAL_NOTICE_RE = /Open this request in the hosted approval page/;
 const BATCH_ARTIFACT_VERSION_RE = /reference\.batch-approval-review\.v1/;
 const NO_APPROVAL_ID_RE = /name="approval_id"[^>]*value="dc_/;
 const NO_MUTABLE_CONSENT_RE = /name="subject_id"|name="ai_training_consented"/;
@@ -172,6 +173,7 @@ test("batch review links to the hosted page without a local Allow button", () =>
   );
   assert.match(html, BATCH_ARTIFACT_VERSION_RE);
   // RAISE-RULES 4: batch review says where to decide it in plain words.
+  assert.match(html, BATCH_APPROVAL_NOTICE_RE);
   assert.match(html, BATCH_REVIEW_LINK_RE);
   assert.doesNotMatch(html, NO_APPROVAL_BUTTON_RE);
 });
