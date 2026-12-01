@@ -16,7 +16,7 @@
 #
 # What it does, in CI's order (.github/workflows/reference-implementation.yml):
 #   1. require the Node version the workflow pins, loaded through nvm;
-#   2. `npm ci --allow-git=all` (one dependency is a git ref);
+#   2. in CI, `npm ci --allow-git=all`; locally, reuse provisioned dependencies;
 #   3. build connector-protocol, collector-runtime, read-core, mcp-server and
 #      cli, which the reference implementation imports from `dist/`;
 #   4. install Patchright's Chromium;
@@ -81,6 +81,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # other worktrees share. Only a helper's own worktree or a container is safe.
 if [[ -d "${repo_root}/.git" ]]; then
   die "${repo_root} is a main clone, and its node_modules is shared by the worktrees made from it, so running here would rewrite a shared install; run this in your own worktree (git worktree add) or in a container"
+fi
+if [[ "${CI:-}" != "true" && "${CI:-}" != "1" ]]; then
+  [[ -d "${repo_root}/node_modules/.bin" ]] || die "dependencies are not provisioned: run npm ci --no-audit --no-fund --allow-git=all explicitly in your worktree or container before running this helper"
+  skip_install=1
 fi
 if [[ "${skip_install}" -eq 0 ]]; then
   linked="$(find "${repo_root}" -name node_modules -type l -not -path '*/node_modules/*' -print -quit)"
