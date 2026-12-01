@@ -400,8 +400,7 @@ peopleTest(
 	},
 );
 
-// P12. The resource server's webhook routes act for one trusted owner agent,
-// the same for every person's owner token, so subscriptions are not per person.
+// P12. A shared owner-agent client must not confer access across people.
 peopleTest(
 	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
 	async () => {
@@ -429,6 +428,10 @@ peopleTest(
 			[403, 404].includes(detail.status),
 			`B reads A's webhook (status ${detail.status})`,
 		);
+		for (const [suffix, method, body] of [["", "PATCH", { enabled: false }], ["/test-event", "POST", {}]] as const) {
+			const attempt = await bToken.rs(`/v1/event-subscriptions/${id}${suffix}`, { method, body });
+			assert.equal(attempt.status, 404, `B could act on A's webhook with ${method}`);
+		}
 		const removed = await bToken.rs(`/v1/event-subscriptions/${id}`, {
 			method: "DELETE",
 		});

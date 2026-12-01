@@ -59,11 +59,10 @@
 			"status": "green_guard"
 		},
 		"P12-resource-server-webhooks-belong-to-the-person-who-made-them": {
-			"failsWith": "B's webhook list shows A's webhook",
 			"file": "people-risks.test.ts",
-			"reason": "Owner tokens act as one trusted owner agent (client pdpp_cli), so /v1/event-subscriptions lists, reads and deletes every person's subscriptions. B sees and removes A's.",
+			"reason": "Resource-server webhook controls limit subscriptions to the person who created them, even when owner tokens share a client ID.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections": {
 			"file": "people-risks.test.ts",
