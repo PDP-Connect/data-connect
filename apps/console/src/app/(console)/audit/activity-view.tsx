@@ -70,8 +70,9 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   }
   return `You allowed ${app.name} to read ${knownSource ?? "your data"}.`;
 }
+function isOwnerKey(id: string): boolean { return id === LEGACY_POLYFILL_OWNER_CLIENT_ID; }
 export function accessChangeHref(app: AppAccess): string | null {
-  return !app.clientIds.includes(LEGACY_POLYFILL_OWNER_CLIENT_ID) && app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
+  return !app.clientIds.some(isOwnerKey) && app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
 }
 function ChangeTarget({app,children}: {app:AppAccess;children:ReactNode}) {
   const href=accessChangeHref(app);
@@ -107,7 +108,7 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
   const hasConnectedApp = apps.some((app) =>
-    app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id)));
+    app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id) && !isOwnerKey(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
     {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<select aria-label="App" className="rr-g-select" name="app" defaultValue={params.app ?? ""}><option value="">All apps</option>{apps.filter(app=>app.state==="reading" || rows.some(row=>row.app===app && row.reads>0)).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => <option key={app.hrefId} value={app.hrefId}>{app.name}{apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}</option>)}</select><select aria-label="Data source" className="rr-g-select" name="connection_id" defaultValue={params.connection_id ?? ""}><option value="">All data sources</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/audit", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}

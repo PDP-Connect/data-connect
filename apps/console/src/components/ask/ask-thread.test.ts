@@ -505,7 +505,12 @@ test("steps that run out show one line, the records found, and Try again sends t
 	const plan = Array.from({ length: 12 }, () => ({
 		calls: [{ arguments: { q: "filters" }, name: "search" }],
 	}));
-	const ui = await mount([...plan, { text: ["Second time: two orders."] }]);
+	// The thirteenth turn is the last one, with no tools; it writes nothing, so the steps still "ran out".
+	const ui = await mount([
+		...plan,
+		{ text: [] },
+		{ text: ["Second time: two orders."] },
+	]);
 	await ui.type("Which filters?");
 	await ui.click("Send");
 	await ui.settle(400);
@@ -572,6 +577,7 @@ test("a question that ended for lack of the download says so and offers Download
 					if (replies === 1) {
 						yield {
 							message: "Chat needs the download to answer.",
+							source: "diagnostic" as const,
 							type: "error" as const,
 						};
 						return;
@@ -951,7 +957,9 @@ test("Copy report on a failed run carries only our failure code", async () => {
 });
 
 test("an unknown model failure shows a plain sentence and keeps its detail in Details", async () => {
-	const ui = await mountTraced([{ error: "provider-private failure text" }]);
+	const ui = await mountTraced([
+		{ error: "provider-private failure text", errorSource: "diagnostic" },
+	]);
 	await ui.type("q");
 	await ui.click("Send");
 	await ui.settle(80);

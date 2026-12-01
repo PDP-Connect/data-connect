@@ -65,7 +65,8 @@ export function NewRecords({ entries, failed, now, timezoneOffset }: {
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
   } else if (rows.length === 0) {
-    content = <EmptyRows note="Your newest records will appear here." />;
+    // Records that exist but cannot lead Home are not "coming"; Explore still reaches them.
+    content = <EmptyRows note={entries.length > 0 ? "Nothing new to show today." : "Your newest records will appear here."} />;
   } else {
     content = rows.map(({ day, entry, more, partial }, index) => (
       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
