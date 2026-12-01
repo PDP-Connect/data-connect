@@ -262,3 +262,29 @@ test("a removed last source is absent from current access when the inventory is 
   assert.deepEqual(app?.sourceAccess, []);
   assert.deepEqual(app?.sources, []);
 });
+
+test("a removed source with no expiry does not make the app's expiry indefinite", () => {
+  const base = registration();
+  const survivor = { ...base.sources[0]!, expires_at: "2026-12-02T00:00:00Z" };
+  const removed = {
+    ...base.sources[0]!,
+    source: { kind: "connector" as const, id: "photos", connector_id: "photos", connection_id: "photos-old" },
+    expires_at: null,
+  };
+  const [app] = groupGrantAccessByApp([{ ...base, sources: [survivor, removed] }], Date.parse("2026-11-30T00:00:00Z"), [], new Map([["mail", "Gmail work"]])) as [AppAccess];
+  assert.equal(app?.state, "reading");
+  assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
+});
+
+test("a removed source with a later expiry does not set the app's expiry", () => {
+  const base = registration();
+  const survivor = { ...base.sources[0]!, expires_at: "2026-12-02T00:00:00Z" };
+  const removed = {
+    ...base.sources[0]!,
+    source: { kind: "connector" as const, id: "photos", connector_id: "photos", connection_id: "photos-old" },
+    expires_at: "2026-12-05T00:00:00Z",
+  };
+  const [app] = groupGrantAccessByApp([{ ...base, sources: [survivor, removed] }], Date.parse("2026-11-30T00:00:00Z"), [], new Map([["mail", "Gmail work"]])) as [AppAccess];
+  assert.equal(app?.state, "reading");
+  assert.equal(app?.expiresAt, "2026-12-02T00:00:00Z");
+});
