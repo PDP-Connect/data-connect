@@ -18,10 +18,10 @@ import { DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
 import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceNamer } from "../app-access.ts";
+import { loadGrantConnectorManifests } from "../load-grant-connector-manifests.ts";
 
 
 export const dynamic = "force-dynamic";
@@ -62,7 +62,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
 
   const demoMode = process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty");
   let result: ListResponse<GrantSummary>;
-  let connectorManifests: Awaited<ReturnType<typeof listConnectorManifests>> = [];
+  let connectorManifests: Awaited<ReturnType<typeof loadGrantConnectorManifests>> = [];
   let peekUnavailable = false;
   let peekEnvelope: Awaited<ReturnType<typeof getGrantTimeline>> = null;
   if (demoMode) {
@@ -71,7 +71,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     result = demoData.grants;
   } else {
     try {
-      [result, connectorManifests] = await Promise.all([listGrants(filters), listConnectorManifests()]);
+      [result, connectorManifests] = await Promise.all([listGrants(filters), loadGrantConnectorManifests()]);
       if (params.peek) {
         const read = await readServerData(getGrantTimeline(params.peek));
         peekUnavailable = !read.available;

@@ -4,7 +4,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { pendingClientLine } from "../../grants/app-access-words.ts";
+import { appServiceLabel, pendingClientLine } from "../../grants/app-access-words.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
@@ -347,20 +347,30 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSources = sortedDataSources.slice(0, 12);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
   const apps = input.grantsFailed ? [] : groupedApps.filter((app) => app.state === "reading").map((app) => {
-    const services = new Map<string, string>();
+    const services = new Map<string, { name: string; accounts: Set<string> }>();
     for (const row of app.sourceAccess) {
       if (!row.in_force) {
         continue;
       }
       const key = JSON.stringify([row.source.kind, row.source.id]);
-      services.set(key, appSourceName(row.source, row.connector_display_name) ?? "Data source");
+      const service = services.get(key) ?? {
+        name: appSourceName(row.source, row.connector_display_name) ?? "Data source",
+        accounts: new Set<string>(),
+      };
+      if (row.source.connection_id) {
+        service.accounts.add(row.source.connection_id);
+      }
+      for (const id of row.connection_ids ?? []) {
+        service.accounts.add(id);
+      }
+      services.set(key, service);
     }
     return {
       clientId: app.clientIds[0] || "",
       href: input.hrefs.grant(app.hrefId),
       id: app.hrefId,
       name: app.name,
-      reads: joinHuman([...services.values()]),
+      reads: joinHuman([...services.values()].map(({ name, accounts }) => appServiceLabel(name, accounts.size))),
       lastRead: app.lastRead ? formatRelative(new Date(app.lastRead), input.now.getTime()) : null,
     };
   });

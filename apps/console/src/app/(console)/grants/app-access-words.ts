@@ -8,6 +8,10 @@ import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
 
+export function appServiceLabel(name: string, accountCount: number): string {
+  return accountCount > 1 ? `${name} (${accountCount} accounts)` : name;
+}
+
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
   return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));

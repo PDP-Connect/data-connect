@@ -5,9 +5,9 @@ import { historyRange } from "../history/day-cut.ts";
 import { readPersonOffset } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
 import { appSourceNamer, groupGrantAccessByApp } from "./app-access.ts";
+import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
 import { loadSourceNames } from "./load-source-names.ts";
 export async function loadApps(demo?: string) {
   if (process.env.NODE_ENV !== "production" && demo) {
@@ -19,7 +19,7 @@ export async function loadApps(demo?: string) {
     listAppAccess(),
     listPendingApprovals(),
     loadSourceNames(),
-    listConnectorManifests(),
+    loadGrantConnectorManifests(),
     listAppHistory(historyRange(offset)),
   ]);
   const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, appSourceNamer(manifests));

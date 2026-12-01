@@ -5254,6 +5254,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req),
     list: listAppAccess,
     listRegisteredConnectorManifests,
+    warn: (err: unknown, message: string) => app.fastify.log.warn({ err }, message),
     revokeGrant,
     revokePackage: revokeGrantPackage,
     getPackage: getGrantPackageForOwner,

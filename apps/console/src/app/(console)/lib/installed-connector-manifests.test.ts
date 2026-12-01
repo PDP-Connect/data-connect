@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire, Module } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { after, before, test, type TestContext } from "node:test";
 import React, { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { projectAppAccess } from "pdpp-reference-implementation/app-access";
 import { exploreRecordTitle, isMixedFeedRow } from "../explore/explore-presentation.ts";
 
 // Bare Node does not supply the RSC bundler's empty server-only marker.
@@ -18,6 +20,7 @@ const markerPath = require.resolve("server-only");
 const marker = new Module(markerPath);
 marker.loaded = true;
 require.cache[markerPath] = marker;
+Object.assign(globalThis, { AsyncLocalStorage });
 
 const MANIFEST_READ_ERROR = /Connector manifest storage unavailable/;
 
@@ -80,6 +83,83 @@ test("the console surfaces a failed manifest read", async (t) => {
     { status: 503 }
   ));
   await assert.rejects(listConnectorManifests(), MANIFEST_READ_ERROR);
+});
+
+const approvalId = "apr_manifest_outage";
+
+test("Apps keeps the grant and the pending request during a manifest outage", async (t) => {
+  const source = { kind: "connector", id: "heb" } as const;
+  const apps = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input));
+    switch (pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/app-access":
+        return Response.json({ data: apps });
+      case "/_ref/approvals":
+        return Response.json({ data: [{ approval_id: approvalId, kind: "consent", grant_preview: { source } }] });
+      case "/_ref/connectors":
+        return Response.json({ data: [], has_more: false });
+      case "/_ref/app-history":
+        return Response.json({ mode: "days", data: [] });
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${pathname}`);
+    }
+  });
+
+  const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
+  const { loadApps } = await import("../grants/load-apps.ts");
+  const list = await workAsyncStorage.run({ forceStatic: true }, () => loadApps()) as Awaited<ReturnType<typeof loadApps>>;
+  assert.equal(list.apps.find((app) => app.state === "reading")?.sourceAccess[0]?.name, "Heb");
+  assert.equal(list.approvals[0]?.approval_id, approvalId);
+});
+
+test("the approval page keeps its review action during a manifest outage", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input));
+    switch (pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/approvals":
+        return Response.json({ data: [{ approval_id: approvalId, kind: "consent" }] });
+      case `/_ref/approvals/${approvalId}`:
+        return Response.json({ approval_id: approvalId, kind: "consent" });
+      case "/consent/review":
+        return Response.json({
+          approval_review: { version: "reference.approval-review.v1", source: { kind: "connector", id: "heb" } },
+          approval_review_revision: "review-revision",
+          request_uri: "urn:pdpp:pending-consent:manifest-outage",
+        });
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${pathname}`);
+    }
+  });
+
+  const { default: ApprovalPage } = await import("../grants/approvals/[approvalId]/page.tsx");
+  const shell = await ApprovalPage({
+    params: Promise.resolve({ approvalId }),
+    searchParams: Promise.resolve({ confirm: "1" }),
+  });
+  const { props } = shell.props.children;
+  assert.equal(props.detail.approval_review_revision, "review-revision");
+  assert.equal(props.confirm, true);
+  assert.equal(typeof props.approveAction, "function");
+  assert.equal(props.nameSource(props.detail.approval_review.source), "Heb");
 });
 
 test("the console orders readable manifests by connector ID", async (t) => {

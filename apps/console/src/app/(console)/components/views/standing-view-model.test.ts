@@ -1251,5 +1251,20 @@ test("Home names a service once when the app reads several accounts", () => {
   }));
 
   const model = buildHomeViewModel({ ...inputs, appRegistrations: [{ ...app, sources }] });
-  assert.equal(model.apps[0]?.reads, "H-E-B");
+  assert.equal(model.apps[0]?.reads, "H-E-B (2 accounts)");
+
+  const [first, second] = sources;
+  assert.ok(first && second);
+  const stopped = { ...second, in_force: false };
+  const oneAccount = [{ ...app, sources: [first, stopped] }];
+  assert.equal(buildHomeViewModel({ ...inputs, appRegistrations: oneAccount }).apps[0]?.reads, "H-E-B");
+
+  const allAccounts = {
+    ...first,
+    all_accounts: true,
+    connection_ids: ["account-0", "account-1"],
+    source: { ...first.source, connection_id: null },
+  };
+  const overlapping = [{ ...app, sources: [allAccounts, ...sources] }];
+  assert.equal(buildHomeViewModel({ ...inputs, appRegistrations: overlapping }).apps[0]?.reads, "H-E-B (2 accounts)");
 });

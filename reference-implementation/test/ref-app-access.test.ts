@@ -14,7 +14,8 @@ function mount(apps: AppAccess[] = []) {
     requireOwnerSession: gate,
     ownerSubjectId: () => "owner",
     list: async () => apps,
-    listRegisteredConnectorManifests: async () => [],
+    listRegisteredConnectorManifests: async () => ({ data: [] }),
+    warn: () => undefined,
     revokeGrant: async () => undefined,
     revokePackage: async () => undefined,
     getPackage: async () => null,
@@ -123,8 +124,7 @@ test("removing a web-address app ends all selected ids and no neighbouring produ
   assert.deepEqual(ended.sort(), ["chat1", "chat2"]);
 });
 
-test("the access list supplies the installed manifest name for a connector without an account", async () => {
-  const { routes, ctx } = mount();
+function appWithConnectorGrant(): AppAccess {
   const [app] = projectAppAccess([{
     grant_id: "g",
     client_id: "app",
@@ -137,13 +137,37 @@ test("the access list supplies the installed manifest name for a connector witho
     metadata_json: null,
   }], [], [], [], "2026-01-02T00:00:00Z");
   assert.ok(app);
-  ctx.list = async () => [app];
-  ctx.listRegisteredConnectorManifests = async () => [{
+  return app;
+}
+
+test("the access list supplies the installed manifest name for a connector without an account", async () => {
+  const { routes, ctx } = mount([appWithConnectorGrant()]);
+  const manifests = [{
     connector_id: "https://registry.pdpp.dev/connectors/heb",
     display_name: "H-E-B",
   }];
+  ctx.listRegisteredConnectorManifests = async () => ({ data: manifests, unreadable_connector_ids: [] });
 
   const handler = routes.get("GET /_ref/app-access")?.[1] as Handler;
   const response = await handler({ headers: {} }, { json: (body) => body }) as { data: AppAccess[] };
   assert.equal(response.data[0]?.sources[0]?.connector_display_name, "H-E-B");
+});
+
+test("the access list returns permissions when the manifest catalog read fails", async () => {
+  const app = appWithConnectorGrant();
+  const { routes, ctx } = mount([app]);
+  const failure = new Error("Manifest catalog unavailable");
+  const warnings: unknown[] = [];
+  ctx.warn = (error) => warnings.push(error);
+  ctx.listRegisteredConnectorManifests = async () => {
+    throw failure;
+  };
+
+  const handler = routes.get("GET /_ref/app-access")?.[1] as Handler;
+  assert.deepEqual(await handler({ headers: {} }, { json: (body) => body }), {
+    object: "list",
+    data: [app],
+    has_more: false,
+  });
+  assert.deepEqual(warnings, [failure]);
 });
