@@ -4,7 +4,16 @@ This run starts the DataConnect `pdpp-mcp-server` executable with a disposable c
 
 ## Build and run
 
-Use a PDPP checkout with the client-role suite and the `CL-32/pins-http-version-on-record-read` and `CL-32/rejects-unconfirmed-http-version-on-record-read` cases. Install that checkout's dependencies with `pnpm install --frozen-lockfile`.
+The results below use the PDPP suite at commit `bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc`, which includes the record-read version cases. [PDPP suite revision](https://github.com/PDP-Connect/pdpp/tree/bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc/packages/conformance-suite)
+
+From a PDPP checkout, fetch the suite revision and create a separate worktree:
+
+```sh
+git fetch https://github.com/PDP-Connect/pdpp.git pull/459/head
+git worktree add --detach ../pdpp-client-suite bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc
+cd ../pdpp-client-suite
+pnpm install --frozen-lockfile
+```
 
 Build the DataConnect client from the DataConnect checkout using Node `24.22.1` and npm:
 
