@@ -3,6 +3,7 @@
 import { createHash, generateKeyPairSync, sign, verify } from "node:crypto"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
+import { createServer } from "node:http"
 import {
   existsSync,
   mkdirSync,
@@ -16,13 +17,17 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { describe, expect, it } from "vitest"
-import { installFromLock as legacyInstallFromLock } from "data-connectors-legacy-installer/installer-core"
+import { describe, expect, it, vi } from "vitest"
+import {
+  fetchBinary as legacyFetchBinary,
+  installFromLock as legacyInstallFromLock,
+} from "data-connectors-legacy-installer/installer-core"
 import {
   artifactCertificateIdentityResolver,
   authorOciLock,
   authorOciProfile,
   checkInstalledLock,
+  createRetryingReleaseFetch,
   installConnectorsAtomically,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
@@ -48,6 +53,253 @@ const npmLock = JSON.parse(readFileSync("package-lock.json", "utf8"))
 const legacyArtifacts = lock.connectors.filter(connector =>
   connector.artifactUrl?.startsWith("https://github.com/vana-com/")
 )
+
+describe("legacy connector release downloads", () => {
+  async function withReleaseServer(handler, callback) {
+    const server = createServer(handler)
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address()
+    try {
+      await callback(`http://127.0.0.1:${port}/release.tgz`)
+    } finally {
+      await new Promise((resolve, reject) =>
+        server.close(error => (error ? reject(error) : resolve()))
+      )
+    }
+  }
+
+  it("re-requests the release URL after two asset 618 responses", async () => {
+    let releases = 0
+    let assets = 0
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer(
+      (request, response) => {
+        if (request.url === "/release.tgz") {
+          releases += 1
+          response.writeHead(302, { location: "/asset" }).end()
+          return
+        }
+        assets += 1
+        if (assets < 3) response.writeHead(618, "jwt:expired").end()
+        else response.writeHead(200).end("connector archive")
+      },
+      async localUrl => {
+        const bytes = await legacyFetchBinary(releaseUrl, {
+          fetchImpl: createRetryingReleaseFetch({
+            fetchImpl: async () => {
+              const response = await fetch(localUrl)
+              return {
+                ok: response.ok,
+                status: response.status,
+                statusText: response.statusText,
+                url: "https://release-assets.githubusercontent.com/release.tgz",
+                body: response.body,
+                arrayBuffer: () => response.arrayBuffer(),
+              }
+            },
+          }),
+          jitter: false,
+          baseDelayMs: 0,
+          sleep: async () => {},
+        })
+        expect(bytes.toString()).toBe("connector archive")
+      }
+    )
+
+    expect(releases).toBe(3)
+    expect(assets).toBe(3)
+    expect(warnings).toHaveBeenCalledTimes(2)
+    expect(warnings.mock.calls.map(([line]) => line)).toEqual([
+      `[resolve-connectors] retrying ${releaseUrl} after HTTP 618`,
+      `[resolve-connectors] retrying ${releaseUrl} after HTTP 618`,
+    ])
+    warnings.mockRestore()
+  })
+
+  it("re-requests a GitHub release URL after an expired asset link", async () => {
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.includes(
+        "/releases/download/connectors-48440fead534/claude-export-playwright-2.0.1.tgz"
+      )
+    ).artifactUrl
+    const requests = []
+    let releases = 0
+    let assets = 0
+    const fetchWithRetry = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        const requestedUrl = String(url)
+        requests.push({ url: requestedUrl, redirect: options?.redirect })
+        if (requestedUrl === releaseUrl) {
+          releases += 1
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://release-assets.githubusercontent.com/archive-${releases}`,
+            },
+          })
+        }
+        assets += 1
+        return {
+          ok: assets > 1,
+          status: assets > 1 ? 200 : 618,
+          statusText: assets > 1 ? "OK" : "jwt:expired",
+          url: requestedUrl,
+          body: null,
+        }
+      },
+    })
+
+    const response = await fetchWithRetry(releaseUrl)
+
+    expect(response.status).toBe(200)
+    expect(releases).toBe(2)
+    expect(assets).toBe(2)
+    expect(requests.filter(request => request.url === releaseUrl)).toHaveLength(2)
+    expect(requests.map(request => request.redirect)).toEqual([
+      "manual",
+      "manual",
+      "manual",
+      "manual",
+    ])
+  })
+
+  it("stops after three asset failures and preserves the status", async () => {
+    let releases = 0
+    let assets = 0
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer(
+      (request, response) => {
+        if (request.url === "/release.tgz") {
+          releases += 1
+          response.writeHead(302, { location: "/asset" }).end()
+          return
+        }
+        assets += 1
+        response.writeHead(618, "jwt:expired").end()
+      },
+      async localUrl => {
+        await expect(
+          legacyFetchBinary(releaseUrl, {
+            fetchImpl: createRetryingReleaseFetch({
+              fetchImpl: async () => {
+                const response = await fetch(localUrl)
+                return {
+                  ok: response.ok,
+                  status: response.status,
+                  statusText: response.statusText,
+                  url: "https://release-assets.githubusercontent.com/release.tgz",
+                  body: response.body,
+                  arrayBuffer: () => response.arrayBuffer(),
+                }
+              },
+            }),
+            jitter: false,
+            baseDelayMs: 0,
+            sleep: async () => {},
+          })
+        ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 618 jwt:expired`)
+      }
+    )
+
+    expect(releases).toBe(3)
+    expect(assets).toBe(3)
+    expect(warnings).toHaveBeenCalledTimes(2)
+    warnings.mockRestore()
+  })
+
+  it("does not retry a 404 answered by the release host", async () => {
+    let releases = 0
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.endsWith("chatgpt-playwright-2.0.0.tgz")
+    ).artifactUrl
+    await withReleaseServer(
+      (_request, response) => {
+        releases += 1
+        response.writeHead(404, "Not Found").end()
+      },
+      async localUrl => {
+        await expect(
+          legacyFetchBinary(releaseUrl, {
+            fetchImpl: createRetryingReleaseFetch({
+              fetchImpl: async () => {
+                const response = await fetch(localUrl)
+                return {
+                  ok: response.ok,
+                  status: response.status,
+                  statusText: response.statusText,
+                  url: releaseUrl,
+                  body: response.body,
+                  arrayBuffer: () => response.arrayBuffer(),
+                }
+              },
+            }),
+            jitter: false,
+            baseDelayMs: 0,
+            sleep: async () => {},
+          })
+        ).rejects.toThrow(`Failed to fetch ${releaseUrl}: 404 Not Found`)
+      }
+    )
+
+    expect(releases).toBe(1)
+  })
+
+  it("refuses an untrusted intermediate redirect before requesting it", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const requests = []
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        requests.push({ url: String(url), redirect: options?.redirect })
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://attacker.invalid/archive" },
+        })
+      },
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(/untrusted release asset host/)
+    expect(requests).toEqual([{ url: releaseUrl, redirect: "manual" }])
+  })
+
+  it("refuses an HTTP redirect before requesting it", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const requests = []
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        requests.push(String(url))
+        return new Response(null, {
+          status: 302,
+          headers: { location: "http://release-assets.githubusercontent.com/archive" },
+        })
+      },
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(/HTTPS/)
+    expect(requests).toEqual([releaseUrl])
+  })
+
+  it("refuses a release redirect to a host outside GitHub's release asset host", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        url: "https://attacker.invalid/archive",
+      }),
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(
+      /untrusted release asset host/
+    )
+  })
+})
 
 // This is the reviewed data-connectors main commit containing the duplicate
 // normalized-member guard. Keep the ancestry check local and deterministic;
@@ -195,6 +447,221 @@ async function temporary(run) {
     rmSync(root, { recursive: true, force: true })
   }
 }
+
+function releaseCacheFixture(root) {
+  const connectorId = "fixture-tarball"
+  const version = "1.0.0"
+  const artifactUrl = legacyArtifacts[0].artifactUrl
+  const bundleUrl = `${artifactUrl}.sigstore.json`
+  const manifest = json({
+    connector_id: connectorId,
+    version,
+    name: "Fixture",
+  })
+  const script = Buffer.from("export const run = () => 'verified';\n")
+  const artifact = archive(root, "fixture-release", {
+    "manifest.json": manifest,
+    "script.js": script,
+  })
+  const entry = {
+    connectorId,
+    company: "fixture",
+    version,
+    resolvedFrom: version,
+    sourceFiles: {
+      metadata: "fixture/fixture-tarball.json",
+      script: "fixture/fixture-tarball.js",
+    },
+    artifactUrl,
+    artifactSha256: digest(artifact),
+    artifactSignature: {
+      type: "sigstoreBundle",
+      bundleUrl,
+    },
+    manifestSha256: digest(manifest),
+    scriptSha256: digest(script),
+  }
+  const lock = {
+    lockVersion: "1.0",
+    dependencies: { [connectorId]: version },
+    connectors: [entry],
+  }
+  const fetchImpl = vi.fn(async url => {
+    if (String(url) === artifactUrl)
+      return new Response(artifact, { status: 200 })
+    if (String(url) === bundleUrl)
+      return new Response(JSON.stringify({ bundle: "fixture" }), {
+        status: 200,
+      })
+    throw new Error(`Unexpected release request: ${url}`)
+  })
+  const sigstoreVerifier = vi.fn(async (_bundle, bytes) => {
+    if (!bytes.equals(artifact)) throw new Error("fixture signature mismatch")
+  })
+  return {
+    artifact,
+    artifactUrl,
+    bundleUrl,
+    fetchImpl,
+    lock,
+    sigstoreVerifier,
+  }
+}
+
+describe("signed release archive cache", () => {
+  it("reuses a clean cached archive without network and verifies its signature", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      const installRoot = join(root, "initial")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockClear()
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).not.toHaveBeenCalled()
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier.mock.calls[0][1]).toEqual(
+        fixture.artifact
+      )
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+
+  it("downloads again when only the cached signature file is corrupt", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedBundle = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".sigstore.json")
+      )
+      const cachedBundlePath = join(cacheRoot, cachedBundle)
+      writeFileSync(cachedBundlePath, JSON.stringify({ bundle: "corrupt" }))
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockImplementation(async (bundle, bytes) => {
+        if (bundle.bundle !== "fixture")
+          throw new Error("fixture signature bundle is corrupt")
+        if (!bytes.equals(fixture.artifact))
+          throw new Error("fixture signature mismatch")
+      })
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(3)
+      const cachedArchive = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".tgz")
+      )
+      expect(existsSync(join(cacheRoot, cachedArchive))).toBe(true)
+      expect(readFileSync(cachedBundlePath, "utf8")).toContain("fixture")
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+
+  it("does not publish when a fresh pair also fails verification", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedBundle = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".sigstore.json")
+      )
+      writeFileSync(join(cacheRoot, cachedBundle), "corrupt signature bundle")
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockRejectedValue(
+        new Error("fixture signature verification failed")
+      )
+      const restoredRoot = join(root, "restored")
+
+      await expect(
+        installConnectorsAtomically({
+          lock: fixture.lock,
+          installRoot: restoredRoot,
+          releaseArchiveCacheRoot: cacheRoot,
+          fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+          sigstoreVerifier: fixture.sigstoreVerifier,
+        })
+      ).rejects.toThrow(/fixture signature verification failed/)
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(existsSync(restoredRoot)).toBe(false)
+    }))
+
+  it("downloads again when a cached archive fails signature verification", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedArchive = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".tgz")
+      )
+      expect(cachedArchive).toBeDefined()
+      const cachedArchivePath = join(cacheRoot, cachedArchive)
+      const bytes = readFileSync(cachedArchivePath)
+      bytes[0] ^= 1
+      writeFileSync(cachedArchivePath, bytes)
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockClear()
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(2)
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+})
 
 describe("resolved connector-installer archive acceptance", () => {
   it("requires package and lock commits to be a data-connectors-main ancestor without git ls-remote", () => {
