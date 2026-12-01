@@ -12,6 +12,8 @@
  * existing connection's REPLACE flow, not a brand-new draft.
  */
 
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../browser-session/browser-session-query.ts";
+
 export interface ConnectStatusLinkStatus {
   readonly connection_id: string;
   readonly connector_id: string;
@@ -32,11 +34,11 @@ export function setupHref(status: ConnectStatusLinkStatus, { repair = false } = 
   }
   if (status.setup_kind === "browser_session") {
     if (repair && status.status === "active") {
-      const params = new URLSearchParams({ connectionId: status.connection_id });
+      const params = new URLSearchParams({ [BROWSER_SESSION_CONNECTION_PARAM]: status.connection_id });
       return `/connect/browser-session/${encoded}?${params.toString()}`;
     }
     const params = new URLSearchParams({
-      connection_id: status.connection_id,
+      [BROWSER_SESSION_CONNECTION_PARAM]: status.connection_id,
       draft: status.status === "draft" ? "1" : "0",
     });
     return `/connect/browser-session/${encoded}/launch?${params.toString()}`;

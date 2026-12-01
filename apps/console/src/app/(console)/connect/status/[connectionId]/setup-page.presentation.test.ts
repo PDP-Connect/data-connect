@@ -35,3 +35,13 @@ test("the status page separates failed result reads from unknown counts and keep
   assert.match(page, /runConnectorNowAction\(connectorId, accountId\)/);
   assert.match(body, /<a className=\{className\} href=\{link\.href\}>\{link\.label\}<\/a>/);
 });
+
+test("a failed result read still polls when the sync is running or pending", async () => {
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, /<LivePoller enabled=\{[\s\S]*?outcome\.kind === "unavailable" && \(status\.running \|\| status\.pending\)/);
+});
+
+test("a retry exception uses the failure redirect and preserves framework redirects", async () => {
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, /runConnectorNowAction\(connectorId, accountId\)[\s\S]*?catch \(error\) \{\s*unstable_rethrow\(error\);[\s\S]*?redirect\(resultHref\(accountId, runId, \{ retryFailed: true \}\)\)/);
+});

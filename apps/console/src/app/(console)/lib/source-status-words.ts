@@ -501,6 +501,7 @@ export function sourceStateSentence(source: RefConnectorSummary, options: Source
 export const firstSyncWords = {
   ready: (name: string | null) => name ? `${name} records are ready` : "Records are ready",
   partial: (name: string | null) => name ? `Some ${name} records are ready.` : "Some records are ready.",
+  incomplete: (name: string | null) => name ? `Some ${name} records may be missing.` : "Some records may be missing.",
   copying: (name: string | null) => name ? `Copying ${name} records.` : "Copying records.",
   queued: (name: string | null) => name ? `Getting ready to copy ${name} records.` : "Getting ready to copy records.",
   leave: "You can leave this page. DataConnect will keep copying.",

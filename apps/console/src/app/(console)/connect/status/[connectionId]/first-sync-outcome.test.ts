@@ -119,7 +119,7 @@ test("a verified empty result, missing evidence, and a failed result read each h
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true }).secondary, undefined);
 });
 
-test("zero counts, legacy zero yield, missing counts and incomplete copies stay unverified", () => {
+test("zero counts, legacy zero yield and missing counts stay unverified without evidence of gaps", () => {
   for (const setup_state of ["active", "first_sync_zero_yield", "first_sync_unverified_missing_counts", "first_sync_unverified_zero"] as const) {
     for (const kinds of [null, [], [{ count: 0, kind: "orders" }]]) {
       const outcome = firstSyncOutcome(status({ setup_state }), "Amazon", { ...noCounts, kinds });
@@ -127,9 +127,6 @@ test("zero counts, legacy zero yield, missing counts and incomplete copies stay 
       assert.doesNotMatch(JSON.stringify(outcome), /\/explore\?/);
     }
   }
-  const outcome = firstSyncOutcome(status(), "Amazon", { ...noCounts, gaps: [expired] });
-  assert.equal(outcome.kind, "unverified");
-  assert.doesNotMatch(JSON.stringify(outcome), /\/explore\?/);
   const retry = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_unverified_zero", credential: presentCredential }), "Amazon", noCounts);
   assert.deepEqual(retry.primary, { action: "retry", label: "Retry first sync" });
 });
@@ -168,7 +165,7 @@ test("a newly observed sign-in request takes precedence and preserves the exact 
 test("partial: copied and missing groups are visible and the same-account sign-in is primary", async () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [expired, { kind: "note", reason: "nothing_new", severity: "informational" }] });
   assert.equal(outcome.kind, "partial");
-  assert.deepEqual(outcome.primary, { href: "/connect/browser-session/amazon?connectionId=conn_1", label: "Sign in again" });
+  assert.deepEqual(outcome.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.equal(outcome.secondary?.label, "Open records");
   assert.equal(outcome.missing?.length, 1);
   const html = await markup(outcome);
@@ -177,6 +174,24 @@ test("partial: copied and missing groups are visible and the same-account sign-i
   assert.match(text, /Sign in again Open records Technical details/);
   assert.doesNotMatch(text, /internal_code|Staged stream|Not copied|What went wrong/);
   assert.match(html, /\/syncs\/run_1\/technical/);
+});
+
+test("all streams gapped with zero records still show the partial result", async () => {
+  const facts: FirstSyncFacts = {
+    ...noCounts,
+    gaps: [expired, { ...expired, stream: "orders" }],
+    runStatus: "succeeded_with_gaps",
+  };
+  const auth = firstSyncOutcome(status(), "Amazon", facts);
+  assert.equal(auth.kind, "partial");
+  assert.equal(auth.collected?.length, 0);
+  assert.equal(auth.missing?.length, 2);
+  assert.equal(auth.primary.label, "Sign in again");
+  assert.doesNotMatch(visibleText(await markup(auth)), /records are ready|Open records/);
+
+  const retry = firstSyncOutcome(status(), "Amazon", { ...facts, gaps: [retryable, { ...retryable, stream: "orders" }] });
+  assert.equal(retry.kind, "partial");
+  assert.deepEqual(retry.primary, { href: "/sources/amazon?connection_id=conn_1", label: "View data source" });
 });
 
 test("a positive partial result with missing gap details keeps a visible warning", () => {
@@ -232,7 +247,7 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   const copy = firstSyncOutcome(failed, "Amazon", { ...noCounts, signedIn: true });
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
   assert.deepEqual([auth.title, copy.title, unknown.title], ["Couldn’t sign in to Amazon.", "Couldn’t copy Amazon records.", "Setup for Amazon didn’t finish."]);
-  assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connectionId=conn_1", label: "Sign in again" });
+  assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Retry sync" });
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).title, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");

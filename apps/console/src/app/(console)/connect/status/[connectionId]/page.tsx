@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound, redirect } from "next/navigation";
+import { notFound, redirect, unstable_rethrow } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
 import { LivePoller } from "../../../components/live-poller.tsx";
@@ -21,7 +21,7 @@ import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
 import { readServerData } from "../../../lib/server-read.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
-import { runConnectorNowAction } from "../../../sources/actions.ts";
+import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
 import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
@@ -179,8 +179,13 @@ export default async function ConnectionSetupStatusPage({
   const { connection_id: accountId, connector_id: connectorId } = status;
   async function retryAction() {
     "use server";
-    const result = await runConnectorNowAction(connectorId, accountId);
-    if (result.ok || result.reason === "already_running") {
+    let result: RunNowResult | null = null;
+    try {
+      result = await runConnectorNowAction(connectorId, accountId);
+    } catch (error) {
+      unstable_rethrow(error);
+    }
+    if (result && (result.ok || result.reason === "already_running")) {
       redirect(resultHref(accountId, result.run_id));
     }
     redirect(resultHref(accountId, runId, { retryFailed: true }));
@@ -188,7 +193,10 @@ export default async function ConnectionSetupStatusPage({
 
   return (
     <RecordroomShellWithPalette>
-      <LivePoller enabled={outcome.kind === "running" || outcome.kind === "needs-you"} />
+      <LivePoller enabled={
+        outcome.kind === "running" || outcome.kind === "needs-you" ||
+        (outcome.kind === "unavailable" && (status.running || status.pending))
+      } />
       <FirstSyncBody
         connectionId={accountId}
         connectorId={connectorId}

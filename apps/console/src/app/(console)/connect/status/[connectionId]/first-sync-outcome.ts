@@ -391,14 +391,14 @@ export function firstSyncOutcome(
   }
 
   const partial = partialResult(status, name, facts);
-  if (partial && open) {
+  if (partial) {
     return {
       kind: "partial",
-      title: words.partial(name),
+      title: open ? words.partial(name) : words.incomplete(name),
       collected,
       missing: partial.missing,
       note: partial.note,
-      primary: partial.repair ? { href: setupHref(status, { repair: true }), label: partial.repair } : open,
+      primary: partial.repair ? { href: setupHref(status, { repair: true }), label: partial.repair } : (open ?? view),
       secondary: partial.repair ? open : undefined,
       technical,
     };
@@ -413,7 +413,7 @@ export function firstSyncOutcome(
       secondary: ADD_ANOTHER,
     };
   }
-  if (!partial && (status.setup_state === "first_sync_verified_empty" || status.terminal_setup_disposition === "verified_empty")) {
+  if (status.setup_state === "first_sync_verified_empty" || status.terminal_setup_disposition === "verified_empty") {
     return {
       kind: "empty",
       title: words.empty(name),
@@ -427,7 +427,6 @@ export function firstSyncOutcome(
   return {
     kind: "unverified",
     title: words.unverified,
-    missing: partial?.missing,
     primary: retryFirstSync ? { action: "retry", label: words.retryFirstSync } : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
