@@ -4,6 +4,7 @@
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { AppReadRecordRows, AppReadRecordsUnavailable } from "../../components/app-read-records.tsx";
 import type { AppAccess } from "../app-access.ts";
+import { matchesSource } from "../app-reading.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import Link from "next/link";
 import { appDayHref, ReadDayLines } from "../../audit/activity-view.tsx";
@@ -54,7 +55,16 @@ export function RecentReading({
           href={appDayHref(row, demo)}
           key={row.day}
           name={`${dayLabel(row.day, offset)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
-          second={<ReadDayLines row={row} sources={sources} />}
+          second={(
+            <ReadDayLines
+              row={row}
+              sources={sources}
+              sourceLabel={(read) => {
+                const [access, other] = row.app.sourceAccess.filter((source) => matchesSource(read, source, row.app.sourceAccess));
+                return !other && access?.name ? access.name : "A data source";
+              }}
+            />
+          )}
         />
       ))}
       {recordsFailed ? (

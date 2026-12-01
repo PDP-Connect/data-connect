@@ -51,6 +51,47 @@ test("app detail shows latest records above the day rows only when records resol
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
 
+const dayReadLine = /<p>([^<]+) · 1 time · 8 records<\/p>/;
+
+for (const [sourceId, expectedName] of [
+  ["https://registry.pdpp.dev/sources/field_notes", "Field journal"],
+  ["unknown-source", "A data source"],
+] as const) {
+  test(`the app's day row shows ${expectedName} for a read`, async () => {
+    const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
+    assert.ok(app);
+    const [clientId] = app.clientIds;
+    const [access] = app.sourceAccess;
+    assert.ok(clientId);
+    assert.ok(access);
+    app.sourceAccess = [{
+      ...access,
+      name: "Field journal",
+      declaredSourceId: "https://registry.pdpp.dev/sources/field_notes",
+      source: { kind: "connector", id: "notebook", connector_id: "notebook", connection_id: "cin_notes" },
+    }];
+    const recent = {
+      offset: 0,
+      rows: [{
+        app,
+        client_id: clientId,
+        day: "2026-12-01",
+        reads: 1,
+        across_sources: 0,
+        sources: [{ source_id: sourceId, source_kind: "connector", connection_id: null, reads: 1, records: 8 }],
+        last_at: null,
+        permission_refusals: 0,
+      }],
+      sources: [],
+    };
+
+    const html = await renderApp({ app, recent });
+    assert.ok(html.includes(">Field journal</a>"));
+    const dayLine = html.match(dayReadLine)?.[1];
+    assert.equal(dayLine, expectedName);
+  });
+}
+
 test("app detail keeps day counts and links to Activity when record lookups fail", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);

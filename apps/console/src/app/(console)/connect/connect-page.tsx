@@ -8,7 +8,7 @@ import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { appAccessLines, appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
+import { appAccessLines, waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
 import { approvedFromWait } from "./connect-status.ts";
@@ -139,14 +139,21 @@ export function ConnectView({
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
         <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
-          {approvedApps.map((app) => (
-            <Row
-              key={app.hrefId}
-              name="What it can read"
-              second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
-              href={`/grants/${encodeURIComponent(app.hrefId)}`}
-            />
-          ))}
+          {approvedApps.map((app) => {
+            const names = app.sources.slice(0, 2);
+            const remaining = app.sources.length - names.length;
+            const summary = remaining > 0
+              ? `${names.join(", ")} and ${remaining} more data sources`
+              : names.join(" and ");
+            return (
+              <Row
+                key={app.hrefId}
+                name="What it can read"
+                second={summary}
+                href={`/grants/${encodeURIComponent(app.hrefId)}`}
+              />
+            );
+          })}
         </RowGroup>
         {pendingRows}
       </TaskPage>

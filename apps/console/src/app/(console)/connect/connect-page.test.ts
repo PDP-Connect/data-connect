@@ -239,6 +239,26 @@ test("a read with no remaining records shows only the heading and the count", ()
   assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
 });
 
+const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/span>/;
+
+for (const [count, expected] of [
+  [1, "Steam"],
+  [2, "Steam and Gmail"],
+  [5, "Steam, Gmail and 3 more data sources"],
+] as const) {
+  test(`the approved access row shows "${expected}"`, () => {
+    const app = {
+      ...access,
+      place: "this computer",
+      verified: false,
+      sources: ["Steam", "Gmail", "Calendar", "Photos", "Notes"].slice(0, count),
+    };
+    const html = render({ ...approvedProps, apps: [app] });
+    const second = html.match(approvedAccessSecondLine)?.[1];
+    assert.equal(second, expected);
+  });
+}
+
 test("Connect keeps the first-read count and links to Activity when record lookups fail", () => {
   const html = render({
     ...approvedProps,
