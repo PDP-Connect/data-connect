@@ -151,8 +151,8 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.ok(await signInAs(world.asUrl, result.signInName, password));
   assert.ok(await signInAs(world.asUrl, "ada", OWNER_PASSWORD));
   const untouched = await issue("Third person");
-  assert.equal((await request(invitePath, undefined, cookie)).status, 403);
-  assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 403);
-  assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 403);
+  assert.equal((await request(invitePath, undefined, cookie)).status, 404);
+  assert.equal((await request(invitePath, { name: "Third person" }, cookie)).status, 404);
+  assert.equal((await request(`${invitePath}/${untouched.id}/cancel`, {}, cookie)).status, 404);
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
 });
