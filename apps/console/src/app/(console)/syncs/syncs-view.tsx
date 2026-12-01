@@ -704,7 +704,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data" : undefined} title={title} trail={navTrail("/syncs", { label: title })}>
+    <TechnicalPage intro={seeded ? "Sample data. Ids and logs for whoever is helping you with a problem." : "Ids and logs for whoever is helping you with a problem."} title={title} trail={navTrail("/syncs", { label: title })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}

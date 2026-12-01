@@ -1,4 +1,4 @@
-import { navTrail } from "../../components/navigation-trail.ts";
+import { developersTrail } from "../../settings/settings-trail.ts";
 import { unstable_rethrow } from "next/navigation";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -9,7 +9,7 @@ import {
 } from "@pdpp/operator-ui/components/views/deployment-diagnostics-view"
 import { retainedBytesFromDatasetSummary } from "@pdpp/operator-ui/lib/storage-footprint"
 import { TechnicalPage } from "../../components/page-kinds.tsx"
-import { Row, RowGroup } from "../../components/row.tsx"
+import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { loadConnectorSummaryPage } from "../../components/connector-summary-page.tsx"
 import { LivePoller } from "../../components/live-poller.tsx"
@@ -28,7 +28,6 @@ import {
   type RefRetainedSizeTopRow,
 } from "../../lib/ref-client.ts"
 import { rebuildDatasetSummaryAction } from "../actions.ts"
-import { SCRIPT_ACCESS_LABEL } from "../tokens/script-access-label.ts";
 import { WebPushSettings } from "../../components/web-push-settings.tsx"
 import {
   getWebPushConfig,
@@ -147,14 +146,15 @@ export default async function DeploymentPage({
   return (
     <RecordroomShellWithPalette>
       <LivePoller enabled={isDeploymentIndexing(report)} />
-      <TechnicalPage title="Technical details" trail={navTrail("/deployment", { label: "Technical details" })}>
-        <NotificationDiagnostics />
-        <nav aria-label="Server settings">
-          <RowGroup>
-            <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
-            <Row href="/deployment/tokens" name={SCRIPT_ACCESS_LABEL} />
-          </RowGroup>
-        </nav>
+      <TechnicalPage
+        intro="For whoever runs this server: storage, search and notification details behind the server checks."
+        support={`Server diagnostics. Notice: ${params.notice ?? "none"}. Error: ${params.error ?? "none"}.`}
+        title="Technical details"
+        trail={developersTrail({ href: "/deployment", label: "Server checks" }, { label: "Technical details" })}
+      >
+        <RowGroup label="Notifications">
+          <NotificationDiagnostics />
+        </RowGroup>
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}
         <details
@@ -168,7 +168,7 @@ export default async function DeploymentPage({
             Server diagnostics
           </summary>
           <DeploymentDiagnosticsView
-            breadcrumbs={navTrail("/deployment", { label: "Technical details" })}
+            breadcrumbs={developersTrail({ href: "/deployment", label: "Server checks" }, { label: "Technical details" })}
             description="Full server checks and storage details."
             projection={projection}
             projectionActionError={params.error ?? null}

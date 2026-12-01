@@ -262,7 +262,7 @@ export default async function RecordDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      {technical ? <TechnicalPage title="Technical details" trail={navTrail("/sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
+      {technical ? <TechnicalPage intro="Ids and raw values for whoever is helping you with a problem." title="Technical details" trail={navTrail("/sources", { href: `${streamHref}/${encodeURIComponent(recordId)}`, label: detailPreview.title ?? "Record" }, { label: "Technical details" })}>
 
       <RecordInspector
         fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}

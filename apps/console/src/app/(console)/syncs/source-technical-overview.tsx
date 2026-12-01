@@ -130,7 +130,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage title="Sync history">
+          <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Sync history">
             <p className="text-[15px] text-muted-foreground">
               This could not be loaded. <Link className="text-primary underline" href="/syncs">Try again</Link>.
             </p>
@@ -148,7 +148,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (connectorsPage.kind === "error") {
     return (
       <RecordroomShellWithPalette>
-        <TechnicalPage title="Sync history">
+        <TechnicalPage intro="Ids and logs for whoever is helping you with a problem." title="Sync history">
           <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>

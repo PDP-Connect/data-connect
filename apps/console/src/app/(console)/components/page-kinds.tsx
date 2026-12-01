@@ -19,6 +19,7 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
 
 export type Crumb = { href?: string; label: string };
@@ -131,8 +132,13 @@ export function CheckPage({ verdict, ...rest }: Common & { verdict?: ReactNode }
  * The page "Technical details" opens: ids, raw answers and logs for whoever is helping with a problem.
  * Its own shape: the trail back to its owner, groups of rows and raw values (monospace, folds allowed).
  */
-export function TechnicalPage(props: Common & { mark?: ReactNode }) {
-  return <PageFrame kind="technical" {...props} />;
+export function TechnicalPage({ support, children, ...props }: Omit<Common, "intro"> & { mark?: ReactNode; /** One sentence saying who this page is for. */ intro: ReactNode; /** The text "Copy details for support" copies (the page title when omitted); the button comes first, on every technical page. */ support?: string }) {
+  return (
+    <PageFrame kind="technical" {...props}>
+      <SupportCopy details={support ?? (typeof props.title === "string" ? props.title : "Technical details")} />
+      {children}
+    </PageFrame>
+  );
 }
 
 /** A page to read, not to act on (Privacy): the head, then prose at reading width. */
