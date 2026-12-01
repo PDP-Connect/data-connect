@@ -8,8 +8,8 @@ const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_fail
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
 export interface SyncCause { sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
-export function unknownSyncStop(name: string): string {
-  return `Something stopped ${name} from syncing.`;
+export function unknownSyncStop(_name: string): string {
+  return "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.";
 }
 
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */

@@ -9,9 +9,8 @@ type Content = NonNullable<ChatModelRunResult["content"]>;
 
 /**
  * Lets assistant-ui's local runtime drive the harness. One send is one
- * question; each change to the exchange is streamed to the thread. The thread
- * owns scrolling, sending and Stop; the exchange stays the one source of truth
- * for what the answer looks like (see AssistantMessage).
+ * question. AssistantMessage subscribes to the exchange for live updates.
+ * Give the runtime its ID at the start and the completed content at the end.
  */
 export function createAskChatAdapter(harness: AskHarness): ChatModelAdapter {
 	return {
@@ -20,7 +19,10 @@ export function createAskChatAdapter(harness: AskHarness): ChatModelAdapter {
 			if (!question) {
 				return;
 			}
+			let sentId = false;
 			for await (const exchange of harness.ask(question, abortSignal)) {
+				if (sentId && exchange.status === "running") continue;
+				sentId = true;
 				yield {
 					content: toContent(exchange),
 					metadata: { custom: { exchangeId: exchange.id } },

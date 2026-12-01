@@ -3,6 +3,8 @@ import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
+
 import { buttonClass } from "../../../components/button.tsx";
 import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
@@ -149,6 +151,7 @@ export default async function StreamPage({
   let connectorId = routeId;
   let connectionId = routeId;
   let sourceLabel = routeId;
+  let streamLabel = sourceRecordLabel(streamName);
   let connectorInstanceId: string | null = null;
 
   let page: RecordsPage;
@@ -208,6 +211,7 @@ export default async function StreamPage({
     manifestUnavailable = manifestRead === null || manifestRead.unreadableConnectorIds.includes(connectorId);
     const connectorManifest = manifestRead && findManifestForConnectorId(manifestRead.manifests, connectorId);
     connectorIcon = connectorManifest?.icon ?? null;
+    streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
     streamRecordTotal =
@@ -231,7 +235,7 @@ export default async function StreamPage({
       // honest state instead of crashing to the segment error boundary.
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })}>
+          <ThingPage title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
               This kind of record is not available for {sourceLabel}.
@@ -313,7 +317,7 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })} intro={
+      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>

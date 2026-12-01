@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { defaultInteractionHandler } from "../runtime/index.ts";
+import { defaultInteractionHandler, interactionDisplayMessage } from "../runtime/index.ts";
 
 /**
  * The default interaction handler prompts on stdin. That is right for the CLI
@@ -17,8 +18,7 @@ import { defaultInteractionHandler } from "../runtime/index.ts";
  * asked and ignored it. In fact nobody could have seen it — there was no
  * surface to see it on.
  *
- * These tests pin the refusal, not the prompt. The prompting path needs a real
- * TTY and is exercised by using the CLI.
+ * These tests pin the refusal and the text sent to a terminal prompt.
  */
 
 const UNATTENDED_PREFIX_RE = /^interaction_handler_unattended:/;
@@ -75,5 +75,34 @@ test("defaultInteractionHandler: refusal is keyed on stdin, not on stderr being 
       THROWN_UNATTENDED_RE,
       "isTTY false is as unattended as isTTY undefined"
     );
+  });
+});
+
+test("sign-in display cleaning matches the desktop runner cases", () => {
+  const cases = JSON.parse(
+    readFileSync(new URL("./fixtures/assistance-message-cases.json", import.meta.url), "utf8")
+  ) as { input: string; expected: string }[];
+  for (const { input, expected } of cases) {
+    assert.equal(interactionDisplayMessage(input), expected, input);
+  }
+});
+
+test("terminal prompt writes a cleaned sign-in instruction", async () => {
+  await withStdinTty(true, async () => {
+    const original = process.stderr.write;
+    let output = "";
+    process.stderr.write = ((chunk: string) => {
+      output += chunk;
+      return true;
+    }) as typeof process.stderr.write;
+    try {
+      await defaultInteractionHandler({
+        kind: "manual_action",
+        message: " Sign in as alice@example.com password=secret ",
+      } as never);
+    } finally {
+      process.stderr.write = original;
+    }
+    assert.equal(output, "\n[INTERACTION] Sign in as [REDACTED_EMAIL] password=[REDACTED]\nKind: manual_action\n");
   });
 });

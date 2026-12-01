@@ -54,8 +54,6 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
-  /** The record kind requires explicit selection in Explore. */
-  sensitive?: boolean;
   emittedAt: string;
   /**
    * Coarse presentation kind (message / money / event / titled / generic),
