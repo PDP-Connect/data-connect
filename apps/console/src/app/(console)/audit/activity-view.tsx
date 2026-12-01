@@ -135,12 +135,16 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
   rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
+  /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
+  const hasHistory=hasItems || Boolean(beforeDay) || apps.some(app=>Boolean(app.lastRead));
   const hasConnectedApp = apps.some((app) =>
     app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id) && !isOwnerKey(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
-    {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/audit" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/audit" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
+    {hasHistory ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/audit" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/audit" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/audit", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
-    {hasItems || params.app || params.connection_id || params.only_access ? null : (
+    {hasItems || params.app || params.connection_id || params.only_access ? null : hasHistory ? (
+      <RowGroup><EmptyRows note="No activity today." /></RowGroup>
+    ) : (
       <RowGroup>
         <EmptyRows
           add={hasConnectedApp ? undefined : { href: "/connect", label: "Connect an app" }}

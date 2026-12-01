@@ -11,6 +11,7 @@ import {
   getConnectorSchedule,
   getRunStatus,
   getRunTimeline,
+  listAppAccess,
   listConnectorSummaries,
   RefNotFoundError,
   RefRequestError,
@@ -29,7 +30,8 @@ import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +58,12 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId, profile: "retained_count_summary" }));
   const row = read.available ? read.data.data.find((record) => record.connection_id === connectionId) : undefined;
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
+}
+
+/** The registrations, or null when the server could not give them. */
+async function readRegistrations() {
+  const read = await readResult(listAppAccess());
+  return read.available ? read.data.data : null;
 }
 
 async function readFacts(
@@ -101,6 +109,8 @@ async function readFacts(
   );
   return {
     kinds: getCopiedKinds(events, terminal),
+    arrivedSoFar: terminal ? null : getArrivedSoFar(events, Boolean(timeline && !timeline.truncated && !timeline.next_cursor)),
+    startedAt: runStatus?.started_at ?? null,
     schedule: scheduleRead.available ? scheduleRead.data : undefined,
     scheduleUnavailable: !scheduleRead.available,
     gaps,
@@ -112,6 +122,7 @@ async function readFacts(
     pendingSignIn,
     recordOutcomes: runStatus?.record_outcomes,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+    timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
 }
@@ -170,15 +181,18 @@ export default async function ConnectionSetupStatusPage({
   const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
   const shouldCheckRetained = !(facts.kinds || status.running) &&
     (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
-  const [nameRead, retained] = await Promise.all([
+  const [nameRead, retained, noApp] = await Promise.all([
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
+    // Only an outcome that hands over records needs to know whether an app is waiting for them.
+    facts.kinds?.length ? noAppConnected(readRegistrations) : false,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;
   const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
     hasRetainedRecords: retained,
+    noAppConnected: noApp,
     streams: manifest?.streams as FirstSyncFacts["streams"],
   }, runId);
   const { connection_id: accountId, connector_id: connectorId } = status;

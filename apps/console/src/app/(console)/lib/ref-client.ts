@@ -2594,6 +2594,22 @@ export async function getStaticSecretSetup(connectorId: string): Promise<StaticS
   )) as StaticSecretSetup;
 }
 
+/**
+ * The connector's saved-sign-in setup, or null when the connector has none. A connector that signs in only in a
+ * browser (ChatGPT, for example) is answered with 409 static_secret_credential_unsupported; that is "no setup",
+ * not a failed read, so its sign-in page still opens.
+ */
+export async function getStaticSecretSetupIfAny(connectorId: string): Promise<StaticSecretSetup | null> {
+  try {
+    return await getStaticSecretSetup(connectorId);
+  } catch (error) {
+    if (error instanceof RefRequestError && error.status === 409 && refErrorCode(error.bodyText) === "static_secret_credential_unsupported") {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export async function createStaticSecretDraftConnection(
   connectorId: string,
   setupFields: Record<string, string>,

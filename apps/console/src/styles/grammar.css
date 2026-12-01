@@ -522,6 +522,42 @@ button.rr-g-row {
   height: var(--icon);
   color: var(--foreground-faint);
 }
+/* A switch in a row's trailing slot: a track with a knob; the sizes and colours are roles (grammar-tokens.css). */
+.rr-g-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: var(--switch-track-width);
+  height: var(--switch-track-height);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--pill);
+  background: var(--muted);
+}
+.rr-g-switch[aria-checked="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+.rr-g-switch::after {
+  content: "";
+  position: absolute;
+  left: var(--switch-inset);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  border-radius: var(--pill);
+  background: var(--background);
+  transition: transform var(--duration-press) var(--ease-enter);
+}
+.rr-g-switch[aria-checked="true"]::after {
+  transform: translateX(var(--switch-travel));
+}
+.rr-g-switch:disabled {
+  opacity: 0.6;
+}
+.rr-g-switch:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
+}
 /* A list of rows drawn as a list (ul/ol) keeps no bullets or indent of its own. */
 :is(ul, ol).rr-g-group__body {
   margin: 0;

@@ -53,7 +53,7 @@ test("a browser run in progress without sign-in evidence only says it is getting
   const status = previewStatus("copying");
   const facts = { ...previewFacts("copying"), signedIn: false };
   const waiting = firstSyncOutcome(status, "Northwind", facts);
-  assert.equal(waiting.title, "Getting ready to copy Northwind records.");
+  assert.equal(waiting.title, "Getting ready to sync Northwind.");
   assert.equal(waiting.progress?.signedIn, false);
   assert.equal(waiting.note, null);
   const pending = firstSyncOutcome(status, "Northwind", { ...facts, pendingSignIn: "browser" });
