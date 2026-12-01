@@ -11,7 +11,6 @@ import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "..
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 
-const NONE_YET = /None yet/;
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 
@@ -169,7 +168,7 @@ function visibleOutsideDetails(dom: JSDOM): string {
 test("unresolved device commands do not offer an empty steps panel", async () => {
   const dom = await renderDemo("device-no-steps");
   assert.doesNotMatch(visibleOutsideDetails(dom), /Command unavailable/);
-  assert.ok(![...dom.window.document.querySelectorAll("button")].some((node) => node.textContent === "See what to do on that computer"));
+  assert.ok(![...dom.window.document.querySelectorAll("button")].some((node) => node.textContent === "What to do"));
 });
 
 
@@ -296,23 +295,24 @@ test("the main device steps keep exactly the technical page's resolved commands"
 });
 
 
-test("a kind with no count says 'Not counted yet' and shows no count, zero or newest date", async () => {
+test("a kind with no count is never 'Not counted yet': it joins the one closing line", async () => {
   const document = (await renderDemo("uncounted-kind")).window.document;
-  const row = document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "";
-  assert.match(row, /Not counted yet/);
-  assert.doesNotMatch(row, /None yet|\b0\b|newest/);
+  assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
+  const text = document.body.textContent ?? "";
+  assert.doesNotMatch(text, /Not counted yet/);
+  assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
 });
 
 test("unknown counts are omitted while known zero remains a fact", async () => {
   const document = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(document.querySelector('a[href$="stream=messages"]')?.textContent ?? "", /999|count unavailable|not measured/);
-  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
-  assert.match(document.body.textContent ?? "", /SessionsNone yet/);
+  assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
+  assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
 });
 
 test("a device without server steps says what to look for and offers no empty panel", async () => {
   const document = (await renderDemo("status-8-owner-device")).window.document;
-  const control = [...document.querySelectorAll("a, button")].find((node) => node.textContent?.trim() === "See what to do on that computer");
+  const control = [...document.querySelectorAll("a, button")].find((node) => node.textContent?.trim() === "What to do");
   assert.equal(control, undefined);
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /Open DataConnect on/);
 });
@@ -392,7 +392,7 @@ test("settings show one explanation per choice, a narrow number, and only useful
 
 test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async () => {
   const document = (await renderDemo("unmeasured-completeness")).window.document;
-  assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /DataConnect can't yet tell whether it got everything\. Nothing for you to do/);
+  assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
   assert.ok([...document.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Sync now"));
 });
 
@@ -430,8 +430,8 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   const document = (await renderDemo("records-zero-one")).window.document;
   assert.match(document.body.textContent ?? "", /1 record/);
   assert.doesNotMatch(document.body.textContent ?? "", /1 records|0 records/);
-  assert.match(document.body.textContent ?? "", /SessionsNone yet/);
-  assert.match(document.querySelector('a[href$="stream=sessions"]')?.textContent ?? "", NONE_YET);
+  assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
+  assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("measurement-shortfall")), /Some could not be copied|Some of it didn't come/);
   assert.match(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/);
 });
@@ -499,10 +499,10 @@ test("real-shaped count and device practice states preserve positive holdings an
   const text = visibleOutsideDetails(await renderDemo("summary-zero-held"));
   assert.match(text, /44 records/);
   assert.doesNotMatch(text, /Nothing in|\b0 records/);
-  assert.match(text, /can't yet tell whether it got everything/);
+  assert.doesNotMatch(text, /can't yet tell whether it got everything/);
   const zero = (await renderDemo("device-zero-pending")).window.document;
   assert.doesNotMatch(zero.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", NO_SEND_FAILURE);
-  assert.ok(![...zero.querySelectorAll("button")].some((node) => node.textContent === "See what to do on that computer"));
+  assert.ok(![...zero.querySelectorAll("button")].some((node) => node.textContent === "What to do"));
 });
 
 test("a source that syncs only when pressed never offers Pause syncing",async()=>{
@@ -521,7 +521,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","See what to do on that computer","View this device"]);
+    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","What to do","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);

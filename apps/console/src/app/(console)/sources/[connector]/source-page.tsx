@@ -10,7 +10,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
-import { sourceKindLine } from "../../lib/source-kind-line.ts";
+import { emptyKindsLine, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
@@ -98,7 +98,7 @@ import {
   projectSourceActionability,
   type SourceStreamOwnerActionAvailability,
 } from "../../lib/source-actionability.ts";
-import { UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, manifestCredentialKind, sourceStateSentence, sourceStatusWords, sourceNeverConnected } from "../../lib/source-status-words.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
@@ -885,7 +885,7 @@ export function ConnectorPageView({
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   const pageStatusAction = sourceStatus.action;
-  const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === "See what to do on that computer";
+  const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
   const recordTotal = sourceRecordCount(source);
   const visibleTotal = recordTotal.count === null ? undefined : `${recordTotal.count.toLocaleString()} record${recordTotal.count === 1 ? "" : "s"}`;
@@ -940,7 +940,6 @@ export function ConnectorPageView({
       </Suspense>
       {!neverConnected ? <RowGroup action={<Link className="text-primary hover:underline" href="/explore">Browse records</Link>} label="What is here">
         <SourceRecords model={model} />
-        {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="rr-g-second">{UNMEASURED_CAVEAT}</p> : null}
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
           {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
@@ -1031,14 +1030,19 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
     return declaration ? streamFeedRole(declaration, declarations) === "account" : false;
   };
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
-  const rows = (streams: typeof uniqueStreams) => streams.map(stream => {
-    const kind = sourceKindLine(source, stream.name);
+  const lines = uniqueStreams.map(stream => ({ stream, kind: sourceKindLine(source, stream.name) }));
+  const isEmpty = ({ kind }: (typeof lines)[number]) => (kind.count === null || kind.count === 0) && !kind.missing;
+  const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && !isEmpty(line)).map(({ stream, kind }) => {
     const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
   });
+  const emptyLine = emptyKindsLine(lines.filter(isEmpty).map(({ stream }) => label(stream.name)));
+  const own = rows(uniqueStreams.filter(stream => !account(stream.name)));
+  const aboutAccount = rows(uniqueStreams.filter(stream => account(stream.name)));
   return <>
-    {rows(uniqueStreams.filter(stream => !account(stream.name)))}
-    {uniqueStreams.some(stream => account(stream.name)) ? <RowGroup label="About this account">{rows(uniqueStreams.filter(stream => account(stream.name)))}</RowGroup> : null}
+    {own}
+    {aboutAccount.length ? <RowGroup label="About this account">{aboutAccount}</RowGroup> : null}
+    {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
   </>;
 }
 
@@ -1098,6 +1102,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage 
                 providerId={manifest.provider_id ?? null}
               />
               {retainedStorage ? <p className="mt-2 text-sm text-muted-foreground">{retainedStorage.total} retained</p> : null}
+              {sourceRecordCount(model.source).conflicting || model.source.owner_state?.posture === "frozen-since-last-run" ? <p className="rr-g-second" data-testid="unmeasured-caveat">{UNMEASURED_CAVEAT}</p> : null}
               <p className="mt-2 text-sm text-muted-foreground">Connector: {formatConnectorKeyForDisplay(connectorId)}</p>
               {model.source.manifest_version ? <p className="mt-2 text-sm text-muted-foreground">Version {model.source.manifest_version}</p> : null}
               {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (

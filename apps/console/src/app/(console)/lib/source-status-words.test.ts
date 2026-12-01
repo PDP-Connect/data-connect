@@ -194,8 +194,8 @@ test("first-sync retry actions use one label for both unverified first-sync rows
   assert.equal(rowFive?.label, "Try again");
   assert.equal(rowSix?.label, "Try again");
 });
-test("row 6 words an unverified empty first sync", () => assertRow(6, "Example source is connected, but nothing came back.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
-test("row 7 words a verified empty first sync", () => assertRow(7, "No records found", "plain", { kind: "review_result", label: "Review result", filled: false }));
+test("row 6 words an unverified empty first sync", () => assertRow(6, "DataConnect couldn’t verify what was copied.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
+test("row 7 words a verified empty first sync", () => assertRow(7, "No records found in Example source", "plain", { kind: "review_result", label: "Review result", filled: false }));
 test("row 8 words a required owner action", () => assertRow(8, "Needs you to sign in again", "attention", { kind: "server_cta", label: "Review this source", filled: true }));
 test("a lifecycle-paused source stays out of needs-you when an owner action is stored", () => {
   const result = sourceStatusWords(source({
@@ -276,7 +276,7 @@ test("the unchecked pill belongs to row 21, not the row 20 fixture", () => {
   assert.equal(fixture(20).rendered_verdict?.pill.label, "Healthy");
   assert.equal(fixture(21).rendered_verdict?.pill.label, "Collected, not independently checked");
   // DIRECTION.md row 21: use plain words instead of the banned word "gaps".
-  assert.equal(sourceStateSentence(fixture(21), { now: NOW, name: "Example source" }).text, "Synced 2 hours ago. DataConnect can't yet tell whether it got everything. Nothing for you to do.");
+  assert.equal(sourceStateSentence(fixture(21), { now: NOW, name: "Example source" }).text, "Synced 2 hours ago.");
 });
 
 test("pending detail work uses one shared sentence for rows 19 and 20", () => {
@@ -410,7 +410,7 @@ test("relative time and old dates have the required human forms and omit missing
 test("source page sentences use the same row and named slots for page-owned facts", () => {
   const sentence = (candidate: RefConnectorSummary) => sourceStateSentence(candidate, { now: NOW, name: "Example source" });
   assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records stay.", slot: null });
-  assert.deepEqual(sentence(fixture(5)), { text: "The first copy of Example source may not be complete.", slot: "what_you_can_do" });
+  assert.deepEqual(sentence(fixture(5)), { text: "DataConnect couldn’t verify what was copied.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
   assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
@@ -504,7 +504,7 @@ test("only the sole unmeasured-completeness maintainer cause gets the plain sync
   assert.equal(words.needsYou, words.action !== null);
   assert.equal(words.tone, "plain");
   assert.equal(words.action, null);
-  assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Synced 2 hours ago. DataConnect can't yet tell whether it got everything. Nothing for you to do.");
+  assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Synced 2 hours ago.");
   for (const actions of [[{ ...unmeasured, cta: "Fix the copy" }], [{ ...unmeasured, terminal: true }], [unmeasured, requiredAction()]]) {
     assert.ok((sourceStateSentence({ ...base, rendered_verdict: verdict("Not measured", actions) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped for a reason DataConnect could not name. Records already copied are kept."));
   }
@@ -678,7 +678,7 @@ test("an enabled schedule alone does not establish that a failed sync will be re
   assert.deepEqual(sourceStatusWords(unknown, { now: NOW }).action, { kind: "sync_now", label: "Try again", filled: true });
 });
 
-test("a list row never carries the completeness caveat; the page sentence does, once", () => {
+test("neither a list row nor the page sentence carries the completeness caveat; the page puts it in its technical details", () => {
   const unmeasured = requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" }, cta: "Some data from this source isn't being measured yet", urgency: "soon" });
   for (const base of [
     source({ owner_state: { ...healthyState, resolver: "blocked_maintainer" }, rendered_verdict: verdict("Not measured", [unmeasured]) }),
@@ -686,7 +686,7 @@ test("a list row never carries the completeness caveat; the page sentence does, 
   ]) {
     assert.doesNotMatch(sourceStatusWords(base, { now: NOW }).words, /can't yet tell/);
     const text = sourceStateSentence(base, { now: NOW, name: "Steam" }).text;
-    assert.equal(text.split("can't yet tell").length - 1, 1);
+    assert.doesNotMatch(text, /can't yet tell/);
   }
 });
 
@@ -874,7 +874,7 @@ test("stalled local work and partial scope never offer a remote sync", () => {
   });
   const answer = sourceAnswer(value, { now: NOW });
   assert.notEqual(answer.action?.kind, "sync_now");
-  assert.match(answer.action?.label ?? "", /computer/i);
+  assert.equal(answer.action?.label, "What to do");
   const row = toSourceInstanceView(value, { now: NOW });
   assert.equal(row.statusWords.action?.label, answer.action?.label);
   assert.ok(!sourceRowMenuItems(row).some((item) => item.kind === "sync"));

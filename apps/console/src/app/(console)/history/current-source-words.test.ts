@@ -16,14 +16,14 @@ test("stored collection gaps survive a successful last sync on the current histo
  assert.ok(ordinary.currentState.includes(sourceStatusWords(base,{now:new Date()}).words));
 });
 
-test("a kind with no count reaches history as 'Not counted yet' with a null count, never zero",()=>{
+test("a kind with no count reaches history as 'Nothing yet' with a null count, never zero",()=>{
  const [base]=buildSourcesDemoSummaries("mixed");assert.ok(base);
  const [kind]=base.streams;assert.ok(kind);
  const row={...base,connector_id:"northwind",collection_report:[],stream_records:[]};
  const source={id:row.connector_instance_id || row.connection_id,connector:row.connector_id,name:"Northwind",currentState:"",currentProblem:false,kinds:[{name:kind}]} as Parameters<typeof applyCurrentSourceWords>[1][number];
  applyCurrentSourceWords([row],[source]);
  const current=source.currentKinds?.[kind];
- assert.deepEqual(current && {count:current.count,line:current.line},{count:null,line:"Not counted yet"});
+ assert.deepEqual(current && {count:current.count,line:current.line},{count:null,line:"Nothing yet"});
 });
 
 test("a finished sync keeps the outstanding retry on its own line", (t) => {

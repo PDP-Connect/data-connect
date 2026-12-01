@@ -12,11 +12,10 @@ import { firstSyncWords, UNMEASURED_CAVEAT } from "./source-status-words.ts";
 test("the result distinguishes verified empty from unverified list evidence", () => {
   const words = readFileSync(fileURLToPath(new URL("./source-status-words.ts", import.meta.url)), "utf8");
   assert.doesNotMatch(words, /First sync found no records/);
-  assert.match(words, /emptyFirstSyncWords\(name\)/);
-  const { EMPTY_FIRST_SYNC_CHECK, emptyFirstSyncWords } = syncCause as unknown as { EMPTY_FIRST_SYNC_CHECK: string; emptyFirstSyncWords: (name: string) => string };
+  assert.doesNotMatch(words, /nothing came back/);
+  const { EMPTY_FIRST_SYNC_CHECK } = syncCause;
   assert.equal(firstSyncWords.empty("Steam"), "No records found in Steam.");
   assert.match(firstSyncWords.unverified, /couldn’t verify/);
-  assert.match(emptyFirstSyncWords("Steam"), /Steam is connected, but nothing came back\./);
   assert.match(EMPTY_FIRST_SYNC_CHECK, /^Check /);
 });
 

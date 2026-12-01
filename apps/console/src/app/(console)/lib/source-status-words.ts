@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
 import { isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
@@ -85,6 +85,9 @@ export interface SourceStatusOptions {
 /** The label of the step that leads to the sync where a security code is entered. */
 export const ENTER_THE_CODE = "Enter the code";
 
+/** The label of the step that shows what to do at the computer that holds the data. Short: it must fit a row beside the row menu. */
+export const DEVICE_STEPS_LABEL = "What to do";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** One form for "when" on every page: the relative form ("10 days ago"), as the Recent syncs list uses. */
@@ -150,11 +153,17 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
 export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
-function refreshRow(source: RefConnectorSummary, name: string, when: string | null): MatchedStatus {
+function refreshRow(source: RefConnectorSummary, name: string, when: string | null, now: Date): MatchedStatus {
   const syncedClause = when ? `Last synced ${when}.` : "";
   if (!isScheduled(source.schedule ?? null)) {
     const text = `${when ? `${syncedClause} ` : ""}DataConnect checks ${name} only when you ask.`;
     return { row: 17, words: text, tone: "plain", action: syncAction(source), sentence: { text, slot: null }, problem: false };
+  }
+  // Only a next check the server named, and that its scheduler will run, is promised.
+  const nextDue = source.schedule?.ineligibility_reason ? null : Date.parse(source.schedule?.next_due_at ?? "");
+  if (nextDue !== null && nextDue > now.getTime()) {
+    const next = `Next sync ${formatRelative(new Date(nextDue), now.getTime())}`;
+    return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
   return { row: 17, words: when ? `A refresh is due · last synced ${when}` : "A refresh is due", tone: "plain", action: syncAction(source), sentence: { text: `A refresh is due.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
 }
@@ -210,17 +219,17 @@ function lifecycleRow(
         : fallbackAction;
       return {
         row: 5,
-        words: "First sync needs a look",
+        words: firstSyncWords.unverified,
         tone: "attention",
         action: renderableServerAction
           ? action("review_setup", "Review setup", true)
           : firstSyncAction ? { ...firstSyncAction, filled: true } : null,
-      sentence: { text: `The first copy of ${name} may not be complete.`, slot: "what_you_can_do" }, problem: true };
+      sentence: { text: firstSyncWords.unverified, slot: "what_you_can_do" }, problem: true };
     }
     case "unverified_zero":
-      return { row: 6, words: emptyFirstSyncWords(name), tone: "attention", action: action("retry_first_sync", "Try again", true) , sentence: { text: `${emptyFirstSyncWords(name)} ${EMPTY_FIRST_SYNC_CHECK}`, slot: "what_you_can_do" }, problem: true };
+      return { row: 6, words: firstSyncWords.unverified, tone: "attention", action: action("retry_first_sync", "Try again", true) , sentence: { text: `${firstSyncWords.unverified} ${EMPTY_FIRST_SYNC_CHECK}`, slot: "what_you_can_do" }, problem: true };
     case "verified_empty":
-      return { row: 7, words: "No records found", tone: "plain", action: action("review_result", "Review result", false) , sentence: { text: "No records found.", slot: "what_you_can_do" }, problem: false };
+      return { row: 7, words: firstSyncWords.empty(name).replace(FINAL_STOP, ""), tone: "plain", action: action("review_result", "Review result", false) , sentence: { text: firstSyncWords.empty(name), slot: "what_you_can_do" }, problem: false };
   }
 
   const resolver = source.owner_state?.resolver;
@@ -294,7 +303,7 @@ function lifecycleRow(
       words,
       sentence: {text:sentence,slot:null}, problem:true,
       tone: "attention",
-      action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", "See what to do on that computer", true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
+      action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     };
   }
   if (resolver === "setup_in_progress") {
@@ -316,13 +325,13 @@ function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptio
   if (label === "Some records stuck") return { row: 15, words: withWhen("Some records are stuck"), tone: "plain", action: null , sentence: { text: `${(withWhen("Some records are stuck")) .replace(FINAL_STOP, "")}.`, slot: null }, problem: true };
   if (label === "Missing data" || label === "Can't collect") return { row: 16, words: withWhen("Trouble syncing"), tone: "plain", action: null , sentence: { text: withWhen("Trouble syncing"), slot: null }, problem: true };
   if (label === "Import complete") return { row: 18, words: when ? `Imported ${when}` : "Imported", tone: "plain", action: null , sentence: { text: `${when ? `Imported ${when}` : "Imported"}. This was a one-time import; it does not sync on its own.`, slot: null }, problem: false };
-  if (label === "Needs refresh") return refreshRow(source, name, when);
+  if (label === "Needs refresh") return refreshRow(source, name, when, options.now);
   if (label === "Not measured") {
-    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}. ${UNMEASURED_CAVEAT}`, slot: null }, problem: false };
+    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 23, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
   if (label === "Healthy" || label === "Collected, not independently checked") {
-    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}${source.owner_state?.posture === "frozen-since-last-run" ? ` ${UNMEASURED_CAVEAT}` : ""}`, slot: null }, problem: false };
+    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
   return { row: 23, words: "Status not available", tone: "faint", action: null , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${("Status not available") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
 }
@@ -525,7 +534,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "blocked_maintainer") {
     if (onlyUnmeasuredCompleteness(source)) {
-      return { row: 13, words: `Synced${when ? ` ${when}` : ""}`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}. ${UNMEASURED_CAVEAT}`, slot: null }, problem: false };
+      return { row: 13, words: `Synced${when ? ` ${when}` : ""}`, tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     }
     // The server blames the program for every failed run it cannot classify.
     // When the run's own cause is a step for the person or an unavailable
@@ -562,7 +571,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
     // Nothing stopped: the last copy is old.
-    return refreshRow(source, name, when);
+    return refreshRow(source, name, when, options.now);
   }
   if (resolver === "system_degraded") {
     const label = source.rendered_verdict?.pill.label;
@@ -586,7 +595,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base === unknownSyncStop(name) ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base === unknownSyncStop(name) ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
   }
   if (resolver === "refresh_due") {
-    return refreshRow(source, name, when);
+    return refreshRow(source, name, when, options.now);
   }
   if (gap) {
     return gap;
@@ -608,10 +617,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     ) {
       return { row: 19, words: when ? `Up to date · synced ${when}` : "Up to date", tone: "plain", action: null , sentence: { text: `Up to date.${when ? ` Synced ${when}.` : ""}`, slot: null }, problem: false };
     }
-    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}${source.owner_state?.posture === "frozen-since-last-run" ? ` ${UNMEASURED_CAVEAT}` : ""}`, slot: null }, problem: false };
+    return { row: 20, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: source.local_device_progress?.records_pending === 0 && source.owner_state?.resolver === "needs_owner" ? "No records are waiting to be sent." : `Synced${when ? ` ${when}` : ""}.${source.connection_health.lateness?.state === "late" || source.connection_health.lateness?.state === "overdue" ? " The next sync is late." : ""}`, slot: null }, problem: false };
   }
   if (resolver === "not_measured") {
-    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}. ${UNMEASURED_CAVEAT}`, slot: null }, problem: false };
+    if (lastSuccessfulSync(source)) return { row: 21, words: when ? `Synced ${when}` : "Synced", tone: "plain", action: null , sentence: { text: `Synced${when ? ` ${when}` : ""}.`, slot: null }, problem: false };
     return { row: 22, words: source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet", tone: "plain", action: syncAction(source) , sentence: { text: source.source_kind === "manual" && !lastSuccessfulSync(source) ? "Nothing imported yet. Add an export to copy your records." : `${(source.source_kind === "manual" ? "Nothing imported yet" : "Not synced yet") .replace(FINAL_STOP, "")}.`, slot: null }, problem: false };
   }
 
