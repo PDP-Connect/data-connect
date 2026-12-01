@@ -19,11 +19,11 @@ export type OwnerPasswordSource = "app" | "env" | "desktop"
 export interface OwnerPasswordState {
   source: OwnerPasswordSource | null
   /**
-   * The RI's own decision (`credential_reveal_available` on GET /owner/password)
+   * The RI's own decision (`credential_reveal_people_allowed` on GET /owner/password)
    * on whether the installer credential can be revealed. False once the
    * install has several people: each person then signs in with their own password.
    */
-  credentialRevealAvailable: boolean
+  credentialRevealPeopleAllowed: boolean
 }
 
 /** One read of GET /owner/password: who manages the password, and whether reveal is offered. */
@@ -38,10 +38,10 @@ export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   )
   if (response.status === 401) await redirectToOwnerLogin("/settings")
   if (!response.ok) throw new Error(`Could not load owner password settings (${response.status}).`)
-  const body = (await response.json()) as { source?: unknown; credential_reveal_available?: unknown }
+  const body = (await response.json()) as { source?: unknown; credential_reveal_people_allowed?: unknown }
   return {
     source: body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null,
-    credentialRevealAvailable: body.credential_reveal_available === true,
+    credentialRevealPeopleAllowed: body.credential_reveal_people_allowed === true,
   }
 }
 

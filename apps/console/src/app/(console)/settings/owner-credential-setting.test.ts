@@ -32,13 +32,13 @@ async function render(props: NonNullable<Parameters<Setting["OwnerCredentialSett
 }
 
 test("one person: the reveal button is rendered and the per-person sentence is not", async () => {
-  const html = await render({ revealAvailable: true })
+  const html = await render({ revealPeopleAllowed: true })
   assert.match(html, /<button[^>]*>Reveal password<\/button>/)
   assert.doesNotMatch(html, /Each person signs in with their own password\./)
 })
 
 test("two or more people: the sentence is rendered and no reveal button is offered", async () => {
-  const html = await render({ revealAvailable: false })
+  const html = await render({ revealPeopleAllowed: false })
   assert.ok(html.includes(SENTENCE), "expected the per-person sentence")
   assert.doesNotMatch(html, /<button/)
   assert.doesNotMatch(html, /Reveal password/)

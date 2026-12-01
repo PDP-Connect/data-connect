@@ -67,7 +67,7 @@ export default async function SettingsPage() {
           >
             <OwnerPasswordSetting
               canReveal={ownerPasswordSource === "desktop" && hasLocalRevealProof}
-              credentialRevealAvailable={ownerPasswordState.credentialRevealAvailable}
+              credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
               managedDesktop={managedDesktopHost}
               passwordSet={ownerPasswordSet}
               source={ownerPasswordSource}

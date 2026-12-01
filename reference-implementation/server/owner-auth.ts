@@ -1639,8 +1639,8 @@ export function createOwnerAuthPlaceholder({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
-        // Same predicate the reveal route uses; see routes/owner-credential-reveal.ts.
-        credential_reveal_available: ownerCredentialRevealPeopleAllowed(await context.people.count()),
+        // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
+        credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
       });
     });
 

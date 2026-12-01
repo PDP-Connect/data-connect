@@ -1630,7 +1630,7 @@ test("owner-auth: /owner/password offers credential reveal to one person only", 
     const read = async () =>
       ((await (
         await fetch(`${asUrl}/owner/password`, { headers: { Accept: "application/json", Cookie: cookie } })
-      ).json()) as { credential_reveal_available?: unknown }).credential_reveal_available;
+      ).json()) as { credential_reveal_people_allowed?: unknown }).credential_reveal_people_allowed;
     assert.equal(await read(), true);
     await createPeopleStore().createPerson({
       isAdmin: false,
@@ -1654,7 +1654,7 @@ test("owner-auth: env-managed password change is rejected and source remains env
       object: "owner_password",
       source: "env",
       minimumLength: 15,
-      credential_reveal_available: true,
+      credential_reveal_people_allowed: true,
     });
     const response = await fetch(`${asUrl}/owner/password/change`, {
       body: JSON.stringify({
