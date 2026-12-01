@@ -60,6 +60,8 @@ import { findManifestForConnectorId } from "../../lib/relationships.ts";
 import { ColumnsMenu } from "./columns-menu.tsx";
 import { partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 import { RecordOrderSelect } from "./record-order-select.tsx";
+import { ShowOnTodaySetting } from "./show-on-today-setting.tsx";
+import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -255,6 +257,11 @@ export default async function StreamPage({
     throw err;
   }
 
+  const todayChoices = await readTodayKindChoices();
+  const showOnToday = todayChoices.state === "ready"
+    ? !todayChoices.hidden.some(choice => choice.connectionId === connectionId && choice.stream === streamName)
+    : null;
+
   const allColumns = deriveAllColumns(page.data);
   const defaultColumns = computeDefaultColumns(page.data, streamManifest).filter((column) => column !== "id");
   const { columns, mode } = resolveSelectedColumns(columnsParam, allColumns, defaultColumns);
@@ -328,6 +335,8 @@ export default async function StreamPage({
             </span>
           </span>
         } technicalFold={evidence}>
+
+      <ShowOnTodaySetting connectionId={connectionId} streamName={streamName} initialShow={showOnToday} />
 
       <div className="rr-g-filters">
         {pageCount ? <p className="rr-g-second">{pageCount}</p> : null}
