@@ -43,18 +43,18 @@ export default async function AppsPage({
             Connect an app
           </Link>
         )}
-        intro={empty ? "Assistants and other apps you have allowed to read your data." : undefined}
+        intro={empty ? "Apps you’ve allowed to read your data." : undefined}
         technical="/grants/technical"
         title="Apps"
       >
         {query.approval_error ? (
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
-        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Could not check all sign-in keys. Reload this page to try again.</StateMark></p> : null}
-        {keys.length ? <RowGroup label="Can read everything">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name="Sign-in key" second="Can read everything" />)}</RowGroup> : null}
+        {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
+        {keys.length ? <RowGroup label="Full access">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name={client.client_name?.trim() || "Unnamed app"} second="Can read everything" />)}</RowGroup> : null}
         {empty ? (
           <RowGroup label="No app can read your data yet.">
-            <p>Connect an assistant such as ChatGPT or Claude, and it can answer questions from your own data. Use the button above.</p>
+            <p>Ask an app about your data.</p>
           </RowGroup>
         ) : apps.length || approvals.length ? (
           <AppsGroups

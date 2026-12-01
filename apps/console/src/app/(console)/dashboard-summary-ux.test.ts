@@ -22,7 +22,7 @@ const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*retu
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /This could not be loaded\.[\s\S]*Try again/;
+const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
 // JSX text may wrap across lines; any run of whitespace renders as one space.
 const FIRST_RUN_COPY = new RegExp(
   "DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later you choose which apps and assistants may read it."
@@ -53,7 +53,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   const overview = await readFile(OVERVIEW_FILE, "utf8");
   const needs = overview.indexOf("Needs you");
   const sources = overview.indexOf("Data sources");
-  const apps = overview.indexOf("can read your data");
+  const apps = overview.indexOf('label="Apps that can read your data"');
 
   // DIRECTION.md, Home: the page leads with the items that need the person.
   assert.ok(needs >= 0 && needs < sources);
