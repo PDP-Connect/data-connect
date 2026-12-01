@@ -2,35 +2,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import test from "node:test"
-import { createShowOnTodayStore } from "../server/show-on-today-store.ts"
+import { randomUUID } from "node:crypto"
+import test, { after, before } from "node:test"
+import { closeDb, getDb, initDb } from "../server/db.ts"
+import { createOwnerShowOnTodayStore } from "../server/stores/owner-show-on-today-store.ts"
 import { mountOwnerShowOnToday } from "../server/routes/owner-show-on-today.ts"
 
+before(() => { initDb(":memory:") })
+after(() => { closeDb() })
+
 test("Today choices are isolated by owner, connection, and stream", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "show-on-today-"))
+  const store = createOwnerShowOnTodayStore()
+  const ownerA = `show-today-a-${randomUUID()}`
+  const ownerB = `show-today-b-${randomUUID()}`
   try {
-    const store = createShowOnTodayStore(join(dir, "choices.json"))
-    await store.set("alice", "connection-a", "mail", false)
-    await store.set("alice", "connection-b", "mail", false)
-    assert.deepEqual(await store.list("alice"), [
+    await store.set(ownerA, "connection-a", "mail", false)
+    await store.set(ownerA, "connection-b", "mail", false)
+    assert.deepEqual(await store.listHidden(ownerA), [
       { connectionId: "connection-a", stream: "mail" },
       { connectionId: "connection-b", stream: "mail" },
     ])
-    assert.deepEqual(await store.list("bob"), [])
-    await store.set("bob", "connection-a", "mail", false)
-    await store.set("alice", "connection-a", "mail", true)
-    assert.deepEqual(await store.list("alice"), [{ connectionId: "connection-b", stream: "mail" }])
-    assert.deepEqual(await store.list("bob"), [{ connectionId: "connection-a", stream: "mail" }])
+    assert.deepEqual(await store.listHidden(ownerB), [])
+    await store.set(ownerB, "connection-a", "mail", false)
+    await store.set(ownerA, "connection-a", "mail", true)
+    assert.deepEqual(await store.listHidden(ownerA), [{ connectionId: "connection-b", stream: "mail" }])
+    assert.deepEqual(await store.listHidden(ownerB), [{ connectionId: "connection-a", stream: "mail" }])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    getDb().prepare("DELETE FROM owner_show_on_today_preferences WHERE owner_subject_id IN (?, ?)").run(ownerA, ownerB)
   }
 })
 
 test("owner Today route stores a choice and returns it only to that owner", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "show-on-today-route-"))
+  const ownerA = `show-today-route-a-${randomUUID()}`
+  const ownerB = `show-today-route-b-${randomUUID()}`
   try {
     const routes = new Map<string, (...args: never[]) => unknown>()
     const app = {
@@ -38,12 +42,12 @@ test("owner Today route stores a choice and returns it only to that owner", asyn
       post(path: string, ...handlers: unknown[]) { routes.set(`POST ${path}`, handlers.at(-1) as never); return this },
     }
     mountOwnerShowOnToday(app as never, {
-      store: createShowOnTodayStore(join(dir, "choices.json")),
+      store: createOwnerShowOnTodayStore(),
       requireToken: (() => undefined) as never,
       requireOwner: (() => undefined) as never,
-      ownerSubjectId: (req: never) => (req as { tokenInfo: { subject_id: string } }).tokenInfo.subject_id,
+      ownerSubjectId: (req: { tokenInfo?: { subject_id?: string | null } }) => req.tokenInfo?.subject_id ?? "",
       pdppError: (() => undefined) as never,
-      handleError: ((_, error) => { throw error }) as never,
+      handleError: ((_res: unknown, error: Error) => { throw error }) as never,
     })
     const invoke = async (key: string, req: unknown) => {
       let body: unknown
@@ -51,10 +55,10 @@ test("owner Today route stores a choice and returns it only to that owner", asyn
       await routes.get(key)!(req as never, res as never)
       return body as { data: unknown }
     }
-    await invoke("POST /v1/owner/show-on-today", { body: { connectionId: "connection", stream: "mail", show: false }, tokenInfo: { subject_id: "alice" } })
-    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: "alice" } })).data, [{ connectionId: "connection", stream: "mail" }])
-    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: "bob" } })).data, [])
+    await invoke("POST /v1/owner/show-on-today", { body: { connectionId: "connection", stream: "mail", show: false }, tokenInfo: { subject_id: ownerA } })
+    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: ownerA } })).data, [{ connectionId: "connection", stream: "mail" }])
+    assert.deepEqual((await invoke("GET /v1/owner/show-on-today", { tokenInfo: { subject_id: ownerB } })).data, [])
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    getDb().prepare("DELETE FROM owner_show_on_today_preferences WHERE owner_subject_id IN (?, ?)").run(ownerA, ownerB)
   }
 })
