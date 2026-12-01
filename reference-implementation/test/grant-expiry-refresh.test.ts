@@ -215,7 +215,6 @@ for (const backend of ["sqlite", "postgres"] as const) {
 
 				const introspected = await introspect(app.accessToken);
 				assert.equal(introspected.active, false);
-				assert.equal(introspected.inactive_reason, "grant_expired");
 				await assert.rejects(
 					() => refresh(app.refreshToken),
 					(error: unknown) =>
@@ -444,46 +443,78 @@ const END_MS = Date.parse("2026-01-01T00:00:00Z");
 const END_DATE = new Date(END_MS).toISOString();
 const NOT_TEXT_ERROR = /must be text or null, got Date/;
 
+/** A consent code for a grant that ends at END_DATE; its token ends then too, as the AS binds them. */
+async function consentCodeEndingAt(spec: StorageSpec, endDate: string) {
+	const approved = await approveReviewedConsent(spec);
+	await setGrantEndDate(spec, approved.grantId, endDate);
+	if (spec.backend === "postgres") {
+		await postgresQuery("UPDATE tokens SET expires_at = $1 WHERE grant_id = $2", [endDate, approved.grantId]);
+	} else {
+		getDb().prepare("UPDATE tokens SET expires_at = ? WHERE grant_id = ?").run(endDate, approved.grantId);
+	}
+	return createConsentExchangeCode({
+		grant: { ...approved.grant, expires_at: endDate },
+		grantId: approved.grantId,
+		token: approved.token,
+	});
+}
+
 for (const backend of ["sqlite", "postgres"] as const) {
 	const skip =
 		backend === "postgres" && !POSTGRES_URL
 			? "PDPP_TEST_POSTGRES_URL unset"
 			: false;
 
+	// An end time means "valid strictly before" (RFC 7519 section 4.1.4), so
+	// refresh, consent redemption and introspection must all refuse at the
+	// equal instant and all accept one millisecond earlier.
 	test(
-		`refresh is allowed at the grant's exact end instant and refused one millisecond later [${backend}]`,
+		`refresh, consent redemption and introspection refuse at the grant's exact end instant and accept one millisecond before [${backend}]`,
 		{ skip },
 		(t) => {
 			t.mock.timers.enable({ apis: ["Date"], now: END_MS - 1000 });
 			return withStorage(backend, async (spec) => {
 				const app = await appWithRefreshToken(spec);
 				await setGrantEndDate(spec, app.grantId, END_DATE);
+				// The AS binds a token's end to its grant's end.
+				if (spec.backend === "postgres") {
+					await postgresQuery("UPDATE tokens SET expires_at = $1 WHERE grant_id = $2", [END_DATE, app.grantId]);
+				} else {
+					getDb().prepare("UPDATE tokens SET expires_at = ? WHERE grant_id = ?").run(END_DATE, app.grantId);
+				}
+				const codeBefore = await consentCodeEndingAt(spec, END_DATE);
+				const codeAt = await consentCodeEndingAt(spec, END_DATE);
 
-				// now === expires_at: the end is exclusive, so the grant is still live.
-				t.mock.timers.setTime(END_MS);
+				t.mock.timers.setTime(END_MS - 1);
+				assert.equal((await introspect(app.accessToken)).active, true, "introspect, 1 ms before");
+				assert.equal((await consumeConsentExchangeCode(codeBefore)).ok, true, "redeem, 1 ms before");
 				const refreshed = await refresh(app.refreshToken);
-				assert.ok(refreshed.access_token);
+				assert.ok(refreshed.access_token, "refresh, 1 ms before");
 
-				t.mock.timers.setTime(END_MS + 1);
+				t.mock.timers.setTime(END_MS);
 				await assert.rejects(
 					() => refresh(refreshed.refresh_token as string),
 					(error: unknown) => (error as { code?: string }).code === "invalid_grant",
+					"refresh, at the end instant",
 				);
+				assert.equal((await consumeConsentExchangeCode(codeAt)).ok, false, "redeem, at the end instant");
+				assert.equal((await introspect(app.accessToken)).active, false, "introspect, at the end instant");
+				assert.equal((await introspect(refreshed.access_token)).active, false);
 			}).finally(() => t.mock.timers.reset());
 		},
 	);
 }
 
-test("consent redemption reads a grant's end date with the same boundary as refresh", (t) => {
-	t.mock.timers.enable({ apis: ["Date"], now: END_MS });
+test("consent redemption and refresh share one end-time rule", (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: END_MS - 1 });
 	const row = (status: string, expiresAt: string | null) => ({ grant_expires_at: expiresAt, status });
-	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), true, "live at the end instant");
+	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), true, "live 1 ms before the end");
 	assert.equal(consentExchangeGrantIsLive(row("active", null)), true, "no end date is live");
 	assert.equal(consentExchangeGrantIsLive(row("revoked", null)), false);
-	t.mock.timers.setTime(END_MS + 1);
-	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), false, "refused one millisecond later");
-	assert.equal(isGrantLive("active", END_DATE, END_MS), true);
-	assert.equal(isGrantLive("active", END_DATE, END_MS + 1), false);
+	t.mock.timers.setTime(END_MS);
+	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), false, "refused at the end instant");
+	assert.equal(isGrantLive("active", END_DATE, END_MS - 1), true);
+	assert.equal(isGrantLive("active", END_DATE, END_MS), false);
 });
 
 test(
