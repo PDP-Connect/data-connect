@@ -398,11 +398,12 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   }
   const savedKey = savedKeyRejected(source, options, cause);
   const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
-  const label = savedKey ? "Enter the key again" : cause.action;
+  // A slow-down has no authored action; its retry is offered but optional and never needs the person.
+  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source)) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, true) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 const GAP_CONDITIONS = ["retryable_gap", "terminal_gap", "gaps", "partial"];
@@ -432,7 +433,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name);
   }
-  return { needsOwner: known?.slowDown && canStartSync(source) ? true : undefined, row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
+  return { row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
 }
 
 function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {

@@ -729,8 +729,29 @@ test("a slow-down without a confirmed retry still gives the person a next step",
   assert.match(result.words, /^Not copied: friends\. Steam asked DataConnect to slow down\./);
   assert.equal(result.action?.label, "Try again");
   assert.equal(result.action?.filled, false);
-  assert.equal(result.needsYou, true);
+  assert.equal(result.needsYou, false);
   assert.ok(!sourceStateSentence(slow, { now: NOW, name: "Steam" }).text.includes("will try again"));
+});
+
+// Rule (sync-cause.ts): a slow-down does not require the person. Its retry is optional and never counts in Needs you.
+test("a rate-limited partial result without automatic retry does not count in Needs you", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    schedule: automaticSchedule,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
+});
+
+test("a rate-limited failed run without automatic retry shows the unfilled retry and does not count in Needs you", () => {
+  const rateLimited = { code: "rate_limited", message: "Steam asked to slow down", origin: null, retryable: true };
+  const failed = source({ connector_display_name: "Steam", schedule: automaticSchedule, last_run: failedRun(rateLimited) });
+  const result = sourceStatusWords(failed, { now: NOW });
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
 });
 
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.
