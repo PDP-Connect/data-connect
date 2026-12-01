@@ -364,9 +364,15 @@ export function ApprovalReview({
   }
   if (detail.kind === "consent" && isBatch) {
     decisionControl = (
-      <p>
-          Open this request in the hosted approval page to choose which data sources to share.
-      </p>
+      <>
+        <p>Open this request in the hosted approval page to choose which data sources to share.</p>
+        <a
+          className={buttonClass({ tone: "outlined" })}
+          href={`/consent?approval_id=${encodeURIComponent(detail.approval_id)}`}
+        >
+          Open approval
+        </a>
+      </>
     );
   }
 
