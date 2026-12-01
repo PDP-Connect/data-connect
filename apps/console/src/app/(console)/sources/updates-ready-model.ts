@@ -1,3 +1,5 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
 import { readServerData } from "../lib/server-read.ts";
 import { countPackageUpdates, type PackageRowsInput } from "../settings/packages/package-rows-model.ts";
 
