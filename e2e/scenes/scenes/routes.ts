@@ -19,7 +19,7 @@ export const routeScenes = [
       { expect: "Technical details", name: "deployment-technical", path: "/deployment/technical" },
       { expect: "Access for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
       { expect: "Technical details for apps", name: "grants-technical", path: "/grants/technical" },
-      { expect: "Data sources technical overview", name: "sources-history-technical", path: "/sources/technical/history" },
+      { expect: "Technical details for data sources", name: "sources-history-technical", path: "/sources/technical/history" },
     ],
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
     title: "Routes: the technical pages of the server, tokens, apps and history",

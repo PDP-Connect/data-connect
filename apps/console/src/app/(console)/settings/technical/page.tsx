@@ -14,7 +14,7 @@ export default function SettingsTechnicalPage() {
   const identity = getProductIdentity();
   const desktop = isManagedDesktopHost(null);
   return <RecordroomShellWithPalette>
-    <TechnicalPage intro="Facts about this installation, for whoever is helping you with a problem." title="Settings technical details" trail={settingsTrail("Settings technical details")}>
+    <TechnicalPage intro="Facts about this installation, for whoever is helping you with a problem." title="Technical details for Settings" trail={settingsTrail("Technical details")}>
       <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} technical /></RowGroup>
       <RowGroup label="Password"><p>{technicalPasswordNote(desktop)}</p></RowGroup>
       <RowGroup label="Versions"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>

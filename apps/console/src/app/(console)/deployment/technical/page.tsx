@@ -149,7 +149,7 @@ export default async function DeploymentPage({
       <TechnicalPage
         intro="For whoever runs this server: storage, search and notification details behind the server checks."
         support={`Server diagnostics. Notice: ${params.notice ?? "none"}. Error: ${params.error ?? "none"}.`}
-        title="Technical details"
+        title="Technical details for server checks"
         trail={developersTrail({ href: "/deployment", label: "Server checks" }, { label: "Technical details" })}
       >
         <RowGroup label="Notifications">

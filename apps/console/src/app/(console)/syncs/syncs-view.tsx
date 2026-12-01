@@ -686,7 +686,7 @@ function SyncGroupBlock({ connectorIcons, group }: { connectorIcons: ConnectorIc
 // ─── The view ─────────────────────────────────────────────────────────────────
 
 export function SyncsView({
-  title = "Sync history",
+  title = "Technical details for sync history",
   connectorIcons = {},
   model,
   recentSyncsPaging,
@@ -704,7 +704,7 @@ export function SyncsView({
   seeded?: boolean;
 }) {
   return (
-    <TechnicalPage intro={seeded ? "Sample data. Ids and logs for whoever is helping you with a problem." : "Ids and logs for whoever is helping you with a problem."} title={title} trail={navTrail("/syncs", { label: title })}>
+    <TechnicalPage intro={seeded ? "Sample data. Ids and logs for whoever is helping you with a problem." : "Ids and logs for whoever is helping you with a problem."} title={title} trail={navTrail("/syncs", { label: "Technical details" })}>
 
       <RecentSyncsSection
         connectorIcons={connectorIcons}

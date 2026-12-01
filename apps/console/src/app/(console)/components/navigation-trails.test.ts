@@ -44,7 +44,8 @@ function menuFiles(href: string, view: string): string[] {
 }
 
 // The pages "For developers" lists are destinations, not menu items: they author their own trail.
-for (const item of [...NAV_ITEMS, SEARCH_DESTINATION]) {
+// Notifications sits under Settings in the menu, so it carries the same "Settings /" trail as its siblings.
+for (const item of [...NAV_ITEMS, SEARCH_DESTINATION].filter((i) => i.href !== "/notifications")) {
   test(`${item.href} menu view, route wrapper and boundaries author no trail`, () => {
     const view = MENU_VIEWS[item.href];
     assert.ok(view, `${item.href} needs coverage`);

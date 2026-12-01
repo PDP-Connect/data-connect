@@ -22,11 +22,14 @@ export function DeveloperModeSetting() {
   return (
     <Row
       control={
-        <input
-          checked={enabled}
+        <button
+          aria-checked={enabled}
+          aria-label="Experimental data sources"
+          className="rr-g-switch"
           id="developer-mode-switch"
-          onChange={event => setDeveloperMode(event.currentTarget.checked)}
-          type="checkbox"
+          onClick={() => setDeveloperMode(!enabled)}
+          role="switch"
+          type="button"
         />
       }
       htmlFor="developer-mode-switch"

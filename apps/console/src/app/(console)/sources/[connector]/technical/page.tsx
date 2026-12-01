@@ -38,7 +38,7 @@ export default async function SourceTechnicalRoute({
 				trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" })}
 			>
 				<RowGroup>
-					<Row href="/sources/technical/history" name="Data sources technical overview" />
+					<Row href="/sources/technical/history" name="Technical details for data sources" />
 				</RowGroup>
 				<RowGroup label="Kinds of records">
 					{(model.manifest.streams as StreamManifestEntry[]).map((stream) => (
