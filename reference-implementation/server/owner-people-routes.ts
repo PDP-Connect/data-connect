@@ -62,6 +62,7 @@ interface Res {
 	end: () => void;
 	json: (body: Record<string, unknown>) => Res;
 	send: (body: string) => Res;
+	sendNotFound: () => Res;
 	setHeader: (name: string, value: string | string[]) => Res;
 	status: (code: number) => Res;
 }
@@ -330,7 +331,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 
 	const requireAdmin = readAuthorityMiddleware<R, S>(
 		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
-		{ purpose: "server_page", refuse: (res, refusal) => error(res, refusal.status, refusal.code, refusal.message) },
+		{ purpose: "server_page", refuse: (res, refusal) => {
+			if (refusal.code === "not_admin") res.sendNotFound();
+			else error(res, refusal.status, refusal.code, refusal.message);
+		} },
 	);
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {

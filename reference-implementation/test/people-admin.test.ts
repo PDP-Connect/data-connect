@@ -29,7 +29,10 @@ function request(route: string, cookie?: string, body?: object, accept = "applic
 test("only an admin's session sees People and its per-person stored bytes", async () => {
   const { A, B } = world.people;
   assert.equal((await request(path)).status, 401);
-  assert.equal((await request(path, B.sessionCookie)).status, 403);
+  const denied = await request(path, B.sessionCookie);
+  const unknown = await request("/owner/people-no-such-route", B.sessionCookie);
+  assert.equal(denied.status, unknown.status);
+  assert.equal((await denied.text()).replace(path, "/owner/people-no-such-route"), await unknown.text());
   const bearer = await fetch(new URL(path, world.asUrl), {
     headers: { Authorization: `Bearer ${A.ownerToken}` },
   });
@@ -89,18 +92,19 @@ test("a person cannot promote themself and simultaneous demotions leave one acti
   const b = await people.findBySubject(B.subject);
   assert.ok(a && b);
   const role = (id: string) => `${path}/${id}/role`;
-  assert.equal((await request(role(b.personId), B.sessionCookie, { role: "admin" })).status, 403);
+  assert.equal((await request(role(b.personId), B.sessionCookie, { role: "admin" })).status, 404);
   assert.equal((await request(role(a.personId), A.sessionCookie, { role: "person" })).status, 409);
   assert.equal((await request(role(b.personId), A.sessionCookie, { role: "admin" })).status, 204);
   const responses = await Promise.all([
     request(role(b.personId), A.sessionCookie, { role: "person" }),
     request(role(a.personId), B.sessionCookie, { role: "person" }),
   ]);
-  assert.deepEqual(responses.map(({ status }) => status).sort(), [204, 403]);
+  assert.equal(responses.filter(({ status }) => status === 204).length, 1);
+  assert.ok(responses.some(({ status }) => status === 403 || status === 404));
   const [afterA, afterB] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
   assert.notEqual(afterA?.isAdmin, afterB?.isAdmin);
   const winner = afterA?.isAdmin ? A : B;
   const loser = winner === A ? B : A;
   assert.equal((await request(path, winner.sessionCookie)).status, 200);
-  assert.equal((await request(path, loser.sessionCookie)).status, 403);
+  assert.equal((await request(path, loser.sessionCookie)).status, 404);
 });

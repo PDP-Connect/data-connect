@@ -109,6 +109,34 @@ test("a queued delivery is refused if its owner is removed after the queue was r
   });
 });
 
+test("a removal after admission but before dispatch drops the delivery", async () => {
+  const { B } = world.people;
+  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+  let removed: Promise<unknown> | undefined;
+  let sent = false;
+  const worker = createDeliveryWorker({
+    get randomJitterFactor() {
+      // This getter runs after the tick's check and before processOne's check.
+      removed ??= sqlAll("UPDATE people SET removed_at = 1 WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+      return undefined;
+    },
+    async transport() {
+      sent = true;
+      return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 };
+    },
+  });
+  try {
+    await worker.tick();
+    await removed;
+    assert.ok(removed);
+    assert.equal(sent, false);
+    const [row] = await sqlAll<{ status: string }>("SELECT status FROM client_event_queue WHERE event_id = ?", [B.webhook.queuedEventId]);
+    assert.equal(row?.status, "dropped");
+  } finally {
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+  }
+});
+
 test("run admission checks the owner after the connection was queued", async () => {
   const connectorInstanceStore = world.backend === "sqlite"
     ? createSqliteConnectorInstanceStore()

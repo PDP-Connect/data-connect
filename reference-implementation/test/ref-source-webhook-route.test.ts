@@ -412,6 +412,16 @@ test("source webhook route ingests signed records and dedupes event id", async (
   });
 });
 
+test("a removed person cannot receive a signed source webhook", async () => {
+  await withHarness(async ({ rsUrl, secret, sourceId }) => {
+    const body = JSON.stringify({ action: "ingest_records", records: [{ data: { id: "removed" }, emitted_at: new Date().toISOString(), key: "removed" }], stream: "top_artists" });
+    const changed = getDb().prepare("UPDATE people SET removed_at = 1 WHERE subject_id = ?").run(OWNER_AUTH_DEFAULT_SUBJECT_ID);
+    assert.equal(changed.changes, 1);
+    const denied = await postWebhook(rsUrl, sourceId, secret, "evt_removed", body);
+    assert.equal(denied.status, 404);
+  });
+});
+
 test("source webhook route accepts schedule_run as a webhook-classified run request", async () => {
   await withHarness(async ({ asUrl, connectorInstanceId, rsUrl, secret, sourceId }) => {
     const eventId = "evt_schedule_1";
