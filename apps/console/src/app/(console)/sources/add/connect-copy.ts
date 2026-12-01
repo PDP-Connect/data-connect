@@ -6,6 +6,8 @@
  * the design file and the screen can be compared line by line.
  */
 
+import { type DataHome, dataHomePhrase } from "./data-home.ts";
+
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
 export const gettingReadyCopy = {
@@ -23,8 +25,8 @@ export const gettingReadyCopy = {
 export const signInCopy = {
   lead: (name: string) =>
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
-  storage: (name: string) =>
-    `DataConnect encrypts your password on the computer it runs on and sends it only to ${name}.`,
+  storage: (name: string, home: DataHome) =>
+    `DataConnect encrypts your password ${dataHomePhrase(home)} and sends it only to ${name}.`,
   detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
@@ -34,8 +36,8 @@ export const signInCopy = {
 export const keyCopy = {
   lead: (name: string) => `${name} gives you a key that lets DataConnect read your data.`,
   whereToFind: "Where to find it",
-  storage: (name: string) =>
-    `Your key is stored encrypted on the computer that runs DataConnect. It is sent only to ${name}.`,
+  storage: (name: string, home: DataHome) =>
+    `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
   storageNotReadyNext: "Whoever runs this server needs to turn it on.",
   getKey: "Get your key",

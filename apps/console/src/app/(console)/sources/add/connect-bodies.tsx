@@ -100,7 +100,7 @@ export function SignInConnectBody({
                   <>
                     <AccountNameField accounts={accounts} fieldName="display_name" name={name} />
                     <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} idPrefix="sign-in" required />
-                    <p className="pdpp-caption text-muted-foreground">{signInCopy.storage(name)}</p>
+                    <p className="pdpp-caption text-muted-foreground">{signInCopy.storage(name, dataHome())}</p>
                     <input name="credential_capture_required" type="hidden" value="1" />
                   </>
                 ),
@@ -116,7 +116,7 @@ export function SignInConnectBody({
                       <SubmitButton>{repairMode ? `Reconnect ${name}` : signInCopy.button(name)}</SubmitButton>
                     </div>
                     {capture && !capture.required ? (
-                      <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} name={name} />
+                      <OptionalSignIn checkboxName={capture.checkboxName} errorId={error ? CONNECT_ERROR_ID : undefined} fields={capture.fields} home={dataHome()} name={name} />
                     ) : null}
                   </>
                 ),
@@ -215,7 +215,7 @@ export function KeyConnectBody({
                       <>
                         {mode === "replace" ? null : <AccountNameField accounts={accounts} fieldName="display_name" name={name} />}
                         <CredentialFields errorId={error ? CONNECT_ERROR_ID : undefined} fields={fields} idPrefix="key" required={!keyIsOptional} />
-                        <p className="pdpp-caption text-muted-foreground">{keyCopy.storage(name)}</p>
+                        <p className="pdpp-caption text-muted-foreground">{keyCopy.storage(name, dataHome())}</p>
                         <div>
                           <SubmitButton>{reconnecting ? `Reconnect ${name}` : keyCopy.button(name)}</SubmitButton>
                         </div>

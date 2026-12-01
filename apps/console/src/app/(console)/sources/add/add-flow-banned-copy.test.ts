@@ -143,7 +143,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   assert.match(second, /Name for this account/);
   const required = render({ canConnect: true, capture: { ...optional, required: true }, service: service() });
   assert.match(required, /Amazon email or phone/);
-  assert.match(required, /DataConnect encrypts your password on the computer it runs on and sends it only to Amazon\./);
+  assert.match(required, /DataConnect encrypts your password on (this computer|your server) and sends it only to Amazon\./);
   assert.doesNotMatch(required, /is new here/);
 });
 

@@ -8,10 +8,17 @@
  */
 export type DataHome = "desktop" | "server";
 
-export function dataHome(env: Readonly<Record<string, string | undefined>> = process.env): DataHome {
-  return env.PDPP_MANAGED_DESKTOP_HOST === "1" ? "desktop" : "server";
+export function dataHome(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): DataHome {
+	return env.PDPP_MANAGED_DESKTOP_HOST === "1" ? "desktop" : "server";
 }
 
 export function savesDataLine(name: string, home: DataHome): string {
-  return home === "desktop" ? `This saves your ${name} data on this computer.` : `This saves your ${name} data on your server.`;
+	return `This saves your ${name} data ${dataHomePhrase(home)}.`;
+}
+
+/** "on this computer" or "on your server": the same words in the top line and in the notes under the fields. */
+export function dataHomePhrase(home: DataHome): string {
+	return home === "desktop" ? "on this computer" : "on your server";
 }
