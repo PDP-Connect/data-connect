@@ -140,7 +140,7 @@ export default async function RecordDetailPage({
   const streamHref = `${connectorHref}/${encodeURIComponent(streamName)}`;
   const recordReadUrl = `/v1/streams/${encodeURIComponent(streamName)}/records/${encodeURIComponent(record.id)}?${new URLSearchParams(
     {
-      connection_id: connectionId,
+      ...(record.instance_id ? { instance_id: record.instance_id } : { connection_id: connectionId }),
       connector_id: connectorId,
     }
   ).toString()}`;

@@ -566,6 +566,7 @@ import {
   mountRsRoot,
 } from "./routes/root-and-discovery.ts";
 import { mountRsHostedMcp } from "./routes/rs-hosted-mcp.ts";
+import { createHostedRecordFetch } from "./hosted-record-fetch.ts";
 import { createRunBlobUploadCredentialRegistry } from "./run-blob-upload-credentials.ts";
 import { mountRsBlobsUpload, mountRsEventSubscriptions, mountRsMutation } from "./routes/rs-mutation.ts";
 import { mountRsBlobRead, mountRsReadQueries } from "./routes/rs-read.ts";
@@ -7179,6 +7180,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     createPackageRsClient,
     createRsClient,
     explicitResource,
+    fetchHostedRecords: (resource: string) => createHostedRecordFetch(resource, introspectToken),
     getGrantPackageAccess,
     handleStreamableHttpRequest,
     internalResource,

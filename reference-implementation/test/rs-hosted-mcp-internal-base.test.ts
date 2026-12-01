@@ -147,6 +147,7 @@ function makeContext({ internalResource }: { internalResource: string | null | u
   const seen: Seen = { advertisedProviderUrl: null, childProviderUrl: null, singleGrantProviderUrl: null };
   return {
     ctx: {
+      fetchHostedRecords: () => globalThis.fetch,
       createPackageRsClient({ providerUrl }) {
         seen.childProviderUrl = providerUrl;
         return { __fakePackageRsClient: true };

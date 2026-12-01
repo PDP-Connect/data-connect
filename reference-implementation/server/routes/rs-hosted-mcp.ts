@@ -109,6 +109,7 @@ export interface MountRsHostedMcpContext {
   /** Resolved RS public URL (or null; adapter derives it per-request). */
   readonly explicitResource: string | null | undefined;
   /** From auth.js: resolve active grant-package members for a package token. */
+  fetchHostedRecords: (resource: string) => typeof globalThis.fetch;
   getGrantPackageAccess: (packageId: string) => Promise<GrantPackageAccess | null>;
   /**
    * `handleStreamableHttpRequest` from `@pdpp/mcp-server/server`.
@@ -287,7 +288,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
       return null;
     }
     const rsClient = ctx.createPackageRsClient({
-      fetch: globalThis.fetch,
+      fetch: ctx.fetchHostedRecords(internalBase),
       members: access.members,
       // Child self-calls use the internal base, not the public edge.
       providerUrl: internalBase,
@@ -319,7 +320,7 @@ export function mountRsHostedMcp(app: AppLike, ctx: MountRsHostedMcpContext): vo
     // internalBase === resource, so this is a no-op vs prior behavior.
     const rsClient = ctx.createRsClient({
       accessToken,
-      fetch: globalThis.fetch,
+      fetch: ctx.fetchHostedRecords(internalBase),
       providerUrl: internalBase,
     });
     return {
