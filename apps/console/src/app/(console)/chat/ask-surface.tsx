@@ -54,9 +54,10 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		const stopWatching = releaseWhenHiddenLong(provider);
 		return () => {
 			stopWatching();
+			harness.stop();
 			void provider.release();
 		};
-	}, [provider]);
+	}, [provider, harness]);
 
 	// The harness reports that the server ended Ask's access (signed out in
 	// another tab, session expired). Clear everything it held and say so.
@@ -78,25 +79,18 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 		gate.getWaiting,
 		() => false,
 	);
-	const modelStatus = useSyncExternalStore(
+	const snapshot = useSyncExternalStore(
 		provider.subscribe,
-		() => {
-			const snap = provider.getSnapshot();
-			return snap.statuses[snap.selectedId];
-		},
-		() => undefined,
+		provider.getSnapshot,
+		provider.getSnapshot,
 	);
+	const modelStatus = snapshot.statuses[snapshot.selectedId];
 	const loadProgress = modelStatus?.kind === "loading" ? modelStatus.progress : null;
 	const downloadForQuestion = useCallback(async () => {
 		await provider.download(provider.getSnapshot().selectedId);
 		const kind = provider.getSnapshot().statuses[provider.getSnapshot().selectedId]?.kind;
 		return kind === "on-device" || kind === "ready";
 	}, [provider]);
-	const snapshot = useSyncExternalStore(
-		provider.subscribe,
-		provider.getSnapshot,
-		provider.getSnapshot,
-	);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const toolTokenCounts = useToolTokenCounts(settingsOpen);
 
@@ -122,6 +116,16 @@ export function AskSurface({ provider }: { provider: EngineModelProvider }) {
 				>
 					{settingsOpen ? "Back to Chat" : "Model settings"}
 				</button>
+			}
+			onCompose={
+				!(settingsOpen || accessEnded) &&
+				snapshot.device &&
+				snapshot.device.report.verdict !== "will-not-run" &&
+				modelStatus?.kind === "on-device" &&
+				modelStatus.verified &&
+				!modelStatus.loadError
+					? provider.load
+					: undefined
 			}
 			onDownload={downloadForQuestion}
 			runsOn={runsOn(snapshot.device?.facts)}

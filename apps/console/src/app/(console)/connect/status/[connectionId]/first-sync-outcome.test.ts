@@ -83,13 +83,13 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.match(html, /<h1[^>]*>Amazon records are ready<\/h1>/);
   assert.match(html, /href="\/sources\/conn_1\/orders"/);
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
-  assert.match(visibleText(html), /DataConnect checks Amazon every hour\./);
+  assert.match(visibleText(html), /DataConnect checks Amazon about every hour\./);
   assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 2);
   assert.doesNotMatch(html, /pdpp-btn--lg/);
 });
 
 test("schedule sentence distinguishes hourly, daily, manual, and unknown", () => {
-  assert.equal(scheduleSentence("Amazon", hourly), "DataConnect checks Amazon every hour.");
+  assert.equal(scheduleSentence("Amazon", hourly), "DataConnect checks Amazon about every hour.");
   assert.equal(scheduleSentence("Amazon", { ...hourly, interval_seconds: 86_400 }), "DataConnect checks Amazon every day.");
   assert.equal(scheduleSentence("Amazon", { ...hourly, interval_seconds: 7200 }), "DataConnect checks Amazon every 2 hours.");
   assert.equal(scheduleSentence("Amazon", { ...hourly, effective_mode: "manual" }), "DataConnect checks Amazon only when you ask.");
@@ -248,7 +248,8 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
   assert.deepEqual([auth.title, copy.title, unknown.title], ["Couldn’t sign in to Amazon.", "Couldn’t copy Amazon records.", "Setup for Amazon didn’t finish."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
-  assert.deepEqual(copy.primary, { action: "retry", label: "Retry sync" });
+  assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
+  assert.equal(copy.note, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).title, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
 });

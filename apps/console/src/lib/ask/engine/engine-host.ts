@@ -73,8 +73,10 @@ export function createWebgllmHost(): EngineHost {
 				signal,
 			} satisfies NonNullable<Parameters<import("webgllm").WebGLLM["downloadModel"]>[1]>;
 			if (!resume) {
-				const { llm } = await start();
-				await llm.downloadModel(ref, options);
+				const { llm, worker } = await start();
+				signal.throwIfAborted();
+				worker.postMessage({ allowModelDownload: true });
+				try { await llm.downloadModel(ref, options); } finally { worker.postMessage({ allowModelDownload: false }); }
 				return;
 			}
 			const { WebGLLM } = await import("webgllm");
@@ -86,6 +88,7 @@ export function createWebgllmHost(): EngineHost {
 				if (event.data?.type === "ask-resume-shortfall") refusal = event.data.message;
 			});
 			try {
+				worker.postMessage({ allowModelDownload: true });
 				worker.postMessage({ resume, type: "ask-guard-resume" });
 				await new WebGLLM({ worker }).downloadModel(ref, options);
 			} catch (error) {
@@ -101,6 +104,12 @@ export function createWebgllmHost(): EngineHost {
 		},
 		async load(ref, { onProgress, signal }) {
 			const { llm } = await start();
+			// This storage-only lookup also restores the saved manifest in a fresh
+			// engine, so resolving the model for load does not look it up online.
+			if (!(await llm.models.downloaded(ref))) {
+				throw new DOMException("A saved model file is missing.", "NotFoundError");
+			}
+			signal.throwIfAborted();
 			await llm.loadModel(ref, {
 				contextLength: CONTEXT_LENGTH,
 				onProgress: (p) => onProgress(p.progress),
