@@ -6,6 +6,7 @@ import { EmptyRows, RowGroup } from "../components/row.tsx";
 import Link from "next/link";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import type { ReactNode } from "react";
 import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../grants/app-access.ts";
@@ -58,7 +59,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   return `You allowed ${app.name} to read ${knownSource ?? "your data"}.`;
 }
 export function accessChangeHref(app: AppAccess): string | null {
-  return app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
+  return !app.clientIds.includes(LEGACY_POLYFILL_OWNER_CLIENT_ID) && app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
 }
 function ChangeTarget({app,children}: {app:AppAccess;children:ReactNode}) {
   const href=accessChangeHref(app);
