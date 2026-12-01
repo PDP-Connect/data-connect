@@ -349,13 +349,13 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // and link to the full list instead of a count that may be short.
   const tokenReadIncomplete = input.ownerClientsFailed || input.ownerClientsHaveMore;
   const appError = input.grantsFailed || input.tracesFailed || input.ownerClientsFailed;
+  // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
     apps.length === 0 &&
     activeTokenCount === 0 &&
     !input.grantsFailed &&
     !input.grantsHaveMore &&
     !input.tracesFailed &&
-    !input.tracesHaveMore &&
     !tokenReadIncomplete;
   const sourceReadComplete = !sourceReadFailed && !input.sourcePage.hasMore;
   const needsReadFailed = input.approvalsFailed;

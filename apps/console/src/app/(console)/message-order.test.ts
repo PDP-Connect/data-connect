@@ -51,7 +51,10 @@ for (const { sources, apps, primaryHref, primaryLabel } of [
       inputs.appRegistrations = [];
       inputs.grants = [];
       inputs.ownerClients = [];
-      inputs.traces = [];
+      if (sources) {
+        // Several source syncs fill another page of Activity without any app access.
+        inputs.tracesHaveMore = true;
+      }
     }
     const data = buildHomeViewModel(inputs);
     assert.equal(data.apps.length > 0, apps);
