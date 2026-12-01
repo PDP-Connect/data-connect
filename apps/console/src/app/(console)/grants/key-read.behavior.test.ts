@@ -17,9 +17,12 @@ const tokens = [
 let data: typeof tokens = [];
 mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps: [], approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
-mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, { namedExports: { listOwnerIssuedClients: () => {
-  return failed ? Promise.reject(new Error("offline")) : Promise.resolve({ data, has_more: more });
-} } });
+mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
+  namedExports: {
+    listOwnerIssuedClients: () =>
+      failed ? Promise.reject(new Error("offline")) : Promise.resolve({ data, has_more: more }),
+  },
+});
 test("unknown key inventory never claims that no app can read data", async () => {
   const { default: Page } = await import("./page.tsx");
   for (const state of ["failed", "paged", "empty"]) {
