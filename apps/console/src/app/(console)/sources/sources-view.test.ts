@@ -366,7 +366,7 @@ test("archived and unfinished setups do not trigger the duplicate-label notice",
 });
 
 test("unfinished setup explains that no records were collected", () => {
-  const base = seededViews("mixed").instances[0];
+  const [base] = seededViews("mixed").instances;
   assert.ok(base);
   const html = renderSourcesView([{ ...base, archived: false, revoked: false, setupFailed: true }]);
   assert.ok(html.includes("Setup unfinished"));
