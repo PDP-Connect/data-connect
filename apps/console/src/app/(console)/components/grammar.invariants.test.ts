@@ -74,7 +74,9 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/explore/page.tsx": [7, 4, 0, 6, 0],
   "(console)/grants/[grantId]/page.tsx": [10, 5, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
-  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
+  // The review is the consent screen in review mode, so this page now reaches that screen's counts
+  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
+  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 23, 0, 1, 4],
   "(console)/grants/packages/[packageId]/page.tsx": [30, 19, 2, 1, 0],
   "(console)/grants/packages/page.tsx": [10, 7, 1, 0, 0],
   "(console)/grants/page.tsx": [9, 4, 0, 0, 2],
