@@ -381,7 +381,7 @@ function StreamRow({
                       </button>
                     </span>
                   </legend>
-                  <p className="pdpp-caption">{recordIdentifierDisclosure}</p>
+                  <p className="rr-g-second">{recordIdentifierDisclosure}</p>
                   {stream.fields
                     .map((field) => (
                       <label className={styles.fieldOption} key={field.name}>
