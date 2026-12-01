@@ -143,10 +143,12 @@ export function createRetryingReleaseFetch({
     console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
+    const isLegacyArtifact = isLegacyReleaseArtifactUrl(url)
+    const isGithubArtifact = isGithubReleaseArtifactUrl(url)
     const fetchRelease = isGithubReleaseArtifactUrl(url)
       ? () => fetchGithubReleaseArtifact(fetchImpl, url, options)
       : () => fetchImpl(url, options)
-    if (!isLegacyReleaseArtifactUrl(url)) return fetchRelease()
+    if (!isLegacyArtifact && !isGithubArtifact) return fetchRelease()
 
     const requestedUrl = url instanceof Request ? url.url : String(url)
     for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
@@ -155,11 +157,15 @@ export function createRetryingReleaseFetch({
         ? new URL(response.url).hostname
         : null
       const redirectedToReleaseAsset = finalHost === RELEASE_ASSET_HOST
+      const expiredGithubLink = isGithubArtifact && response.status === 618
+      const retryKnownLegacyFailure =
+        isLegacyArtifact &&
+        response.status !== 429 &&
+        !(response.status >= 500 && response.status <= 599)
       if (
         response.ok ||
         !redirectedToReleaseAsset ||
-        response.status === 429 ||
-        (response.status >= 500 && response.status <= 599) ||
+        (!expiredGithubLink && !retryKnownLegacyFailure) ||
         attempt === RELEASE_FETCH_ATTEMPTS
       ) {
         return response

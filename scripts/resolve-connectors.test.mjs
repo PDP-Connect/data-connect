@@ -119,6 +119,53 @@ describe("legacy connector release downloads", () => {
     warnings.mockRestore()
   })
 
+  it("re-requests a GitHub release URL after an expired asset link", async () => {
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.includes(
+        "/releases/download/connectors-48440fead534/claude-export-playwright-2.0.1.tgz"
+      )
+    ).artifactUrl
+    const requests = []
+    let releases = 0
+    let assets = 0
+    const fetchWithRetry = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        const requestedUrl = String(url)
+        requests.push({ url: requestedUrl, redirect: options?.redirect })
+        if (requestedUrl === releaseUrl) {
+          releases += 1
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://release-assets.githubusercontent.com/archive-${releases}`,
+            },
+          })
+        }
+        assets += 1
+        return {
+          ok: assets > 1,
+          status: assets > 1 ? 200 : 618,
+          statusText: assets > 1 ? "OK" : "jwt:expired",
+          url: requestedUrl,
+          body: null,
+        }
+      },
+    })
+
+    const response = await fetchWithRetry(releaseUrl)
+
+    expect(response.status).toBe(200)
+    expect(releases).toBe(2)
+    expect(assets).toBe(2)
+    expect(requests.filter(request => request.url === releaseUrl)).toHaveLength(2)
+    expect(requests.map(request => request.redirect)).toEqual([
+      "manual",
+      "manual",
+      "manual",
+      "manual",
+    ])
+  })
+
   it("stops after three asset failures and preserves the status", async () => {
     let releases = 0
     let assets = 0
