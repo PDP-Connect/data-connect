@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 "use client";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ConnectView } from "./connect-page.tsx";
 import type { ConnectModel } from "./load-connect.ts";
 import { useConnectRead, useConnectStatus } from "./use-connect-status.ts";
@@ -19,10 +19,26 @@ export function RefreshConnect({
   remoteAccess?: ReactNode;
 }) {
   const model = useConnectStatus(initial, appId, practice);
-  if (!practice && model.approvedGrantIds?.length) {
+  const [outcome, setOutcome] = useState<{ state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null } | null>(null);
+  useEffect(() => {
+    let generation = 0;
+    const load = () => {
+      const current = ++generation;
+      const request = new URL(window.location.href).searchParams.get("request");
+      if (!request) { setOutcome(null); return; }
+      fetch(`/api/connect-outcome?request=${encodeURIComponent(request)}`, { cache: "no-store" })
+        .then((response) => response.ok && !response.redirected ? response.json() : null)
+        .then((value) => { if (generation === current) setOutcome(value); })
+        .catch(() => { if (generation === current) setOutcome(null); });
+    };
+    load();
+    window.addEventListener("pageshow", load);
+    return () => { generation++; window.removeEventListener("pageshow", load); };
+  }, []);
+  if (!outcome && !practice && model.approvedGrantIds?.length) {
     return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} />;
   }
-  return <ConnectView {...model} appId={appId} remoteAccess={remoteAccess} />;
+  return <ConnectView {...model} appId={appId} remoteAccess={remoteAccess} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
 }
 
 function LiveConnectRead({ model, grantIds, appId }: { model: ConnectModel; grantIds: string[]; appId?: string }) {

@@ -32,6 +32,8 @@ export function ConnectView({
   readFailed = false,
   remoteAccess,
   waited = [],
+  outcome,
+  onStartAgain,
 }: {
   origin: string;
   apps: AppAccess[];
@@ -43,6 +45,8 @@ export function ConnectView({
   readFailed?: boolean;
   remoteAccess?: ReactNode;
   waited?: string[];
+  onStartAgain?: () => void;
+  outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null } | null;
 }) {
   const assistant = selectedAssistant(appId);
   if (!assistant)
@@ -59,6 +63,10 @@ export function ConnectView({
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
+  if (outcome?.state === "refused" || outcome?.state === "expired") {
+    return <TaskPage title={outcome.state === "refused" ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
+      submit={<Link className={primaryActionClass} href={`/connect?app=${encodeURIComponent(assistant.id)}`} onClick={onStartAgain}>Start again</Link>} />;
+  }
   const accessSummary = (app: AppAccess) => {
     const names = app.sources.slice(0, 2);
     const remaining = app.sources.length - names.length;
@@ -88,14 +96,18 @@ export function ConnectView({
       {pending.map((app) => (
         <div key={app.pendingId}>
           <p className="rr-g-second">{waitingRequestLine(app)}</p>
-          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>See what it wants to read</Link>
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("request", app.pendingId!);
+            window.history.replaceState(window.history.state, "", url);
+          }}>See what it wants to read</Link>
         </div>
       ))}
       {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
     </>
   );
   const [approvedApp] = approvedApps;
-  if (approvedApp && latestRead) {
+  if (!outcome && approvedApp && latestRead) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
     if (otherSources > 0) {
@@ -129,11 +141,11 @@ export function ConnectView({
       </TaskPage>
     );
   }
-  if (approvedApp) {
+  if (approvedApp || outcome?.state === "approved") {
     const questions = questionsForKinds(heldKinds);
     return (
       <TaskPage
-        title={`${approvedApp.name} can read your data now`}
+        title={`${outcome?.state === "approved" ? outcome.name || "This app" : approvedApp!.name} can read your data now`}
         intro={questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."}
       >
         {questions.length ? (

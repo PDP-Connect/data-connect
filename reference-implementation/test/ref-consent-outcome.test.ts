@@ -16,7 +16,7 @@ test("outcome reads each persisted state and exposes only its allowlist", async 
       ["no", "denied", "2000-01-01T00:00:00.000Z", "refused"],
       ["late", "pending", "2000-01-01T00:00:00.000Z", "expired"],
       ["expired", "expired", "2099-01-01T00:00:00.000Z", "expired"],
-    ]) {
+    ] as const) {
       insert.run(`device-${id}`, `user-${id}`, "{}", status, "2026-01-01T00:00:00.000Z", expiry, id);
       const result = await getConsentRequestOutcome(id);
       assert.deepEqual(result, { state: expected, name: null, address: null });
