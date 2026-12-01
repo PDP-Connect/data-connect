@@ -2513,7 +2513,9 @@ function renderBatchCopies(
     return renderApprovalCopies(app, ui, statements);
   }
   return renderApprovalCopies(app, ui) + statements.map((statement, index) => {
-    if (!statement) return "";
+    if (!statement) {
+      return "";
+    }
     const card = cards[index];
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
     return `<p class="pdpp-body"${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · <bdi>${ui.escapeHtml(statement)}</bdi></p>`;
@@ -3226,7 +3228,8 @@ function renderStreamScopeControls(
 
   const summary = canNarrowFields ? `All ${totalFields} fields · all dates` : "All dates";
 
-  return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(scope.timeField ? (stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField)) : "")}" data-required-fields="${ui.escapeHtml(
+  const timeLabel = scope.timeField && stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField || "");
+  return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
     JSON.stringify(scope.requiredFields)
   )}">
       <summary class="hosted-ui-scope-summary"><bdi>${ui.escapeHtml(summary)}</bdi></summary>

@@ -21,7 +21,6 @@ export {
 export {
   approvalBreadth,
   approvalCopies,
-  approvalDate,
   approvalDuration,
   approvalDurationWords,
   approvalHeadline,

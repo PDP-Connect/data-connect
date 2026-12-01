@@ -38,7 +38,7 @@ const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
 });
 
-export function approvalDate(value: string): string {
+function approvalDate(value: string): string {
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
 }
@@ -52,9 +52,15 @@ export const approvalDurationWords = {
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
-  if (mode === "single_use") return approvalDurationWords.once;
-  if (expiresAt) return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;
-  if (mode === "continuous") return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
+  if (mode === "single_use") {
+    return approvalDurationWords.once;
+  }
+  if (expiresAt) {
+    return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;
+  }
+  if (mode === "continuous") {
+    return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
+  }
   return approvalDurationWords.unknown;
 }
 
@@ -62,20 +68,27 @@ export function approvalCopies(app: string): string {
   return `${app} may keep what it has read, even after you remove access.`;
 }
 
+const RETENTION_DAYS = /^P(\d+)D$/;
+const RETENTION_HOURS = /^PT(\d+)H$/;
+const LINE_BREAK = /[\r\n]/u;
+
 export function approvalRetention(
   app: string,
   retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined,
 ): string {
-  if (!retention?.max_duration) return "";
-  const duration = retention.max_duration.replace(/^P(\d+)D$/, "$1 days").replace(/^PT(\d+)H$/, "$1 hours");
-  const action = retention.on_expiry === "anonymize" ? "anonymize" : retention.on_expiry === "delete" ? "delete" : null;
+  if (!retention?.max_duration) {
+    return "";
+  }
+  const duration = retention.max_duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
+  const { on_expiry: onExpiry } = retention;
+  const action = onExpiry === "anonymize" || onExpiry === "delete" ? onExpiry : null;
   const promise = action ? `promises to ${action} its copy after ${duration}` : `says it keeps its copy for at most ${duration}`;
   return `${app} ${promise}. DataConnect cannot enforce this promise.`;
 }
 
 export function approvalTypeLabel(name: string, label?: string | null, description?: string | null): string {
   const shortDescription = description?.trim();
-  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !/[\r\n]/u.test(shortDescription)
+  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !LINE_BREAK.test(shortDescription)
     ? shortDescription
     : humanizeFieldLabel(name));
 }
@@ -90,12 +103,22 @@ export function approvalSelectionLimits(selection: {
   time_constraint?: { field?: string | null; since?: string | null; until?: string | null } | null;
 }, allFieldCount?: number): string {
   const limits: string[] = [];
-  if (selection.fields?.length && selection.fields.length !== allFieldCount) limits.push(`Fields: ${selection.fields.map(humanizeFieldLabel).join(", ")}.`);
-  if (selection.resources?.length) limits.push(`Only ${selection.resources.length} specific ${selection.resources.length === 1 ? "record" : "records"}.`);
+  if (selection.fields?.length && selection.fields.length !== allFieldCount) {
+    limits.push(`Fields: ${selection.fields.map(humanizeFieldLabel).join(", ")}.`);
+  }
+  if (selection.resources?.length) {
+    limits.push(`Only ${selection.resources.length} specific ${selection.resources.length === 1 ? "record" : "records"}.`);
+  }
   const time = selection.time_constraint;
-  if (time?.since && time.until) limits.push(`From ${approvalDate(time.since)} through ${approvalDate(time.until)}.`);
-  else if (time?.since) limits.push(`From ${approvalDate(time.since)} onward.`);
-  else if (time?.until) limits.push(`Through ${approvalDate(time.until)}.`);
-  if (time?.field && (time.since || time.until)) limits.push(`Dates use ${humanizeFieldLabel(time.field)}.`);
+  if (time?.since && time.until) {
+    limits.push(`From ${approvalDate(time.since)} through ${approvalDate(time.until)}.`);
+  } else if (time?.since) {
+    limits.push(`From ${approvalDate(time.since)} onward.`);
+  } else if (time?.until) {
+    limits.push(`Through ${approvalDate(time.until)}.`);
+  }
+  if (time?.field && (time.since || time.until)) {
+    limits.push(`Dates use ${humanizeFieldLabel(time.field)}.`);
+  }
   return limits.join(" ");
 }
