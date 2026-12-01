@@ -110,6 +110,8 @@ async function mount(
 			)?.set;
 			setter?.call(input(), question);
 			input().dispatchEvent(new win.Event("input", { bubbles: true }));
+			// Keep act open while the composer effect starts the asynchronous load.
+			return Promise.resolve();
 		});
 	}
 	return {
