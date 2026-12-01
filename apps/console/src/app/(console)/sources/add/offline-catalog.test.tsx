@@ -93,3 +93,14 @@ test("empty, unmatched, stale and failed service reads each have their own next 
   assert.match(stale, /Showing the last available list\..*Check again/);
   assert.match(failed, /Couldn&#x27;t load services from DataConnect\..*Try again.*Server settings/);
 });
+
+test("a failed service read cannot rule out an unmatched search", () => {
+  const model = buildAddSourceList({
+    catalog: [], existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
+    existingConnectionIds: {}, lifecycleFor: () => null,
+  });
+  const html = render(<AddSourceList model={model} query="unlisted" />);
+  assert.match(html, /Couldn&#x27;t load services from DataConnect/);
+  assert.doesNotMatch(html, /No services match/);
+  assert.match(html, /Clear search/);
+});

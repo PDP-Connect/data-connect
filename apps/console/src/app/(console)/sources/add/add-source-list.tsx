@@ -114,9 +114,11 @@ export function AddSourceList({
         value={searchText}
       />
       {result.kind === "no-match" ? (
-        <p className="rr-g-second" data-testid="add-source-empty" role="status">
-          {noMatchCopy(result.query)}
-        </p>
+        model.catalogTransientlyUnavailable ? null : (
+          <p className="rr-g-second" data-testid="add-source-empty" role="status">
+            {noMatchCopy(result.query)}
+          </p>
+        )
       ) : (
         <>
           {result.rows.length ? (
