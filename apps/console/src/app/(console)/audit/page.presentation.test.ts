@@ -56,3 +56,8 @@ test("desktop peek shows the entry facts and links to its full entry", async () 
   assert.ok(!peek.includes("<details>"));
   assert.equal((peek.match(/href=\{detailHref\}/g) ?? []).length, 1);
 });
+
+test("activity details do not add a second breadcrumb with a loose separator", async () => {
+  const src = await readFile(ENTRY_PAGE, "utf8");
+  assert.doesNotMatch(src, /<span aria-hidden="true" style=\{\{ margin: "0 calc\(var\(--spacing\) \* 2\)" \}\}>/);
+});

@@ -9,7 +9,7 @@ export interface InstallTarget {
 export type GettingReadyOutcome =
   | { readonly href: string; readonly kind: "ready" }
   | { readonly kind: "blocked" }
-  | { readonly kind: "download-failed" | "unconfirmed" };
+  | { readonly detail?: string; readonly kind: "download-failed" | "unconfirmed" };
 
 export type ReadinessCheck =
   | { readonly href: string; readonly state: "ready" }
@@ -21,7 +21,7 @@ export interface GettingReadyDeps {
   /** On a user retry, read the current state before using any install target. */
   readonly checkFirst?: boolean;
   readonly needsInstall: boolean;
-  readonly install: (target?: InstallTarget) => Promise<{ ok: true } | { downloadFailed?: boolean; ok: false }>;
+  readonly install: (target?: InstallTarget) => Promise<{ ok: true } | { downloadFailed?: boolean; message?: string; ok: false }>;
   readonly onChecking?: () => void;
   readonly intervalMs?: number;
   readonly maxWaitMs?: number;
@@ -45,7 +45,7 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
     if (first?.state === "blocked") return { kind: "blocked" };
     if (first?.state === "install" || (!first && deps.needsInstall)) {
       const installed = await deps.install(first?.target);
-      if (!installed.ok) return { kind: installed.downloadFailed ? "download-failed" : "unconfirmed" };
+      if (!installed.ok) return { kind: installed.downloadFailed ? "download-failed" : "unconfirmed", ...(installed.message ? { detail: installed.message } : {}) };
     }
     deps.onChecking?.();
     const startedAt = now();
@@ -57,7 +57,7 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
       await sleep(intervalMs);
       result = await deps.check();
     }
-  } catch {
-    return { kind: "unconfirmed" };
+  } catch (error) {
+    return { kind: "unconfirmed", ...(error instanceof Error ? { detail: error.message } : {}) };
   }
 }

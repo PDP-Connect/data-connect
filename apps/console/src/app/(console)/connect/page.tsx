@@ -5,15 +5,16 @@ import { RemoteAccessSetting } from "../settings/remote-access-setting.tsx";
 import { loadConnect } from "./load-connect.ts";
 import { RefreshConnect } from "./refresh-connect.tsx";
 export const dynamic = "force-dynamic";
-export default async function ConnectPage({ searchParams }: { searchParams: Promise<{ demo?: string; app?: string }> }) {
-  const { demo, app } = await searchParams;
-  const model = await loadConnect(demo, app);
+export default async function ConnectPage({ searchParams }: { searchParams: Promise<{ demo?: string; app?: string; request?: string }> }) {
+  const { demo, app, request } = await searchParams;
+  const model = await loadConnect(demo, app, request);
   return (
     <RecordroomShellWithPalette showLiveStatus={false}>
       <RefreshConnect
         appId={app}
+        requestId={request}
         initial={model}
-        key={app || "chooser"}
+        key={`${app || "chooser"}:${request || ""}`}
         practice={process.env.NODE_ENV !== "production" && Boolean(demo)}
         remoteAccess={<RemoteAccessSetting />}
       />

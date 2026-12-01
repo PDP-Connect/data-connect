@@ -145,9 +145,8 @@ export function AppPage({
       )}
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
-        <RowGroup>
-          <p className="rr-g-second">{app.name} will no longer be able to read your data. It keeps anything it already read.</p>
-          <div className="rr-g-buttons"><Button tone="danger" onClick={() => removal.setQuestion("all")}>Remove access</Button></div>
+        <RowGroup label="Remove">
+          <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} second={removal.question === "all" ? undefined : `${app.name} will no longer be able to read your data. It keeps anything it already read.`} tone="danger">
             {question(
               "all",
               `Remove ${app.name}'s access?`,
@@ -156,6 +155,7 @@ export function AppPage({
               "Remove access"
             )}
             {failure("all", () => void removal.remove("all"))}
+          </Row>
         </RowGroup>
       ) : null}
     </ThingPage>

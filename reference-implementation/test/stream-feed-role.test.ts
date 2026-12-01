@@ -6,7 +6,6 @@ import test from "node:test";
 import {validateConnectorManifest} from "../server/connector-manifest-validation.ts";
 import {buildStreamMetadataEntry} from "../server/connector-schema-builder.ts";
 import {buildFieldCapabilities, buildStreamDiscoveryCapabilities} from "../server/schema-capabilities.ts";
-import {withFixtureSourceDeclaration} from "./helpers/fixture-source-declaration.ts";
 const fixture = () => JSON.parse(readFileSync(new URL("./fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8"));
 test("feed_role is validated as a closed display enum in the real manifest validator", () => {
   for (const role of ["row", "part", "facet", "account"]) {
@@ -15,19 +14,6 @@ test("feed_role is validated as a closed display enum in the real manifest valid
   }
   const manifest = fixture(); manifest.streams[0].display.feed_role = "hidden";
   assert.throws(() => validateConnectorManifest(manifest), /feed_role/);
-});
-test("sensitive kind presentation is validated and retained in stream metadata", () => {
-  const manifest = fixture();
-  manifest.streams[0].display.feed_role = "row";
-  manifest.streams[0].display.sensitive = true;
-  assert.doesNotThrow(() => validateConnectorManifest(manifest));
-  assert.doesNotThrow(() => withFixtureSourceDeclaration(manifest));
-  const stream = manifest.streams[0];
-  const fields = Object.keys(stream.schema.properties);
-  const metadata = buildStreamMetadataEntry({manifestStream: stream, streamGrant: {name: stream.name, fields}});
-  assert.equal((metadata.display as {sensitive?: boolean}).sensitive, true);
-  manifest.streams[0].display.sensitive = "true";
-  assert.throws(() => validateConnectorManifest(manifest), /display.sensitive/);
 });
 test("a part retains query and grant capabilities and projects its display role", () => {
   const stream = fixture().streams[0];

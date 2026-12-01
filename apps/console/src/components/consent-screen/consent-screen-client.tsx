@@ -32,9 +32,18 @@
  */
 
 import { grantExpiryDateBounds } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
+import {
+  approvalCopies,
+  approvalDuration,
+  approvalHeadline,
+  approvalLabels,
+  approvalReturnTo,
+  recordIdentifierDisclosure,
+  unverifiedAppWarning,
+} from "@pdpp/display";
 import { IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
-import { RowGroup } from "@/app/(console)/components/row.tsx";
+import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
@@ -169,29 +178,13 @@ function limitSummary(stream: ConsentStreamModel, fields: Record<string, boolean
   const parts: string[] = [];
   const selected = stream.fields.filter(field => fields[field.name]).length;
   if (stream.fields.length && selected < stream.fields.length) parts.push(`${selected} of ${stream.fields.length} fields`);
-  if (range?.since) parts.push(`from ${humanDate(range.since)}`);
-  if (range?.until) parts.push(`to ${humanDate(range.until)}`);
-  return parts.join(" · ");
-}
-
-function computeCounts(sources: readonly ConsentSourceModel[], selection: SelectionState) {
-  let selectedStreamCount = 0;
-  let totalStreamCount = 0;
-  let selectedSourceCount = 0;
-  for (const source of sources) {
-    let sourceHasSelection = false;
-    for (const stream of source.streams) {
-      totalStreamCount += 1;
-      if (selection[source.id]?.[stream.name]) {
-        selectedStreamCount += 1;
-        sourceHasSelection = true;
-      }
-    }
-    if (sourceHasSelection) {
-      selectedSourceCount += 1;
-    }
+  if (range?.since) {
+    parts.push(`from ${humanDate(range.since)}`);
   }
-  return { selectedSourceCount, selectedStreamCount, totalStreamCount };
+  if (range?.until) {
+    parts.push(`through ${humanDate(range.until)}`);
+  }
+  return parts.join(" · ");
 }
 
 /** The app's mark: its approved logo, or a monogram tile. */
@@ -206,17 +199,21 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 }
 
 /** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
-function WhoIsAsking({ client, purpose, retention }: { client: ConsentScreenModel["client"]; purpose?: string; retention?: string }) {
+function WhoIsAsking({ client, purpose }: { client: ConsentScreenModel["client"]; purpose?: string }) {
   const verified = client.trust === "domain" || client.trust === "verified";
-  const trustLabel = client.trust === "domain" ? "Verified domain" : client.trust === "verified" ? "Verified by this server" : "not verified";
+  const registeredTrust = client.trust === "verified" ? "Verified by this server" : approvalLabels.unverified;
+  const trustLabel = client.trust === "domain" ? "Verified domain" : registeredTrust;
   return (
-    <div className={styles.identity}>
-      {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-      <p className="rr-g-second">{client.trust === "domain" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}</p>
-      {!verified ? <p className={styles.identityWarning}>DataConnect could not confirm who runs this app. Allow it only if you started this from <bdi>{client.returnTo || "the app"}</bdi> yourself.</p> : null}
-      {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
-      {retention ? <p><bdi>{retention}</bdi></p> : null}
-    </div>
+    <RowGroup label={approvalLabels.identity}>
+      <div className={styles.identity}>
+        <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
+        {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
+        {/* An unverified app still shows its domain, so a name that does not match its website stands out. */}
+        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}</p>
+        {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
+        {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
+      </div>
+    </RowGroup>
   );
 }
 
@@ -385,6 +382,7 @@ function StreamRow({
                       </button>
                     </span>
                   </legend>
+                  <p className="rr-g-second">{recordIdentifierDisclosure}</p>
                   {stream.fields
                     .map((field) => (
                       <label className={styles.fieldOption} key={field.name}>
@@ -610,8 +608,6 @@ export function ConsentScreen({
   const model = useMemo(() => ({ ...inputModel, sources: inputModel.sources.map(source => ({
     ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
   })).filter(source => source.streams.length > 0) }), [inputModel]);
-  const pageRef = useRef<HTMLDivElement>(null);
-  const decisionRef = useRef<HTMLElement>(null);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -637,17 +633,10 @@ export function ConsentScreen({
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
 
-  useLayoutEffect(() => {
-    const bar = decisionRef.current?.parentElement;
-    if (!bar) return;
-    const measure = () => pageRef.current?.style.setProperty("--consent-bar-height", `${bar.getBoundingClientRect().height}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, [completed]);
-
-  const counts = useMemo(() => computeCounts(model.sources, selection), [model.sources, selection]);
+  const chosenSources = model.sources.flatMap(source => {
+    const streams = source.streams.filter(stream => selection[source.id]?.[stream.name]);
+    return streams.length ? [{ source, streams }] : [];
+  });
 
   const query = search.trim().toLowerCase();
   const visibleSources = useMemo(() => {
@@ -727,7 +716,6 @@ export function ConsentScreen({
     setRanges(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
   }
   const limitedAccounts = model.sources.filter(source => source.streams.some(stream => limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id])));
-  const selectedLimitedCount = limitedAccounts.filter(source => source.streams.some(stream => selection[source.id]?.[stream.name] && limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id]))).length;
   const invalidRange = model.sources.some(source => source.streams.some(stream => {
     const range = ranges[stream.id];
     return selection[source.id]?.[stream.name] && range?.since && range.until && range.until < range.since;
@@ -758,16 +746,11 @@ export function ConsentScreen({
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
-    const sources = model.sources
-      .map((source) => {
-        const chosen = source.streams.filter((stream) => selection[source.id]?.[stream.name]);
-        return {
-          sourceId: source.id,
-          streamIds: chosen.map((stream) => stream.id),
-          streamNames: chosen.map((stream) => stream.name),
-        };
-      })
-      .filter((source) => source.streamNames.length > 0);
+    const sources = chosenSources.map(({ source, streams }) => ({
+      sourceId: source.id,
+      streamIds: streams.map(stream => stream.id),
+      streamNames: streams.map(stream => stream.name),
+    }));
 
     // Only ranges belonging to a stream the owner actually kept, and only
     // where a bound was set. A leftover date on a stream that was later
@@ -851,7 +834,7 @@ export function ConsentScreen({
     }
   }
 
-  const nothingChosen = counts.selectedStreamCount === 0;
+  const nothingChosen = chosenSources.length === 0;
   const busy = submitState === "submitting";
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
 
@@ -860,66 +843,56 @@ export function ConsentScreen({
   }
 
   const decision = (
-    <aside ref={decisionRef} aria-label="Your choice" className={styles.decision}>
-      {model.sources.length > 0 ? (
-        <p aria-live="polite">
-          {counts.selectedStreamCount === 0 ? (
-            "Tick at least one account."
-          ) : (
-            <>
-              {counts.selectedSourceCount} account
-              {counts.selectedSourceCount === 1 ? "" : "s"}{" "}
-              {selectedLimitedCount ? ` · ${selectedLimitedCount} limited` : ""} · {durationChoice === "once" ? "just once" : noEndDate ? "until you remove it" : `until ${humanDate(expiry)}`}
-            </>
-          )}
-        </p>
-      ) : null}
+    <aside aria-label="Your choice" className={styles.decision}>
+      {model.sources.length && nothingChosen ? <p>Tick at least one account.</p> : null}
       {submitError && (
         <p role="alert">
           <StateMark tone="attention">{submitError}</StateMark>
         </p>
       )}
-      {/* GRAMMAR.md 7: Allow (filled, large) and Don't allow (outlined, large), side by side, last. */}
+      {model.sources.length ? (
+        <>
+          <p>{approvalCopies(model.client.name)}</p>
+          {model.retention ? <p><bdi>{plainCopy(model.retention)}</bdi></p> : null}
+        </>
+      ) : null}
       <div className="rr-g-buttons">
         {model.sources.length > 0 ? (
           <Button tone="filled" size="large" disabled={busy || nothingChosen || invalidRange || invalidExpiry} onClick={() => submit("accept")} type="button">
-            {busy ? "Working…" : "Allow"}
+            {busy ? "Working…" : approvalLabels.allow}
           </Button>
         ) : null}
         <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
-          Don&apos;t allow
+          {approvalLabels.deny}
         </Button>
       </div>
 
     </aside>
   );
   const duration = (
-    <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">How long</h2>
+    <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
       <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min)} to {humanDate(grantExpiryDateBounds().max)}.</p> : null}
-      {durationChoice === "once" ? <p className="rr-g-second"><bdi>{model.client.name}</bdi> can start one retrieval. It can't start another without your approval. This access is used when the app’s access is issued and lapses after 24 hours. It does not delete data the app already read.</p> : null}
+      <p>{approvalDuration(accessMode, noEndDate ? null : expiry)}</p>
     </section>
   );
 
   return (
-    <div ref={pageRef} className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
+    <div className={styles.page} data-hydrated={hydrated ? "true" : "false"}>
       <DataConnectMark host={dataConnectHost} />
       <TaskPage
         mark={<ClientMark client={model.client} />}
-        stickySubmit
         submit={decision}
         technicalFold={<pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={<><bdi>{model.client.name}</bdi> wants to read your data</>}
+        title={approvalHeadline(model.client.name, [...new Map(model.sources.map(source => [source.connectorId || source.name, source.name])).values()])}
       >
         <WhoIsAsking
           client={model.client}
           purpose={model.purpose.statement || (model.purpose.description ? `Used for: ${plainCopy(model.purpose.description).replace(/[.!?]$/u, "")}.` : undefined)}
-          retention={!model.afterGrant && model.retention ? plainCopy(model.retention) : undefined}
         />
         <fieldset disabled={busy} className={styles.controls}>
-        {model.sources.length > 0 ? duration : null}
         <RowGroup
-          label={model.sources.length ? "What it can read" : undefined}
+          label={model.sources.length ? "Choose data sources" : undefined}
           note={model.sources.length ? "Anything you leave unticked stays private." : undefined}
         >
           <section aria-labelledby={undefined} className={styles.recordsSection}>
@@ -1016,15 +989,30 @@ export function ConsentScreen({
             )}
           </section>
         </RowGroup>
+        {model.sources.length ? (
+          <RowGroup id="selected-data-types" label={approvalLabels.types}>
+            {nothingChosen ? <p className="rr-g-second">Nothing selected yet.</p> : chosenSources.map(({ source, streams }) => (
+              <div key={source.id}>
+                <Row
+                  mark={<ConnectorMark connectorId={source.connectorId || ""} icon={source.icon} name={source.name} />}
+                  name={source.name}
+                  second={sourceShownAccount(source, model.sources) || undefined}
+                />
+                {streams.map(stream => (
+                  <Row key={stream.id} name={stream.label} second={limitSummary(stream, fieldSelection[stream.id] ?? {}, ranges[stream.id]) || undefined} />
+                ))}
+              </div>
+            ))}
+          </RowGroup>
+        ) : null}
+        {model.sources.length ? duration : null}
         </fieldset>
-        <div className={styles.endNotes}>      {model.sources.length ? <p className="rr-g-second">You can remove this at any time in DataConnect, under Apps.</p> : null}
-      {model.sources.length > 0 && model.recordIdentifiers ? <p><bdi>{model.recordIdentifiers}</bdi></p> : null}
+        <div className={styles.endNotes}>
       {model.sources.length > 0 && model.afterGrant ? <>
-        {model.afterGrant.summary.map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
+        {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
         <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
         <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
       </> : null}
-      {model.client.returnTo ? <p className="rr-g-second">You’ll go back to <bdi>{model.client.returnTo}</bdi>.</p> : null}
       {policyLinks.length > 0 ? (
         <div className="rr-g-links">
           {policyLinks.map((link) => (

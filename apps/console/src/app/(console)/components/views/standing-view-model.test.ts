@@ -16,6 +16,7 @@ import type {
   RefRequiredAction,
   TraceSummary,
 } from "../../lib/ref-client.ts";
+import { buildSyncsViewModel } from "../../syncs/syncs-model.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
@@ -1222,14 +1223,14 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
     enabled: true, effective_mode: "automatic", interval_seconds: 3600,
     ineligibility_reason: null, human_attention_needed: false, scheduler_backoff: null,
   } as NonNullable<RefConnectorSummary["schedule"]>;
-  const waiting = stopped("Unconfirmed retry", automatic);
-  const retrying = stopped("Retry in progress", {
+  const waiting = { ...stopped("Unconfirmed retry", automatic), source_work: "needs_owner" as const };
+  const retrying = { ...stopped("Retry in progress", {
     ...automatic,
     scheduler_backoff: {
       backoff_applied: true, consecutive_failures: 1, next_run_at: "2026-11-24T13:00:00Z",
       reason_class: "transient", recommended_health_state: "cooling_off",
     },
-  });
+  }), source_work: "system_issue" as const };
   assert.ok(waiting.last_run);
   const review = statusSource(20, "Stopped without a next step", {
     last_run: { ...waiting.last_run, failure_reason: "connector_exit_without_done" },
@@ -1243,7 +1244,7 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
     ["Unconfirmed retry", "Stopped without a next step"],
   );
   assert.equal(data.title, "2 data sources need you");
-  assert.equal(data.dataSources.find(row => row.name === "Retry in progress")?.status.row, 12);
+  assert.equal(data.dataSources.find(row => row.name === "Retry in progress")?.status.row, 16);
 });
 
 test("Home groups multiple sources with the same action and links to Data sources", () => {
@@ -1286,4 +1287,20 @@ test("Home counts distinct readable data sources, including overlap with an all-
   assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "All your data sources");
   inputs.sourcePage.hasMore = true;
   assert.equal(buildHomeViewModel(inputs).apps[0]?.reads, "2 data sources");
+});
+
+
+test("Home and Syncs agree on unknown failure attention", () => {
+  for (const [name, count, scheduled, expected] of [["first", 1, true, 0], ["third", 3, true, 1], ["after success", 1, true, 0], ["manual", 0, false, 1]] as const) {
+    const schedule = scheduled ? { enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, next_due_at: "2026-11-24T13:00:00Z" } as RefConnectorSummary["schedule"] : null;
+    const source = statusSource(19, "Example", {
+      owner_state: { ...HEALTHY_STATE, resolver: "blocked_maintainer", owner_of_state: "maintainer" },
+      last_run: { event_count: 0, failure_reason: "unclassified_failure", finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "failed", started_at: SUCCESS, status: "failed" },
+      schedule, scheduled_failure_streak: count, source_work: expected ? "needs_owner" : "system_issue", streams: ["messages"],
+    });
+    const home = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [source] } }));
+    const syncs = buildSyncsViewModel({ connectors: [source], runs: [] });
+    assert.equal(home.needingSources.length, expected, `${name}: Home`);
+    assert.equal(syncs.band.needYourHand, expected, `${name}: Syncs`);
+  }
 });

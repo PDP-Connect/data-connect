@@ -32,6 +32,13 @@ export interface Script {
 /** A shipped manifest key under reference-implementation/test/fixtures/shipped-manifests/connectors. */
 export type ConnectorKey = string
 
+type ApprovalRequestSource = {
+  readonly source: ConnectorKey
+  readonly streams: readonly string[]
+  readonly accounts?: readonly string[]
+  readonly since?: string
+}
+
 export type SceneStep =
   /** Press the real Home setup skip action; its browser cookie survives later pages. */
   | { readonly skipSetup: true }
@@ -107,7 +114,9 @@ export type SceneStep =
    * request, no review. `as` names it for `{request:<as>}` (the request URI the consent page takes)
    * and `{approval:<as>}` (the pending approval's id).
    */
-  | { readonly request: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean } }
+  /** A registered app starts the OAuth account picker. */
+  | { readonly picker: { readonly client: string; readonly as: string } }
   /**
    * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
    * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.
@@ -142,6 +151,10 @@ export interface ScenePage {
   /** Approve while the Connect page is open, then optionally read as the app. */
   readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
+  /** Click through to a review, or change the selection before the photograph. */
+  readonly actions?: readonly { readonly role: "button" | "checkbox"; readonly name: string }[]
+  /** Send the authorize parameters to the compatibility form to photograph the server picker. */
+  readonly pickerForm?: boolean
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
    * matches (and whose `requireText`, if any, is on the page) is not a finding.

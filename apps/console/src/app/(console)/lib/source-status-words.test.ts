@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
+import { formatLocalTime } from "../settings/plain-text.ts";
 import { isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -557,6 +558,20 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
 });
 
+test("a scheduled retry keeps the cause of an unavailable service", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const base = fixture(12);
+  const value = source({
+    ...base,
+    connector_display_name: "Steam",
+    last_run: failedRun({ code: "upstream_unavailable", message: "Steam answered 503", retryable: true }),
+    schedule: { ...base.schedule!, scheduler_backoff: { ...base.schedule!.scheduler_backoff!, next_run_at: next } },
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.match(answer.words, /Steam was not available/);
+  assert.equal(answer.sentence.text, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+});
+
 test("a stale schedule cannot promise a retry after the schedule read failed", () => {
   const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
   const value = source({
@@ -714,8 +729,58 @@ test("a slow-down without a confirmed retry still gives the person a next step",
   const result = sourceStatusWords(slow, { now: NOW });
   assert.match(result.words, /^Not copied: friends\. Steam asked DataConnect to slow down\./);
   assert.equal(result.action?.label, "Try again");
-  assert.equal(result.needsYou, true);
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
   assert.ok(!sourceStateSentence(slow, { now: NOW, name: "Steam" }).text.includes("will try again"));
+});
+
+// Rule (sync-cause.ts): a slow-down does not require the person. Its retry is optional and never counts in Needs you.
+test("a rate-limited partial result without automatic retry does not count in Needs you", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    schedule: automaticSchedule,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
+});
+
+test("a rate-limited failed run without automatic retry shows the unfilled retry and does not count in Needs you", () => {
+  const rateLimited = { code: "rate_limited", message: "Steam asked to slow down", origin: null, retryable: true };
+  const failed = source({ connector_display_name: "Steam", schedule: automaticSchedule, last_run: failedRun(rateLimited) });
+  const result = sourceStatusWords(failed, { now: NOW });
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
+});
+
+test("a partial outage with an automatic retry scheduled keeps the outage cause in the words", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const outage = source({
+    connector_display_name: "Steam",
+    owner_state: healthyState,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }]),
+    schedule: Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never,
+  });
+  const result = sourceStatusWords(outage, { now: NOW });
+  assert.equal(result.words, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+  assert.equal(result.needsYou, false);
+});
+
+test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    owner_state: { ...healthyState, resolver: "system_degraded" as const },
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+    schedule: automaticSchedule,
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down.");
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
 });
 
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.
@@ -899,4 +964,77 @@ test("an explicit owner retry remains actionable until a future retry is confirm
   assert.equal(scheduled.words, "Up to date. A few older items are still being copied.");
   assert.equal(scheduled.needsYou, false);
   assert.equal(scheduled.action, null);
+});
+
+function unknownFailure(count: number, scheduled: boolean): RefConnectorSummary {
+  const schedule = scheduled ? { ...automaticSchedule as object, next_due_at: "2026-12-01T14:00:00Z" } as RefConnectorSummary["schedule"] : null;
+  return source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "unclassified_failure"), schedule, scheduled_failure_streak: count, source_work: !scheduled || count >= 3 ? "needs_owner" : "system_issue" } as Partial<RefConnectorSummary>);
+}
+
+test("first unknown scheduled failure offers a quiet retry and promises the next check", () => {
+  const answer = sourceAnswer(unknownFailure(1, true), { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, false);
+  assert.match(answer.sentence.text, /DataConnect will try again at the next check\./);
+  assert.doesNotMatch(answer.sentence.text, /nothing.*(do|need)/i);
+});
+
+test("third consecutive scheduled failure needs the person", () => {
+  const answer = sourceAnswer(unknownFailure(3, true), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third consecutive scheduled failure says when the source last synced and why it stopped", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: SUCCESS };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.words, answer.sentence.text);
+  assert.equal(answer.needsYou, true);
+});
+
+test("third consecutive scheduled failure with no successful sync says it has not synced yet", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: null };
+  value.last_successful_run = null;
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, "Steam has not synced yet. The last 3 checks did not finish.");
+  assert.equal(answer.words, answer.sentence.text);
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third scheduled failure after a sync yesterday names the day as well as the time", () => {
+  const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: yesterday };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third scheduled failure after a sync earlier today shows the time only", () => {
+  const earlier = new Date(NOW.getTime() - 60 * 60 * 1000).toISOString();
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: earlier };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.doesNotMatch(answer.sentence.text, /[A-Z][a-z]{2} \d{1,2}, /);
+});
+
+test("a success resets the scheduled failure count", () => {
+  assert.equal(sourceAnswer(unknownFailure(1, true), { now: NOW }).needsYou, false);
+});
+
+test("an unknown failure with no scheduled check needs the person immediately", () => {
+  const answer = sourceAnswer(unknownFailure(1, false), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+  assert.doesNotMatch(answer.sentence.text, /next check|nothing.*(do|need)/i);
 });
