@@ -62,13 +62,14 @@ test("a catalog of blocked services shows their reasons and available actions", 
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(
+  const render = (query: string) => renderToStaticMarkup(
     React.createElement(
       AppRouterContext.Provider,
       { value: { refresh: () => undefined } as never },
-      React.createElement(AddSourceList, { model: blockedOnly, query: "" })
+      React.createElement(AddSourceList, { model: blockedOnly, query })
     )
   );
+  const html = render("");
   assert.equal(html.includes("No services are available"), false);
   assert.equal(html.includes("Choose another service"), false);
   assert.ok(html.includes("Unavailable here"));
@@ -76,4 +77,9 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.ok(html.includes("Sign-in for Amazon needs to be set up on this server"));
   assert.match(html, SIGN_IN_SETTINGS_LINK);
   assert.match(html, BACK_TO_SOURCES_LINK);
+
+  const search = render("Amazon");
+  assert.ok(search.includes("Sign-in for Amazon needs to be set up on this server"));
+  assert.match(search, SIGN_IN_SETTINGS_LINK);
+  assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
 });

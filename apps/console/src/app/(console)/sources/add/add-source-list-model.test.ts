@@ -155,16 +155,40 @@ test("every row links to its own connect page, with no install step in the link"
   }
 });
 
-// Design "Page 1": the two empty-search sentences.
-test("search answers a service that cannot be added, and a query that matches nothing", () => {
+// A known service can explain a setup block. An unknown name has no result.
+test("standard search distinguishes a blocked service from an unknown service", () => {
   const model = build();
   const blocked = searchAddSourceList(model, "whoo");
   assert.equal(blocked.kind, "rows");
   assert.equal(blocked.blocked[0]?.displayName, "WHOOP");
+  assert.ok(blocked.blocked[0]?.block?.message);
   assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
   const hit = searchAddSourceList(model, "ama");
   assert.equal(hit.kind, "rows");
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
+});
+
+test("Developer mode can search for services that cannot be added", () => {
+  const result = searchAddSourceList(build(), "whoo", true);
+  assert.equal(result.kind, "rows");
+  assert.equal(result.blocked[0]?.displayName, "WHOOP");
+  assert.ok(result.blocked[0]?.block?.message);
+});
+
+test("a saved account for a service that cannot be added remains searchable and links to its data source", () => {
+  const result = searchAddSourceList(build({ whoop: ["cin_w"] }), "whoo");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.action?.href, "/sources/whoop?connection_id=cin_w");
+  }
+});
+
+test("an addable match remains searchable for a normal owner", () => {
+  const result = searchAddSourceList(build(), "ama");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
+  }
 });
 
 test("fixtures cover each kind of service the design names", () => {
@@ -207,25 +231,29 @@ test("list and route lookup choose the connectable alias in either input order",
   }
 });
 
-// A service the server says cannot be set up on this computer is marked before it is picked.
-test("a sign-in service this computer cannot open is listed with a note, and the others are not", () => {
+test("standard search explains why an unsaved sign-in service is blocked", () => {
   const blockedChase = { ...chase, readiness: { action: "configure", browserBound: true, connectorKey: "chase", detail: null, reason: "host_requirement_unmet" } } as ConnectorCatalogEntry;
   const model = build({}, [blockedChase, ynab]);
-  const row = Object.fromEntries([...model.rows, ...model.blocked].map((entryRow) => [entryRow.connectorKey, entryRow.block?.message ?? null]));
-  assert.equal(row.chase, "This server can't open the browser Chase needs.");
-  assert.equal(row.ynab, null);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["ynab"]);
+  for (const experimentalSourcesEnabled of [false, true]) {
+    const result = searchAddSourceList(model, "chase", experimentalSourcesEnabled);
+    assert.equal(result.kind, "rows");
+    assert.equal(result.blocked[0]?.connectorKey, "chase");
+    assert.equal(result.blocked[0]?.block?.message, "This server can't open the browser Chase needs.");
+  }
 });
 
 // The list and the page must agree: a service the console holds as installed, but whose server verdict
-// says the package must still be installed, is blocked on its setup page, so the list says so first.
-test("an installed service whose server verdict still says install is marked; one still to install is not", () => {
+// says that a package is required, is shown in search with an explanation.
+test("search marks an installed service with an unconfirmed package and offers a service still to install", () => {
   const verdict = { action: "install", browserBound: true, detail: null, reason: "not_installed" };
   const chaseNoArtifact = { ...chase, readiness: { ...verdict, connectorKey: "chase" } } as ConnectorCatalogEntry;
   const amazonToInstall = { ...amazon, readiness: { ...verdict, connectorKey: "amazon" } } as ConnectorCatalogEntry;
   const model = build({}, [chaseNoArtifact, amazonToInstall]);
-  const row = Object.fromEntries([...model.rows, ...model.blocked].map((entryRow) => [entryRow.connectorKey, entryRow.block?.message ?? null]));
-  assert.equal(row.chase, "Couldn't check whether Chase can be added.");
-  assert.equal(row.amazon, null);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["amazon"]);
+  const result = searchAddSourceList(model, "chase");
+  assert.equal(result.kind, "rows");
+  assert.equal(result.blocked[0]?.block?.message, "Couldn't check whether Chase can be added.");
 });
 
 const signInBlockedReadiness = { action: "configure", browserBound: true, detail: null, reason: "host_requirement_unmet" } as const;
