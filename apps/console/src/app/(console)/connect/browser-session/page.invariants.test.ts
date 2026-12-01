@@ -26,7 +26,7 @@ const LAUNCH_START_ROUTE_FILE = `${HERE}[connectorId]/launch/start/route.ts`;
 async function readPage(): Promise<string> {
   return `${await readFile(PAGE_ONLY_FILE, "utf8")}\n${await readFile(BODIES_FILE, "utf8")}`;
 }
-const SIGN_IN_LEAD_RE = /description=\{signInCopy\.lead\(name\)\}/;
+const SIGN_IN_LEAD_RE = /\{signInCopy\.lead\(name\)\}/;
 const OPERATOR_ARTIFACT_RE = /browser-collector runbook|\bneko\b|n\.eko|hosted Chromium/;
 const SERVER_ACTION_TRANSPORT_RE = /startBrowserEnrollmentAction|from "\.\/actions\.ts"|<form action=\{[^}]+Action/;
 const POST_ROUTE_TRANSPORT_RE =

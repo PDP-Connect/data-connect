@@ -30,8 +30,14 @@ export function ConnectTask({
   title,
   step,
   lastCrumb,
+  promise,
+  technicalFold,
   children,
 }: {
+  /** Where the copy will live ("This saves your Steam data on this computer."), under the page's lead. */
+  promise?: string | undefined;
+  /** Raw facts for whoever runs the server; folded at the foot. */
+  technicalFold?: ReactNode;
   /** The trail's last step. Default: "Add a data source"; a source's own page names the source. */
   lastCrumb?: { href: string; label: string };
   connectorKey: string;
@@ -44,7 +50,8 @@ export function ConnectTask({
 }) {
   return (
     <TaskPage
-      intro={step || description ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}</> : undefined}
+      intro={step || description || promise ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}</> : undefined}
+      technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
       trail={navTrail("/sources", ...(lastCrumb ? [lastCrumb] : [{ href: "/sources/add", label: "Add a data source" }, { label: title ?? connectHeading(name) }]))}
@@ -147,10 +154,15 @@ export function CannotBeAddedHere({
 }) {
   const why = block ?? addSourceBlockCopy(name, "unchecked");
   return (
-    <ConnectTask connectorKey={connectorKey ?? name} icon={icon} name={sentenceName(name)} title={sentenceName(name)}>
+    <ConnectTask
+      connectorKey={connectorKey ?? name}
+      icon={icon}
+      name={sentenceName(name)}
+      technicalFold={why.settings?.length ? <p className="break-words">{keyStorageSettings(why.settings)}</p> : undefined}
+      title={sentenceName(name)}
+    >
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
         <p className="text-foreground">{why.message}</p>
-        {why.settings?.length ? <p className="rr-g-second break-words">{keyStorageSettings(why.settings)}</p> : null}
         <div className="rr-g-buttons">
           {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
           {why.checkAgain ? <RetrySourceSetup /> : null}

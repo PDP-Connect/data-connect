@@ -172,22 +172,25 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   for (const [label, props] of cases) {
     const html = renderToStaticMarkup(createElement(KeyConnectBody, props));
     // Repair brief 2 permits "install guide" only in the blocked storage guidance.
-    assert.deepEqual(bannedCopyProblems(html, { allowWords: props.storageReady ? [] : ["install"] }), [], `key: ${label}`);
+    assert.deepEqual(bannedCopyProblems(html, props.storageReady ? {} : { allowedFold: "Technical details", allowWords: ["install"] }), [], `key: ${label}`);
   }
   const notReadyHtml = renderToStaticMarkup(createElement(KeyConnectBody, { ...base, storageReady: false }));
   const notReady = visibleText(notReadyHtml).replace(/\s+/g, " ");
   // Repair brief 2: explain the block and link to the instructions that resolve it.
-  assert.match(notReady, /This server can't store keys yet, so YNAB can't be connected\./);
-  assert.match(notReady, /Whoever set up this server needs to turn on key storage\. The install guide shows how\./);
+  assert.match(notReady, /This server is not set up to store sign-in keys yet\./);
+  assert.match(notReady, /Whoever runs this server needs to turn it on\. The install guide shows how\./);
   assert.match(notReadyHtml, /href="https:\/\/github.com\/PDP-Connect\/data-connect\/blob\/main\/deploy\/docker\/README.md"[^>]*>install guide<\/a>/);
-  assert.match(notReady, /The settings are/);
+  // The setting names sit behind "Technical details", never in the main text.
+  const [notReadyMain = "", notReadyFold = ""] = notReadyHtml.split("<details");
+  assert.doesNotMatch(visibleText(notReadyMain), /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+  assert.match(notReadyFold, /PDPP_CREDENTIAL_ENCRYPTION_KEY/);
   assert.doesNotMatch(notReady, /YNAB personal access token/);
   // Design "Key services": storage not ready shows the heading and the blocked text, no lead or help link.
   assert.doesNotMatch(notReady, /gives you a key|Where to find it/);
   assert.match(notReady, /Connect YNAB/);
   const ready = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, base))).replace(/\s+/g, " ");
-  assert.match(ready, /YNAB gives you a key that lets DataConnect read your data\./);
-  assert.match(ready, /Where to find it/);
+  assert.match(ready, /Get your key YNAB gives you a key that lets DataConnect read your data\. Where to find it/);
+  assert.match(ready, /Paste it here/);
   assert.match(ready, /Connect YNAB/);
 });
 
@@ -225,8 +228,8 @@ test("the file page, in every state, uses none of the banned words, badges or fo
     assertClean(html, `file: ${label}`);
     const text = visibleText(html).replace(/\s+/g, " ");
     assert.match(text, /Apple Health has no sign-in\. You export a file from it and give the file to DataConnect\./);
-    assert.match(text, /1\. Export your data/);
-    assert.match(text, /2\. Choose the file/);
+    assert.match(text, /1 Export your data/);
+    assert.match(text, /2 Choose the file/);
     assert.match(text, /Accepted: \.zip, \.xml, up to 8 GB each\./);
     assert.match(text, /Import/);
     // Design "File services": one sentence per line; the "new here" sentence sits just above the buttons.

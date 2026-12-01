@@ -13,6 +13,8 @@ export const gettingReadyCopy = {
   checking: (name: string) => `Checking that ${name} is ready…`,
   downloadFailed: (name: string) => `Couldn't download support for ${name}.`,
   unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
+  nothingInstalled: "Nothing was downloaded. Try again in a moment.",
+  stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
   retry: "Try again",
   checkAgain: "Check again",
   whatWentWrong: "What went wrong",
@@ -23,6 +25,8 @@ export const signInCopy = {
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string) =>
     `DataConnect encrypts your password on the computer it runs on and sends it only to ${name}.`,
+  detailsStep: "Enter your sign-in details",
+  signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
   button: connectHeading,
 } as const;
@@ -32,7 +36,10 @@ export const keyCopy = {
   whereToFind: "Where to find it",
   storage: (name: string) =>
     `Your key is stored encrypted on the computer that runs DataConnect. It is sent only to ${name}.`,
-  storageNotReady: (name: string) => `This server can't store keys yet, so ${name} can't be connected.`,
+  storageNotReady: "This server is not set up to store sign-in keys yet.",
+  storageNotReadyNext: "Whoever runs this server needs to turn it on.",
+  getKey: "Get your key",
+  pasteKey: "Paste it here",
   button: connectHeading,
 } as const;
 
@@ -81,7 +88,7 @@ export type AddSourceBlockKind =
   | "unchecked";
 
 export function keyStorageSettings(settings: readonly string[]): string {
-  return `Ask whoever manages this server to set ${settings.join(" or ")}.`;
+  return `Settings: ${settings.join(" or ")}.`;
 }
 
 export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md";
@@ -106,7 +113,7 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
       return {
         checkAgain: true,
         links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
-        message: "This server can't save your sign-in key yet.",
+        message: keyCopy.storageNotReady,
         settings,
       };
     case "browser-host":

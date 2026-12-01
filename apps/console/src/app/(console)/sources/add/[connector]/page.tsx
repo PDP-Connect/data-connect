@@ -68,7 +68,7 @@ export default async function ConnectServicePage({ params }: { params: Promise<{
       : null;
     body = <ConnectTask {...service}><GettingReady connectorKey={entry.connectorKey} install={install} name={entry.displayName} /></ConnectTask>;
   }
-  const refusal = development ? <CannotBeAddedHere {...service} block={addSourceBlockCopy(entry.displayName, "unsupported")} /> : null;
+  const refusal = development ? <CannotBeAddedHere {...service} block={addSourceBlockCopy(entry.displayName, "testing")} /> : null;
   return (
     <RecordroomShellWithPalette>
       {development ? <DevelopmentSetup refusal={refusal}>{body}</DevelopmentSetup> : body}

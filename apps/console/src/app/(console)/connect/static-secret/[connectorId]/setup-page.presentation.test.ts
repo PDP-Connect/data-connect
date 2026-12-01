@@ -17,7 +17,7 @@ test("static-secret setup preserves the fields and uses matching connect and rec
   assert.match(page, /reconnecting \? `Reconnect \$\{name\}` : keyCopy\.button\(name\)/);
   assert.match(copy, /\$\{name\} gives you a key that lets DataConnect read your data\./);
   assert.match(copy, /whereToFind: "Where to find it"/);
-  assert.match(copy, /This server can't store keys yet, so \$\{name\} can't be connected\./);
+  assert.match(copy, /This server is not set up to store sign-in keys yet\./);
   assert.match(route, /setup\.credential_capture\.fields\.map/);
   // RAISE-RULES.md 7: provider help links must work as labelled and have touch-sized targets.
   // Repair brief 2: keep this link inline so it cannot enlarge wrapped lead lines.
