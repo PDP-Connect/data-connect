@@ -58,6 +58,27 @@ test("an added service that can take a second account opens the connect page", (
   assert.deepEqual(amazonRow.action, { href: "/sources/add/amazon", label: "Add another account" });
 });
 
+// DEC-061: a saved service that left the catalog still gets its own named row.
+test("a saved service that is no longer in the catalog is listed by its saved name", () => {
+  const model = buildAddSourceList({
+    catalog: ALL_ENTRIES,
+    existingAccountsUnavailable: false,
+    catalogTransientlyUnavailable: false,
+    existingConnectionIds: { "retired-service": ["cin_old"], amazon: ["cin_a"] },
+    uncataloguedNames: { "retired-service": "Retired Service Archive" },
+    lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
+  });
+  const retired = model.rows.find((row) => row.connectorKey === "retired-service");
+  assert.ok(retired, "the saved service has its own row");
+  assert.equal(retired.displayName, "Retired Service Archive");
+  assert.equal(retired.accountCount, 1);
+  assert.deepEqual(retired.action, { href: "/sources/retired-service?connection_id=cin_old", label: "View accounts" });
+  assert.equal(model.blocked.some((row) => row.connectorKey === "retired-service"), false);
+  assert.equal(model.accountsNotInCatalog, true);
+  assert.equal(model.rows.find((row) => row.connectorKey === "amazon")?.accountCount, 1);
+  assert.deepEqual(searchAddSourceList(model, "archive").kind, "rows");
+});
+
 // Design 6A: existing service rows show the account count.
 test("the list counts accounts for each service", () => {
   const model = build({ amazon: ["cin_a"], chase: [] });
