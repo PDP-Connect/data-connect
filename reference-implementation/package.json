@@ -10,6 +10,7 @@
     "./sync-history": "./lib/sync-history.ts",
     "./history-query": "./lib/history-query.ts",
     "./app-access": "./lib/app-access.ts",
+    "./sync-cause": "./lib/sync-cause.ts",
     "./reference-local-defaults": "./server/reference-local-defaults.ts",
     "./reference-topology": "./server/reference-topology.ts",
     "./connection-setup-plan": "./server/connection-setup-plan.ts",

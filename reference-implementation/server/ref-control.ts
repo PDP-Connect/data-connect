@@ -13,6 +13,7 @@
 // not depend on the response shape.
 
 import { isIP } from "node:net";
+import { resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -6747,6 +6748,15 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+  const { run, fallback } = input;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null; next_due_at?: string | null; scheduler_backoff?: { next_run_at?: string | null } | null } | null;
+  const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+  const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > Date.parse(input.nowIso);
+  return !scheduled || (input.streak ?? 0) >= 3 ? "needs_owner" : "system_issue";
+}
+
 function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): ConnectorSummary {
   const {
     acquisitionCoverage,
@@ -7230,7 +7240,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_binding_kind: connectionBindingKind(instance),
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkGroupFromOwnerState(ownerState.resolver),
+    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: evidence ? evidence.stream_count : streamRecords.length,
     stream_records: streamRecords,

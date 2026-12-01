@@ -903,7 +903,7 @@ test("an explicit owner retry remains actionable until a future retry is confirm
 
 function unknownFailure(count: number, scheduled: boolean): RefConnectorSummary {
   const schedule = scheduled ? { ...automaticSchedule as object, next_due_at: "2026-12-01T14:00:00Z" } as RefConnectorSummary["schedule"] : null;
-  return source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "unclassified_failure"), schedule, scheduled_failure_streak: count } as Partial<RefConnectorSummary>);
+  return source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "unclassified_failure"), schedule, scheduled_failure_streak: count, source_work: !scheduled || count >= 3 ? "needs_owner" : "system_issue" } as Partial<RefConnectorSummary>);
 }
 
 test("first unknown scheduled failure offers a quiet retry and promises the next check", () => {
