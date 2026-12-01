@@ -54,7 +54,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/audit/[traceId]/page.tsx": [23, 12, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
-  "(console)/audit/page.tsx": [8, 5, 0, 0, 1],
+  "(console)/audit/page.tsx": [1, 1, 0, 0, 1],
   "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [22, 14, 0, 2, 1],
@@ -72,7 +72,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [7, 4, 0, 6, 0],
-  "(console)/grants/[grantId]/page.tsx": [10, 5, 0, 0, 2],
+  "(console)/grants/[grantId]/page.tsx": [3, 1, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
   "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
   "(console)/grants/packages/[packageId]/page.tsx": [30, 19, 2, 1, 0],

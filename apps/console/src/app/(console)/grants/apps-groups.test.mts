@@ -6,6 +6,7 @@ import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 
 const THREE_REQUESTS_RE = /3 requests/;
+const NOT_READ_LATELY_RE = /apps that have not read lately/;
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/grants",
@@ -81,7 +82,7 @@ test("one search filters unused, stopped and waiting apps", () => {
       ],
     })
   );
-  fireEvent.change(view.getByRole("textbox", { name: "Find an app" }), { target: { value: "Stopped practice" } });
+  fireEvent.change(view.getByRole("searchbox", { name: "Find an app" }), { target: { value: "Stopped practice" } });
   assert.ok(view.getByText("Stopped practice"));
   assert.equal(view.queryByText("Waiting practice"), null);
   assert.equal(view.queryByText("ChatGPT"), null);
@@ -89,6 +90,7 @@ test("one search filters unused, stopped and waiting apps", () => {
 test("bulk removal starts empty and names exactly the chosen apps", async () => {
   const { apps } = buildAppPractice("forty-eight");
   const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
+  fireEvent.click(view.getByRole("button", { name: NOT_READ_LATELY_RE }));
   fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
   const ticks = view.getAllByRole("checkbox");
   assert.ok(ticks.every(tick => !(tick as HTMLInputElement).checked));
@@ -126,6 +128,7 @@ test("merged waiting requests put Cancel and every request in the same question"
 test("partial failure names remaining access and retry always reopens the named question",async()=>{
   const {apps}=buildAppPractice("forty-eight");
   const view=render(React.createElement(AppsGroups,{ now: Date.now(), apps}));
+  fireEvent.click(view.getByRole("button",{name:NOT_READ_LATELY_RE}));
   fireEvent.click(view.getByRole("button",{name:"Choose apps to remove"}));
   const ticks=view.getAllByRole("checkbox");
   fireEvent.click(ticks[0]!);fireEvent.click(ticks[1]!);

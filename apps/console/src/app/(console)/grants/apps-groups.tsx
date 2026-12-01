@@ -1,13 +1,16 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { IcInput, Text } from "@pdpp/brand-react";
+import { Text } from "@pdpp/brand-react";
+import Link from "next/link";
+import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList } from "./app-access-list.tsx";
+import { sortAppsByRecentReading, unverifiedIsNormal } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
 import { Button } from "../components/button.tsx";
@@ -25,7 +28,7 @@ export function AppsGroups({
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  const [foldOpen, setFoldOpen] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirm, setConfirm] = useState(false);
@@ -35,7 +38,12 @@ export function AppsGroups({
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
   const unused = unusedApps(reading, now);
   const chosen = unused.filter(app => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
-  const recent = reading.filter((app) => !unused.includes(app));
+  const recent = sortAppsByRecentReading(reading.filter((app) => !unused.includes(app)));
+  const sortedUnused = sortAppsByRecentReading(unused);
+  const unverifiedNormal = unverifiedIsNormal(reading);
+  const markUnverified = !unverifiedNormal;
+  const filtering = query.trim() !== "";
+  const foldShown = foldOpen || filtering;
   const matches = (app: AppAccess) => `${app.name} ${app.place}`.toLowerCase().includes(query.trim().toLowerCase());
   const stopped = apps
     .filter((app) => app.state === "stopped" || removed.includes(app.hrefId))
@@ -62,12 +70,7 @@ export function AppsGroups({
   return (
     <>
       {apps.length > 10 ? (
-        <IcInput
-          aria-label="Find an app"
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find an app"
-          value={query}
-        />
+        <FilterBox id="apps-filter" label="Find an app" onChange={setQuery} placeholder="Find an app" value={query} />
       ) : null}
       {waiting?.length ? (
         <RowGroup id="pending-approvals" label="Waiting for you">
@@ -80,54 +83,66 @@ export function AppsGroups({
       ) : null}
       {reading.length ? (
         <>
-        <RowGroup label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}>
-          {recent.length ? <AppAccessList apps={recent} demo={demo} now={now} query={query} /> : null}
-        </RowGroup>
-          {unused.length ? (
+          {recent.length || !unused.length ? (
             <RowGroup
-              label={`Not used in the last 30 days · ${unused.length}`}
-              note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read."
+              label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}
+              note={unverifiedNormal ? "DataConnect couldn’t confirm who runs these apps. If you don’t recognise one, remove its access." : undefined}
             >
-              {choosing ? <div className="rr-g-buttons">
-                <Button tone="outlined" onClick={() => setSelected(unused.map(app=>app.hrefId))}>Tick all</Button>
-                <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
-                <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
-              </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
-              {confirm ? (
-                <div
-                  aria-label="Remove unused apps"
-                  className="rr-g-stack"
-                  role="alertdialog"
-                >
-                  <Text as="p">Remove access for {chosen.length} apps?</Text>
-                  <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {appSourceCount(app)} data source{appSourceCount(app)===1?"":"s"}</li>)}</ul>
-                  <Text as="p">They keep anything they already read.</Text>
-                  <Button tone="danger" disabled={busy} onClick={remove}>
-                    Remove access for {chosen.length} apps
-                  </Button>
-                  <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              ) : null}
-              {failed.length ? (
-                <div className="rr-g-stack" role="alert">
-                  <StateMark tone="attention">Access could not be removed for {failed.join(", ")}.</StateMark>
-                  <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
-                    Try again
-                  </Button>
-                </div>
-              ) : null}
-              {choosing ? unused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} now={now} />}
-              {!(choosing || showAll ) && unused.filter(matches).length > 5 ? (
-                <Row name={`Show all ${unused.filter(matches).length}`} onClick={() => setShowAll(true)} />
-              ) : null}
+              <AppAccessList apps={recent} demo={demo} markUnverified={markUnverified} now={now} query={query} />
             </RowGroup>
+          ) : null}
+          {unused.length ? (
+            <>
+              <RowGroup>
+                <Row
+                  expanded={foldShown}
+                  name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
+                  onClick={() => setFoldOpen(!foldOpen)}
+                />
+              </RowGroup>
+              {foldShown ? (
+                <RowGroup note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read.">
+                  {choosing ? <div className="rr-g-buttons">
+                    <Button tone="outlined" onClick={() => setSelected(unused.map(app=>app.hrefId))}>Tick all</Button>
+                    <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
+                    <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
+                  </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
+                  {confirm ? (
+                    <div
+                      aria-label="Remove unused apps"
+                      className="rr-g-stack"
+                      role="alertdialog"
+                    >
+                      <Text as="p">Remove access for {chosen.length} apps?</Text>
+                      <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {appSourceCount(app)} data source{appSourceCount(app)===1?"":"s"}</li>)}</ul>
+                      <Text as="p">They keep anything they already read.</Text>
+                      <Button tone="danger" disabled={busy} onClick={remove}>
+                        Remove access for {chosen.length} apps
+                      </Button>
+                      <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : null}
+                  {failed.length ? (
+                    <div className="rr-g-stack" role="alert">
+                      <StateMark tone="attention">Access could not be removed for {failed.join(", ")}.</StateMark>
+                      <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
+                        Try again
+                      </Button>
+                    </div>
+                  ) : null}
+                  {choosing ? sortedUnused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={sortedUnused} demo={demo} markUnverified={markUnverified} now={now} query={query} />}
+                </RowGroup>
+              ) : null}
+            </>
           ) : null}
         </>
       ) : (
-        <RowGroup label={`No app can read your data ${stopped.length ? "now" : "yet"}.`}>
-          <p>Use the button above to let one read it.</p>
+        <RowGroup>
+          <p>
+            No app can read your data {stopped.length ? "now" : "yet"}. <Link href="/connect">Connect an app</Link> to let one read it.
+          </p>
         </RowGroup>
       )}
       {stopped.length ? (
