@@ -21,7 +21,6 @@ import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "..
 import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
 import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
 import { readServerData } from "../../../lib/server-read.ts";
-import { groupGrantAccessByApp } from "../../../grants/app-access.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
 import { type RunNowResult, runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
@@ -32,6 +31,7 @@ import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
+import { noAppConnected } from "./no-app-connected.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 
 export const dynamic = "force-dynamic";
@@ -60,10 +60,10 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
 }
 
-/** True only when the app list was read and no app can read records yet; a failed read says nothing. */
-async function noAppConnected(): Promise<boolean> {
+/** The registrations, or null when the server could not give them. */
+async function readRegistrations() {
   const read = await readResult(listAppAccess());
-  return read.available && !groupGrantAccessByApp(read.data.data, Date.now()).some((app) => app.state === "reading");
+  return read.available ? read.data.data : null;
 }
 
 async function readFacts(
@@ -122,6 +122,7 @@ async function readFacts(
     pendingSignIn,
     recordOutcomes: runStatus?.record_outcomes,
     copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+    timelineComplete: Boolean(timeline && !timeline.truncated && !timeline.next_cursor),
     resultUnavailable: !(timelineRead.available && runStatusRead.available),
   };
 }
@@ -184,7 +185,7 @@ export default async function ConnectionSetupStatusPage({
     readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
     shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
     // Only an outcome that hands over records needs to know whether an app is waiting for them.
-    facts.kinds?.length ? noAppConnected() : false,
+    facts.kinds?.length ? noAppConnected(readRegistrations) : false,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
   const serviceName = manifest?.display_name?.trim() || name;

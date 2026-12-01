@@ -46,6 +46,8 @@ export interface FirstSyncFacts {
   readonly signedIn?: boolean;
   readonly pendingSignIn?: "browser" | "credentials" | null;
   readonly copyingStarted?: boolean;
+  /** The run timeline was read to its end. A cut-off one cannot show that no batch arrived. */
+  readonly timelineComplete?: boolean;
   readonly resultUnavailable?: boolean;
   readonly hasRetainedRecords?: boolean;
   /** True only when the app list was read and no app can read anything yet; unknown keeps today's actions. */
@@ -66,6 +68,8 @@ export interface FirstSyncFacts {
 export interface OutcomeLink {
   readonly href: string;
   readonly label: string;
+  /** Drawn as a quiet link, not a button. */
+  readonly quiet?: boolean;
 }
 
 type PrimaryAction = OutcomeLink | { readonly action: "retry" | "resume"; readonly label: string };
@@ -87,7 +91,7 @@ export interface FirstSyncOutcome {
   readonly collectedLabel?: string;
 }
 
-const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother };
+const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
 const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
 const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
 const KEY_REJECTION_END = /the sign-in\.$/;
@@ -282,6 +286,7 @@ function failurePresentation(
   facts: FirstSyncFacts,
   view: OutcomeLink,
   copiedRecords: boolean,
+  copiedCount: number,
 ): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
   const reason = facts.failureReason ?? status.last_error?.reason;
   const stopped = reason === "owner_cancelled" || reason === "owner_cancel_forced";
@@ -295,7 +300,12 @@ function failurePresentation(
   const copyStarted = facts.signedIn || facts.copyingStarted || copiedRecords;
   if (stopped) {
     const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
-    return { title: wasCopying ? words.stopped(name) : words.stoppedSetup, primary: retryAction(status, view, words.startAgain) };
+    return {
+      title: wasCopying ? words.stopped(name) : words.stoppedSetup,
+      // What the person has: the stored count, or that none was confirmed. Never a guess.
+      note: wasCopying ? (copiedCount > 0 ? words.copiedBeforeStop(copiedCount) : words.noneConfirmedBeforeStop) : null,
+      primary: retryAction(status, view, words.startAgain),
+    };
   }
 
   const cause = resolveSyncCause(
@@ -316,7 +326,7 @@ function failurePresentation(
   let title = words.copyFailed(name);
   if (copiedRecords) {
     title = words.partial(name);
-  } else if (!facts.copyingStarted) {
+  } else if (!facts.copyingStarted && facts.timelineComplete === true) {
     title = words.nothingCopied(name);
   }
 
@@ -362,7 +372,8 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   return {
     kind: "running",
     title: copying ? words.copying(name) : words.queued(name),
-    note: runId && facts.pendingSignIn === null ? words.leave : null,
+    // No run yet means no sign-in can be waiting; an unread timeline stays silent.
+    note: !runId || facts.pendingSignIn === null ? words.leave : null,
     primary: null,
     secondary: DATA_SOURCES,
     collected: arrived.length ? arrived : undefined,
@@ -426,7 +437,7 @@ export function firstSyncOutcome(
     return unavailableResult(checkHref, retained, name);
   }
 
-  const failure = failurePresentation(status, name, facts, view, Boolean(open));
+  const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
   if (failure) {
     return { kind: "failed", ...failure, secondary: retained, collected, technical };
   }
@@ -483,7 +494,7 @@ export function firstSyncOutcome(
   const reportedZero = status.setup_state === "first_sync_unverified_zero" || status.setup_state === "first_sync_zero_yield";
   return {
     kind: "unverified",
-    title: reportedZero ? words.nothingCopied(name) : words.noneConfirmed(name),
+    title: words.noneConfirmed(name),
     note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
     primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,

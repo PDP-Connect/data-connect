@@ -669,6 +669,8 @@ export const firstSyncWords = {
   signInStep: "Step 1 of 2: sign in",
   copying: (name: string | null) => name ? `Syncing ${name}.` : "Syncing.",
   queued: (name: string | null) => name ? `Getting ready to sync ${name}.` : "Getting ready to sync.",
+  copiedBeforeStop: (count: number) => `${recordCountLabel(count)} ${count === 1 ? "was" : "were"} copied before you stopped.`,
+  noneConfirmedBeforeStop: "No records were confirmed before you stopped.",
   leave: "You can leave this page. DataConnect will keep syncing.",
   runningFor: (duration: string) => `Running for ${duration}.`,
   soFar: "So far",

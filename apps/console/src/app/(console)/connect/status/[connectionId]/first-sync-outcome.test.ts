@@ -55,7 +55,7 @@ const hourly: NonNullable<FirstSyncFacts["schedule"]> = {
   interval_seconds: 3600,
   next_due_at: "2026-12-01T14:00:00Z",
 };
-const noCounts: FirstSyncFacts = { kinds: null, schedule: undefined };
+const noCounts: FirstSyncFacts = { kinds: null, schedule: undefined, timelineComplete: true };
 const withOrders: FirstSyncFacts = { kinds: [{ count: 1204, kind: "orders" }, { count: 0, kind: "returns" }], schedule: hourly };
 const expired = { kind: "skip_result", stream: "returns", reason: "session_expired", message: "internal_code: Staged stream state was not committed" };
 const retryable = {
@@ -84,7 +84,8 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.match(html, /href="\/sources\/conn_1\/orders"/);
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
   assert.match(visibleText(html), /DataConnect checks Amazon about every hour\./);
-  assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 2);
+  assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 1);
+  assert.match(html, /class="rr-g-inline" href="\/sources\/add"/);
   assert.doesNotMatch(html, /pdpp-btn--lg/);
 });
 
@@ -111,7 +112,7 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
     ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
-    ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
+    ["No Amazon records were confirmed.", { action: "retry", label: "Try again" }],
     ["We couldn’t show the Amazon result just now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
@@ -142,7 +143,7 @@ test("copying distinguishes an admitted run from a wait with no run or incomplet
   const live = status({ setup_state: "first_sync_running", running: true });
   const running = firstSyncOutcome(live, "Amazon", { ...noCounts, pendingSignIn: null, signedIn: true });
   assert.equal(queued.title, "Getting ready to sync Amazon.");
-  assert.equal(queued.note, null);
+  assert.equal(queued.note, "You can leave this page. DataConnect will keep syncing.");
   assert.equal(running.title, "Syncing Amazon.");
   assert.equal(running.note, "You can leave this page. DataConnect will keep syncing.");
   assert.equal(firstSyncOutcome(live, "Amazon", { ...noCounts, signedIn: true }).note, null);
@@ -441,7 +442,7 @@ test("a failure after some records leads with what was copied; one before any sa
 test("an unproven first sync says what is known, and what trying again does", () => {
   const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
   const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
-  assert.deepEqual([zero.title, noCount.title], ["Nothing was copied from Amazon.", "No Amazon records were confirmed."]);
+  assert.deepEqual([zero.title, noCount.title], ["No Amazon records were confirmed.", "No Amazon records were confirmed."]);
   for (const outcome of [zero, noCount]) {
     assert.match(outcome.note ?? "", /Trying again syncs once more\./);
     assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
@@ -480,4 +481,29 @@ test("arrived-so-far counts need a complete timeline and a storage count on ever
   assert.equal(getArrivedSoFar([batch("orders", 2)], false), null);
   assert.equal(getArrivedSoFar([batch(null, 2)], true), null);
   assert.equal(getArrivedSoFar([], true), null);
+});
+
+test("a stop says what was copied before it, from the stored count only", () => {
+  const stop = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason: "owner_cancelled", ...facts });
+  assert.equal(stop({}).note, "1,204 records were copied before you stopped.");
+  assert.equal(stop({ kinds: [{ count: 1, kind: "orders" }] }).note, "1 record was copied before you stopped.");
+  const none = stop({ kinds: null, signedIn: true });
+  assert.equal(none.title, "You stopped syncing Amazon.");
+  assert.equal(none.note, "No records were confirmed before you stopped.");
+});
+
+test("a cut-off timeline cannot show that nothing was copied", () => {
+  const known = firstSyncOutcome(failed, "Amazon", { ...noCounts, timelineComplete: true });
+  const cutOff = firstSyncOutcome(failed, "Amazon", { ...noCounts, timelineComplete: false });
+  const unread = firstSyncOutcome(failed, "Amazon", { kinds: null, schedule: undefined });
+  assert.equal(known.title, "Nothing was copied from Amazon.");
+  assert.equal(cutOff.title, "Couldn’t sync Amazon.");
+  assert.equal(unread.title, "Couldn’t sync Amazon.");
+});
+
+test("only a verified empty result says nothing was copied; an unproven zero says none were confirmed", () => {
+  for (const setup_state of ["first_sync_unverified_zero", "first_sync_zero_yield", "first_sync_unverified_missing_counts"] as const) {
+    assert.equal(firstSyncOutcome(status({ setup_state }), "Amazon", noCounts).title, "No Amazon records were confirmed.");
+  }
+  assert.equal(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", noCounts).title, "Nothing was copied from Amazon.");
 });

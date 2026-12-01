@@ -17,7 +17,7 @@ import type { FirstSyncOutcome, OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
 
 function LinkButton({ link, primary }: { link: OutcomeLink; primary: boolean }) {
-  const className = buttonClass({ tone: primary ? "filled" : "outlined" });
+  const className = buttonClass({ tone: primary ? "filled" : link.quiet ? "link" : "outlined" });
   if (link.href.startsWith("/connect/status/")) {
     // Check again must perform a fresh read, including when the URL is the same.
     return <a className={className} href={link.href}>{link.label}</a>;
