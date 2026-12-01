@@ -141,7 +141,9 @@ test("not verified state names the website without a trust chip", () => {
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.getByText(approvalLabels.unverified, { exact: true }));
+  // The domain stays visible next to "not verified", as on the hosted consent page.
+  assert.ok(view.getByText((_, node) => node?.tagName === "P" && node.textContent === `spotify.example · ${approvalLabels.unverified}`));
+  assert.doesNotMatch(view.container.textContent ?? "", /Verified domain/);
   assert.ok(view.getByText(unverifiedAppWarning));
   assertPlainCopy(view.container);
 });
@@ -1152,7 +1154,7 @@ test("an unknown client trust value stays unverified", () => {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  assert.ok(view.getByText(approvalLabels.unverified, { exact: true }));
+  assert.ok(view.getByText((_, node) => node?.tagName === "P" && (node.textContent ?? "").endsWith(approvalLabels.unverified)));
   assert.ok(view.getByText(unverifiedAppWarning));
   assert.match(view.container.textContent ?? "", /could not confirm/);
   assert.doesNotMatch(view.container.textContent ?? "", /Verified by this server|Verified domain/);

@@ -208,7 +208,8 @@ function WhoIsAsking({ client, purpose }: { client: ConsentScreenModel["client"]
       <div className={styles.identity}>
         <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
         {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        <p className="rr-g-second">{client.trust === "domain" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}</p>
+        {/* An unverified app still shows its domain, so a name that does not match its website stands out. */}
+        <p className="rr-g-second">{client.trust !== "verified" && client.domain ? <><bdi>{client.domain}</bdi> · </> : null}{trustLabel}</p>
         {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
