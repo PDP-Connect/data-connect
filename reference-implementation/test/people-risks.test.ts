@@ -16,7 +16,7 @@
  */
 
 import assert from "node:assert/strict";
-import { emitSpineEvent } from "../lib/spine.ts";
+import { emitSpineEvent, listSpineEventsPage } from "../lib/spine.ts";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +58,56 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+test("an owner can inspect, answer and cancel a just-started run before its first spine event", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		findActiveRunByRunId: (id: string) => unknown;
+		getPendingInteraction: (id: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+		cancelRun: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		findActiveRunByRunId: controller.findActiveRunByRunId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+		cancelRun: controller.cancelRun,
+	};
+	const run = "run_just_started_without_spine";
+	let cancelled = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? A().subject : null;
+	controller.findActiveRunByRunId = (id) => id === run ? {
+		connector_id: A().connectorId, connector_instance_id: A().connectionId, run_id: run,
+		started_at: "2026-01-01T00:00:00Z", trace_id: "trace_just_started",
+	} : null;
+	controller.getPendingInteraction = (id) => id === run ? {
+		connector_id: A().connectorId, interaction_id: "interaction_just_started", kind: "otp", run_id: run,
+	} : null;
+	controller.respondToInteraction = () => ({ status: "success" });
+	controller.cancelRun = (id, subject) => { assert.equal(id, run); assert.equal(subject, A().subject); cancelled++; return { run_id: run, status: "cancel_requested" }; };
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	try {
+		assert.equal((await listSpineEventsPage("run", run, { limit: 1, subjectId: A().subject })).events.length, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}`)).status, 200);
+		assert.equal((await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction_just_started", status: "success" } })).status, 202);
+		const foreign = await b.as(`/_ref/runs/${run}/cancel`, { method: "POST" });
+		const absent = await b.as("/_ref/runs/run_missing_just_started/cancel", { method: "POST" });
+		assert.equal(foreign.status, absent.status);
+		const normalizedError = (body: unknown, id: string) => {
+			const error = { ...(body as { error: Record<string, unknown> }).error };
+			delete error.request_id;
+			return JSON.stringify(error).replaceAll(id, "<run>");
+		};
+		assert.equal(normalizedError(foreign.body, run), normalizedError(absent.body, "run_missing_just_started"));
+		assert.equal(cancelled, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}/cancel`, { method: "POST" })).status, 202);
+		assert.equal(cancelled, 1);
+	} finally {
+		Object.assign(controller, previous);
+	}
+});
 
 peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
 	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);

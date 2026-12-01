@@ -5083,13 +5083,10 @@ export function createController(opts: ControllerOptions = {}): Controller {
     return { run_id: runId, status: "cancel_requested" };
   }
 
-  // Trusted internal lookup for system-initiated cancellation (e.g. tearing
-  // down a run after a failed presentation-surface restore): the run's own
-  // admitted owner, sourced from the SAME bookkeeping `cancelRun` checks a
-  // requester's claimed owner against. Never derived from an external,
-  // spoofable input — safe for a caller that already has the run in hand
-  // from its own trusted controller-side context, not for gating an
-  // owner-facing HTTP request.
+  // The run's admitted owner, from the same bookkeeping `cancelRun` checks.
+  // Owner-facing callers must compare it with the authenticated active person
+  // resolved through the people store; a run id alone grants no authority.
+  // This lookup also covers the interval before `run.started` reaches the spine.
   function getActiveRunOwnerSubjectId(runId: string): string | null {
     return activeRunCancellations.get(runId)?.ownerSubjectId ?? null;
   }

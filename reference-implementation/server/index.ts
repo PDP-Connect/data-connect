@@ -4673,8 +4673,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
     const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
-    if (activeOwner === subjectId) {
-      return true;
+    if (activeOwner) {
+      const person = await readAuthorityPeople.findBySubject(subjectId);
+      if (person && person.removedAt === null && activeOwner === person.subjectId) return true;
     }
     const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
     return page.events.length > 0;
