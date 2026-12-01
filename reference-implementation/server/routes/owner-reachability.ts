@@ -40,7 +40,7 @@ export type OwnerReachabilityContext = {
   setups: ReachabilitySetups;
   requireToken: MiddlewareHandler;
   requireOwner: MiddlewareHandler;
-  requireCsrf: MiddlewareHandler;
+  requireAdmin: MiddlewareHandler;
   usage: (kind: string) => Usage;
   /** The folders Gozar's safety check refuses, and the one repair for those inside the data directory. */
   statePaths?: { inspect: () => Promise<StatePathReport>; fix: () => Promise<StatePathReport> };
@@ -215,7 +215,7 @@ export function mountOwnerReachability(app: App, ctx: OwnerReachabilityContext):
     app.get(`/v1/owner/reachability${path}`, ...guarded, wrap(run, notFoundCode));
   }
   function post(path: string, run: (request: Request) => Promise<unknown>) {
-    app.post(`/v1/owner/reachability${path}`, ...guarded, ctx.requireCsrf, wrap(run));
+    app.post(`/v1/owner/reachability${path}`, ctx.requireAdmin, wrap(run));
   }
   function wrap(run: (request: Request) => Promise<unknown>, notFoundCode?: string): Handler {
     return async (request, response) => {

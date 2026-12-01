@@ -52,9 +52,19 @@ import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorl
 
 let world: PeopleWorld;
 let consoleHarness: ConsoleHarness;
+let remoteEnabled = true;
+let notifyStopped = () => {};
+const reachabilityService = {
+	routeReference: (id: string, generation: number) => ({ id, generation, kind: "durable" }),
+	authorizeDisconnect: async () => {},
+	stop: async () => { remoteEnabled = false; notifyStopped(); },
+	reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
+};
 
 before(async () => {
-	world = await startPeopleWorld();
+	world = await startPeopleWorld({
+		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
+	});
 	consoleHarness = await startConsoleHarness(world);
 });
 
@@ -731,8 +741,23 @@ peopleTest("console-connector-install-requires-admin", async () => {
 	} finally { consoleHarness.ownerToken.clearOwnerToken(); await store.deactivate(connectorId); }
 });
 peopleTest("console-reachability-requires-admin", async () => {
-	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<unknown> };
-	await assertInstallAdminOnly("/v1/owner/reachability/enable", () => client.forwardReachability("/enable", { enabled: true }));
+	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
+	const path = "/routes/test-route/stop";
+	const body = { generation: 1, acknowledgeDisconnect: true };
+	remoteEnabled = true;
+	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	try {
+		assert.equal((await consoleHarness.asRequest("B", () => client.forwardReachability(path, body))).status, 403);
+		assert.equal(remoteEnabled, true, "non-admin cannot stop remote access");
+		const unsigned = await fetch(`${world.rsUrl}/v1/owner/reachability${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		assert.ok([401, 403].includes(unsigned.status));
+		assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
+		assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
+		await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), 3000))]);
+		assert.equal(remoteEnabled, false, "admin stopped remote access");
+	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
 });
 peopleTest("console-app-config-requires-admin", async () => {
 	const client = await import(new URL("app-config-client.ts", consoleLibUrl).href) as { patchAppConfig: (patch: { field: "startMinimized"; value: boolean }, revision: string) => Promise<unknown> };

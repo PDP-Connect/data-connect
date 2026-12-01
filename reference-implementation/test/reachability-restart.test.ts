@@ -308,7 +308,7 @@ async function ownerApi(f: Awaited<ReturnType<typeof crashedProcess>>, extra: Re
   mountOwnerReachability(app as never, {
     operations: f.operations,
     passwordSet: async () => true,
-    requireCsrf: pass,
+    requireAdmin: pass,
     requireOwner: pass,
     requireToken: pass,
     service: f.service,

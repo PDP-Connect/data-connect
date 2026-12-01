@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 // The server half of the console's remote access transport. The browser calls the
-// route handler at app/api/reachability with fetch; the handler calls this to reach the
-// reference server with the owner's bearer, which never leaves the console server.
+// route handler at app/api/reachability with fetch; the handler forwards the caller's
+// session for changes to the reference server.
 //
 // It is not a Server Action on purpose: Next.js runs one client's Server Actions one at
 // a time, so a request waited behind every earlier one, such as the page's own polling.
-import { getOwnerToken, getRsInternalUrl } from "../lib/owner-token.ts";
+import { cookies } from "next/headers";
+import { getAsInternalUrl, getOwnerSessionCookieHeader, getOwnerToken, getRsInternalUrl } from "../lib/owner-token.ts";
 import { type PublicError, publicError } from "./reachability-errors.ts";
 
 export type ReachabilityResult = { ok: true; data: unknown } | ({ ok: false } & PublicError);
@@ -46,7 +47,13 @@ export async function forwardReachability(
   try {
     // A request the browser already dropped never reaches the reference server.
     if (controller.signal.aborted) throw new Error("dropped");
-    const token = await getOwnerToken();
+    const token = body === undefined ? await getOwnerToken() : null;
+    const session = body === undefined ? null : await getOwnerSessionCookieHeader();
+    let csrf = body === undefined ? undefined : (await cookies()).get("pdpp_owner_csrf")?.value;
+    if (session && !csrf) {
+      const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
+      csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
+    }
     if (controller.signal.aborted) throw new Error("dropped");
     // The deadline covers the request to the reference server, not reading the token.
     deadline = setTimeout(() => controller.abort(), FORWARD_DEADLINE_MS);
@@ -54,7 +61,7 @@ export async function forwardReachability(
       signal: controller.signal,
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}), "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const payload = (await response.json()) as { data?: unknown; error?: { code?: string; message?: string; reason?: unknown } };

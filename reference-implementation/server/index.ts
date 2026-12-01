@@ -8219,7 +8219,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-operations"), !!opts.reachability?.service),
     setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
     usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
-    requireToken, requireOwner, requireCsrf: requireReachabilityMutationCsrf,
+    requireToken, requireOwner, requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
     service: opts.reachability?.service ?? null,

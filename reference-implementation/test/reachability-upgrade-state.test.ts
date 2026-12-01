@@ -100,7 +100,7 @@ async function boot(root: string, journal = "reachability-setups") {
         },
       } as never,
       passwordSet: async () => true,
-      requireCsrf: pass,
+      requireAdmin: pass,
       requireOwner: pass,
       requireToken: pass,
       service,
