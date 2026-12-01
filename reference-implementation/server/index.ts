@@ -271,6 +271,7 @@ import {
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
   isLocalOrPrivateRequestOrigin,
+  isPrivateNetworkHost,
   isTrustedMetadataRequestOrigin,
   protectedResourceMetadataUrlForResource,
   resolvePublicUrl,
@@ -4532,6 +4533,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ? ownerExposurePosture.allowUnauthenticatedOwnerWhenDisabled
     : true;
   const lockConnectorRegistry = ownerExposurePosture ? ownerExposurePosture.lockConnectorRegistry : false;
+  const configuredAsUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
+  const configuredInviteOrigin = reachabilityContract.referenceOrigin ?? configuredAsUrl;
+  const outsideAddress = configuredInviteOrigin && URL.canParse(configuredInviteOrigin)
+    ? new URL(configuredInviteOrigin)
+    : null;
+  const hasOutsideAddress = outsideAddress !== null &&
+    (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
+    !isPrivateNetworkHost(outsideAddress.hostname);
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4556,8 +4565,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolvePublicOrigin: (req) =>
       resolvePublicUrl(
         req as unknown as Parameters<typeof resolvePublicUrl>[0],
-        opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL)
+        configuredAsUrl
       ),
+    hasOutsideAddress,
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });

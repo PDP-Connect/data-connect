@@ -35,11 +35,23 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { type PeopleStore, type PersonRecord, SIGN_IN_NAME_PATTERN } from "./stores/people-store.ts";
+import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import {
+	cancelPeopleInvite,
+	createPeopleInvite,
+	listPeopleInvites,
+	type PeopleStore,
+	type PersonRecord,
+	previewPeopleInvite,
+	redeemPeopleInvite,
+	SIGN_IN_NAME_PATTERN,
+} from "./stores/people-store.ts";
 
 interface Req {
 	readonly body?: Record<string, unknown>;
-	readonly headers: { readonly accept?: string; readonly cookie?: string };
+	readonly headers: Record<string, string | undefined>;
+	readonly params?: Record<string, string | undefined>;
+	readAuthority?: ReadAuthority;
 }
 interface Res {
 	end: () => void;
@@ -48,9 +60,14 @@ interface Res {
 	setHeader: (name: string, value: string | string[]) => Res;
 	status: (code: number) => Res;
 }
-interface App<R, S> {
-	get: (path: string, handler: (req: R, res: S) => unknown) => void;
-	post: (path: string, handler: (req: R, res: S) => unknown) => void;
+interface Route<R, S> {
+	(path: string, handler: (req: R, res: S) => unknown): void;
+	(path: string, middleware: (req: R, res: S, next: () => void) => unknown, handler: (req: R, res: S) => unknown): void;
+}
+
+export interface PeopleRouteApp<R, S> {
+	get: Route<R, S>;
+	post: Route<R, S>;
 }
 
 export interface PeopleRouteDeps<R extends Req, S extends Res> {
@@ -63,6 +80,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly findPersonToSignIn: (
 		signInName: string,
 	) => Promise<PersonRecord | null>;
+	readonly finishSignIn: (req: R, res: S, person: PersonRecord) => Promise<boolean>;
+	readonly hasOutsideAddress: boolean;
 	readonly loginRateLimiter: OwnerLoginRateLimiter;
 	readonly passwordMatches: (
 		person: PersonRecord,
@@ -70,10 +89,12 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<{ matched: boolean }>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
 		res: S,
 	) => Promise<OwnerSessionPayload | null>;
+	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
@@ -96,8 +117,12 @@ function error(res: Res, status: number, code: string, message: string): void {
 		.json({ error: { code, message } });
 }
 
+function unavailableInvite(res: Res): void {
+	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
+}
+
 export function attachPeopleRoutes<R extends Req, S extends Res>(
-	app: App<R, S>,
+	app: PeopleRouteApp<R, S>,
 	deps: PeopleRouteDeps<R, S>,
 ): void {
 	const get = app.get.bind(app);
@@ -296,34 +321,32 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	async function requireAdmin(req: R, res: S): Promise<PersonRecord | null> {
-		const current = await deps.requireSignedIn(req, res);
-		if (!current) return null;
-		const person = await deps.people.findBySubject(current.sub);
-		if (!person?.isAdmin) {
-			error(res, 403, "admin_required", "Only an admin can do this.");
-			return null;
+	const requireAdmin = readAuthorityMiddleware<R, S>(
+		{ people: deps.people, readSession: (req) => deps.readSession(req as R) },
+		{ purpose: "server_page", refuse: (res, refusal) => error(res, refusal.status, refusal.code, refusal.message) },
+	);
+	function adminSubject(req: R): string {
+		if (req.readAuthority?.access !== "server_pages_only") {
+			throw new Error("People route requires server page authority.");
 		}
-		return person;
+		return req.readAuthority.reader.subjectId;
 	}
 
-	get("/owner/people/first-invite", async (req, res) => {
-		const admin = await requireAdmin(req, res);
-		if (!admin) return;
+	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
+		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
 			.status(200)
 			.setHeader("Content-Type", "application/json")
 			.json({
+				hasOutsideAddress: deps.hasOutsideAddress,
 				invitingAllowed: (await deps.people.readInvitingAllowedAt()) !== null,
 				object: "first_invite_check",
-				signInName: admin.signInName,
+				signInName: admin?.signInName ?? null,
 			});
 	});
 
-	post("/owner/people/first-invite", async (req, res) => {
+	post("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
 		if (!deps.csrfAuthorized(req, res)) return;
-		const admin = await requireAdmin(req, res);
-		if (!admin) return;
 		const signInName = field(req, "signInName").trim().toLowerCase();
 		if (!SIGN_IN_NAME_PATTERN.test(signInName)) {
 			error(
@@ -334,7 +357,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			);
 			return;
 		}
-		const outcome = await runFirstInviteCheck(deps.people, admin, signInName);
+		const outcome = await runFirstInviteCheck(deps.people, { subjectId: adminSubject(req) }, signInName);
 		if (outcome.kind === "name_taken") {
 			error(
 				res,
@@ -365,5 +388,108 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				> | null,
 				signInName: outcome.signInName,
 			});
+	});
+
+	const resolvePublicOrigin = deps.resolvePublicOrigin;
+	if (!resolvePublicOrigin) return;
+
+	get("/owner/people/invites", requireAdmin, async (_req, res: S) => {
+		res.setHeader("Cache-Control", "no-store").status(200).json({ invites: await listPeopleInvites() });
+	});
+
+	post("/owner/people/invites", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const name = field(req, "name").trim();
+		if (!name || name.length > 100) {
+			error(res, 400, "invalid_name", "Enter a name of 1 to 100 characters.");
+			return;
+		}
+		// S5 reads the fragment on the invite page and submits it in the request body.
+		const link = new URL("/invite", resolvePublicOrigin(req));
+		const invite = await createPeopleInvite(adminSubject(req), name);
+		if (!invite) {
+			error(res, 409, "first_invite_check_required", "Complete the ownership check before inviting someone.");
+			return;
+		}
+		const { token, ...details } = invite;
+		link.hash = new URLSearchParams({ token }).toString();
+		res.setHeader("Cache-Control", "no-store").status(201).json({
+			...details,
+			hasOutsideAddress: deps.hasOutsideAddress,
+			link: link.href,
+		});
+	});
+
+	post("/owner/people/invites/:inviteId/cancel", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		if (!(await cancelPeopleInvite(adminSubject(req), req.params?.inviteId ?? ""))) {
+			unavailableInvite(res);
+			return;
+		}
+		res.status(204).end();
+	});
+
+	async function mayAcceptInvite(req: R, res: S): Promise<boolean> {
+		res.setHeader("Cache-Control", "no-store");
+		if (!deps.enabled) {
+			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
+			return false;
+		}
+		if (!deps.csrfAuthorized(req, res)) return false;
+		if (!(await deps.readSession(req))) return true;
+		error(res, 409, "already_signed_in", "Sign out to accept this invite.");
+		return false;
+	}
+
+	post("/owner/invite/preview", async (req, res) => {
+		if (!(await mayAcceptInvite(req, res))) return;
+		const invite = await previewPeopleInvite(field(req, "token"));
+		if (!invite) {
+			unavailableInvite(res);
+			return;
+		}
+		res.status(200).json(invite);
+	});
+
+	post("/owner/invite/accept", async (req, res) => {
+		if (!(await mayAcceptInvite(req, res))) return;
+		const token = field(req, "token");
+		if (!(await previewPeopleInvite(token))) {
+			unavailableInvite(res);
+			return;
+		}
+		const name = field(req, "name").trim();
+		const signInName = field(req, "signInName").trim().toLowerCase();
+		const password = field(req, "password");
+		if (name.length > 100 || !SIGN_IN_NAME_PATTERN.test(signInName)) {
+			error(res, 400, "invalid_invite_profile", "Enter a valid name and sign-in name.");
+			return;
+		}
+		if (Array.from(password).length < OWNER_PASSWORD_MIN_LENGTH) {
+			error(res, 400, "owner_password_too_short", `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
+			return;
+		}
+		if (isBlockedOwnerPassword(password)) {
+			error(res, 400, "owner_password_too_common", OWNER_PASSWORD_TOO_COMMON_MESSAGE);
+			return;
+		}
+		const recoveryCode = generateRecoveryCode();
+		const accepted = await redeemPeopleInvite({
+			token,
+			name,
+			recoveryCodeHash: hashRecoveryCode(recoveryCode),
+			signInName,
+			verifier: await createOwnerPasswordVerifier(password),
+		});
+		if (accepted.kind === "name_taken") {
+			error(res, 409, "sign_in_name_taken", "Someone already uses that sign-in name.");
+			return;
+		}
+		if (accepted.kind !== "joined") {
+			unavailableInvite(res);
+			return;
+		}
+		const signedIn = await deps.finishSignIn(req, res, accepted.person);
+		res.status(201).json({ recoveryCode, signedIn, signInName });
 	});
 }

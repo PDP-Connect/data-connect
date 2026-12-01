@@ -67,7 +67,7 @@ function isLoopbackHost(hostname: string): boolean {
   );
 }
 
-function isPrivateNetworkHost(hostname: string): boolean {
+export function isPrivateNetworkHost(hostname: string): boolean {
   const normalized = normalizeHostname(hostname);
   if (isLoopbackHost(normalized) || normalized.endsWith(".local")) {
     return true;

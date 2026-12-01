@@ -11,7 +11,7 @@
  * and are read and written through `owner-password-verifier-store.ts`.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
@@ -190,6 +190,28 @@ export interface NewPerson {
 	readonly verifier: OwnerPasswordVerifier | null;
 }
 
+const INSERT_PERSON = `INSERT INTO people(
+	person_id, subject_id, name, sign_in_name, verifier_json, is_admin, created_at, recovery_code_hash
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`;
+
+function personValues(
+	personId: string,
+	input: NewPerson,
+	createdAt: number,
+	recoveryCodeHash: string | null = null,
+) {
+	return [
+		personId,
+		input.subjectId,
+		input.name,
+		input.signInName?.toLowerCase() ?? null,
+		input.verifier ? JSON.stringify(parseOwnerPasswordVerifier(input.verifier)) : null,
+		input.isAdmin ? 1 : 0,
+		createdAt,
+		recoveryCodeHash,
+	];
+}
+
 export interface RecoverPasswordInput {
 	readonly newRecoveryCodeHash: string;
 	readonly newVerifier: OwnerPasswordVerifier;
@@ -250,6 +272,126 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const ACTIVE_ADMIN = "is_admin = 1 AND removed_at IS NULL";
+const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
+
+interface InviteRow {
+	invite_id: string;
+	name: string;
+	expires_at: number | string;
+}
+
+function inviteDetails(row: InviteRow) {
+	return { id: row.invite_id, name: row.name, expiresAt: Number(row.expires_at) };
+}
+
+function hashInviteToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+export async function createPeopleInvite(adminSubject: string, name: string) {
+	const token = randomBytes(32).toString("base64url");
+	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
+	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
+	// Check the ownership mark and the actor's role in the write itself.
+	const changed = await run(
+		`INSERT INTO people_invites(invite_id, token_hash, inviter_id, name, expires_at)
+		 SELECT ?, ?, person_id, ?, ? FROM people
+		 WHERE subject_id = ? AND ${ACTIVE_ADMIN}
+		 AND EXISTS (SELECT 1 FROM people_install_state WHERE inviting_allowed_at IS NOT NULL)`,
+		[inviteId, hashInviteToken(token), name, expiresAt, adminSubject],
+	);
+	return changed === 1 ? { id: inviteId, name, expiresAt, token } : null;
+}
+
+export async function listPeopleInvites() {
+	const rows = await sqlAll<InviteRow>(
+		"SELECT invite_id, name, expires_at FROM people_invites WHERE expires_at > ? ORDER BY expires_at, invite_id",
+		[nowSeconds()],
+	);
+	return rows.map(inviteDetails);
+}
+
+export async function cancelPeopleInvite(adminSubject: string, inviteId: string): Promise<boolean> {
+	return (await run(
+		`DELETE FROM people_invites WHERE invite_id = ? AND expires_at > ?
+		 AND EXISTS (SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
+		[inviteId, nowSeconds(), adminSubject],
+	)) === 1;
+}
+
+export async function previewPeopleInvite(token: string) {
+	if (!INVITE_TOKEN_PATTERN.test(token)) return null;
+	const row = await first<{ expires_at: number | string; invited_by: string; name: string }>(
+		`SELECT i.name, i.expires_at, p.name AS invited_by FROM people_invites i
+		 JOIN people p ON p.person_id = i.inviter_id WHERE ${LIVE_INVITE}`,
+		[hashInviteToken(token), nowSeconds()],
+	);
+	return row ? { name: row.name, expiresAt: Number(row.expires_at), invitedBy: row.invited_by } : null;
+}
+
+type RedeemInviteResult =
+	| { readonly kind: "invalid" | "name_taken" }
+	| { readonly kind: "joined"; readonly person: PersonRecord };
+
+export async function redeemPeopleInvite(input: {
+	readonly token: string;
+	readonly name: string;
+	readonly signInName: string;
+	readonly verifier: OwnerPasswordVerifier;
+	readonly recoveryCodeHash: string;
+}): Promise<RedeemInviteResult> {
+	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
+	const personId = newPersonId();
+	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
+	const tokenHash = hashInviteToken(input.token);
+	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
+	const values = (invitedName: string) =>
+		personValues(personId, {
+			isAdmin: false,
+			name: input.name || invitedName,
+			signInName: input.signInName,
+			subjectId,
+			verifier: input.verifier,
+		}, nowSeconds(), input.recoveryCodeHash);
+
+	try {
+		// Claim and insert commit together. If the chosen sign-in name is taken,
+		// the insert rolls back the claim and the same invite can be retried.
+		const row = isPostgresStorageBackend()
+			? await withPostgresTransaction(async (client) => {
+				// Evaluate the clock on the locked row. A DELETE predicate on
+				// the target row can run before a wait for its row lock.
+				const claimed = (await client.query<{ name: string }>(
+					`WITH locked AS MATERIALIZED (
+						SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
+					)
+					DELETE FROM people_invites AS invite USING locked
+					WHERE invite.invite_id = locked.invite_id
+						AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+					RETURNING invite.name`,
+					[tokenHash],
+				)).rows[0];
+				if (!claimed) return undefined;
+				return (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
+			})
+			: getDb().transaction(() => {
+				// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
+				const claimed = getDb().prepare(
+					"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
+				).get<{ name: string }>(tokenHash);
+				if (!claimed) return undefined;
+				return getDb().prepare(insert).get<PersonRow>(...values(claimed.name));
+			}).immediate();
+		return row ? { kind: "joined", person: toPerson(row) } : { kind: "invalid" };
+	} catch (error) {
+		if (isUniqueViolation(error)) return { kind: "name_taken" };
+		throw error;
+	}
+}
 
 /** Fences on SQLite run one at a time in this process. */
 let sqliteFenceQueue: Promise<void> = Promise.resolve();
@@ -412,22 +554,7 @@ export function createPeopleStore(): PeopleStore {
 		},
 		async createPerson(input) {
 			const personId = newPersonId();
-			const verifierJson = input.verifier
-				? JSON.stringify(parseOwnerPasswordVerifier(input.verifier))
-				: null;
-			await run(
-				`INSERT INTO people(person_id, subject_id, name, sign_in_name, verifier_json, is_admin, created_at)
-         VALUES(?, ?, ?, ?, ?, ?, ?)`,
-				[
-					personId,
-					input.subjectId,
-					input.name,
-					input.signInName?.toLowerCase() ?? null,
-					verifierJson,
-					input.isAdmin ? 1 : 0,
-					nowSeconds(),
-				],
-			);
+			await run(INSERT_PERSON, personValues(personId, input, nowSeconds()));
 			const created = await findOne("person_id", personId);
 			if (!created) throw new Error("The person was not saved.");
 			return created;

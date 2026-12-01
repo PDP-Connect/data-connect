@@ -68,7 +68,8 @@ import {
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
-import { attachPeopleRoutes } from "./owner-people-routes.ts";
+import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
+import type { ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
 import {
   createOwnerPasswordVerifier,
@@ -87,7 +88,7 @@ const DEFAULT_RETURN_TO = "/owner/login";
 // because this module is also driven by tests that fabricate a tiny
 // request shim — keeping the contract local keeps the coupling honest.
 
-interface AuthRequestHeaders {
+type AuthRequestHeaders = {
   readonly accept?: string;
   readonly cookie?: string;
   readonly host?: string;
@@ -96,7 +97,7 @@ interface AuthRequestHeaders {
   readonly "x-forwarded-proto"?: string;
   readonly "user-agent"?: string;
   readonly "x-pdpp-owner-session-label"?: string;
-}
+};
 
 interface AuthRequest {
   readonly body?: Record<string, unknown>;
@@ -106,6 +107,7 @@ interface AuthRequest {
   readonly method?: string;
   readonly originalUrl?: string;
   ownerSession?: OwnerSessionPayload;
+  readAuthority?: ReadAuthority;
   readonly query?: Record<string, unknown>;
   readonly params?: Record<string, string | undefined>;
   readonly secure?: boolean;
@@ -125,10 +127,7 @@ interface AuthResponse {
 
 type AuthNextFunction = () => void;
 
-interface AuthAppLike {
-  get: (path: string, handler: (req: AuthRequest, res: AuthResponse) => unknown) => void;
-  post: (path: string, handler: (req: AuthRequest, res: AuthResponse) => unknown) => void;
-}
+type AuthAppLike = PeopleRouteApp<AuthRequest, AuthResponse>;
 
 interface LoginPageOptions {
   /** True once several people share the install: the page then asks for a sign-in name too. */
@@ -208,6 +207,8 @@ export interface OwnerAuthPlaceholderOptions {
    * supplies it.
    */
   resolvePublicOrigin?: (req: AuthRequest) => string;
+  /** Whether an outside address was configured for invitation links. */
+  hasOutsideAddress?: boolean;
   /**
    * This server's Ed25519 identity, loaded lazily. Required (with
    * `resolvePublicOrigin`) for the desktop-pairing routes to mount.
@@ -1000,7 +1001,7 @@ async function handleOwnerLoginPost(
     return;
   }
   context.loginRateLimiter.recordSuccess(req, throttleName);
-  if (!(await context.session.issueSession(res, req, person.subjectId, passwordMatch.credentialRevision))) {
+  if (!(await finishOwnerSignIn(req, res, context, person, passwordMatch.credentialRevision))) {
     const csrfToken = context.ensureCsrfToken(req, res);
     sendOwnerLoginPage(
       res,
@@ -1014,11 +1015,21 @@ async function handleOwnerLoginPost(
     );
     return;
   }
-  await context.people.touchSignedIn(person.personId);
-  // Rotate the CSRF cookie on auth-state change so a token captured
-  // from a pre-login response cannot be reused after sign-in.
-  context.rotateCsrfCookie(req, res);
   res.redirect(returnTo);
+}
+
+async function finishOwnerSignIn(
+  req: AuthRequest,
+  res: AuthResponse,
+  context: OwnerAuthRouteContext,
+  person: PersonRecord,
+  credentialRevision?: string
+): Promise<boolean> {
+  if (!(await context.session.issueSession(res, req, person.subjectId, credentialRevision))) return false;
+  await context.people.touchSignedIn(person.personId);
+  // A token captured from a pre-login response cannot be reused after sign-in.
+  context.rotateCsrfCookie(req, res);
+  return true;
 }
 
 async function handleOwnerLogout(req: AuthRequest, res: AuthResponse, context: OwnerAuthRouteContext): Promise<void> {
@@ -1310,6 +1321,7 @@ export function createOwnerAuthPlaceholder({
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   resolvePublicOrigin,
+  hasOutsideAddress = false,
   instanceIdentity,
   sessionStore,
   passwordVerifierStore,
@@ -1836,11 +1848,15 @@ export function createOwnerAuthPlaceholder({
       enabled,
       ensureCsrfToken,
       findPersonToSignIn,
+      finishSignIn: (req, res, person) => finishOwnerSignIn(req, res, context, person),
+      hasOutsideAddress,
       loginRateLimiter,
       passwordMatches,
       people,
       providerName,
+      readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
+      resolvePublicOrigin,
       signInNameRequired,
     });
 

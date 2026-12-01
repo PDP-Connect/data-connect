@@ -1168,6 +1168,14 @@ CREATE TABLE IF NOT EXISTS people_install_state (
   inviting_allowed_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS people_invites (
+  invite_id  TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
 

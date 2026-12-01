@@ -276,7 +276,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
  */
 export async function runFirstInviteCheck(
 	people: PeopleStore,
-	admin: PersonRecord,
+	admin: Pick<PersonRecord, "subjectId">,
 	signInName: string,
 	options: FirstInviteOptions = {},
 ): Promise<FirstInviteOutcome> {
