@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { getOwnerDeviceAuthorizationByUserCode, initiateOwnerDeviceAuthorization, introspect } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import {
+  clearConnectorLifecycleUninstalled,
+  connectorLifecycleDataDir,
+  markConnectorLifecycleUninstalled,
+} from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
@@ -1342,6 +1347,51 @@ test("owner-auth placeholder: enabled — GET /owner/session admits only a valid
 
     const tampered = await check(`${cookie}x`);
     assert.equal(tampered.status, 401);
+  });
+});
+
+test("only the owner can read the registered connector manifest list", async () => {
+  await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
+    const url = `${asUrl}/_ref/connector-manifests`;
+    const anonymous = await fetch(url, { headers: { Accept: "application/json" } });
+    assert.equal(anonymous.status, 401);
+
+    const { cookie } = await login(asUrl, TEST_PASSWORD);
+    assert.ok(cookie);
+    const fixture = await readFile(join(__dirname, "fixtures/shipped-manifests/connectors/gmail/manifest.json"), "utf8");
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: fixture,
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+
+    const insert = getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES (?, ?)");
+    insert.run("enrollment-placeholder", JSON.stringify({ connector_id: "enrollment-placeholder", streams: [] }));
+    const response = await fetch(url, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    const { object, data } = await response.json() as {
+      object: string;
+      data: Array<{ connector_id: string; streams: unknown }>;
+    };
+    assert.equal(object, "list");
+    assert.equal(data.some((manifest) => manifest.connector_id === "enrollment-placeholder"), false);
+    assert.deepEqual(data.find((manifest) => manifest.connector_id === "gmail")?.streams, JSON.parse(fixture).streams);
+
+    const dataDir = connectorLifecycleDataDir();
+    markConnectorLifecycleUninstalled(dataDir, "gmail");
+    try {
+      const afterUninstall = await fetch(url, { headers: { Cookie: cookie } });
+      assert.equal(afterUninstall.status, 200);
+      const list = (await afterUninstall.json()) as { data: Array<{ connector_id: string }> };
+      assert.equal(list.data.some((manifest) => manifest.connector_id === "gmail"), false);
+    } finally {
+      clearConnectorLifecycleUninstalled(dataDir, "gmail");
+    }
+
+    insert.run("unreadable", "null");
+    const failed = await fetch(url, { headers: { Cookie: cookie } });
+    assert.equal(failed.status, 500);
   });
 });
 

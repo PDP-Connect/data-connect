@@ -175,9 +175,7 @@ export default async function StreamPage({
     streamCollectionFacts = collectionFactsForStream(connection.collection_report, streamName);
     const sourceStreamRecordTotal =
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
-    const manifestsPromise = listConnectorManifests().catch(
-      () => [] as Awaited<ReturnType<typeof listConnectorManifests>>
-    );
+    const manifestsPromise = listConnectorManifests();
     const [pageResult, manifests, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
         connectionId,
