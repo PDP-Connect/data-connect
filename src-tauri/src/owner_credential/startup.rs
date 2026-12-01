@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 const STARTUP_ITEM: &str = "start-secrets-v1";
 const MIGRATION_FILE: &str = "start-secrets-v1.pending";
 const VERIFIED_MIGRATION: &str = "verified";
+const CLEANED_MIGRATION: &str = "cleaned";
 const LEGACY_ITEMS: [&str; 3] = [
     OWNER_KEYRING_USERNAME,
     DATABASE_ENCRYPTION_KEYRING_USERNAME,
@@ -68,6 +69,11 @@ pub(super) struct SystemStartupKeychain;
 
 impl StartupKeychain for SystemStartupKeychain {
     fn load(&mut self, username: &str) -> Result<Option<Vec<u8>>, String> {
+        // App-bound tests have an empty synthetic keychain. Writes still use
+        // SystemKeyring's test guard and fall back to isolated app-data files.
+        if cfg!(test) {
+            return Ok(None);
+        }
         let mut entry = SystemKeyring::new(username);
         if username == STARTUP_ITEM {
             // Read raw JSON bytes so malformed encoding fails closed.
@@ -100,8 +106,8 @@ impl StartupKeychain for SystemStartupKeychain {
     fn schedule_legacy_cleanup(&mut self, pending: &Path) {
         let pending = pending.to_path_buf();
         tauri::async_runtime::spawn_blocking(move || {
-            // Cleanup touches only the legacy items. Keep the startup and update
-            // lock free while the OS handles deletions or asks for permission.
+            // Only a later keychain update requests cleanup. Keep its lock
+            // free while the OS handles deletions or asks for permission.
             let Ok(_lock) = LEGACY_CLEANUP_LOCK.try_lock() else {
                 return;
             };
@@ -126,42 +132,41 @@ enum Storage {
         healthy: bool,
         recovered: Option<StartupSecrets>,
     },
-    Unavailable(String),
 }
 
 pub(super) struct SecretItem<'a, K> {
     keychain: &'a mut K,
     storage: &'a mut Storage,
+    pending: &'a Path,
     username: &'static str,
+    cached_legacy: Option<Option<String>>,
 }
 
 impl<K: StartupKeychain> CredentialStore for SecretItem<'_, K> {
     fn load(&mut self) -> Result<Option<String>, String> {
         match self.storage {
             Storage::Combined { secrets, .. } => Ok(Some(secrets.field(self.username).clone())),
-            Storage::Unavailable(error) => Err(error.clone()),
-            Storage::Legacy { healthy, .. } => {
-                let result = self.keychain.load(self.username).and_then(|item| {
-                    item.map(|value| {
-                        String::from_utf8(value).map_err(|_| {
-                            "could not read OS keychain: Password data is not valid UTF-8".into()
-                        })
-                    })
-                    .transpose()
-                });
-                *healthy &= result.is_ok();
-                result
-            }
+            Storage::Legacy { .. } => match &self.cached_legacy {
+                Some(value) => Ok(value.clone()),
+                None => read_legacy_item(self.keychain, self.username),
+            },
         }
     }
 
     fn save(&mut self, credential: &str) -> Result<(), String> {
         match self.storage {
-            Storage::Combined { secrets, .. } => {
+            Storage::Combined { secrets, migration } => {
                 *secrets.field(self.username) = credential.to_string();
-                self.keychain.save(STARTUP_ITEM, &secrets.serialize()?)
+                let value = secrets.serialize()?;
+                self.keychain.save(STARTUP_ITEM, &value)?;
+                if *migration == Migration::Verified {
+                    match verify_combined_item(self.keychain, &value) {
+                        Ok(()) => self.keychain.schedule_legacy_cleanup(self.pending),
+                        Err(error) => log::warn!("Legacy keychain cleanup deferred: {error}"),
+                    }
+                }
+                Ok(())
             }
-            Storage::Unavailable(error) => Err(error.clone()),
             Storage::Legacy { healthy, .. } => {
                 let result = self.keychain.save(self.username, credential);
                 *healthy &= result.is_ok();
@@ -180,13 +185,29 @@ pub(super) fn with_item<T>(
     with_keychain_item(path, username, &mut SystemStartupKeychain, use_item)
 }
 
+// A load-or-create caller must know whether the legacy entry exists before
+// it decides whether to use a fallback file or generate a credential.
+pub(super) fn with_readable_item<T>(
+    path: &Path,
+    username: &'static str,
+    use_item: impl FnOnce(&mut SecretItem<'_, SystemStartupKeychain>) -> T,
+) -> Result<T, String> {
+    with_item(path, username, |item| {
+        if matches!(item.storage, Storage::Legacy { .. }) {
+            item.cached_legacy = Some(item.load()?);
+        }
+        Ok(use_item(item))
+    })?
+}
+
 fn with_keychain_item<T, K: StartupKeychain>(
     path: &Path,
     username: &'static str,
     keychain: &mut K,
     use_item: impl FnOnce(&mut SecretItem<'_, K>) -> T,
 ) -> Result<T, String> {
-    let mut storage = match open_storage(&path.with_file_name(MIGRATION_FILE), keychain)? {
+    let pending = path.with_file_name(MIGRATION_FILE);
+    let mut storage = match open_storage(&pending, keychain)? {
         Storage::Combined {
             migration: Migration::NotDurable,
             ..
@@ -196,7 +217,9 @@ fn with_keychain_item<T, K: StartupKeychain>(
     Ok(use_item(&mut SecretItem {
         keychain,
         storage: &mut storage,
+        pending: &pending,
         username,
+        cached_legacy: None,
     }))
 }
 
@@ -215,39 +238,44 @@ fn load_with_keychain(
 ) -> Result<StartupSecrets, DatabaseKeyError> {
     let pending = owner_path.with_file_name(MIGRATION_FILE);
     let credential_path = owner_path.with_file_name(CREDENTIAL_ENCRYPTION_KEY_FILE);
-    let mut storage = match open_storage(&pending, keychain).map_err(DatabaseKeyError::Other)? {
-        Storage::Combined { secrets, migration } => {
-            if migration == Migration::Verified {
-                keychain.schedule_legacy_cleanup(&pending);
+    let mut storage =
+        match open_storage(&pending, keychain).map_err(DatabaseKeyError::StartupSecrets)? {
+            Storage::Combined { secrets, .. } => {
+                mark_credential_key_in_keychain(&credential_path);
+                return Ok(secrets);
             }
-            mark_credential_key_in_keychain(&credential_path);
-            return Ok(secrets);
-        }
-        Storage::Legacy {
-            recovered: Some(secrets),
-            ..
-        } => {
-            migrate_for_startup(&pending, &credential_path, &secrets, keychain);
-            mark_credential_key_in_keychain(&credential_path);
-            return Ok(secrets);
-        }
-        storage => storage,
-    };
+            Storage::Legacy {
+                recovered: Some(secrets),
+                ..
+            } => {
+                migrate_for_startup(&pending, &credential_path, &secrets, keychain);
+                mark_credential_key_in_keychain(&credential_path);
+                return Ok(secrets);
+            }
+            storage => storage,
+        };
 
+    // Read every legacy source before any loader can create a secret.
+    let [owner, database_key, credential_key] =
+        read_legacy_items(keychain).map_err(DatabaseKeyError::StartupSecrets)?;
     let mut item = SecretItem {
         keychain,
         storage: &mut storage,
+        pending: &pending,
         username: OWNER_KEYRING_USERNAME,
+        cached_legacy: Some(owner),
     };
     let owner = load_or_create_owner_credential_with_store(owner_path, &mut item)
         .map_err(DatabaseKeyError::Other)?;
     item.username = DATABASE_ENCRYPTION_KEYRING_USERNAME;
+    item.cached_legacy = Some(database_key);
     let database_key = load_or_create_database_encryption_key_with_store(
         &owner_path.with_file_name(DATABASE_ENCRYPTION_KEY_FILE),
         database_path,
         &mut item,
     )?;
     item.username = CREDENTIAL_ENCRYPTION_KEYRING_USERNAME;
+    item.cached_legacy = Some(credential_key);
     let credential_key = load_or_create_credential_encryption_key_with_store(
         &credential_path,
         database_path,
@@ -267,10 +295,7 @@ fn load_with_keychain(
 }
 
 fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<Storage, String> {
-    let value = match keychain.load(STARTUP_ITEM) {
-        Ok(value) => value,
-        Err(error) => return Ok(Storage::Unavailable(error)),
-    };
+    let value = keychain.load(STARTUP_ITEM)?;
     let record = read_migration_record(pending)?;
     let parsed = value.as_deref().map(StartupSecrets::parse).transpose();
 
@@ -279,7 +304,7 @@ fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<S
             healthy: true,
             recovered: None,
         }),
-        (Ok(Some(secrets)), None) => Ok(Storage::Combined {
+        (Ok(Some(secrets)), None | Some(CLEANED_MIGRATION)) => Ok(Storage::Combined {
             secrets,
             migration: Migration::None,
         }),
@@ -287,7 +312,7 @@ fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<S
             secrets,
             migration: sync_verified_migration(pending),
         }),
-        (invalid, Some(VERIFIED_MIGRATION)) => Err(invalid
+        (invalid, Some(VERIFIED_MIGRATION | CLEANED_MIGRATION)) => Err(invalid
             .err()
             .unwrap_or_else(|| "Verified startup secrets are missing from the OS keychain".into())),
         (Ok(Some(secrets)), Some(expected))
@@ -311,9 +336,9 @@ fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<S
                 }),
             }),
             // The previous format removed its digest only after all legacy
-            // entries were deleted. An old digest can reappear after removal.
+            // entries were deleted. Finish recording cleanup if it reappears.
             (Ok(Some(secrets)), [None, None, None]) => {
-                clear_migration_record(pending);
+                record_cleaned_migration(pending);
                 Ok(Storage::Combined {
                     secrets,
                     migration: Migration::None,
@@ -330,9 +355,17 @@ fn open_storage(pending: &Path, keychain: &mut impl StartupKeychain) -> Result<S
 
 fn read_migration_record(pending: &Path) -> Result<Option<String>, String> {
     match fs::read(pending) {
-        Ok(content) => serde_json::from_slice(&content)
-            .map(Some)
-            .map_err(|_| "Invalid startup keychain migration record".into()),
+        Ok(content) => {
+            let invalid = || "Invalid startup keychain migration record".to_string();
+            let record: String = serde_json::from_slice(&content).map_err(|_| invalid())?;
+            if matches!(record.as_str(), VERIFIED_MIGRATION | CLEANED_MIGRATION)
+                || (record.len() == 64 && record.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                Ok(Some(record))
+            } else {
+                Err(invalid())
+            }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!(
             "Could not read startup keychain migration record: {error}"
@@ -343,16 +376,24 @@ fn read_migration_record(pending: &Path) -> Result<Option<String>, String> {
 fn read_legacy_items(keychain: &mut impl StartupKeychain) -> Result<[Option<String>; 3], String> {
     let mut items = [None, None, None];
     for (slot, username) in items.iter_mut().zip(LEGACY_ITEMS) {
-        if let Some(value) = keychain.load(username)? {
-            let secret = String::from_utf8(value)
-                .map_err(|_| "A legacy startup keychain item is not valid UTF-8")?;
-            if secret.trim().is_empty() {
-                return Err("A legacy startup keychain item is empty".into());
-            }
-            *slot = Some(secret);
-        }
+        *slot = read_legacy_item(keychain, username)?;
     }
     Ok(items)
+}
+
+fn read_legacy_item(
+    keychain: &mut impl StartupKeychain,
+    username: &str,
+) -> Result<Option<String>, String> {
+    let Some(value) = keychain.load(username)? else {
+        return Ok(None);
+    };
+    let secret = String::from_utf8(value)
+        .map_err(|_| "A legacy startup keychain item is not valid UTF-8")?;
+    if secret.trim().is_empty() {
+        return Err("A legacy startup keychain item is empty".into());
+    }
+    Ok(Some(secret))
 }
 
 fn digest(value: &[u8]) -> String {
@@ -366,12 +407,7 @@ fn migrate_for_startup(
     keychain: &mut impl StartupKeychain,
 ) {
     match migrate(pending, secrets, keychain) {
-        Ok(migration) => {
-            mark_credential_key_in_keychain(credential_path);
-            if migration == Migration::Verified {
-                keychain.schedule_legacy_cleanup(pending);
-            }
-        }
+        Ok(()) => mark_credential_key_in_keychain(credential_path),
         Err(error) => log::warn!("Could not migrate startup secrets to one keychain item: {error}"),
     }
 }
@@ -380,7 +416,7 @@ fn migrate(
     pending: &Path,
     secrets: &StartupSecrets,
     keychain: &mut impl StartupKeychain,
-) -> Result<Migration, String> {
+) -> Result<(), String> {
     let value = secrets.serialize()?;
     if let Some(parent) = pending.parent() {
         fs::create_dir_all(parent).map_err(|error| {
@@ -395,15 +431,21 @@ fn migrate(
         "Could not record startup keychain migration",
     )?;
     keychain.save(STARTUP_ITEM, &value)?;
-    if keychain.load(STARTUP_ITEM)?.as_deref() != Some(value.as_bytes()) {
+    verify_combined_item(keychain, &value)?;
+    record_verified_migration(pending);
+    Ok(())
+}
+
+fn verify_combined_item(keychain: &mut impl StartupKeychain, expected: &str) -> Result<(), String> {
+    if keychain.load(STARTUP_ITEM)?.as_deref() != Some(expected.as_bytes()) {
         return Err("Startup secrets did not match the verified migration value".into());
     }
-    Ok(record_verified_migration(pending))
+    Ok(())
 }
 
 fn record_verified_migration(pending: &Path) -> Migration {
     // Replace the digest before deleting any old item or allowing updates.
-    // If removal is rolled back, the restored record only requests cleanup.
+    // The verified record also remains valid if a later cleanup is interrupted.
     if let Err(error) = crate::atomic_write::write_json_atomically(
         pending,
         &VERIFIED_MIGRATION,
@@ -429,7 +471,7 @@ fn sync_verified_migration(_pending: &Path) -> Migration {
 }
 
 fn cleanup_legacy_items(pending: &Path, keychain: &mut impl StartupKeychain) {
-    // Another scheduled cleanup may have removed the record already.
+    // Another scheduled cleanup may have completed already.
     match read_migration_record(pending) {
         Ok(Some(record)) if record == VERIFIED_MIGRATION => {}
         Ok(_) => return,
@@ -444,14 +486,18 @@ fn cleanup_legacy_items(pending: &Path, keychain: &mut impl StartupKeychain) {
             return;
         }
     }
-    clear_migration_record(pending);
+    record_cleaned_migration(pending);
 }
 
-fn clear_migration_record(pending: &Path) {
-    if let Err(error) = fs::remove_file(pending) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            log::warn!("Could not clear startup keychain migration record: {error}");
-        }
+fn record_cleaned_migration(pending: &Path) {
+    // Keep the authority marker after cleanup so a missing combined item
+    // cannot make startup fall back to legacy loading and create new secrets.
+    if let Err(error) = crate::atomic_write::write_json_atomically(
+        pending,
+        &CLEANED_MIGRATION,
+        "Could not record startup keychain cleanup",
+    ) {
+        log::warn!("{error}");
     }
 }
 

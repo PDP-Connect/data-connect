@@ -81,7 +81,7 @@ use commands::{get_autostart_enabled, set_autostart_enabled};
 #[cfg(desktop)]
 use commands::export_database_encryption_recovery_code;
 #[cfg(desktop)]
-use unified::import_database_encryption_recovery_code;
+use unified::{import_database_encryption_recovery_code, show_startup_recovery_log};
 use tauri::{ipc::Invoke, Listener, Manager, Runtime};
 
 /// Label of the legacy desktop app's window, declared in tauri.conf.json.
@@ -419,6 +419,8 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
         export_database_encryption_recovery_code,
         #[cfg(desktop)]
         import_database_encryption_recovery_code,
+        #[cfg(desktop)]
+        show_startup_recovery_log,
         ],
     )
 }

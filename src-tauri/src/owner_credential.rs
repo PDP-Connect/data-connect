@@ -231,24 +231,20 @@ pub(crate) fn configured_owner_password() -> Option<String> {
 
 /// Load the one credential for this app-data path, or create it once.
 pub(crate) fn load_or_create_owner_credential(path: &Path) -> Result<String, String> {
-    startup::with_item(path, OWNER_KEYRING_USERNAME, |store| {
+    startup::with_readable_item(path, OWNER_KEYRING_USERNAME, |store| {
         load_or_create_owner_credential_with_store(path, store)
     })?
 }
 
-/// Distinguishes "the key is missing while an encrypted vault exists" (the
-/// one failure the startup recovery flow in `unified.rs` needs to react to
-/// with a recovery window) from every other way loading the key can fail
-/// (keychain I/O errors, a corrupt app-data file, etc., which stay generic
-/// errors). A typed signal here is deliberately narrower than rewriting every
-/// `Result<_, String>` in this file: this is the one call site
-/// (`load_bootstrap_secrets` in `unified.rs`) that needs to branch on the
-/// distinction, so the blast radius of this type is exactly two functions.
+/// Identifies failures that need a vault recovery form or keychain repair
+/// instructions when starting the managed stack.
 #[derive(Debug)]
 pub(crate) enum DatabaseKeyError {
     /// An encrypted SQLite vault exists on disk but no key was found in
     /// either the OS keychain or the app-data fallback file.
     Missing(String),
+    /// Startup could not establish a usable keychain source.
+    StartupSecrets(String),
     Other(String),
 }
 
@@ -258,7 +254,7 @@ impl DatabaseKeyError {
     /// shape, or logging).
     pub(crate) fn into_message(self) -> String {
         match self {
-            Self::Missing(message) | Self::Other(message) => message,
+            Self::Missing(message) | Self::StartupSecrets(message) | Self::Other(message) => message,
         }
     }
 }
@@ -266,7 +262,9 @@ impl DatabaseKeyError {
 impl std::fmt::Display for DatabaseKeyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Missing(message) | Self::Other(message) => f.write_str(message),
+            Self::Missing(message) | Self::StartupSecrets(message) | Self::Other(message) => {
+                f.write_str(message)
+            }
         }
     }
 }
@@ -278,10 +276,10 @@ pub(crate) fn load_or_create_database_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, DatabaseKeyError> {
-    startup::with_item(path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
+    startup::with_readable_item(path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
         load_or_create_database_encryption_key_with_store(path, database_path, store)
     })
-    .map_err(DatabaseKeyError::Other)?
+    .map_err(DatabaseKeyError::StartupSecrets)?
 }
 
 /// Replace the durable database encryption key in the OS keychain (with the
@@ -328,7 +326,7 @@ pub(crate) fn load_or_create_credential_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, String> {
-    startup::with_item(path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
+    startup::with_readable_item(path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
         load_or_create_credential_encryption_key_with_store(path, database_path, store)
     })?
 }
@@ -337,22 +335,8 @@ pub(crate) fn load_or_create_credential_encryption_key(
 /// keychain. It sits next to the key file and is written whenever the
 /// keychain returns or accepts the key.
 ///
-/// A keychain error means different things on different installs. On a
-/// host with no working keychain (file mode, such as headless Linux without
-/// a Secret Service), every keychain call errors and the app-data file is
-/// the real store. On a keychain install, an error is transient (locked,
-/// prompt dismissed, timeout) and the keychain may still hold the key. The
-/// error text cannot separate the two, so this marker does.
-///
-/// Failure modes:
-/// - An install upgraded from a build without the marker has none until
-///   its first start with a working keychain. An outage before that gets
-///   the file-mode behaviour, which is the behaviour before the marker.
-/// - If the marker is lost together with the key file, the install is
-///   treated as file mode and a keychain error reaches the lost-key path.
-/// - If the keychain goes away for good after the marker was written, a
-///   missing key stays a retryable error instead of the lost-key path.
-///   Deleting the marker file restores the file-mode behaviour.
+/// If a later save fails, a stale keychain entry could shadow a new value
+/// written only to the fallback file. This marker keeps that save retryable.
 const CREDENTIAL_KEY_IN_KEYCHAIN_MARKER_FILE: &str = "credential-encryption-key.in-keychain";
 
 fn credential_key_in_keychain_marker(key_path: &Path) -> PathBuf {
@@ -1723,7 +1707,10 @@ fn load_or_create_secret_with_store_inner(
         Err(error) => Some(error),
     };
 
-    if path.exists() {
+    if path
+        .try_exists()
+        .map_err(|error| format!("Could not inspect the {label} file: {error}"))?
+    {
         let credential = read_secret(path, label)?;
         if keyring_error.is_none() && store.save(&credential).is_ok() {
             log::info!("{label} store: OS keychain");
@@ -1836,14 +1823,12 @@ fn read_secret(path: &Path, label: &str) -> Result<String, String> {
 }
 
 pub(crate) fn database_is_encrypted(path: &Path) -> Result<bool, String> {
-    if !path.exists() {
-        return Ok(false);
-    }
-    if fs::metadata(path)
-        .map_err(|error| format!("Could not inspect the database file: {error}"))?
-        .len()
-        == 0
-    {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("Could not inspect the database file: {error}")),
+    };
+    if metadata.len() == 0 {
         return Ok(false);
     }
 
@@ -1857,7 +1842,10 @@ pub(crate) fn database_is_encrypted(path: &Path) -> Result<bool, String> {
 }
 
 fn database_contains_sealed_credentials(path: &Path) -> Result<bool, String> {
-    if !path.exists() {
+    if !path
+        .try_exists()
+        .map_err(|error| format!("Could not inspect the database file: {error}"))?
+    {
         return Ok(false);
     }
     if database_is_encrypted(path)? {

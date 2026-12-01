@@ -11,10 +11,13 @@ struct FakeKeychain {
     replace_combined_write: Option<Vec<u8>>,
     reads: Vec<String>,
     unavailable: bool,
+    denied_read: Option<&'static str>,
+    deny_writes: bool,
+    deletes: Vec<String>,
     mutations: usize,
     interrupt_after: Option<usize>,
     denied_delete: Option<&'static str>,
-    obstruct_record_removal: Option<PathBuf>,
+    obstruct_cleanup_record: Option<PathBuf>,
 }
 
 impl FakeKeychain {
@@ -45,6 +48,15 @@ impl FakeKeychain {
             self,
         )
     }
+
+    fn update_owner(&mut self, directory: &Path, password: &str) -> Result<(), String> {
+        with_keychain_item(
+            &directory.join(OWNER_CREDENTIAL_FILE),
+            OWNER_KEYRING_USERNAME,
+            self,
+            |item| item.save(password),
+        )?
+    }
 }
 
 impl StartupKeychain for FakeKeychain {
@@ -52,6 +64,9 @@ impl StartupKeychain for FakeKeychain {
         self.reads.push(username.into());
         if self.unavailable {
             return Err("keychain unavailable".into());
+        }
+        if self.denied_read == Some(username) {
+            return Err("keychain read denied".into());
         }
         Ok(self.items.get(username).cloned())
     }
@@ -61,6 +76,9 @@ impl StartupKeychain for FakeKeychain {
             !self.unavailable,
             "must not write after a keychain read error"
         );
+        if self.deny_writes {
+            return Err("keychain write denied".into());
+        }
         let value = if username == STARTUP_ITEM {
             self.replace_combined_write
                 .take()
@@ -74,13 +92,14 @@ impl StartupKeychain for FakeKeychain {
     }
 
     fn delete(&mut self, username: &str) -> Result<(), String> {
+        self.deletes.push(username.into());
         if self.denied_delete == Some(username) {
             return Err("legacy delete denied".into());
         }
         self.items.remove(username);
         self.mutation();
         if username == LEGACY_ITEMS[2] {
-            if let Some(path) = self.obstruct_record_removal.take() {
+            if let Some(path) = self.obstruct_cleanup_record.take() {
                 fs::rename(&path, path.with_extension("backup")).unwrap();
                 fs::create_dir(path).unwrap();
             }
@@ -125,19 +144,25 @@ fn migrates_and_verifies_the_legacy_items() {
             STARTUP_ITEM
         ]
     );
-    assert_eq!(keychain.items.len(), 1);
+    assert_eq!(keychain.items.len(), 4);
     assert!(keychain.items.contains_key(STARTUP_ITEM));
+    assert!(keychain.deletes.is_empty());
 }
 
 #[test]
 fn resumes_after_the_combined_write_and_each_legacy_delete() {
-    for after in 1..=4 {
+    for after in [1, 3, 4, 5] {
         let dir = tempdir().unwrap();
         let mut keychain = FakeKeychain {
             interrupt_after: Some(after),
             ..FakeKeychain::with_legacy_items()
         };
-        let interrupted = catch_unwind(AssertUnwindSafe(|| keychain.load_startup(dir.path())));
+        let interrupted = catch_unwind(AssertUnwindSafe(|| {
+            keychain.load_startup(dir.path()).unwrap();
+            keychain
+                .update_owner(dir.path(), "updated-password")
+                .unwrap();
+        }));
         assert!(
             interrupted.is_err(),
             "expected interruption after mutation {after}"
@@ -145,8 +170,17 @@ fn resumes_after_the_combined_write_and_each_legacy_delete() {
 
         keychain.interrupt_after = None;
         keychain.reads.clear();
-        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+        let deletes = keychain.deletes.len();
+        let secrets = keychain.load_startup(dir.path()).unwrap();
+        let expected_owner = if after == 1 {
+            "owner-password"
+        } else {
+            "updated-password"
+        };
+        assert!(secrets.owner == expected_owner);
         assert_eq!(keychain.reads, [STARTUP_ITEM]);
+        assert_eq!(keychain.deletes.len(), deletes);
+        keychain.update_owner(dir.path(), "later-password").unwrap();
         assert_eq!(keychain.items.len(), 1);
         assert!(keychain.items.contains_key(STARTUP_ITEM));
     }
@@ -165,7 +199,8 @@ fn corrupt_combined_item_recovers_from_complete_legacy_items() {
         let mut keychain = FakeKeychain::with_legacy_items();
         keychain.items.insert(STARTUP_ITEM.into(), corrupt.to_vec());
         assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
-        assert_eq!(keychain.items.len(), 1);
+        assert_eq!(keychain.items.len(), 4);
+        assert!(keychain.deletes.is_empty());
         assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
     }
 }
@@ -182,10 +217,97 @@ fn corrupt_combined_item_with_partial_legacy_fails_closed() {
 }
 
 #[test]
-fn unavailable_keychain_keeps_the_file_fallback() {
+fn denied_combined_read_creates_no_replacement_owner_credential() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::with_legacy_items();
+    keychain.load_startup(dir.path()).unwrap();
+    keychain.denied_read = Some(STARTUP_ITEM);
+    fs::write(dir.path().join("pdpp.sqlite"), b"encrypted database").unwrap();
+
+    assert!(keychain.load_startup(dir.path()).is_err());
+    assert!(
+        !dir.path().join(OWNER_CREDENTIAL_FILE).exists(),
+        "a denied read created a replacement owner credential"
+    );
+}
+
+#[test]
+fn denied_legacy_read_creates_no_secrets_before_reporting_the_error() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::with_legacy_items();
+    keychain.items.remove(LEGACY_ITEMS[0]);
+    keychain.denied_read = Some(LEGACY_ITEMS[1]);
+
+    let result = keychain.load_startup(dir.path());
+    assert_eq!(
+        keychain.mutations, 0,
+        "startup wrote a secret before checking the unreadable source"
+    );
+    assert!(result.is_err());
+    assert!(!dir.path().join(DATABASE_ENCRYPTION_KEY_FILE).exists());
+}
+
+#[test]
+fn missing_committed_item_reports_a_recovery_window_error() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::default();
+    for marker in [VERIFIED_MIGRATION, CLEANED_MIGRATION] {
+        fs::write(
+            dir.path().join(MIGRATION_FILE),
+            serde_json::to_vec(marker).unwrap(),
+        )
+        .unwrap();
+
+        let error = keychain
+            .load_startup(dir.path())
+            .err()
+            .expect("missing item");
+        assert!(
+            matches!(error, DatabaseKeyError::StartupSecrets(_)),
+            "startup classified the migration failure as a tray-only error"
+        );
+    }
+    assert_eq!(keychain.mutations, 0);
+}
+
+#[test]
+fn denied_cleanup_does_not_retry_on_launch() {
     let dir = tempdir().unwrap();
     let mut keychain = FakeKeychain {
-        unavailable: true,
+        denied_delete: Some(LEGACY_ITEMS[0]),
+        ..FakeKeychain::with_legacy_items()
+    };
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert!(keychain.deletes.is_empty());
+    keychain
+        .update_owner(dir.path(), "updated-password")
+        .unwrap();
+    assert_eq!(keychain.deletes, [LEGACY_ITEMS[0]]);
+
+    assert!(keychain.load_startup(dir.path()).unwrap().owner == "updated-password");
+    assert_eq!(keychain.deletes.len(), 1, "launch retried a denied cleanup");
+    keychain.denied_delete = None;
+    assert!(keychain.load_startup(dir.path()).unwrap().owner == "updated-password");
+    assert_eq!(
+        keychain.deletes.len(),
+        1,
+        "launch retried after permissions changed"
+    );
+    keychain.update_owner(dir.path(), "later-password").unwrap();
+    assert_eq!(keychain.items.len(), 1);
+    assert!(matches!(
+        read_migration_record(&dir.path().join(MIGRATION_FILE))
+            .unwrap()
+            .as_deref(),
+        Some(CLEANED_MIGRATION)
+    ));
+}
+
+#[test]
+fn denied_keychain_writes_keep_the_file_fallback_after_confirming_absence() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain {
+        deny_writes: true,
         ..Default::default()
     };
     let first = keychain.load_startup(dir.path()).unwrap();
@@ -221,6 +343,9 @@ fn mismatched_readback_keeps_legacy_items_and_retries_on_restart() {
         .all(|username| keychain.items.contains_key(*username)));
 
     assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    keychain
+        .update_owner(dir.path(), "updated-password")
+        .unwrap();
     assert_eq!(keychain.items.len(), 1);
 }
 
@@ -233,43 +358,40 @@ fn failed_legacy_delete_does_not_block_startup_or_later_updates() {
             ..FakeKeychain::with_legacy_items()
         };
         assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
-        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
         let pending = dir.path().join(MIGRATION_FILE);
         assert!(pending.is_file());
 
-        let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
-        with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
-            item.save("updated-password")
-        })
-        .unwrap()
-        .unwrap();
+        keychain
+            .update_owner(dir.path(), "updated-password")
+            .unwrap();
         let updated = keychain.load_startup(dir.path()).unwrap();
         assert!(updated.owner == "updated-password");
         assert!(keychain.items.contains_key(username));
 
         keychain.denied_delete = None;
-        let cleaned = keychain.load_startup(dir.path()).unwrap();
-        assert!(cleaned == updated);
-        assert_eq!(keychain.items.len(), 1);
-        assert!(!pending.exists());
+        assert!(keychain.load_startup(dir.path()).unwrap() == updated);
+        assert!(keychain.items.contains_key(username));
     }
 }
 
 #[test]
-fn failed_record_removal_does_not_block_startup() {
+fn failed_cleanup_record_write_does_not_block_startup() {
     let dir = tempdir().unwrap();
     let pending = dir.path().join(MIGRATION_FILE);
     let mut keychain = FakeKeychain {
-        obstruct_record_removal: Some(pending.clone()),
+        obstruct_cleanup_record: Some(pending.clone()),
         ..FakeKeychain::with_legacy_items()
     };
     assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    keychain
+        .update_owner(dir.path(), "updated-password")
+        .unwrap();
     assert!(pending.is_dir());
 
     fs::remove_dir(&pending).unwrap();
     fs::rename(pending.with_extension("backup"), &pending).unwrap();
-    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
-    assert!(!pending.exists());
+    assert!(keychain.load_startup(dir.path()).unwrap().owner == "updated-password");
+    assert_eq!(keychain.deletes, LEGACY_ITEMS);
 }
 
 #[test]
@@ -291,6 +413,28 @@ fn resurrected_legacy_digest_does_not_reject_an_updated_combined_item() {
     assert!(updated.owner == "updated-password");
     assert!(updated.database_key == original.database_key);
     assert!(updated.credential_key == original.credential_key);
+    assert!(matches!(
+        read_migration_record(&pending).unwrap().as_deref(),
+        Some(CLEANED_MIGRATION)
+    ));
+}
+
+#[test]
+fn unverified_update_keeps_the_legacy_items() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::with_legacy_items();
+    keychain.load_startup(dir.path()).unwrap();
+    keychain.replace_combined_write = Some(b"{}".to_vec());
+
+    keychain
+        .update_owner(dir.path(), "updated-password")
+        .unwrap();
+    assert!(keychain.deletes.is_empty());
+    assert_eq!(keychain.items.len(), 4);
+    assert!(matches!(
+        keychain.load_startup(dir.path()),
+        Err(DatabaseKeyError::StartupSecrets(_))
+    ));
 }
 
 #[test]
@@ -315,18 +459,14 @@ fn verified_migration_does_not_fall_back_to_legacy_after_an_update() {
 }
 
 #[test]
-fn resurrected_verified_record_keeps_warm_start_to_one_read() {
+fn resurrected_verified_record_keeps_warm_start_to_one_read_without_cleanup() {
     let dir = tempdir().unwrap();
     let pending = dir.path().join(MIGRATION_FILE);
-    let mut keychain = FakeKeychain {
-        denied_delete: Some(LEGACY_ITEMS[0]),
-        ..FakeKeychain::with_legacy_items()
-    };
+    let mut keychain = FakeKeychain::with_legacy_items();
     keychain.load_startup(dir.path()).unwrap();
     let record = fs::read(&pending).unwrap();
-    keychain.denied_delete = None;
-    keychain.load_startup(dir.path()).unwrap();
-    assert!(!pending.exists());
+    keychain.update_owner(dir.path(), "first-update").unwrap();
+    assert_eq!(keychain.deletes, LEGACY_ITEMS);
 
     let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
     with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
@@ -339,7 +479,7 @@ fn resurrected_verified_record_keeps_warm_start_to_one_read() {
 
     assert!(keychain.load_startup(dir.path()).unwrap().owner == "updated-password");
     assert_eq!(keychain.reads, [STARTUP_ITEM]);
-    assert!(!pending.exists());
+    assert_eq!(keychain.deletes, LEGACY_ITEMS);
 }
 
 #[test]
@@ -359,7 +499,7 @@ fn interrupted_fresh_install_keeps_every_secret_already_written() {
 
         keychain.interrupt_after = None;
         let secrets = keychain.load_startup(dir.path()).unwrap();
-        assert_eq!(keychain.items.len(), 1);
+        assert_eq!(keychain.items.len(), 4);
         assert!(keychain.items.contains_key(STARTUP_ITEM));
         for (username, secret) in LEGACY_ITEMS.into_iter().zip([
             secrets.owner,
@@ -429,6 +569,7 @@ fn unavailable_keychain_does_not_replace_a_missing_encrypted_database_key() {
         .load_startup(dir.path())
         .err()
         .expect("missing key");
-    assert!(matches!(error, DatabaseKeyError::Missing(_)));
+    assert!(matches!(error, DatabaseKeyError::StartupSecrets(_)));
+    assert!(!dir.path().join(OWNER_CREDENTIAL_FILE).exists());
     assert!(!dir.path().join(DATABASE_ENCRYPTION_KEY_FILE).exists());
 }

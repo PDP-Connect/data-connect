@@ -3,13 +3,9 @@
   Copyright The PDP-Connect Contributors
   SPDX-License-Identifier: Apache-2.0
 
-  Standalone recovery-code entry page, loaded via WebviewUrl::App("recovery.html")
-  from src-tauri/src/unified.rs's open_recovery_window. No build step, no
-  framework: this window only exists for the rare "the database encryption
-  key is missing while an encrypted vault exists" startup failure, so it does
-  not warrant wiring into the root src/ Vite app (a separate, much larger,
-  mostly-legacy app whose routes have nothing suited to this). Placed under
-  public/ so Vite copies it verbatim to dist/recovery.html -- WebviewUrl::App
+  Standalone page for vault recovery and startup keychain errors, loaded by
+  open_recovery_window in src-tauri/src/unified.rs. Vite copies it from public/
+  to dist/recovery.html -- WebviewUrl::App
   paths resolve against the frontendDist asset root, not against
   tauri.conf.json's bundle.resources (see the doc comment on
   open_recovery_window in unified.rs for the full investigation).
@@ -88,27 +84,42 @@
     </style>
   </head>
   <body>
-    <h1>Restore vault access</h1>
-    <p>
-      DataConnect could not find the key to your encrypted Personal Server vault. If you have a recovery code
-      saved from Settings, paste it below to restore access.
-    </p>
-    <textarea
-      id="code-input"
-      aria-label="Recovery code"
-      placeholder="XXXX-XXXX-XXXX-XXXX-…"
-      autocapitalize="off"
-      autocomplete="off"
-      spellcheck="false"
-    ></textarea>
-    <div>
-      <button id="submit-button" type="button">Restore access</button>
+    <div id="vault-recovery">
+      <h1>Restore vault access</h1>
+      <p>
+        DataConnect could not find the key to your encrypted Personal Server vault. If you have a recovery code
+        saved from Settings, paste it below to restore access.
+      </p>
+      <textarea
+        id="code-input"
+        aria-label="Recovery code"
+        placeholder="XXXX-XXXX-XXXX-XXXX-…"
+        autocapitalize="off"
+        autocomplete="off"
+        spellcheck="false"
+      ></textarea>
+      <div>
+        <button id="submit-button" type="button">Restore access</button>
+      </div>
+    </div>
+    <div id="startup-recovery" hidden>
+      <h1>DataConnect could not start</h1>
+      <p>
+        DataConnect could not load the password and keys it needs to start. Make sure your system keychain
+        is available and unlocked, then reopen DataConnect. If the problem continues, show the log
+        and contact support for help restoring access from a backup.
+      </p>
+      <button id="show-log" type="button">Show the log</button>
     </div>
     <div id="error" role="alert"></div>
     <script>
       const input = document.getElementById("code-input");
       const button = document.getElementById("submit-button");
       const errorBox = document.getElementById("error");
+      const invoke = window.__TAURI__?.core?.invoke;
+      const startupRecovery = new URLSearchParams(window.location.search).has("startup-secrets");
+      document.getElementById("vault-recovery").hidden = startupRecovery;
+      document.getElementById("startup-recovery").hidden = !startupRecovery;
 
       function showError(message) {
         errorBox.textContent = message;
@@ -127,7 +138,6 @@
           showError("Enter your recovery code.");
           return;
         }
-        const invoke = window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke;
         if (typeof invoke !== "function") {
           showError("This window cannot reach DataConnect. Restart the app and try again.");
           return;
@@ -152,6 +162,14 @@
       input.addEventListener("keydown", event => {
         if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
           void submit();
+        }
+      });
+      document.getElementById("show-log").addEventListener("click", async () => {
+        clearError();
+        try {
+          await invoke("show_startup_recovery_log");
+        } catch {
+          showError("DataConnect could not open the log.");
         }
       });
     </script>
