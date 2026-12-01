@@ -86,7 +86,7 @@ export const packagesCopy = {
   availableFor: (count: number) => `Updates available for ${count} ${count === 1 ? "service" : "services"}`,
   catalogUnavailable: "DataConnect couldn't reach the update catalog.",
   catalogBusy: "DataConnect is already checking for updates.",
-  empty: "No data source updates available.",
+  empty: "Every data source is up to date.",
   heading: "Data source updates",
   readFailed: "Couldn't check for data source updates.",
   retryUpdate: "Retry update",
