@@ -5715,7 +5715,9 @@ async function persistSemanticSnapshot(snapshot: SearchSemanticSnapshot): Promis
 async function loadSemanticSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchSemanticSnapshot | null> {
   const row = await getSemanticSearchStore().loadSnapshotRow(snapshotId);
   const snapshot = materializeSemanticSnapshot(row);
-  if (snapshot && snapshotQueryMatches(snapshot.query, authority, query)) snapshot.query = query;
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
   return snapshot;
 }
 

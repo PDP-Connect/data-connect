@@ -3447,7 +3447,9 @@ async function persistSnapshot(snapshot: SearchLexicalSnapshot): Promise<void> {
 async function loadSnapshot(snapshotId: string, query: string, authority: string): Promise<SearchLexicalSnapshot | null> {
   const row = await getSearchIndexStore().loadSnapshotRow(snapshotId);
   const snapshot = materializeSnapshot(row);
-  if (snapshot && snapshotQueryMatches(snapshot.query, authority, query)) snapshot.query = query;
+  // A snapshot is only ever returned to the authority and query that created it.
+  if (!snapshot || !snapshotQueryMatches(snapshot.query, authority, query)) return null;
+  snapshot.query = query;
   return snapshot;
 }
 
