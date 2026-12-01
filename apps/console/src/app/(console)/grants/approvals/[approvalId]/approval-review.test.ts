@@ -235,6 +235,17 @@ test("when who is asking cannot be read, the review page says so instead of gues
   assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
 });
 
+test("the review page does not label the app website as a return destination", () => {
+  const original = artifact();
+  const detail = consent({
+    approval_review: artifact({
+      client: { ...original.client, client_display: { name: "Concert Finder", uri: "https://website.example.test" } },
+    }),
+  });
+  const visible = visibleMarkup(render(detail));
+  assert.equal(visible.includes("Sends you back to website.example.test"), false);
+});
+
 test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
   const dynamic = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),

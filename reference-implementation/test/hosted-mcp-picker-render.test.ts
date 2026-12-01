@@ -178,7 +178,10 @@ async function renderPicker(
   caps: ConsentPickerCapabilities = makeCaps(),
   opts: Parameters<typeof renderHostedMcpSourceSelection>[6] = {}
 ): Promise<string> {
-  return renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", caps, ui, opts);
+  return renderHostedMcpSourceSelection("owner_local", AUTHORIZE_QUERY, "csrf-token", "PDPP", caps, ui, {
+    registeredRedirectUris: [AUTHORIZE_QUERY.redirect_uri],
+    ...opts,
+  });
 }
 
 // A CIMD client whose self-described `client_display.name` ("ChatGPT")
@@ -821,6 +824,19 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
     false,
     "the unconditional badge is replaced by a fact line — a badge that cannot vary carries no information"
   );
+});
+
+test("the picker omits an unregistered callback from the rendered page", async () => {
+  const html = await renderHostedMcpSourceSelection(
+    "owner_local",
+    { ...AUTHORIZE_QUERY, redirect_uri: "https://other.example.test/callback" },
+    "csrf-token",
+    "PDPP",
+    makeCaps(),
+    ui,
+    { client: PREREGISTERED_CLIENT, registeredRedirectUris: [AUTHORIZE_QUERY.redirect_uri] }
+  );
+  assert.equal(html.includes("other.example.test"), false);
 });
 
 test("H1 falls back to the registered name for a client with no distinct origin identity", async () => {

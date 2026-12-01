@@ -10,7 +10,6 @@ import {
   approvalHeadline,
   approvalLabels,
   approvalRetention,
-  approvalReturnTo,
   approvalSelectionLimits,
   humanizeFieldLabel,
   unverifiedAppWarning,
@@ -356,7 +355,6 @@ export function ApprovalReview({
     : [];
   const singleDisplay = detail.kind === "consent" && !isBatch ? detail.consent_display : undefined;
   const sourceNames = sources.map(({ source }) => singleDisplay?.sourceName || appSourceName(source) || "this data source");
-  const site = safeHref(artifact?.client.client_display?.uri);
   // What the request itself carries, in the words the app's own page uses after approval
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
@@ -368,7 +366,6 @@ export function ApprovalReview({
   const askingLine = checkedClient
     ? pendingClientLine(checkedClient)
     : [
-        approvalReturnTo(client?.return_host ?? (site ? new URL(site).host : null)),
         verified === false ? "Not verified." : "",
         clientUnreadable ? "Could not check who is asking." : "",
       ]

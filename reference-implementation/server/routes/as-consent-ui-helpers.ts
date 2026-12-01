@@ -369,6 +369,11 @@ function redirectUriMatchesRegisteredUri(registeredUri: string, requestedUri: st
   return registeredUri === requestedUri || loopbackRedirectMatchesExceptPort(registeredUri, requestedUri);
 }
 
+function isRegisteredRedirectUri(redirectUris: readonly string[] | undefined, redirectUri: string): boolean {
+  return Array.isArray(redirectUris) &&
+    redirectUris.some((registeredUri) => redirectUriMatchesRegisteredUri(registeredUri, redirectUri));
+}
+
 /**
  * Asserts that `redirectUri` is registered in `client.metadata.redirect_uris`.
  * Throws `invalid_request` if not.
@@ -377,11 +382,7 @@ export function requireRegisteredRedirectUri(
   client: ClientWithRedirectUris | null | undefined,
   redirectUri: string
 ): void {
-  const redirectUris =
-    client?.metadata !== null && client?.metadata !== undefined && Array.isArray(client.metadata.redirect_uris)
-      ? (client.metadata.redirect_uris as string[])
-      : [];
-  if (!redirectUris.some((registeredUri) => redirectUriMatchesRegisteredUri(registeredUri, redirectUri))) {
+  if (!isRegisteredRedirectUri(client?.metadata?.redirect_uris, redirectUri)) {
     const err: OAuthError = new Error("redirect_uri does not match a registered redirect URI");
     err.code = "invalid_request";
     throw err;
@@ -3461,6 +3462,7 @@ export async function renderHostedMcpSourceSelection(
   opts: {
     validationError?: string | null;
     client?: PendingGrantRequest["client"] | null;
+    registeredRedirectUris?: readonly string[];
     /**
      * Absolute URL of the console's connections page, if the route can resolve
      * one. The empty picker uses it to give an owner with nothing connected
@@ -3498,6 +3500,11 @@ export async function renderHostedMcpSourceSelection(
   // fresh before minting — see `resolveHostedMcpPickerSnapshotDigest`.
   const reviewSnapshotDigest = computeHostedMcpPickerSnapshotDigest(rows, clientDisplay);
 
+  const requestedRedirectUri = typeof query?.redirect_uri === "string" ? query.redirect_uri.trim() : "";
+  const redirectUri =
+    requestedRedirectUri && isRegisteredRedirectUri(opts.registeredRedirectUris, requestedRedirectUri)
+      ? requestedRedirectUri
+      : null;
   const hidden = [
     "client_id",
     "redirect_uri",
@@ -3508,7 +3515,7 @@ export async function renderHostedMcpSourceSelection(
     "code_challenge_method",
   ]
     .map((name) => {
-      const value = query?.[name];
+      const value = name === "redirect_uri" ? redirectUri : query?.[name];
       if (typeof value !== "string") {
         return "";
       }
@@ -4287,7 +4294,12 @@ export async function renderHostedMcpSourceSelection(
   return ui.renderHostedDocument({
     body: [
       clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
-      renderSingleConsentIdentity(clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null }, ui, "", approvalReturnTo(hostLabelFromClientId(typeof query?.redirect_uri === "string" ? query.redirect_uri : null))),
+      renderSingleConsentIdentity(
+        clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
+        ui,
+        "",
+        approvalReturnTo(hostLabelFromClientId(redirectUri))
+      ),
       ui.renderSurface({
         children: `
             ${pickerBehaviorStyles}
