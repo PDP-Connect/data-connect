@@ -122,8 +122,8 @@ function syncAction(source: RefConnectorSummary): SourceStatusAction | null {
   return canStartSync(source) ? action("sync_now", "Sync now", false) : null;
 }
 
-function retryAfterFailure(source: RefConnectorSummary): SourceStatusAction | null {
-  return canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, true) : null;
+function retryAfterFailure(source: RefConnectorSummary, filled = true): SourceStatusAction | null {
+  return canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, filled) : null;
 }
 
 export function sourceNeverConnected(source: RefConnectorSummary): boolean {
@@ -368,14 +368,15 @@ function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boole
   return backoff?.backoff_applied === true && backoff.recommended_health_state === "cooling_off";
 }
 
-function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false): MatchedStatus {
+function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false, cause?: string): MatchedStatus {
   if (olderItems) {
     const words = "Up to date. A few older items are still being copied.";
     return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
   }
   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
-  const words = when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
-  return { row: 12, words, tone: "plain", action: null, sentence: { text: backoffSentence(source, options, name), slot: null }, problem: true };
+  const sentence = backoffSentence(source, options, name, cause);
+  const words = cause ? sentence : when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
+  return { row: 12, words, tone: "plain", action: null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptions, name: string, any = false): MatchedStatus | null {
@@ -399,7 +400,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   const label = savedKey ? "Enter the key again" : cause.action;
   if (!cause.needsPerson && automaticRetry(source)) {
-    return retryingStatus(source, options, name);
+    return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
   return { needsOwner: cause.needsPerson || (failed && canStartSync(source)) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, true) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
@@ -431,7 +432,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name);
   }
-  return { row: 16, words, tone: "plain", action: retryAfterFailure(source), sentence: { text: words, slot: null }, problem: true };
+  return { needsOwner: known?.slowDown && canStartSync(source) ? true : undefined, row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
 }
 
 function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
@@ -606,9 +607,10 @@ export function sourceStatusWords(source: RefConnectorSummary, options: SourceSt
   return status;
 }
 export function isUpToDateRow(row: SourceStatusRow): boolean { return row === 19; }
-function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string): string {
+function backoffSentence(source: RefConnectorSummary, options: SourceStatusOptions, name: string, cause?: string): string {
   const backoff = source.schedule?.scheduler_backoff;
   const coming = backoff?.next_run_at && Date.parse(backoff.next_run_at) > options.now.getTime()+45_000 ? ` ${formatRelative(new Date(backoff.next_run_at), options.now.getTime())}` : "";
+  if (cause) return `${cause} DataConnect will try again on its own${coming}.`;
   return backoff?.reason_class === "source_pressure" || backoff?.consecutive_failures === 0 ? `${name} asked DataConnect to slow down. It will try again on its own${coming}.` : `The last sync did not finish. DataConnect will try again on its own${coming}.`;
 }
 export interface SourceStateSentenceOptions extends SourceStatusOptions {

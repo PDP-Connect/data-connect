@@ -557,6 +557,20 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
 });
 
+test("a scheduled retry keeps the cause of an unavailable service", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const base = fixture(12);
+  const value = source({
+    ...base,
+    connector_display_name: "Steam",
+    last_run: failedRun({ code: "upstream_unavailable", message: "Steam answered 503", retryable: true }),
+    schedule: { ...base.schedule!, scheduler_backoff: { ...base.schedule!.scheduler_backoff!, next_run_at: next } },
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.match(answer.words, /Steam was not available/);
+  assert.equal(answer.sentence.text, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+});
+
 test("a stale schedule cannot promise a retry after the schedule read failed", () => {
   const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
   const value = source({
@@ -714,6 +728,7 @@ test("a slow-down without a confirmed retry still gives the person a next step",
   const result = sourceStatusWords(slow, { now: NOW });
   assert.match(result.words, /^Not copied: friends\. Steam asked DataConnect to slow down\./);
   assert.equal(result.action?.label, "Try again");
+  assert.equal(result.action?.filled, false);
   assert.equal(result.needsYou, true);
   assert.ok(!sourceStateSentence(slow, { now: NOW, name: "Steam" }).text.includes("will try again"));
 });
