@@ -13,7 +13,6 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { confirmConfigAction, proposeConfigAction } from "./config-actions.ts";
 import { summarizeSettingList } from "./setting-value-summary.ts";
-import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import {
   buildCurrentSettings,
   buildDraft,
@@ -211,9 +210,9 @@ function ConfigEditor({
 
       {failure ? (
         <div className="pdpp-body py-2.5" role="alert">
-          <span className="font-medium text-destructive">{ACTION_ERROR_COPY}</span>
+          <span className="font-medium text-destructive">Couldn’t save these settings. Try again.</span>
           <details className="mt-1 text-muted-foreground">
-            <summary className="cursor-pointer">What went wrong</summary>
+            <summary className="cursor-pointer">Technical details</summary>
             <code className="mt-1 block break-words font-mono text-xs">{failure}</code>
           </details>
         </div>
@@ -221,13 +220,13 @@ function ConfigEditor({
 
       {stale ? (
         <div className="pdpp-body flex flex-col gap-2 border-y border-border py-2.5" role="alert">
-          <span className="font-medium text-destructive">{ACTION_ERROR_COPY}</span>
+          <span className="font-medium text-destructive">These settings have changed. Review your edits before saving.</span>
           <details className="text-muted-foreground">
-            <summary className="cursor-pointer">What went wrong</summary>
+            <summary className="cursor-pointer">Technical details</summary>
             <code className="mt-1 block break-words font-mono text-xs">{stale.message}</code>
           </details>
           <span className="text-muted-foreground">
-            Your edits are still here. Review them against the latest settings before saving.
+            Your edits are still here.
           </span>
           <div>
             <Button tone="outlined" onClick={reviewAgainstLatest} type="button">

@@ -328,7 +328,7 @@ function StreamHealthUnavailable({
         }>
       <div className="border-border/70 border-y py-4">
         <p className="pdpp-caption text-foreground">
-          What arrived is not available for {sourceLabel}.
+          Couldn’t check what arrived for {humanizeFieldLabel(streamName)}.
         </p>
         <p className="pdpp-caption mt-2 text-muted-foreground">
           Open{" "}
@@ -337,13 +337,6 @@ function StreamHealthUnavailable({
           </Link>{" "}
           to see what it has now.
         </p>
-        <details className="mt-3 border-border/70 border-t pt-3">
-          <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
-          <p className="pdpp-caption pt-3 text-muted-foreground">
-            The data source's current manifest no longer lists {streamName}. It may have been renamed or retired, or
-            this address may be out of date.
-          </p>
-        </details>
       </div>
       </CheckPage>
     </RecordroomShellWithPalette>

@@ -17,5 +17,19 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
     try { const page=await load(last.next); setPages(previous=>[...previous,{...page,key:last.next as string}]); }
     catch { setError(true); } finally { setBusy(false); }
   }
-  return <><div>{initial.content}</div>{pages.map(page=><div key={page.key}>{page.content}</div>)}{error ? <p>This could not be loaded. Try again.</p> : null}{last?.next && load ? <Button tone="outlined" disabled={busy} onClick={append} type="button">{busy ? "Loading…" : label}</Button> : !last?.next && last?.firstDay ? <p className="rr-g-second">{historyStartLabel(last.firstDay)}</p> : null}</>;
+  const actionLabel = error ? "Try again" : label;
+  const historyStart = !last.next && last.firstDay ? historyStartLabel(last.firstDay) : null;
+  return (
+    <>
+      <div>{initial.content}</div>
+      {pages.map(page => <div key={page.key}>{page.content}</div>)}
+      {error ? <p role="alert">Couldn’t load more history.</p> : null}
+      {last?.next && load ? (
+        <Button tone="outlined" disabled={busy} onClick={append} type="button">
+          {busy ? "Loading…" : actionLabel}
+        </Button>
+      ) : null}
+      {historyStart ? <p className="rr-g-second">{historyStart}</p> : null}
+    </>
+  );
 }

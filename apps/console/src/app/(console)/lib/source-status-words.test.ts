@@ -149,7 +149,7 @@ test("row 4 keeps records visible and offers no install for an unpublished conne
   assert.equal(result.action, null);
 });
 
-test("row 4 words a source whose collector is not installed", () => assertRow(4, "The Example source connection in DataConnect is no longer installed. It must be installed again before Example source can sync.", "attention", { kind: "install", label: "Install again", filled: true }));
+test("row 4 words a source whose collector is not installed", () => assertRow(4, "Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
 test("row 5 uses the server action or starts a sync when no server action exists", () => {
   const status = sourceStatusWords(fixture(5), { now: NOW });
   // DIRECTION.md, one status table row 5: the needs-you status has one next action.

@@ -155,13 +155,12 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   return { row: 17, words: when ? `A refresh is due · last synced ${when}` : "A refresh is due", tone: "plain", action: syncAction(source), sentence: { text: `A refresh is due.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
 }
 
-/**
- * The one sentence for a connector that must be installed again. The status payload says only that
- * the connector is not installed (`connector_implementation.state`), not why, so the first sentence
- * says just that and does not invent a cause.
- */
-export function connectorNotInstalledWords(name: string): string {
-  return `The ${name} connection in DataConnect is no longer installed. It must be installed again before ${name} can sync.`;
+export const REINSTALL_SOURCE = "Reinstall";
+
+export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
+  return installedFilesInvalid
+    ? `DataConnect couldn't verify the installed files for ${name}.`
+    : `${name} needs to be installed again before it can sync.`;
 }
 
 function lifecycleRow(
@@ -180,13 +179,13 @@ function lifecycleRow(
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: "Disconnected. Your records stay.", slot: null }, problem: false };
   if (isConnectorNotInstalled(source)) {
     const state = source.connector_implementation?.state;
-    let text = connectorNotInstalledWords(name);
+    let text = connectorReinstallWords(name);
     if (state === "not_published") {
       text = `${name} can't sync in this version of DataConnect yet. Your records are kept.`;
     } else if (state === "catalog_unavailable") {
       text = `${name} can't sync while DataConnect can't check the connector catalog. Your records are kept.`;
     }
-    const installAction = state === "not_installed" ? action("install", "Install again", true) : null;
+    const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
     return { row: 4, words: text, tone: "attention", action: installAction, sentence: { text, slot: null }, problem: true };
   }
 
