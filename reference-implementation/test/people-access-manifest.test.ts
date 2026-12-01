@@ -131,7 +131,7 @@ const SETTLED_BUDGET = {
 	claimed_not_tested: 47,
 	green_guard: 1,
 	not_applicable: 108,
-	refused: 102,
+	refused: 104,
 };
 
 /**
@@ -139,7 +139,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 31, "pending:S2": 126, "pending:S3": 60 };
+const READ_AUTHORITY_BUDGET = { function: 33, "pending:S2": 126, "pending:S3": 60 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -482,6 +482,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/connectors/:connectorId",
 		"AS GET /_ref/connectors/:connectorId/schedule",
 		"AS GET /_ref/fleet-health",
+		"AS GET /owner/people",
 		"AS GET /owner/people/first-invite",
 		"AS GET /owner/people/invites",
 		"AS PATCH /_ref/connections/:connectorInstanceId",
@@ -497,6 +498,7 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/connectors/:connectorId/run",
 		"AS POST /_ref/connectors/:connectorId/schedule/pause",
 		"AS POST /_ref/connectors/:connectorId/schedule/resume",
+		"AS POST /owner/people/:personId/role",
 		"AS POST /owner/people/first-invite",
 		"AS POST /owner/people/invites",
 		"AS POST /owner/people/invites/:inviteId/cancel",

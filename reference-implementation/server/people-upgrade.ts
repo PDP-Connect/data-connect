@@ -13,7 +13,7 @@
  * "inviting allowed".
  *
  * The whole run is one transaction that excludes every other writer of the
- * tables it reads (`withFirstInviteFence`): the name, the check and the
+ * tables it reads (`withPeopleWriteFence`): the name, the check and the
  * "inviting allowed" mark commit together or not at all. An interrupted run
  * leaves nothing behind and is safe to run again.
  */
@@ -281,7 +281,7 @@ export async function runFirstInviteCheck(
 	options: FirstInviteOptions = {},
 ): Promise<FirstInviteOutcome> {
 	const checkpoint = options.checkpoint ?? (() => undefined);
-	return await people.withFirstInviteFence(OWNERSHIP_TABLES, async (tx) => {
+	return await people.withPeopleWriteFence(OWNERSHIP_TABLES, async (tx) => {
 		const marked = (
 			await tx.query<{ inviting_allowed_at: number | string | null }>(
 				"SELECT inviting_allowed_at FROM people_install_state WHERE singleton = 1",

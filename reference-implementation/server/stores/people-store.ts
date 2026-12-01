@@ -245,11 +245,10 @@ export interface PeopleStore {
 	recoverPassword: (input: RecoverPasswordInput) => Promise<boolean>;
 	/**
 	 * Runs `body` in one transaction that excludes every other writer of the
-	 * tables the first-invite check reads (PostgreSQL: table locks; SQLite: the
-	 * database write lock). What the check reads and what it records cannot be
-	 * changed in between.
+	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
+	 * write lock). Its reads and writes cannot be changed in between.
 	 */
-	withFirstInviteFence: <T>(
+	withPeopleWriteFence: <T>(
 		lockTables: readonly string[],
 		body: (tx: FenceTransaction) => Promise<T>,
 	) => Promise<T>;
@@ -277,6 +276,42 @@ const INVITE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 const ACTIVE_ADMIN = "is_admin = 1 AND removed_at IS NULL";
 const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
+
+type RoleChangeResult = "changed" | "forbidden" | "last_admin" | "not_found";
+
+export async function setPersonAdmin(
+	adminSubject: string,
+	personId: string,
+	isAdmin: boolean,
+): Promise<RoleChangeResult> {
+	// Serialize every write that can reduce the number of active admins. A
+	// conditional UPDATE alone on PostgreSQL can see a different admin's
+	// uncommitted demotion and allow both demotions to succeed.
+	return await createPeopleStore().withPeopleWriteFence(["people"], async (tx) => {
+		const [actor] = await tx.query(
+			`SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN}`,
+			[adminSubject],
+		);
+		if (!actor) return "forbidden";
+		const [target] = await tx.query<{ is_admin: number }>(
+			"SELECT is_admin FROM people WHERE person_id = ? AND removed_at IS NULL",
+			[personId],
+		);
+		if (!target) return "not_found";
+		if (!isAdmin && Number(target.is_admin) === 1) {
+			const [other] = await tx.query(
+				`SELECT 1 FROM people WHERE person_id <> ? AND ${ACTIVE_ADMIN} LIMIT 1`,
+				[personId],
+			);
+			if (!other) return "last_admin";
+		}
+		await tx.exec("UPDATE people SET is_admin = ? WHERE person_id = ?", [
+			isAdmin ? 1 : 0,
+			personId,
+		]);
+		return "changed";
+	});
+}
 
 interface InviteRow {
 	invite_id: string;
@@ -627,7 +662,7 @@ export function createPeopleStore(): PeopleStore {
 				})
 				.immediate();
 		},
-		async withFirstInviteFence(lockTables, body) {
+		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {
 				return await withPostgresTransaction(async (client) => {
 					await client.query(

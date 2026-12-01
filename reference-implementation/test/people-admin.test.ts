@@ -1,0 +1,105 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { applyRetainedSizeBlobDelta } from "../server/retained-size-read-model.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
+import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+
+let world: PeopleWorld;
+const people = createPeopleStore();
+const path = "/owner/people";
+
+before(async () => { world = await startPeopleWorld(); });
+after(async () => { await world?.close(); });
+
+function request(route: string, cookie?: string, body?: object, accept = "application/json") {
+  return fetch(new URL(route, world.asUrl), {
+    redirect: "manual",
+    ...(body ? { body: JSON.stringify(body), method: "POST" } : {}),
+    headers: {
+      Accept: accept,
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  });
+}
+
+test("only an admin's session sees People and its per-person stored bytes", async () => {
+  const { A, B } = world.people;
+  assert.equal((await request(path)).status, 401);
+  assert.equal((await request(path, B.sessionCookie)).status, 403);
+  const bearer = await fetch(new URL(path, world.asUrl), {
+    headers: { Authorization: `Bearer ${A.ownerToken}` },
+  });
+  assert.equal(bearer.status, 401);
+  const response = await request(path, A.sessionCookie);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  const raw = await response.text();
+  const { people: entries } = JSON.parse(raw);
+  for (const person of [A, B]) {
+    const stored = await people.findBySubject(person.subject);
+    const entry = entries.find((candidate: { id: string }) => candidate.id === stored?.personId);
+    assert.ok(entry, person.id);
+    assert.deepEqual(entry, {
+      id: stored?.personId,
+      name: stored?.name,
+      signInName: stored?.signInName,
+      signInMethod: "Password",
+      lastSignedInAt: stored?.lastSignedInAt,
+      isAdmin: person.admin,
+      removedAt: null,
+      storageBytes: entry.storageBytes,
+    });
+    assert.ok(entry.storageBytes > 0, person.id);
+    for (const marker of [person.connectionId, person.recordKey, person.ownerToken, person.app.grantId, person.pushEndpoint]) {
+      assert.ok(!raw.includes(marker), "People exposes totals only");
+    }
+  }
+  const aId = (await people.findBySubject(A.subject))?.personId;
+  const bId = (await people.findBySubject(B.subject))?.personId;
+  const amount = (items: { id: string; storageBytes: number }[], id: string | undefined) =>
+    items.find((entry) => entry.id === id)?.storageBytes;
+  const aBytes = amount(entries, aId);
+  const bBytes = amount(entries, bId);
+  assert.ok(aBytes && bBytes);
+  await applyRetainedSizeBlobDelta({
+    blobBytesDelta: 731,
+    connectorId: B.connectorId,
+    connectorInstanceId: B.connectionId,
+    stream: "attachments",
+  });
+  const { people: updated } = (await (await request(path, A.sessionCookie)).json()) as {
+    people: { id: string; storageBytes: number }[];
+  };
+  assert.equal(amount(updated, aId), aBytes);
+  assert.equal(amount(updated, bId), bBytes + 731);
+
+  const html = await request(path, A.sessionCookie, undefined, "text/html");
+  assert.equal(html.status, 200);
+  assert.match(await html.text(), /Make admin/u);
+});
+
+test("a person cannot promote themself and simultaneous demotions leave one active admin", async () => {
+  const { A, B } = world.people;
+  const a = await people.findBySubject(A.subject);
+  const b = await people.findBySubject(B.subject);
+  assert.ok(a && b);
+  const role = (id: string) => `${path}/${id}/role`;
+  assert.equal((await request(role(b.personId), B.sessionCookie, { role: "admin" })).status, 403);
+  assert.equal((await request(role(a.personId), A.sessionCookie, { role: "person" })).status, 409);
+  assert.equal((await request(role(b.personId), A.sessionCookie, { role: "admin" })).status, 204);
+  const responses = await Promise.all([
+    request(role(b.personId), A.sessionCookie, { role: "person" }),
+    request(role(a.personId), B.sessionCookie, { role: "person" }),
+  ]);
+  assert.deepEqual(responses.map(({ status }) => status).sort(), [204, 403]);
+  const [afterA, afterB] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.notEqual(afterA?.isAdmin, afterB?.isAdmin);
+  const winner = afterA?.isAdmin ? A : B;
+  const loser = winner === A ? B : A;
+  assert.equal((await request(path, winner.sessionCookie)).status, 200);
+  assert.equal((await request(path, loser.sessionCookie)).status, 403);
+});

@@ -176,7 +176,7 @@ test("a leftover token owned by nobody the install knows keeps inviting off, and
 		clientId: "pdpp_cli",
 	});
 	assert.ok(stray);
-	const found = await createPeopleStore().withFirstInviteFence(
+	const found = await createPeopleStore().withPeopleWriteFence(
 		OWNERSHIP_TABLES,
 		(tx) => checkOwnership(tx, "owner_local"),
 	);

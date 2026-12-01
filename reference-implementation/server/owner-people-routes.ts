@@ -35,6 +35,7 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
+import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import {
 	cancelPeopleInvite,
@@ -44,6 +45,7 @@ import {
 	type PersonRecord,
 	previewPeopleInvite,
 	redeemPeopleInvite,
+	setPersonAdmin,
 	SIGN_IN_NAME_PATTERN,
 } from "./stores/people-store.ts";
 
@@ -135,12 +137,13 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		title: string,
 		lede: string,
 		bodyHtml: string,
+		eyebrow = "Sign-in",
 	): void {
 		res.setHeader("Content-Type", "text/html; charset=utf-8");
 		res.status(status).send(
 			renderHostedDocument({
 				body: [
-					renderPageIntro({ eyebrow: "Sign-in", lede, title }),
+					renderPageIntro({ eyebrow, lede, title }),
 					bodyHtml,
 				].join("\n"),
 				providerName: deps.providerName,
@@ -332,6 +335,87 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		return req.readAuthority.reader.subjectId;
 	}
 
+	get("/owner/people", requireAdmin, async (req, res) => {
+		const [people, totals, invites] = await Promise.all([
+			deps.people.list(),
+			listPeopleRetainedBytes(),
+			listPeopleInvites(),
+		]);
+		const entries = people.map((person) => ({
+			id: person.personId,
+			name: person.name,
+			signInName: person.signInName,
+			signInMethod: "Password",
+			lastSignedInAt: person.lastSignedInAt,
+			isAdmin: person.isAdmin,
+			removedAt: person.removedAt,
+			storageBytes: totals.has(person.subjectId) ? totals.get(person.subjectId) : 0,
+		}));
+		res.setHeader("Cache-Control", "no-store");
+		if (!wantsHtml(req)) {
+			res.status(200).json({ people: entries, invites });
+			return;
+		}
+		const actor = people.find((person) => person.subjectId === adminSubject(req));
+		const csrf = escapeHtml(deps.ensureCsrfToken(req, res));
+		const dates = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+		const numbers = new Intl.NumberFormat("en");
+		const rows = entries.map((person) => {
+			const role = person.isAdmin ? "person" : "admin";
+			const action = person.isAdmin ? "Remove admin" : "Make admin";
+			const roleForm = person.id === actor?.personId || person.removedAt !== null ? "" :
+				`<form method="POST" action="/owner/people/${encodeURIComponent(person.id)}/role">
+					<input type="hidden" name="csrf_token" value="${csrf}" />
+					<button type="submit" name="role" value="${role}" class="hosted-ui-button">${action}</button>
+				</form>`;
+			return `<section class="hosted-ui-surface">
+				<h2>${escapeHtml(person.name)}${person.isAdmin ? " · Admin" : ""}</h2>
+				<dl>
+					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
+					<dt>Sign-in method</dt><dd>${person.signInMethod}</dd>
+					<dt>Last signed in</dt><dd>${person.lastSignedInAt === null ? "Never" : dates.format(person.lastSignedInAt * 1000)}</dd>
+					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
+				</dl>
+				${roleForm}
+			</section>`;
+		});
+		const pending = invites.map((invite) =>
+			`<section class="hosted-ui-surface">
+				<h2>${escapeHtml(invite.name)} · Invited</h2>
+				<p>Expires ${dates.format(invite.expiresAt * 1000)}</p>
+				<form method="POST" action="/owner/people/invites/${encodeURIComponent(invite.id)}/cancel">
+					<input type="hidden" name="csrf_token" value="${csrf}" />
+					<button type="submit" class="hosted-ui-button">Cancel invite</button>
+				</form>
+			</section>`,
+		);
+		page(req, res, 200, "People", entries.length === 1 && invites.length === 0 ? "Just you so far." : "",
+			["<p><a href=\"/settings\">Back to Settings</a></p>", ...rows, ...pending].join("\n"), "Server");
+	});
+
+	post("/owner/people/:personId/role", requireAdmin, async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const role = field(req, "role");
+		if (role !== "admin" && role !== "person") {
+			error(res, 400, "invalid_role", "Choose whether this person can manage the server.");
+			return;
+		}
+		switch (await setPersonAdmin(adminSubject(req), req.params?.personId ?? "", role === "admin")) {
+			case "forbidden":
+				error(res, 403, "not_admin", "Only an admin can change roles.");
+				return;
+			case "not_found":
+				error(res, 404, "person_not_found", "This person could not be found.");
+				return;
+			case "last_admin":
+				error(res, 409, "last_admin", "At least one admin must be able to manage this server.");
+				return;
+			case "changed":
+				if (wantsHtml(req)) res.status(303).setHeader("Location", "/owner/people").end();
+				else res.status(204).end();
+		}
+	});
+
 	get("/owner/people/first-invite", requireAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
 		res
@@ -426,7 +510,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			unavailableInvite(res);
 			return;
 		}
-		res.status(204).end();
+		if (wantsHtml(req)) res.status(303).setHeader("Location", "/owner/people").end();
+		else res.status(204).end();
 	});
 
 	async function mayAcceptInvite(req: R, res: S): Promise<boolean> {

@@ -1774,14 +1774,15 @@ export function createOwnerAuthPlaceholder({
   }
       const current = await requireSignedInSession(req, res, context);
       if (!current) return;
-      const [sessions, bearers] = await Promise.all([
+      const [sessions, bearers, person] = await Promise.all([
         context.session.listSessions(req, current.sub),
         context.session.listOwnerBearers(current.sub),
+        people.findBySubject(current.sub),
       ]);
       res
         .setHeader("Content-Type", "application/json")
         .status(200)
-        .json({ object: "owner_sessions", sessions, bearers });
+        .json({ object: "owner_sessions", sessions, bearers, isAdmin: person?.isAdmin === true });
     });
 
     app.post("/owner/sessions/revoke-others", async (req, res) => {

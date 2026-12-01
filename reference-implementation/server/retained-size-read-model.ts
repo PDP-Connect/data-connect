@@ -16,6 +16,8 @@ import type { PoolClient } from "pg";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
 
+import { sqlAll } from "./stores/people-store.ts";
+
 type SqlValue = string | number | boolean | bigint | null | undefined;
 type RetainedSizeScope = "connection" | "stream" | "record" | "blob";
 type RetainedSizeMeasure =
@@ -629,6 +631,26 @@ function parseMetadata(value: string | Record<string, unknown> | null | undefine
     return value as unknown as Metadata;
   }
   return parseJson<Metadata | null>(String(value), null);
+}
+
+/** Storage totals use the existing retained-size facts, grouped by connection owner. */
+export async function listPeopleRetainedBytes(): Promise<Map<string, number | null>> {
+  const rows = await sqlAll<RetainedSizeRow & { subject_id: string }>(
+    `SELECT c.owner_subject_id AS subject_id,
+            SUM(r.current_record_json_bytes) AS current_record_json_bytes,
+            SUM(r.record_history_json_bytes) AS record_history_json_bytes,
+            SUM(r.blob_bytes) AS blob_bytes,
+            SUM(r.record_rejection_payload_bytes) AS record_rejection_payload_bytes,
+            MAX(COALESCE(r.dirty, 0)) AS dirty
+       FROM connector_instances c
+       JOIN retained_size_connection r ON r.connector_instance_id = c.connector_instance_id
+       WHERE c.owner_subject_id IS NOT NULL
+       GROUP BY c.owner_subject_id`
+  );
+  return new Map(rows.map((row) => [
+    row.subject_id,
+    Number(row.dirty) === 0 ? totalBytesFromMeasures(numericMeasures(row)) : null,
+  ]));
 }
 
 export async function listRetainedSizeConnections({ connectorInstanceId }: ConnectionFilter = {}) {

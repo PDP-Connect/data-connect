@@ -610,6 +610,13 @@
 			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
 		},
+		"AS GET /owner/people": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
+		},
 		"AS GET /owner/people/first-invite": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -1265,6 +1272,13 @@
 			"reason": "The test rejects A's password as B's current password, but does not request a password change targeting A and assert refusal.",
 			"result": "claimed_not_tested",
 			"readAuthority": "pending:S2"
+		},
+		"AS POST /owner/people/:personId/role": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
