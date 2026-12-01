@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+import { markUnreachableLaunch } from "../components/server-unreachable-state.ts";
 // What the owner sees for each failure: a status, the plain words, and one
 // button (provider trouble also offers another way). The words live in
 // reachability-errors.ts; this table adds the status and the button.
@@ -33,11 +35,7 @@ export function restartDataConnect(
   launchId: string,
   navigate: (url: string) => void = (url) => window.location.assign(url),
 ): void {
-  try {
-    window.localStorage.setItem("pdpp-server-unreachable-launch-v1", launchId);
-  } catch {
-    // The host restart still works when browser storage is restricted.
-  }
+  markUnreachableLaunch(launchId);
   navigate(new URL(DESKTOP_RESTART_PATH, window.location.origin).toString());
 }
 

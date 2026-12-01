@@ -61,7 +61,9 @@ import {
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
   derivePackageLifecycle,
+  hasLivePackageMember,
   deriveGrantLifecycle,
+  isGrantLive,
   type PackageMemberLifecycleInput,
 } from "./grant-lifecycle.ts";
 import {
@@ -576,6 +578,8 @@ interface GrantIssuanceRow extends DbRow {
   client_id: string;
   consumed: boolean | number;
   expires_at: string | null;
+  /** `grants.expires_at` under the alias the issuance queries select. */
+  grant_expires_at?: string | null;
   grant_id: string;
   grant_json: string;
   scenario_id: string | null;
@@ -600,6 +604,8 @@ interface GrantRevocationRow extends DbRow {
 interface TokenIntrospectionRow extends DbRow {
   client_id: string | null;
   expires_at: string | null;
+  /** `grants.expires_at`; null means no expiry. */
+  grant_expires_at: string | null;
   grant_id: string | null;
   grant_json: string | null;
   grant_status: string | null;
@@ -8535,7 +8541,10 @@ async function resumeApprovedGrant(
       err.code = "not_found";
       throw err;
     }
-    const members = await getGrantPackageStore().listAllMembers(pending.grant_id);
+    const members = liveAuthorizationPackageMembers(
+      await getGrantPackageStore().listActiveMembers(pending.grant_id),
+      Date.now()
+    );
     return {
       grant: buildConsentPackageGrant(pending.grant_id, members),
       package: true,
@@ -8901,7 +8910,7 @@ const postgresGrantPackageStore: GrantPackageStore = {
               t.expires_at AS token_expires_at
        FROM grant_package_members gm
        JOIN grants g ON gm.grant_id = g.grant_id
-       JOIN tokens t ON gm.token_id = t.token_id
+       JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
        WHERE gm.package_id = $1
          AND gm.status = 'active'
        ORDER BY gm.added_at, gm.grant_id`,
@@ -10034,7 +10043,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
 
   const activeMembers: Record<string, unknown>[] = [];
   await forEachSequential(memberRows, async (row) => {
-    if (row.grant_status !== "active" || row.token_revoked) {
+    if (!isGrantLive(row.grant_status, row.grant_expires_at, Date.now()) || row.token_revoked) {
       return;
     }
     if (row.token_expires_at && new Date(row.token_expires_at).getTime() <= Date.now()) {
@@ -11247,7 +11256,10 @@ function requireRefreshGrantRow(
   candidate: GrantIssuanceRow | null | undefined,
   refreshRow: RefreshTokenRow
 ): GrantIssuanceRow {
-  if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
+  if (
+    !refreshAuthorizationRowMatches(candidate, refreshRow) ||
+    !isGrantLive(candidate.status, candidate.grant_expires_at, Date.now())
+  ) {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
   return candidate;
@@ -11317,6 +11329,56 @@ async function issuePostgresRefreshGrantAccessToken(
   return tokenId;
 }
 
+function liveAuthorizationPackageMembers(
+  rows: readonly GrantPackageMemberRow[],
+  nowMs: number
+): readonly GrantPackageMemberRow[] {
+  const boundRows = rows.filter((row) =>
+    typeof row.grant_subject_id === "string" && typeof row.grant_client_id === "string" &&
+    row.token_grant_id === row.grant_id && row.token_subject_id === row.grant_subject_id &&
+    row.token_client_id === row.grant_client_id
+  );
+  return boundRows.filter((row) =>
+    hasLivePackageMember(
+      [
+        {
+          expiresAt: row.grant_expires_at,
+          grantStatus: row.grant_status,
+          memberStatus: row.member_status ?? (typeof row.status === "string" ? row.status : ""),
+          tokenRevoked: row.token_revoked !== false && row.token_revoked !== 0,
+          tokenExpiresAt: row.token_expires_at,
+        },
+      ],
+      nowMs
+    )
+  );
+}
+
+function hasLiveAuthorizationPackageMember(rows: readonly GrantPackageMemberRow[], nowMs: number): boolean {
+  return liveAuthorizationPackageMembers(rows, nowMs).length > 0;
+}
+
+async function readPostgresPackageAuthorizationMembers(
+  client: PostgresTransactionClient,
+  packageId: string
+): Promise<readonly GrantPackageMemberRow[]> {
+  const result = await client.query<GrantPackageMemberRow>(
+    `SELECT gm.grant_id, gm.status AS member_status, gm.source_json::text AS source_json,
+            gm.added_at, g.status AS grant_status, g.expires_at AS grant_expires_at,
+            g.access_mode AS grant_access_mode, g.subject_id AS grant_subject_id, g.client_id AS grant_client_id,
+            t.grant_id AS token_grant_id, t.subject_id AS token_subject_id, t.client_id AS token_client_id,
+            t.revoked AS token_revoked, t.expires_at AS token_expires_at
+       FROM grant_package_members gm
+       JOIN grants g ON g.grant_id = gm.grant_id
+       LEFT JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
+                         AND t.subject_id = g.subject_id AND t.client_id = g.client_id
+      WHERE gm.package_id = $1
+      ORDER BY gm.added_at, gm.grant_id`,
+    [packageId]
+  );
+  return result.rows;
+}
+
 async function issuePostgresRefreshPackageAccessToken(
   client: PostgresTransactionClient,
   row: RefreshTokenRow,
@@ -11333,15 +11395,12 @@ async function issuePostgresRefreshPackageAccessToken(
     [packageId]
   );
   const packageRow = requireRefreshPackageRow(packageResult.rows[0], row);
-  const members = await client.query<{ access_mode: string }>(
-    `SELECT g.access_mode
-       FROM grant_package_members gm
-       JOIN grants g ON g.grant_id = gm.grant_id
-      WHERE gm.package_id = $1`,
-    [packageId]
-  );
-  if (members.rows.length === 0 || members.rows.some((member) => member.access_mode !== "continuous")) {
+  const members = await readPostgresPackageAuthorizationMembers(client, packageId);
+  if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(members, Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   await client.query(
     `INSERT INTO tokens(
@@ -11430,6 +11489,9 @@ function issueSqliteRefreshPackageAccessToken(
   const members = readAllMemberPages(referenceQueries.authGrantPackageMembersListAllByPackage, packageId);
   if (members.length === 0 || members.some((member) => member.grant_access_mode !== "continuous")) {
     throw refreshGrantUnavailable("Refresh token package contains a non-continuous grant");
+  }
+  if (!hasLiveAuthorizationPackageMember(readAllMemberPages(referenceQueries.authGrantPackageMembersListActiveByPackage, packageId), Date.now())) {
+    throw refreshGrantUnavailable("Refresh token package has no live grant");
   }
   exec(referenceQueries.authTokensInsertRefreshMcpPackage, [
     tokenId,
@@ -11775,6 +11837,15 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   }
 }
 
+function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+  const status = typeof grantRow.status === "string" ? grantRow.status : "";
+  const expiresAt =
+    typeof grantRow.grant_expires_at === "string" || grantRow.grant_expires_at === null
+      ? grantRow.grant_expires_at
+      : "";
+  return isGrantLive(status, expiresAt, Date.now());
+}
+
 function consentExchangePackageBindingMatches(row: BoundConsentExchangeRow, packageRow: DbRow): boolean {
   return Boolean(
     requireCurrentPackageEnvelope(packageRow) &&
@@ -11874,14 +11945,14 @@ async function loadPostgresConsentExchangeGrant(
   client: PostgresTransactionClient,
   row: BoundConsentExchangeRow
 ): Promise<
-  | { ok: false; reason: "revoked" | "unknown" }
+  | { ok: false; reason: "expired" | "revoked" | "unknown" }
   | { grant: Record<string, unknown>; grantId?: string; ok: true; packageId?: string }
 > {
   if (row.grant_id) {
     const grantResult = await client.query<DbRow>(
       `SELECT grant_id AS persisted_grant_id, subject_id AS grant_subject_id,
               client_id AS grant_client_id, access_mode AS grant_access_mode,
-              expires_at AS grant_expires_at, grant_json::text AS grant_json,
+              expires_at AS grant_expires_at, status, grant_json::text AS grant_json,
               storage_binding_json::text AS storage_binding_json
        FROM grants
       WHERE grant_id = $1 AND status = 'active'
@@ -11891,6 +11962,9 @@ async function loadPostgresConsentExchangeGrant(
     const grantRow = grantResult.rows[0] || null;
     if (!(grantRow && isNonEmptyString(grantRow.grant_json))) {
       return { ok: false, reason: "revoked" };
+    }
+    if (!consentExchangeGrantIsLive(grantRow)) {
+      return { ok: false, reason: "expired" };
     }
     const parsed = loadConsentExchangeBoundGrant(row, grantRow);
     if (!parsed) {
@@ -11908,18 +11982,16 @@ async function loadPostgresConsentExchangeGrant(
   if (!packageResult.rows[0] || !consentExchangePackageBindingMatches(row, packageResult.rows[0])) {
     return { ok: false, reason: "revoked" };
   }
-  const members = await client.query<GrantPackageMemberRow>(
-    `SELECT gm.grant_id, gm.source_json::text AS source_json
-     FROM grant_package_members gm
-    WHERE gm.package_id = $1
-    ORDER BY gm.added_at, gm.grant_id`,
-    [row.package_id]
-  );
   if (!row.package_id) {
     return { ok: false, reason: "unknown" };
   }
+  const members = await readPostgresPackageAuthorizationMembers(client, row.package_id);
+  const liveMembers = liveAuthorizationPackageMembers(members, Date.now());
+  if (liveMembers.length === 0) {
+    return { ok: false, reason: "revoked" };
+  }
   return {
-    grant: buildConsentPackageGrant(row.package_id, members.rows),
+    grant: buildConsentPackageGrant(row.package_id, liveMembers),
     ok: true,
     packageId: row.package_id,
   };
@@ -12028,6 +12100,9 @@ export async function consumeConsentExchangeCode(
             if (!(grantRow && grantRow.status === "active" && isNonEmptyString(grantRow.grant_json))) {
               return { ok: false as const, reason: "revoked" };
             }
+            if (!consentExchangeGrantIsLive(grantRow)) {
+              return { ok: false as const, reason: "expired" };
+            }
             const parsed = loadConsentExchangeBoundGrant(row, grantRow);
             if (!parsed) {
               return { ok: false as const, reason: "unknown" };
@@ -12046,9 +12121,16 @@ export async function consumeConsentExchangeCode(
             ) {
               return { ok: false as const, reason: "revoked" };
             }
-            const members = sqliteGrantPackageStore.listAllMembers(row.package_id) as readonly GrantPackageMemberRow[];
+            const activeMembers = readAllMemberPages(
+              referenceQueries.authGrantPackageMembersListActiveByPackage,
+              row.package_id
+            );
+            const liveMembers = liveAuthorizationPackageMembers(activeMembers, Date.now());
+            if (liveMembers.length === 0) {
+              return { ok: false as const, reason: "revoked" };
+            }
             packageId = row.package_id;
-            grant = buildConsentPackageGrant(packageId, members);
+            grant = buildConsentPackageGrant(packageId, liveMembers);
           }
           if (!row.redeemed_at) {
             exec(referenceQueries.authConsentExchangeCodesMarkRedeemed, [redeemedAt, codeHash]);
@@ -12686,6 +12768,21 @@ export async function exchangeOwnerDeviceCode({
  */
 type PostgresTransactionClient = Parameters<Parameters<typeof withPostgresTransaction>[0]>[0];
 
+function requireGrantLiveForIssuance(row: GrantIssuanceRow): void {
+  if (isGrantLive(row.status, row.grant_expires_at, Date.now())) {
+    return;
+  }
+  const err: AuthError = new Error(
+    row.status === "revoked"
+      ? "Grant has been revoked"
+      : row.status === "active"
+        ? "Grant has expired"
+        : `Grant is not active: ${row.status}`
+  );
+  err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
+  throw err;
+}
+
 async function insertPostgresGrantToken(
   client: PostgresTransactionClient,
   {
@@ -12714,13 +12811,7 @@ async function insertPostgresGrantToken(
     err.code = "grant_invalid";
     throw err;
   }
-  if (row.status !== "active") {
-    const err: AuthError = new Error(
-      row.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${row.status}`
-    );
-    err.code = row.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(row);
   const persistedGrant = requirePersistedGrantState(row).grant;
   requirePersistedGrantColumnBindings(persistedGrant, row, "grant_invalid", {
     clientId,
@@ -12766,13 +12857,7 @@ function insertSqliteGrantTokenInCurrentTransaction({
     err.code = "grant_invalid";
     throw err;
   }
-  if (grantRow.status !== "active") {
-    const err: AuthError = new Error(
-      grantRow.status === "revoked" ? "Grant has been revoked" : `Grant is not active: ${grantRow.status}`
-    );
-    err.code = grantRow.status === "revoked" ? "grant_revoked" : "grant_invalid";
-    throw err;
-  }
+  requireGrantLiveForIssuance(grantRow);
   const { grant: persistedGrant } = requirePersistedGrantState(grantRow);
   requirePersistedGrantColumnBindings(persistedGrant, grantRow, "grant_invalid", {
     clientId,
@@ -12963,16 +13048,18 @@ function inactiveUnsupportedLegacyGrantToken(row: TokenIntrospectionRow): TokenI
   };
 }
 
-function enrichPackageTokenIntrospection(
+async function enrichPackageTokenIntrospection(
   row: TokenIntrospectionRow,
   result: TokenIntrospectionResult
-): TokenIntrospectionResult {
+): Promise<TokenIntrospectionResult> {
   const packageEnvelope = requireCurrentPackageEnvelope(row);
   if (
     !packageEnvelope ||
     row.package_id !== row.persisted_package_id ||
     row.subject_id !== row.package_subject_id ||
-    row.client_id !== row.package_client_id
+    row.client_id !== row.package_client_id ||
+    !row.package_id ||
+    !hasLiveAuthorizationPackageMember(await getGrantPackageStore().listActiveMembers(row.package_id), Date.now())
   ) {
     return {
       active: false,
@@ -13060,13 +13147,18 @@ export async function introspect(token: unknown): Promise<TokenIntrospectionResu
     };
   }
 
-  // Check grant still active (for client tokens)
-  if (row.token_kind === "client" && row.grant_status !== "active") {
+  // Check grant still live (for client tokens). A grant past its end date is
+  // inactive even though its stored status still says 'active'.
+  const grantLifecycle =
+    row.token_kind === "client"
+      ? deriveGrantLifecycle(row.grant_status ?? "", row.grant_expires_at, Date.now())
+      : "active";
+  if (grantLifecycle !== "active") {
     return {
       active: false,
       client_id: row.client_id,
       grant_id: row.grant_id,
-      inactive_reason: "grant_revoked",
+      inactive_reason: grantLifecycle === "expired" ? "grant_expired" : "grant_revoked",
       scenario_id: row.scenario_id,
       subject_id: row.subject_id,
       trace_id: row.trace_id,

@@ -10,7 +10,7 @@ export function unreachableTitle(desktop: boolean, state: UnreachableState = "fi
 
 export function unreachableDesktopBody(state: UnreachableState): string {
   return state === "after-restart"
-    ? "Part of the app did not start in the background."
+    ? "Part of DataConnect isn't responding."
     : "Part of the app stopped running in the background. Quit DataConnect and open it again.";
 }
 

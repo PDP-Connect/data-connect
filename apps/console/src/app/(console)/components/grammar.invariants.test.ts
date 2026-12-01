@@ -49,9 +49,10 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/privacy/page.tsx": [0, 0, 0, 1, 0],
   // First-answer brief B: embeds the existing remote-access component; its inherited counts are recorded here.
   // Chat embeds its own thread, record sheet and model settings (not yet drawn from shapes); the counts are what they hold today.
-  "(console)/chat/page.tsx": [94, 51, 0, 5, 0],
+  "(console)/chat/page.tsx": [94, 49, 0, 5, 0],
   "(console)/connect/page.tsx": [115, 81, 0, 0, 24],
-  "(console)/audit/[traceId]/page.tsx": [21, 10, 1, 0, 0],
+  // The page now reaches the shared outage component as well as its own timeline panels.
+  "(console)/audit/[traceId]/page.tsx": [24, 13, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
   "(console)/audit/page.tsx": [8, 5, 0, 0, 1],
   "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 1],

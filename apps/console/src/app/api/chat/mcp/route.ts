@@ -14,6 +14,7 @@ export const POST = whenAskEnabled((request: Request) =>
     getOwnerToken: () => getOwnerToken(),
     hasOwnerSession: () => readDashboardOwnerSession(),
     isAllowedHost: isAllowedConsoleRequestHost,
+    log: (line) => console.info("pdpp_chat_mcp", JSON.stringify(line)),
     rsUrl: getRsInternalUrl(),
   })
 );
