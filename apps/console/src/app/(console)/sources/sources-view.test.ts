@@ -206,7 +206,7 @@ test("sources loading placeholder uses the list skeleton shape", async () => {
   assert.doesNotMatch(loading, /rr-s-loading__panel|passport|master-detail/);
 });
 
-function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false): string {
+function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false): string {
   const router = {
     back() {},
     forward() {},
@@ -222,7 +222,7 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
       { value: router as never },
       createElement(SourcesView, {
         instances,
-        interactive: false,
+        interactive,
         pagingInPlay,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
@@ -459,4 +459,23 @@ test("an unknown scheduled failure shows its quiet Try again action", () => {
   const html = renderSourcesView([instance]);
   assert.match(html, /Try again/);
   assert.doesNotMatch(html, /Needs you · 1/);
+});
+
+function tryAgainButton(html: string): string {
+  const match = html.match(/<button[^>]*>Try again<\/button>/);
+  assert.ok(match, "no Try again button rendered");
+  return match[0];
+}
+
+test("the quiet first-failure retry is outlined and the required third-failure retry is filled; both are clickable in the product", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00 PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
+  assert.match(quietButton, /data-tone="outlined"/);
+  assert.doesNotMatch(quietButton, /disabled/);
+  const requiredButton = tryAgainButton(renderSourcesView([required], false, true));
+  assert.match(requiredButton, /data-tone="filled"/);
+  assert.doesNotMatch(requiredButton, /disabled/);
 });

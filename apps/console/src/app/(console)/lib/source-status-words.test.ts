@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
+import { formatLocalTime } from "../settings/plain-text.ts";
 import { isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -920,6 +921,24 @@ test("third consecutive scheduled failure needs the person", () => {
   assert.equal(answer.needsYou, true);
   assert.equal(answer.action?.label, "Try again");
   assert.equal(answer.action?.filled, true);
+});
+
+test("third consecutive scheduled failure says when the source last synced and why it stopped", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: SUCCESS };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.words, answer.sentence.text);
+  assert.equal(answer.needsYou, true);
+});
+
+test("third consecutive scheduled failure with no successful sync keeps the old line", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: null };
+  value.last_successful_run = null;
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.doesNotMatch(answer.sentence.text, /has not synced since/);
+  assert.equal(answer.needsYou, true);
 });
 
 test("a success resets the scheduled failure count", () => {
