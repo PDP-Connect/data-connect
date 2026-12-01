@@ -256,3 +256,10 @@ patch from PDP-Connect PR #329. The upstream data-connectors pin predates this s
 `scripts/check-polyfill-connectors-tarball-freshness.mjs` applies the same patch to its
 rebuild before comparing package contents. The installed-package regression test
 `test/connector-runtime-vendored-host-cdp.test.ts` guards the runtime shipped in the app.
+
+## Terminal commit stream ordering
+
+The terminal commit canonicalizer keeps version 1 and sorts stream names by
+UTF-16 code unit before hashing. The collector carries an exact copy of the
+canonicalizer; `local-device-envelope.test.ts` byte-compares it against this
+tarball. The source revision is `ebca7829c719123277ce03c5e46b50716347eb16` in `PDP-Connect/pdpp`.

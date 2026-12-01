@@ -6593,3 +6593,13 @@ test("drainCollectorOutbox waits for checkpoint blocked by delayed predecessor",
 
   outbox.close();
 });
+
+test("new terminal fact identities use UTF-16 order before the commit id is hashed", () => {
+  const facts = buildTerminalCollectionFacts(
+    new Map(["a_", "a0", "a", "A", "b", "aab"].map((stream) => [stream, { status: "collected", stream }]))
+  );
+  assert.deepEqual(
+    facts.map((fact) => fact.stream),
+    ["A", "a", "a0", "a_", "aab", "b"]
+  );
+});
