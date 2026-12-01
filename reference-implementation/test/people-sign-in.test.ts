@@ -332,7 +332,7 @@ test("only an admin can run the first-invite check", async () => {
 	);
 	assert.equal(
 		(await withCookie(cookieB, "/owner/people/first-invite")).status,
-		403,
+		404,
 	);
 	assert.equal(
 		(
@@ -340,6 +340,6 @@ test("only an admin can run the first-invite check", async () => {
 				signInName: "mallory",
 			})
 		).status,
-		403,
+		404,
 	);
 });
