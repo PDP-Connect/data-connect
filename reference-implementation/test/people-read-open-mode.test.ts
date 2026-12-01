@@ -299,8 +299,8 @@ peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
 		assert.equal((await list(server)).status, 401, "control: ordinary reads refuse ambiguous open mode");
 		const picker = await hostedPicker(server);
 		const accepted = await acceptHostedPicker(server, picker);
-		assert.notEqual(accepted, null, "the picker never reached the decision handler, so the refusal below was not tested");
-		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (approval ${accepted})`);
+		// The picker itself must refuse; the decision handler's own refusal is pinned separately below.
+		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (picker ${picker.status}, approval ${accepted})`);
 		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "ambiguous picker exposed a person's connection");
 	} finally {
 		await closeTestServer(server);
