@@ -5,10 +5,10 @@ import Link from "next/link";
 import { ListPage } from "../components/page-kinds.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { DayCut } from "../history/day-cut-client.tsx";
-import { historyDayCount } from "../history/day-cut.ts";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { ActivityView } from "./activity-view.tsx";
 import { loadEarlierActivity } from "./load-earlier-activity.tsx";
+import { activityPageDays } from "./activity-page-days.ts";
 import { loadActivity } from "./load-activity.ts";
 export const dynamic = "force-dynamic";
 export default async function TracesPage({ searchParams }: { searchParams: Promise<Record<string,string | undefined>> }) {
@@ -18,5 +18,5 @@ export default async function TracesPage({ searchParams }: { searchParams: Promi
   let model: Awaited<ReturnType<typeof loadActivity>>;
   try { model = await loadActivity(params); }
   catch (error) { unstable_rethrow(error); return <RecordroomShellWithPalette><ListPage title="Activity"><p>Activity couldn’t load. <Link href="/audit">Try again</Link>.</p></ListPage></RecordroomShellWithPalette>; }
-  return <RecordroomShellWithPalette><DayCut /><ActivityView rows={model.history.mode === "days" ? groupAppHistory(model.history.data,model.apps) : []} changes={model.history.mode === "days" ? model.history.changes : []} apps={model.apps} sources={model.sources} offset={model.offset} days={historyDayCount(params.days)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierActivity.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
+  return <RecordroomShellWithPalette><DayCut /><ActivityView rows={model.history.mode === "days" ? groupAppHistory(model.history.data,model.apps) : []} changes={model.history.mode === "days" ? model.history.changes : []} apps={model.apps} sources={model.sources} offset={model.offset} days={activityPageDays(params)} firstDay={model.history.first_day} beforeDay={model.history.before_day} loadMore={loadEarlierActivity.bind(null,params)} params={params} demo={params.demo} /></RecordroomShellWithPalette>;
 }

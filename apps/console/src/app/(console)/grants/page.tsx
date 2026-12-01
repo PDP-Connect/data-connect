@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { buttonClass } from "../components/button.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
-import { Row, RowGroup } from "../components/row.tsx";
+import { EmptyRows, RowGroup, type ListGroupData } from "../components/row.tsx";
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
@@ -16,6 +16,8 @@ import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps } from "./load-apps.ts";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 export const dynamic = "force-dynamic";
+/** The time a page is drawn at; named so the clock is read in one place, outside the component. */
+const currentTime = () => Date.now();
 export default async function AppsPage({
   searchParams,
 }: {
@@ -23,7 +25,7 @@ export default async function AppsPage({
 }) {
   const query = await searchParams;
   const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
-  async function denyPracticeAction(_formData: FormData) {
+  async function denyPracticeAction() {
     "use server";
   }
   const { apps, approvals, connectorDetailsUnavailable } = await loadApps(demo);
@@ -36,8 +38,23 @@ export default async function AppsPage({
   const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
   const keysIncomplete = keyPage === null || keyPage.has_more === true;
-  const now = Date.now();
+  const now = currentTime();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
+  const fullAccess: ListGroupData = {
+    id: "full-access",
+    heading: "Full access",
+    rows: keys.map((client) => {
+      const name = client.client_name?.trim() || "Unnamed app";
+      // A key that shares an app's name is a script or tool, not that app: name it for what it is.
+      const sharesAppName = apps.some((app) => app.name === name);
+      return {
+        id: client.client_id,
+        title: sharesAppName ? "Script or tool" : name,
+        second: `${sharesAppName ? `${name} · ` : ""}Can read everything · ${madeDate(client.created_at)}`,
+        href: "/deployment/tokens",
+      };
+    }),
+  };
   return (
     <RecordroomShellWithPalette>
       <ListPage
@@ -55,26 +72,15 @@ export default async function AppsPage({
         ) : null}
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
         {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
-        {keys.length ? (
-          <RowGroup label="Full access">
-            {keys.map((client) => (
-              <Row
-                href="/deployment/tokens"
-                key={client.client_id}
-                name={client.client_name?.trim() || "Unnamed app"}
-                second={`Can read everything · ${madeDate(client.created_at)}`}
-              />
-            ))}
-          </RowGroup>
-        ) : null}
         {empty ? (
-          <RowGroup label="No app can read your data yet.">
-            <p>Ask an app about your data.</p>
+          <RowGroup>
+            <EmptyRows note="No app can read your data yet." />
           </RowGroup>
         ) : null}
-        {!empty && (apps.length > 0 || approvals.length > 0) ? (
+        {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
           <AppsGroups
             apps={apps}
+            fullAccess={fullAccess}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

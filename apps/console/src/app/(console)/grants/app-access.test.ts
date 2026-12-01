@@ -42,6 +42,8 @@ test("removing the last active source switches to the stopped app view immediate
   assert.equal(current.showRemoveAll, false);
   assert.equal(current.stopped, true);
   assert.equal(current.justRemoved, true);
+  assert.equal(current.lastSourceRemoved, true);
+  assert.equal(deriveAppReadingView(app, ["all"]).lastSourceRemoved, false);
 });
 
 test("removing one of two active sources leaves only the other readable", () => {
