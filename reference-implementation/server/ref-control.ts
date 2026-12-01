@@ -9903,6 +9903,27 @@ export async function getPendingApprovalDetail(approvalId: string): Promise<RefA
   return buildOwnerDeviceApprovalDetail(await getOwnerDeviceAuthRowByApprovalId(approvalId));
 }
 
+export async function getConsentRequestOutcome(approvalId: string): Promise<{
+  state: "waiting" | "approved" | "refused" | "expired";
+  name: string | null;
+  address: string | null;
+  clientId: string | null;
+} | null> {
+  const row = await getPendingConsentRowByApprovalId(approvalId);
+  if (!row) return null;
+  const request = readPendingConsentRequest(row.params_json) as ConsentRequestEnvelope | null;
+  const clientId = request?.client?.client_id;
+  const registered = clientId ? await getRegisteredClient(clientId) : null;
+  const client = registered ? projectRefApprovalClient(registered) : null;
+  let state: "waiting" | "approved" | "refused" | "expired";
+  if (row.status === "approved") state = "approved";
+  else if (row.status === "denied") state = "refused";
+  else if (row.status === "expired" || (row.status === "pending" && new Date(String(row.expires_at)).getTime() <= Date.now())) state = "expired";
+  else if (row.status === "pending") state = "waiting";
+  else return null;
+  return { state, name: client?.display_name ?? null, address: client?.verified_domain ?? null, clientId: clientId ?? null };
+}
+
 // ─── Records timeline ───────────────────────────────────────────────────────
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;

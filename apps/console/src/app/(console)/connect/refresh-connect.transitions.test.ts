@@ -11,8 +11,8 @@ import type { ConnectStatus } from "./connect-status.ts";
 import type { ConnectModel } from "./load-connect.ts";
 
 mock.module("next/link", {
-  defaultExport: ({ href, children }: { href: string; children: React.ReactNode }) =>
-    React.createElement("a", { href }, children),
+  defaultExport: ({ href, children, onClick }: { href: string; children: React.ReactNode; onClick?: React.MouseEventHandler }) =>
+    React.createElement("a", { href, onClick }, children),
 });
 const require = createRequire(import.meta.url);
 require.cache[require.resolve("server-only")] = { exports: {} } as NodeModule;
@@ -240,4 +240,45 @@ test("only an app approved from this page's wait supplies starter questions", as
   assert.deepEqual(connectedRecordKinds(approvedFromWait(apps, ["client-1"]), sources), ["saved_tracks"]);
   const stillWaiting = connectionApps({ ...connected, approvals: pending.approvals });
   assert.deepEqual(approvedFromWait(stillWaiting, ["client-1"]), []);
+});
+
+test("review saves the request in the current address before navigation", async () => {
+  const { ConnectView } = await import("./connect-page.tsx");
+  const { connectionApps } = await import("./connect-status.ts");
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt" });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    await act(async () => root.render(React.createElement(ConnectView, { origin: initial.origin, appId: "chatgpt", apps: connectionApps(pending) })));
+    const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent?.includes("See what it wants to read"));
+    assert.ok(link);
+    link.addEventListener("click", (event) => event.preventDefault());
+    await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+    assert.equal(new URL(dom.window.location.href).searchParams.get("request"), "request-1");
+    assert.equal(link.getAttribute("href"), "/grants/approvals/request-1");
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
+});
+
+test("returning with a request loads its outcome and start again clears it", async (t) => {
+  const { RefreshConnect } = await component;
+  const { LiveProvider } = await provider;
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(
+    String(input).startsWith("/api/connect-outcome?") ? { state: "refused", name: "Example", address: null } : pending
+  )));
+  try {
+    await act(async () => {
+      root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "chatgpt" }) }));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    assert.match(dom.window.document.body.textContent!, /You did not allow Example/);
+    const link = [...dom.window.document.querySelectorAll("a")].find((item) => item.textContent === "Start again");
+    assert.ok(link);
+    assert.equal(link.getAttribute("href"), "/connect?app=chatgpt");
+    link.addEventListener("click", (event) => event.preventDefault());
+    await act(async () => { link.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true })); });
+    assert.doesNotMatch(dom.window.document.body.textContent!, /You did not allow Example/);
+  } finally { await act(async () => root.unmount()); dom.window.close(); }
 });
