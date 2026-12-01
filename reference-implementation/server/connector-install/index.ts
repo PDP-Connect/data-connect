@@ -1036,7 +1036,8 @@ export interface ConnectorInstallService {
   reconcileMissingInstalls?: (
     connectorIds: readonly string[],
     report: (result: ReconciledInstall) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onPendingChange?: () => void
   ) => Promise<void>;
   install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
@@ -1396,7 +1397,7 @@ export function createConnectorInstallService(options: {
     return await installEntry(connectorId, entry);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
-    connectorIds, report, signal
+    connectorIds, report, signal, onPendingChange
   ) => {
     if (connectorIds.length === 0) {
       return;
@@ -1422,6 +1423,7 @@ export function createConnectorInstallService(options: {
     });
     const admission = { signal };
     for (const { connectorId } of pending) pendingRestores.set(connectorId, admission);
+    if (pending.length) onPendingChange?.();
     try {
       // The install fence covers one artifact at a time. On failure, leave the
       // connection alone and let the next boot try the same admission again.
@@ -1435,13 +1437,18 @@ export function createConnectorInstallService(options: {
         } catch (error) {
           report({ connectorId, digest, error, status: "failed" });
         } finally {
-          if (pendingRestores.get(connectorId) === admission) pendingRestores.delete(connectorId);
+          if (pendingRestores.get(connectorId) === admission) {
+            pendingRestores.delete(connectorId);
+            onPendingChange?.();
+          }
         }
       }
     } finally {
+      let changed = false;
       for (const { connectorId } of pending) {
-        if (pendingRestores.get(connectorId) === admission) pendingRestores.delete(connectorId);
+        if (pendingRestores.get(connectorId) === admission) { pendingRestores.delete(connectorId); changed = true; }
       }
+      if (changed) onPendingChange?.();
     }
   };
   const uninstall = async (connectorKey: string): Promise<void> => {
