@@ -41,7 +41,7 @@
       "updateConnectorAction(model.connectorKey)"
     ],
     "runConnectorNowAction": [
-      "runConnectorNowAction(connectorId,connectionId,{force})"
+      "runConnectorNowAction(connectorId,connectionId,{force,retryOlderItems})"
     ]
   },
   "actions": {
@@ -49,7 +49,7 @@
     "confirmation-actions.ts": "840eeec53abe8f88f4c0097159f8b4fa11e5862c714c16d237aedff1119a10c6",
     "config-actions.ts": "de9b5f92f072f8509b92aa3538b0a41412a6b4064953e143391c564375c5c1ef",
     "install-connector-action.ts": "4cbb6c81a6cd20719fe303e9abc760bb5ce27960c2ecd699d097adc8e7626316",
-    "../actions.ts": "4a3b094a65c5d93b327c9603c3d44df7463e5437aa6a9368739d5674352e6806",
+    "../actions.ts": "07d9eaa7d5dd2b5417f7cd11c2114dbf6322d78de590ea96d2e5cf57c934f42e",
     "../add/connector-install-actions.ts": "2b1f98181e658ec255a97116c8c018ef926f35e9fcd2afec0ec83e3b8bed95a0"
   }
 }
