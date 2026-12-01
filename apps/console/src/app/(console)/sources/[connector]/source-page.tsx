@@ -143,7 +143,7 @@ function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
 function canStartSyncFromSummary(source: RefConnectorSummary): boolean {
   return source.source_kind !== "local_device" &&
     source.source_kind !== "manual" &&
-    source.connector_implementation?.state !== "not_installed" &&
+    !isConnectorNotInstalled(source) &&
     source.status !== "paused" &&
     source.status !== "revoked" &&
     source.source_visibility !== "setup_failed" &&
@@ -957,7 +957,7 @@ export function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} notInstalled={connectorNotInstalled} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} /> : null}
             {!archived && !neverConnected && recentRuns.length > 0 ? <Row name="Recent syncs" href="/syncs" /> : null}
             {!recoveryAction ? headerActions : null}
             {!neverConnected ? <RenameConnection
@@ -1936,10 +1936,18 @@ function AutoPausedBannerRow({ banner, connectorId }: { banner: AutoPausedBanner
   );
 }
 
-export function ScheduleSummary({ displayName, lastSuccessfulAt = null, notInstalled = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false }: {
-  asLink?: boolean; notInstalled?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
+export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false, connectorImplementation }: {
+  connectorImplementation?: RefConnectorSummary["connector_implementation"];
+  asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
 }) {
-  const text = disconnected ? "Not checked while disconnected." : notInstalled ? `Not checked until ${displayName} is installed again.` : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
+  const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
+  let installText = `Not checked until ${displayName} is installed again.`;
+  if (connectorImplementation?.state === "not_published") {
+    installText = `Not checked because ${displayName} can’t sync in this version of DataConnect yet.`;
+  } else if (connectorImplementation?.state === "catalog_unavailable") {
+    installText = "Not checked while DataConnect can’t check the connector catalog.";
+  }
+  const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt) !== null;
   const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at) : null;
   const device = sourceInstances[0];

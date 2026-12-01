@@ -378,9 +378,12 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       `Registering the app ${step.client}`,
       "The scripted client uses dynamic registration"
     )
+    const instanceIds = step.allConnections
+      ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
+      : undefined
     const pushed = must(
       await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name })), type: "https://pdpp.dev/data-access" }],
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
       }),
       `The app's request for ${step.source}`,

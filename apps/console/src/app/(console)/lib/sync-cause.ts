@@ -8,6 +8,10 @@ const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_fail
 
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
 export interface SyncCause { sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export function unknownSyncStop(name: string): string {
+  return `Something stopped ${name} from syncing.`;
+}
+
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
 export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
@@ -39,7 +43,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\blaunch_failed\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
-  return { sentence: `Something stopped ${name} from syncing.`, action: "Try again", known: false, needsPerson: false };
+  return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
 
 export function copiedRecords(count: number): string {

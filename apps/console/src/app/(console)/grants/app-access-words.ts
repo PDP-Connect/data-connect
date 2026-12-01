@@ -54,3 +54,17 @@ export function pendingClientLine(client: PendingApprovalClient | null | undefin
   const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
   return [who, when].filter(Boolean).join(" · ");
 }
+
+export function appReadableSourceCount(count: number, all: boolean): string {
+  if (all) {
+    return "All your data sources";
+  }
+  if (!count) {
+    return "Data source count unavailable";
+  }
+  return `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+}
+
+export function appHomeReadingLine(scope: string, lastRead: string | null): string {
+  return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+}

@@ -52,7 +52,8 @@ for (const [count, state, expected] of [
     const { HomeSetup } = await import("./home-setup.tsx");
     const { StandingOverview } = await import("./standing-overview.tsx");
     const data = homeData();
-    data.needs = [];
+    data.needingSources = [];
+    data.setupSourceCount = 1;
     data.apps = [];
     data.dataSources = data.dataSources.slice(0, 1).map(row => ({ ...row, source: {
       ...row.source, total_records: count, total_records_state: state, stream_records: [],
@@ -69,11 +70,11 @@ test("completed setup summarizes more than two sources and preserves the current
   const data = homeData();
   const source = data.dataSources[0]!;
   data.dataSources = Array.from({ length: 5 }, (_, i) => ({ ...source, id: `source-${i}` }));
-  data.needs = Array.from({ length: 2 }, (_, i) => ({
-    id: `need-${i}`, name: "Needs sign-in", kind: "source" as const, href: "/sources/need",
-    source: source.source, status: { ...source.status, tone: "attention" as const, needsYou: true },
-    actionHref: "/sources/need", actionLabel: null, detail: null, iconId: "steam", syncNote: null,
+  data.needingSources = Array.from({ length: 2 }, (_, i) => ({
+    ...source, id: `need-${i}`, name: "Needs sign-in", href: "/sources/need",
+    status: { ...source.status, tone: "attention", needsYou: true },
   }));
+  data.setupSourceCount = 7;
   const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
   assert.match(html, /href="\/sources"[^>]*>[\s\S]*?7 data sources/);
   assert.match(html, /data-tone="attention"[\s\S]*?2 need you/);
@@ -82,7 +83,8 @@ test("completed setup summarizes more than two sources and preserves the current
   assert.match(html, /data-state="current" aria-current="step"[^>]*>[\s\S]*?Connect your assistant/);
   for (const count of [1, 2]) {
     data.dataSources = data.dataSources.slice(0, count);
-    data.needs = [];
+    data.needingSources = [];
+    data.setupSourceCount = count;
     const small = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
     assert.ok(small.includes(source.name));
     assert.doesNotMatch(small, /\d data sources/);
