@@ -41,6 +41,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 	/** Resolves to a reason when the model will not become ready. */
 	function untilOnDevice(signal: AbortSignal): Promise<string | undefined> {
 		return new Promise((resolve) => {
+			const initial = status();
 			let started = false;
 			const finish = (reason?: string) => {
 				off();
@@ -52,9 +53,11 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 			const check = () => {
 				const s = status();
 				if (s.kind === "downloading" || s.kind === "verifying") started = true;
-				if (s.kind === "on-device" || s.kind === "ready") finish();
-				else if (started && s.kind === "error") finish(s.message);
-				else if (started && (s.kind === "paused" || s.kind === "absent")) {
+				if (s.kind === "on-device" || s.kind === "ready") {
+					finish();
+				} else if (s.kind === "error" && s !== initial) {
+					finish(s.message);
+				} else if (started && (s.kind === "paused" || s.kind === "absent")) {
 					finish("The download stopped. Send your question again to continue.");
 				}
 			};
@@ -66,13 +69,19 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 	}
 
 	async function ensureReady(signal: AbortSignal): Promise<string | undefined> {
-		if (!provider.getSnapshot().device) await provider.refresh();
+		const initial = provider.getSnapshot();
+		if (!(initial.device && initial.statuses[initial.selectedId])) {
+			await provider.refresh();
+		}
+		if (signal.aborted) {
+			return "Stopped.";
+		}
 		const report = provider.getSnapshot().device?.report;
 		if (report?.verdict === "will-not-run") {
 			return `This device can't work out answers. ${report.reason}`;
 		}
-		const kind = status().kind;
-		if (kind !== "on-device" && kind !== "ready") {
+		const before = status();
+		if (before.kind !== "on-device" && before.kind !== "ready" && before.kind !== "loading") {
 			setWaiting(true);
 			try {
 				const reason = await untilOnDevice(signal);
@@ -81,9 +90,33 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 				setWaiting(false);
 			}
 		}
-		await provider.load();
+		if (signal.aborted) {
+			return "Stopped.";
+		}
+		const { selectedId } = provider.getSnapshot();
+		if (status().kind === "ready") {
+			return;
+		}
+		signal.addEventListener("abort", provider.cancel, { once: true });
+		try {
+			await provider.load();
+		} finally {
+			signal.removeEventListener("abort", provider.cancel);
+		}
+		if (signal.aborted) {
+			return "Stopped.";
+		}
+		if (provider.getSnapshot().selectedId !== selectedId) {
+			return "The selected model changed. Send your question again.";
+		}
 		const current = status();
 		if (current.kind === "error") return current.message;
+		if (current.kind === "absent") {
+			return "A saved model file is missing. Send your question again to download it.";
+		}
+		if (current.kind === "on-device" && current.loadError) {
+			return current.loadError;
+		}
 		return provider.getModel().status === "ready"
 			? undefined
 			: "Chat's model is still getting ready. Try again in a moment.";

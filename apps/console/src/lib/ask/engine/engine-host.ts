@@ -64,12 +64,18 @@ export function createWebgllmHost(): EngineHost {
 			current?.then(({ worker }) => worker.terminate());
 		},
 		async download(ref, { onProgress, signal }) {
-			const { llm } = await start();
-			await llm.downloadModel(ref, {
-				onProgress: (p) =>
-					onProgress({ loaded: p.loadedBytes ?? 0, total: p.totalBytes ?? 0 }),
-				signal,
-			});
+			const { llm, worker } = await start();
+			signal.throwIfAborted();
+			worker.postMessage({ allowModelDownload: true });
+			try {
+				await llm.downloadModel(ref, {
+					onProgress: (p) =>
+						onProgress({ loaded: p.loadedBytes ?? 0, total: p.totalBytes ?? 0 }),
+					signal,
+				});
+			} finally {
+				worker.postMessage({ allowModelDownload: false });
+			}
 		},
 		async isDownloaded(ref) {
 			const { llm } = await start();
@@ -77,6 +83,12 @@ export function createWebgllmHost(): EngineHost {
 		},
 		async load(ref, { onProgress, signal }) {
 			const { llm } = await start();
+			// This storage-only lookup also restores the saved manifest in a fresh
+			// engine, so resolving the model for load does not look it up online.
+			if (!(await llm.models.downloaded(ref))) {
+				throw new DOMException("A saved model file is missing.", "NotFoundError");
+			}
+			signal.throwIfAborted();
 			await llm.loadModel(ref, {
 				contextLength: CONTEXT_LENGTH,
 				onProgress: (p) => onProgress(p.progress),
