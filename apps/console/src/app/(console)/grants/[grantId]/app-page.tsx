@@ -106,6 +106,9 @@ export function AppPage({
         <RowGroup label={reading ? "What it can read" : "What it could read"}>
           {visibleRows.map((source) => {
             const key = JSON.stringify(source.source);
+            const connectionId = source.source.connection_id;
+            const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
+            const sourceHref = retired ? undefined : connectionId ? `/sources/${encodeURIComponent(connectionId)}` : "/sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const kinds = appAccessKinds(source);
             const canRead = reading;
@@ -123,11 +126,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={
-                  <Link href={source.source.connection_id ? `/sources/${encodeURIComponent(source.source.connection_id)}` : "/sources"}>
-                    {source.accountNames?.join(", ") || name}
-                  </Link>
-                }
+                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
                 second={lines.join(" · ")}
               >
                 {question(

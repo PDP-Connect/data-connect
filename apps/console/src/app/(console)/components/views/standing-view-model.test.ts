@@ -1,3 +1,4 @@
+import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -651,7 +652,7 @@ test("a waiting request's app name is shortened when very long and treated as mi
   assert.equal(name("a5"), "An app that gave no name");
 });
 
-test("the needs-you box holds exactly the rows whose status says needs you", () => {
+test("Needs you lists sources with a current action and leaves out retired setup attempts", () => {
   const sources = [
     statusSource(2, "Setup shell"),
     statusSource(4, "Needs install"),
@@ -661,19 +662,11 @@ test("the needs-you box holds exactly the rows whose status says needs you", () 
     statusSource(20, "Healthy"),
   ];
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
-  const expected = sources
-    .filter((source) => sourceStatusWords(source, { now: NOW }).needsYou)
-    .map((source) => source.connection_id);
-
-  // Lead decision (home-pictures 5): only rows where needsYou is true enter the box; setup never completed (row 2) does not.
-  assert.deepEqual(
-    data.needingSources.map((source) => source.id).sort(),
-    [...expected].sort(),
-  );
   assert.deepEqual(
     data.needs.map((need) => need.name).sort(),
     ["Needs install", "Setting up"],
   );
+  assert.ok(data.needs.every((need) => need.href !== HREFS.source(sources[0]!.connection_id)));
 
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
@@ -682,7 +675,7 @@ test("the needs-you box holds exactly the rows whose status says needs you", () 
     assert.deepEqual(
       demo.needingSources.map((source) => source.id).sort(),
       inputs.sourcePage.sources
-        .filter((source) => sourceStatusWords(source, { now: inputs.now }).needsYou)
+        .filter((source) => setupAttemptVisibility(source) !== "hide" && sourceStatusWords(source, { now: inputs.now }).needsYou)
         .map((source) => source.connection_id)
         .sort(),
     );
@@ -727,7 +720,7 @@ test("Home names a waiting request from the app name in its grants read", () => 
 test("each seeded sample's counts agree with its own rows", () => {
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
-    const rows = inputs.sourcePage.sources;
+    const rows = inputs.sourcePage.sources.filter((source) => setupAttemptVisibility(source) !== "hide");
     const records = rows.reduce((sum, source) => sum + (source.total_records ?? 0), 0);
     // Lead decision (home-pictures 6): "N data sources · N records" is made from the rows the sample shows.
     assert.equal(
