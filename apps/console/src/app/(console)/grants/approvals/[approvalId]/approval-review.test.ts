@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
+import { approvalCopies, approvalDuration, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
@@ -131,7 +132,7 @@ test("final consent confirmation carries the exact reviewed request uri and revi
   const html = render(consent(), true);
   assert.match(html, APPROVAL_BUTTON_RE);
   // RAISE-RULES 5: approval adds a confirmation step that says what the app will be able to read.
-  assert.match(html, /will be able to read Spotify/);
+  assert.match(html, /Concert Finder wants to read Spotify/);
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -212,6 +213,23 @@ test("reviewed requests humanize record kinds and connector names", () => {
   assert.doesNotMatch(visible, /top_artists|spotify/);
 });
 
+test("the headline names the source with the current manifest name, not a stale stored sourceName", () => {
+  const renamed = consent({
+    consent_display: { sourceName: "Spotify (old name)", streamLabels: {} },
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(ApprovalReviewView, {
+      approveAction: noAction,
+      confirm: false,
+      denyAction: noAction,
+      detail: renamed,
+      nameSource: () => "Spotify Music",
+    })
+  );
+  assert.match(visibleMarkup(html), /Spotify Music/);
+  assert.doesNotMatch(html, /old name/);
+});
+
 test("a request from an app that gave no name says who it is on the review page too", () => {
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
@@ -234,6 +252,17 @@ test("when who is asking cannot be read, the review page says so instead of gues
   });
   assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
   assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+});
+
+test("the review page does not label the app website as a return destination", () => {
+  const original = artifact();
+  const detail = consent({
+    approval_review: artifact({
+      client: { ...original.client, client_display: { name: "Concert Finder", uri: "https://website.example.test" } },
+    }),
+  });
+  const visible = visibleMarkup(render(detail));
+  assert.equal(visible.includes("Sends you back to website.example.test"), false);
 });
 
 test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
@@ -263,4 +292,25 @@ test("the review page for a damaged request offers Dismiss and no Allow control"
   assert.match(html, /This request is damaged/);
   assert.match(html, /name="approval_id"[^>]*value="apr_damaged"/);
   assert.doesNotMatch(html, /Allow|approval_confirmation|approval_review_revision|request_uri/);
+});
+
+test("both Allow controls follow the five visible facts", () => {
+  for (const confirm of [false, true]) {
+    const beforeAllow = visibleMarkup(render(consent(), confirm)).split(
+      confirm ? /<button[^>]*>Allow<\/button>/ : /<a[^>]*>Allow<\/a>/
+    );
+    assert.equal(beforeAllow.length, 2);
+    const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
+    for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has read/]) {
+      assert.match(visible, fact, `${confirm ? "confirmation" : "review"}: ${fact}`);
+    }
+    assert.match(visible, /2 specific records/);
+    assert.match(visible, /Fields: Name, Popularity/);
+    assert.match(visible, /1 Jan 2026/);
+    assert.ok(visible.includes(approvalLabels.types));
+    assert.ok(visible.includes(approvalLabels.duration));
+    assert.ok(visible.includes(approvalDuration("continuous", "2026-08-11")));
+    assert.ok(visible.includes(approvalCopies("Concert Finder")));
+    assert.ok(visible.includes(unverifiedAppWarning));
+  }
 });

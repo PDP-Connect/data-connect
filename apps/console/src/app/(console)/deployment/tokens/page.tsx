@@ -11,6 +11,7 @@ import { RecordroomShellWithPalette } from "../../components/recordroom-shell-wi
 import { takeOwnerBootstrapFlow } from "../../lib/operator-bootstrap.ts"
 import { issueOwnerTokenAction } from "./actions.ts"
 import { loadTokenGroups } from "./token-data.ts"
+import { SCRIPT_ACCESS_LABEL } from "./script-access-label.ts";
 import { PlainTokenList } from "./plain-token-list.tsx"
 import { CreateTokenRow } from "./create-token-row.tsx"
 import {
@@ -61,8 +62,8 @@ export default async function TokensPage({
           </>
         }
         technical={`/deployment/tokens/technical${params.flow ? `?flow=${encodeURIComponent(params.flow)}` : ""}`}
-        title="Tokens for scripts and tools"
-        trail={settingsTrail("Tokens for scripts and tools")}
+        title={SCRIPT_ACCESS_LABEL}
+        trail={settingsTrail(SCRIPT_ACCESS_LABEL)}
       >
         {params.error || flow?.lastError ? (
           <div role="status">

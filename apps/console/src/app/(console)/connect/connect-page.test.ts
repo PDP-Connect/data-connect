@@ -31,10 +31,15 @@ test("each assistant renders appropriate steps for public, loopback, private and
         assert.match(html, /Existing turn-on component/);
         assert.doesNotMatch(html, /aria-label="Server address"|Waiting for/);
       } else {
-        assert.match(html, /aria-label="Server address"/);
+        assert.match(html, app.id === "claude-code" ? /aria-label="Command"/ : /aria-label="Server address"/);
         assert.ok(html.includes(`Waiting for ${app.name} to ask`));
       }
     }
+});
+test("Claude Code shows only the command with adjacent transport dashes", () => {
+  const html = render({ origin: "https://data.example", apps: [], appId: "claude-code" });
+  assert.match(html, /claude mcp add --transport http/);
+  assert.doesNotMatch(html, /aria-label="Server address"/);
 });
 const NO_QUESTION = /What did I order most recently|>Copy</;
 const NO_APPROVAL = /What did I order most recently|can read your data now/;
@@ -336,4 +341,19 @@ test("an assistant with a relative or schemeless address still renders", () => {
   } finally {
     assistant.url = originalUrl;
   }
+});
+
+test("a waiting request does not expose unreachable address instructions", () => {
+  for (const appId of ["chatgpt", "claude"]) {
+    const html = render({ origin: "http://localhost:18700", apps: [waiting({})], appId });
+    assert.match(html, /Get an address/);
+    assert.match(html, /href="\/grants\/approvals\/request-1"/);
+    assert.doesNotMatch(html, /aria-label="Server address"|paste/i);
+  }
+});
+
+test("copy values are selectable wrapping text rather than single-line fields", () => {
+  const html = render({ origin: "https://data.example", apps: [], appId: "claude-code" });
+  assert.match(html, /<code[^>]*aria-label="Command"/);
+  assert.match(render({ origin: "https://data.example", apps: [], appId: "chatgpt" }), /<code[^>]*aria-label="Server address"/);
 });

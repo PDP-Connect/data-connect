@@ -111,8 +111,6 @@ function collectPivotIds(envelope: TimelineEnvelope, key: "grant_id" | "run_id")
   return Array.from(new Set(envelope.events.flatMap((e) => (e[key] ? [e[key] as string] : []))));
 }
 
-// ─── Surface: server unreachable ──────────────────────────────────────────────
-
 // ─── Timeline Table ───────────────────────────────────────────────────────────
 //
 // Adapts the operator-ui TimelineView into a hairline Table. The PROGRESS
@@ -191,7 +189,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       <TableCell>
         <details>
           <summary className="pdpp-caption" style={{ color: "var(--color-muted-foreground)", cursor: "pointer" }}>
-            Details
+            Event data
           </summary>
           {/* Capped to the screen so a long payload scrolls inside its own box at 390px. */}
           <pre
@@ -277,14 +275,15 @@ export default async function TraceDetailPage({
     matchedTrace = traceSummary;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const desktop = isManagedDesktopHost(null);
       return (
         <RecordroomShellWithPalette>
           <ServerUnreachableView
             appVersion={getProductIdentity().version}
-            desktop={isManagedDesktopHost(null)}
+            desktop={desktop}
             launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
             restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
-            url={getAsInternalUrl()}
+            url={desktop ? "" : getAsInternalUrl()}
           />
         </RecordroomShellWithPalette>
       );
@@ -336,23 +335,12 @@ export default async function TraceDetailPage({
         </SheetBody>
       </Sheet>
       <details className="mb-6">
-        <summary className="cursor-pointer text-sm">Details</summary>
+        <summary className="cursor-pointer text-sm">Technical details</summary>
         <div className="pt-4">
-      {/* ─── Breadcrumb ─── */}
-      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6" style={{ color: "var(--color-muted-foreground)" }}>
-        <a href="/audit" style={{ color: "inherit" }}>
-          Activity
-        </a>
-        <span aria-hidden="true" style={{ margin: "0 calc(var(--spacing) * 2)" }}>
-          /
-        </span>
-        <span style={{ color: "var(--color-foreground)" }}>Details</span>
-      </nav>
-
       {/* ─── Identity sheet ─── */}
       <Sheet className="mb-6">
         <SheetHead>
-          <SheetTitle as="h2">Details</SheetTitle>
+          <SheetTitle as="h2">Trace information</SheetTitle>
           <SheetSerial>
             <CopyMono text={traceId} />
           </SheetSerial>
@@ -371,13 +359,13 @@ export default async function TraceDetailPage({
               <Endorse label={overall.label} status={overall.status} />
             </KVRow>
             {first?.grant_id ? (
-              <KVRow k="grant">
+              <KVRow k="App access">
                 <a
                   className="pdpp-typed"
                   href={`/grants/${encodeURIComponent(first.grant_id)}`}
                   style={{ color: "var(--color-foreground)" }}
                 >
-                  {first.grant_id} →
+                  View app access →
                 </a>
               </KVRow>
             ) : null}
@@ -421,7 +409,7 @@ export default async function TraceDetailPage({
                 padding: "var(--spacing) calc(var(--spacing) * 2.5)",
               }}
             >
-              grant{" "}
+              App access{" "}
               <Typed as="code" className="ml-1">
                 {id}
               </Typed>{" "}

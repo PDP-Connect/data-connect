@@ -21,6 +21,7 @@ import {
   projectSourceVerdict,
   TERMINAL_SETUP_DISPOSITION_COPY,
 } from "@pdpp/display";
+import { resolveSyncCause, RETRY_AFTER_FAILURE_LABEL } from "./sync-cause.ts";
 import { connectionDisplayName } from "./connection-display-name.ts";
 import { deriveFailureSummary, type FailureSummary } from "./connection-evidence.ts";
 import type { FormattedNextAction } from "./next-action.ts";
@@ -496,6 +497,16 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
       actionLabel: SETUP_IN_PROGRESS_CTA_LABEL,
       statusLabel: "needs you",
       what: "Finish connecting this source to start its first sync.",
+    });
+  }
+
+  const run = connector.last_run;
+  if (run?.status === "failed" && (connector.source_work === "needs_owner" || connector.source_work === "system_issue")) {
+    const cause = resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, connectorLabel(connector));
+    if (!cause.known) return itemFromConnector(connector, connector.source_work === "needs_owner" ? "needsOwner" : "systemIssue", {
+      actionLabel: RETRY_AFTER_FAILURE_LABEL,
+      statusLabel: connector.source_work === "needs_owner" ? "needs you" : "has a sync issue",
+      what: cause.sentence,
     });
   }
 

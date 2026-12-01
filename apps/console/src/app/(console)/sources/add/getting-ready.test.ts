@@ -106,7 +106,7 @@ test("getting ready: a read that throws ends as failed", async () => {
       },
     })
   );
-  assert.deepEqual(outcome, { kind: "unconfirmed" });
+  assert.deepEqual(outcome, { kind: "unconfirmed", detail: "Cannot reach resource server" });
 });
 
 // Design 6B: checking is distinct from installing.
@@ -122,14 +122,14 @@ test("getting ready: checking view gives the service and the current step", asyn
 test("getting ready: failed view shows the cause before the retry button", async () => {
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(
-    createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "download-failed" } })
+    createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "download-failed", detail: "registry unreachable" } })
   );
   const text = visibleText(html).replace(/\s+/g, " ");
   assert.match(text, /Couldn't download support for Amazon\./);
   assert.match(html, />Try again</);
 
   assert.ok(!html.includes("<details"));
-  assert.doesNotMatch(html, /registry unreachable/);
+  assert.match(html, /registry unreachable/);
   assert.deepEqual(bannedCopyProblems(html), []);
 });
 
@@ -194,4 +194,9 @@ test("an unconfirmed registration offers a check action without a download verdi
   const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "unconfirmed" } }));
   assert.match(visibleText(html), /DataConnect hasn't confirmed Amazon is ready\./);
   assert.match(html, />Check again</);
+});
+
+test("getting ready retains the install failure message", async () => {
+  const result = await getServiceReady(deps({ check: async () => ({ state: "waiting" }), needsInstall: true, install: async () => ({ ok: false, downloadFailed: true, message: "registry unreachable" }) }));
+  assert.deepEqual(result, { kind: "download-failed", detail: "registry unreachable" });
 });
