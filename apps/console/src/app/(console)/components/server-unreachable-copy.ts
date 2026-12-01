@@ -4,7 +4,7 @@
 export type UnreachableState = "first" | "after-restart";
 
 export function unreachableTitle(desktop: boolean, state: UnreachableState = "first"): string {
-  if (!desktop) return "Can't reach the server";
+  if (!desktop) return "DataConnect can’t reach its server";
   return state === "after-restart" ? "DataConnect still can't start" : "DataConnect needs to restart";
 }
 
