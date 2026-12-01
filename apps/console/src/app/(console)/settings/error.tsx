@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "../components/button.tsx";
+import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { useEffect, useState } from "react";
 import { createRetryCounter, nextRetryDelayMs } from "../components/read-resilient-retry.ts";
 import { DetailLoadingSkeleton } from "../components/route-loading.tsx";
@@ -80,30 +80,26 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
 
   if (!gaveUp) {
     return (
-      <div data-testid="settings-read-recovering">
-        <DetailLoadingSkeleton label="Settings" />
-      </div>
+      <ErrorFrame>
+        <div data-testid="settings-read-recovering">
+          <DetailLoadingSkeleton label="Settings" />
+        </div>
+      </ErrorFrame>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-[40vh] max-w-xl flex-col items-start justify-center gap-3 px-6 py-16">
-      <p className="pdpp-eyebrow text-muted-foreground/60 uppercase tracking-widest">Settings</p>
-      <h1 className="pdpp-heading text-foreground">Something went wrong</h1>
-      <p className="pdpp-body max-w-prose text-muted-foreground">
-        This page ran into an unexpected error. Your settings are unchanged — this is a display failure, not a change.
-      </p>
-      <button
-        className={buttonClass({ tone: "filled" })}
-        onClick={() => {
+    <ErrorFrame>
+      <ErrorPage
+        description="Your settings are unchanged. This is a display failure, not a change."
+        details={[error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")}
+        onRetry={() => {
           retryCounter.attempts = 0;
           setGaveUp(false);
           reset();
         }}
-        type="button"
-      >
-        Try again
-      </button>
-    </main>
+        title="Settings could not be loaded."
+      />
+    </ErrorFrame>
   );
 }

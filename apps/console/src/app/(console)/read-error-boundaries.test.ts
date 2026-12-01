@@ -58,7 +58,7 @@ for (const [page, Boundary] of pages) {
 
     const renderError = (error: Error, key: number) => {
       const boundary = createElement(Boundary, { error, key, reset });
-      root.render(page === "Data sources" ? createElement(CommandPaletteProvider, { children: boundary }) : boundary);
+      root.render(createElement(CommandPaletteProvider, { children: boundary }));
     };
     let catches = 0;
     const reset = t.mock.fn(() => {
@@ -109,7 +109,7 @@ for (const [page, Boundary] of pages) {
 
 test("a read failure after a minute of recovery gets the full quiet retry window", async (t) => {
   const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
-  Object.assign(globalThis, { React, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { Element: window.Element, HTMLElement: window.HTMLElement, MutationObserver: window.MutationObserver, Node: window.Node, React, self: window, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   t.mock.method(console, "error", () => undefined);
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
 
@@ -119,7 +119,7 @@ test("a read failure after a minute of recovery gets the full quiet retry window
   t.after(async () => {
     await act(() => root.unmount());
     window.close();
-    for (const name of ["React", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
+    for (const name of ["Element", "HTMLElement", "MutationObserver", "Node", "React", "self", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
       Reflect.deleteProperty(globalThis, name);
     }
   });
@@ -128,7 +128,7 @@ test("a read failure after a minute of recovery gets the full quiet retry window
   let failures = 0;
   const renderFailure = () => {
     failures += 1;
-    root.render(createElement(Boundary, { error: new Error("Read failed"), key: failures, reset }));
+    root.render(createElement(CommandPaletteProvider, { children: createElement(Boundary, { error: new Error("Read failed"), key: failures, reset }) }));
   };
   const reset = t.mock.fn(renderFailure);
   const delays = [300, 600, 1200, 2400, 4800];
@@ -145,7 +145,8 @@ test("a read failure after a minute of recovery gets the full quiet retry window
   t.mock.timers.tick(61_000);
   await act(renderFailure);
   for (const delay of delays) {
-    assert.equal(container.textContent, "Loading");
+    assert.ok(container.textContent?.includes("Loading"));
+    assert.equal(container.querySelector("h1"), null);
     // biome-ignore lint/performance/noAwaitInLoops: Each retry schedules the next timer.
     await act(() => t.mock.timers.tick(delay));
   }

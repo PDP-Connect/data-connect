@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "../components/button.tsx";
+import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 import { useEffect } from "react";
 import { EXPLORE_FAILED_MESSAGE } from "./explore-presentation.ts";
 
@@ -27,16 +27,8 @@ export default function ExploreError({ error, reset }: { error: Error & { digest
   }, [error]);
 
   return (
-    <main className="mx-auto flex min-h-[50vh] max-w-xl flex-col items-start justify-center gap-3 px-6 py-16">
-      <p className="pdpp-body max-w-prose text-muted-foreground">{EXPLORE_FAILED_MESSAGE}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button className={buttonClass({ tone: "filled" })} onClick={() => reset()} type="button">
-          Try again
-        </button>
-        <a className={buttonClass({ tone: "outlined" })} href="/">
-          Back to DataConnect
-        </a>
-      </div>
-    </main>
+    <ErrorFrame>
+      <ErrorPage description={EXPLORE_FAILED_MESSAGE} details={[error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")} onRetry={reset} title="Explore could not be loaded." />
+    </ErrorFrame>
   );
 }

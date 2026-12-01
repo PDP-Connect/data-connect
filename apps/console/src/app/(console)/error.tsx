@@ -4,12 +4,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "./components/button.tsx";
-import { createReadErrorBoundary, type ReadErrorProps } from "./components/read-error-boundary.tsx";
-import { RecordroomShellWithPalette } from "./components/recordroom-shell-with-palette.tsx";
+import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import { ListLoadingSkeleton } from "./components/route-loading.tsx";
 
 const DashboardReadError = createReadErrorBoundary("DataConnect", {
-  description: "Try again. If it keeps happening, check that DataConnect is running.",
+  description: "Nothing was changed. Try again.",
   heading: "This page could not be loaded.",
   loading: (
     <div data-testid="dashboard-read-recovering">
@@ -25,10 +24,4 @@ const DashboardReadError = createReadErrorBoundary("DataConnect", {
 });
 
 // App Router catch-all for failures that are not caught by a more specific route boundary.
-export default function DashboardError(props: ReadErrorProps) {
-  return (
-    <RecordroomShellWithPalette>
-      <DashboardReadError {...props} />
-    </RecordroomShellWithPalette>
-  );
-}
+export default DashboardReadError;
