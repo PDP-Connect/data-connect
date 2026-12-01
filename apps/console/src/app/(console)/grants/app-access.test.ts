@@ -256,3 +256,9 @@ test("package naming prefers the account name and falls back to the installed se
   assert.equal(name(source, new Map([["opaque-account-id", "Personal mail"]])), "Personal mail");
   assert.equal(name(source, new Map()), "Gmail");
 });
+
+test("a removed last source is absent from current access when the inventory is empty", () => {
+  const [app] = groupGrantAccessByApp([registration()], Date.now(), [], new Map());
+  assert.deepEqual(app?.sourceAccess, []);
+  assert.deepEqual(app?.sources, []);
+});
