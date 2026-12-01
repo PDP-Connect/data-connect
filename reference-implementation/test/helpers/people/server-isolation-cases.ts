@@ -15,8 +15,8 @@ import {
 } from "../../../server/request-store-factories.ts";
 import { getDefaultConnectorObservationStore } from "../../../server/stores/connector-observation-store.ts";
 import { createConsentChallengeStore } from "../../../server/stores/consent-challenge-store.ts";
-import { type ActorRequest, type ActorResponse, actAs, personActor } from "./actors.ts";
-import { containsTarget, sameRefusal, unknownTarget } from "./server-isolation.ts";
+import { type ActorRequest, type ActorResponse, actAs, personActor, sendActorRequest } from "./actors.ts";
+import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
   gmailManifest,
   OWNER_PASSWORD,
@@ -27,9 +27,38 @@ import {
   signInAs,
 } from "./world.ts";
 
+const DATASET_COUNT_PATHS = new Map<string, readonly string[]>([
+  ["AS GET /_ref/dataset/summary", ["record_count"]],
+  ["AS POST /_ref/dataset/size/rebuild", ["projection", "record_count"]],
+  ["AS POST /_ref/dataset/size/reconcile", ["projection", "record_count"]],
+  ["AS POST /_ref/dataset/summary/rebuild", ["record_count"]],
+  ["AS POST /_ref/dataset/summary/reconcile", ["summary", "record_count"]],
+]);
+
+function datasetRecordCount(key: string, status: number, body: unknown): number | null {
+  const fields = DATASET_COUNT_PATHS.get(key);
+  if (!fields || status !== 200) {
+    return null;
+  }
+  const value = fields.reduce((object, field) => (object as Record<string, unknown> | null)?.[field], body);
+  assert.equal(typeof value, "number", `${key}: expected a dataset record count`);
+  return value as number;
+}
+
+export function datasetControl(key: string, save: (count: number | null) => void) {
+  if (!DATASET_COUNT_PATHS.has(key)) {
+    return;
+  }
+  const [, method, template] = key.split(" ") as [string, string, string];
+  return async (asUrl: string, a: Person) => {
+    const selected = request(template, method, a, {}, false);
+    const response = await sendActorRequest(asUrl, selected.path, { Cookie: a.sessionCookie }, selected.init);
+    save(datasetRecordCount(key, response.status, response.body));
+  };
+}
+
 export const RS_REASON =
   "resource server needs a bearer; a person reaches it only through the console forwarder (lane 1)";
-const DATA_QUERY = /\/(records|explore|dataset|search)/;
 const SESSION_ENDING = /^\/owner\/(logout|sessions\/revoke-)/;
 const CREDENTIAL_REFUSAL = /[Bb]earer|[Cc]redential|[Tt]oken|[Ss]ession/;
 export type IsolationStatus = "green" | "red" | "unproven" | "not-reachable";
@@ -39,7 +68,7 @@ export interface IsolationRow {
   readonly leak?: "content" | "existence";
   readonly reason: string;
   readonly result: IsolationStatus;
-  /** A's own target, B's target, unknown target (all requested with A's session). */
+  /** Own, foreign, and (for a person-specific selector only) unknown, requested with A's session. */
   readonly statuses?: readonly number[];
 }
 
@@ -150,13 +179,13 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     const pending = await initiateOwnerDeviceAuthorization("pdpp_cli", { baseUrl: world.asUrl });
     ids.userCode = stringField(pending, "user_code");
   }
-  if (template.includes("/owner/sessions/:") || template.includes("/owner/bearers/:")) {
+  if (template === "/owner/sessions" || template.includes("/owner/sessions/:") || template.includes("/owner/bearers/:")) {
     const reply = await client.as("/owner/sessions");
     assert.equal(reply.status, 200);
-    const listing = reply.body as { sessions: { id: string }[]; bearers: { id: string }[] };
-    const list = template.includes("/bearers/") ? listing.bearers : listing.sessions;
-    assert.ok(list[0], "person has a real sign-in or bearer");
-    ids.publicId = list[0].id;
+    const listing = reply.body as { sessions: { id: string; current: boolean }[]; bearers: { id: string }[] };
+    const selected = template.includes("/bearers/") ? listing.bearers[0] : listing.sessions.find(({ current }) => current);
+    assert.ok(selected, "person has a real sign-in or bearer");
+    ids.publicId = selected.id;
   }
   if (template.includes("approvals")) {
     const listing = await client.as("/_ref/approvals");
@@ -165,6 +194,10 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     const row = data.find((item) => JSON.stringify(item).includes(p.connectionId));
     assert.ok(row, "pending consent has a real approval");
     ids.approvalId = stringField(row, "approval_id");
+  }
+  if (template === "/_ref/connections/:connectorInstanceId/resume") {
+    const reply = await client.as(`/_ref/connections/${encodeURIComponent(p.connectionId)}/pause`, { method: "POST" });
+    assert.equal(reply.status, 200, "resume fixture must start paused");
   }
   if (template.includes("cimd-client-documents") || template.includes("client-metadata")) {
     // CIMD has no owner column today: this document was made for this person's client.
@@ -187,7 +220,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     });
     assert.equal(registered.status, 201, JSON.stringify(registered.body));
     ids.clientId = stringField(registered.body, "client_id");
-    if (template.includes("tokenIdPublic")) {
+    if (template.endsWith("/tokens") || template.includes("tokenIdPublic")) {
       await issueOwnerToken(p.subject, { clientId: ids.clientId });
       const listing = await client.as(`/_ref/clients/${encodeURIComponent(ids.clientId)}/tokens?owner=true`);
       const rows = (listing.body as { data?: Record<string, unknown>[] }).data;
@@ -309,9 +342,17 @@ function request(
 ): {
   path: string;
   init: ActorRequest;
-  echo: string;
+  selectors: string[];
 } {
-  let echo = "";
+  const selectors: string[] = [];
+  const select = (real: string) => {
+    const resolved = unknown ? unknownTarget(real) : real;
+    if (unknown) {
+      assert.notEqual(resolved, real, `${template}: unknown selector must differ from the seeded id`);
+    }
+    selectors.push(resolved);
+    return resolved;
+  };
   const value = (name: string) => {
     const real = ids[name];
     assert.ok(real, `${template}: no real target for :${name}`);
@@ -320,19 +361,28 @@ function request(
     if (name === "stream" || name === "connectorId" || name === "key") {
       return real;
     }
-    const resolved = unknown ? unknownTarget(real) : real;
-    echo = resolved;
-    return resolved;
+    return select(real);
   };
   const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(value(name)));
   const query = new URLSearchParams();
-  if (DATA_QUERY.test(template) || template.endsWith("/observations")) {
+  if (template === "/_ref/dataset/size" || template === "/_ref/records/version-stats" || template.endsWith("/observations")) {
     query.set("connector_id", p.connectorId);
-    query.set("connector_instance_id", unknown ? unknownTarget(p.connectionId) : p.connectionId);
+    query.set("connector_instance_id", select(p.connectionId));
     query.set("stream", "messages");
-    if (template.includes("search")) {
-      query.set("q", "private");
+  }
+  if (template === "/_ref/records/timeline") {
+    query.set("connector_id", p.connectorId);
+    query.set("stream", "messages");
+  }
+  if (template.startsWith("/_ref/explore/records")) {
+    query.set("connection", select(p.connectionId));
+    query.set("stream", "messages");
+    if (template.endsWith("/buckets")) {
+      query.set("granularity", "hour");
     }
+  }
+  if (template === "/_ref/search") {
+    query.set("q", select(p.runs.finished));
   }
   if (template.startsWith("/_ref/clients")) {
     query.set("owner", "true");
@@ -351,6 +401,15 @@ function request(
   if (template.includes("/connections/") && method === "PATCH") {
     body = { display_name: "isolation comparison" };
   }
+  if (template === "/oauth/register/:clientId" && method === "PATCH") {
+    body = { client_name: "isolation comparison" };
+  }
+  if (template.endsWith("/acknowledge-loss")) {
+    body = { acknowledged_by: "isolation fixture", cause: "provider_deleted_upstream", scope: "total" };
+  }
+  if (template.endsWith("/coverage-horizon")) {
+    body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
+  }
   if (template.includes("static-secret-credential")) {
     body = { secret: "isolation-secret" };
   }
@@ -361,36 +420,29 @@ function request(
   if (template === "/_ref/dev/playground/session") {
     body = { backend: "neko" };
   }
-  const requestUri = unknown
-    ? p.pendingConsent.requestUri.replace(p.pendingConsent.deviceCode, unknownTarget(p.pendingConsent.deviceCode))
-    : p.pendingConsent.requestUri;
   if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny") {
-    body = { request_uri: requestUri };
-    echo = requestUri;
+    body = { request_uri: select(p.pendingConsent.requestUri) };
   }
   if (template === "/device/approve" || template === "/device/deny") {
-    body = { user_code: unknown ? unknownTarget(ids.userCode as string) : ids.userCode };
-    echo = String(body.user_code);
+    body = { user_code: value("userCode") };
   }
   if (template === "/device") {
-    query.set("user_code", unknown ? unknownTarget(ids.userCode as string) : (ids.userCode as string));
-    echo = query.get("user_code") as string;
+    query.set("user_code", value("userCode"));
   }
   if (template === "/consent") {
-    query.set("request_uri", requestUri);
-    echo = requestUri;
+    query.set("request_uri", select(p.pendingConsent.requestUri));
   }
   if (template === "/_ref/web-push/subscriptions" && method === "DELETE") {
-    body = { endpoint: unknown ? unknownTarget(p.pushEndpoint) : p.pushEndpoint };
+    body = { endpoint: select(p.pushEndpoint) };
   }
   return {
-    echo,
     init: { method, ...(body ? { body } : {}), headers: { "X-PDPP-Collector-Protocol": p.collector.protocolVersion } },
     path: query.size ? `${path}?${query}` : path,
+    selectors,
   };
 }
 
-function targetReason(template: string): string {
+function targetReason(template: string, hasSelector: boolean): string {
   if (template.includes("/_ref/inbox/") || template.endsWith("/interaction")) {
     return "the real B run is finished and has no pending runtime interaction; this row measures the no-pending branch, not an active inbox response";
   }
@@ -401,7 +453,7 @@ function targetReason(template: string): string {
     return "no natural person-owned target: client identity documents have no owner column; seed a separate document made for each person's client";
   }
   if (template.includes(":connectorId")) {
-    return "no natural B target: connector names are shared catalog ids; the route resolves the caller's own connection, so all three requests use the same catalog id";
+    return "the connector id is shared by both people; the request has no person-specific selector";
   }
   if (template.includes("/consent-client-logos/")) {
     return "no natural B target: logos are public cached assets with no person owner; there is no person-owned logo key to seed";
@@ -409,16 +461,29 @@ function targetReason(template: string): string {
   if (template.startsWith("/device")) {
     return "no natural owned B target: a pending device authorization has no owner until approval; use the real pending request made for B's device";
   }
-  if (template.includes(":")) {
+  if (hasSelector) {
     return "B's real target and the unknown target are compared";
   }
-  return "no natural target id: this endpoint has no existing-object selector; compare the caller's same operation and scan the result for B's seeded objects";
+  return "no person-specific selector; inspect A's response for B's seeded data";
 }
 
-type OwnControlProof = "returned-own-thing" | "bodyless-selected-id";
+type OwnControlProof =
+  | "returned-own-thing"
+  | "bodyless-selected-id"
+  | "deleted-own-subscription"
+  | "counted-own-records";
+
+const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
+  "bodyless-selected-id": "A's seeded id succeeded where an unknown id failed",
+  "counted-own-records": "A's selected connection returned records where an unknown connection returned none",
+  "deleted-own-subscription": "the delete confirmed A's seeded subscription was removed",
+  "returned-own-thing": "the control returned A's seeded data",
+};
 
 function proveOwnControl(
+  key: string,
   mine: ActorResponse,
+  absent: ActorResponse | null,
   own: Targets,
   other: Targets,
   ownRequest: ReturnType<typeof request>
@@ -430,21 +495,60 @@ function proveOwnControl(
   if (ownMarkers.some((needle) => containsTarget(mine.text, needle))) {
     return "returned-own-thing";
   }
-  if (mine.text.length > 0) {
+  if (
+    key === "AS DELETE /_ref/web-push/subscriptions" &&
+    (mine.body as { deleted?: boolean } | null)?.deleted === true &&
+    (absent?.body as { deleted?: boolean } | null)?.deleted === false
+  ) {
+    return "deleted-own-subscription";
+  }
+  if (key === "AS GET /_ref/explore/records/buckets") {
+    const count = (reply: ActorResponse | null) =>
+      (reply?.body as { extent?: { count?: number } } | null)?.extent?.count;
+    if ((count(mine) ?? 0) > 0 && count(absent) === 0) {
+      return "counted-own-records";
+    }
+  }
+  if (mine.text.length > 0 || absent === null || absent.status === mine.status) {
     return null;
   }
   // These four routes have bodyless 2xx controls: DELETE /_ref/connections/:connectorInstanceId/schedule,
   // DELETE /oauth/register/:clientId, POST /owner/bearers/:publicId/revoke, and
   // POST /owner/sessions/:publicId/revoke. Their requests select A's seeded id.
-  const selectedOwnId = ownMarkers.some(
-    (needle) =>
-      ownRequest.path.includes(encodeURIComponent(needle)) ||
-      JSON.stringify(ownRequest.init.body ?? "").includes(needle)
-  );
+  const selectedOwnId = ownRequest.selectors.some((id) => ownMarkers.includes(id));
   return selectedOwnId ? "bodyless-selected-id" : null;
 }
 
-export async function runIsolationRow(world: PeopleWorld, key: string): Promise<IsolationRow> {
+interface LeakFinding {
+  leak: "content" | "existence";
+  reason: string;
+}
+
+function findLeak(
+  foreign: ActorResponse,
+  selectors: readonly string[],
+  foreignMarkers: readonly string[],
+  different: boolean,
+  counts: { own: number | null | undefined; shared: number | null }
+): LeakFinding | null {
+  const text = foreign.status < 400 ? foreign.text : JSON.stringify(normalizeReply(foreign, selectors).body);
+  if (foreignMarkers.some((needle) => containsTarget(text, needle))) {
+    return { leak: "content", reason: "response contains B's seeded thing" };
+  }
+  if (typeof counts.own === "number" && counts.shared !== null && counts.shared > counts.own) {
+    return {
+      leak: "existence",
+      reason: `A's dataset record count grew from ${counts.own} to ${counts.shared} after seeding B's data`,
+    };
+  }
+  return different ? { leak: "existence", reason: "response differs from the unknown-id response" } : null;
+}
+
+export async function runIsolationRow(
+  world: PeopleWorld,
+  key: string,
+  ownRecordCount?: number | null
+): Promise<IsolationRow> {
   const family = routeFamily(key);
   const [listener, method, template] = key.split(" ") as [string, string, string];
   if (listener === "RS") {
@@ -458,7 +562,9 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
   const other = await targets(world, "B", template);
   const own = await targets(world, "A", template);
   const foreignRequest = request(template, method, world.people.B, other.ids, false);
-  const absentRequest = request(template, method, world.people.B, other.ids, true);
+  const absentRequest = foreignRequest.selectors.length
+    ? request(template, method, world.people.B, other.ids, true)
+    : null;
   const ownRequest = request(template, method, world.people.A, own.ids, false);
   // Same caller in all three requests. Mutations cannot destroy a later row:
   // the runner supplies a fresh world for each row.
@@ -469,54 +575,57 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
     }
     return a.as(selected.path, selected.init);
   }
-  const absent = await send(absentRequest);
+  // Repeating the same operation can mint a new token or change state.
+  // For requests without a selector, scan one response for B's seeded data.
+  const absent = absentRequest ? await send(absentRequest) : null;
   const foreign = await send(foreignRequest);
-  const mine = await send(ownRequest);
-  const statuses = [mine.status, foreign.status, absent.status];
-  if (
-    foreign.status === 401 &&
-    absent.status === 401 &&
-    mine.status === 401 &&
-    CREDENTIAL_REFUSAL.test(foreign.text) &&
-    sameRefusal(foreign, absent, foreignRequest.echo, absentRequest.echo)
-  ) {
+  const mine = absentRequest ? await send(ownRequest) : foreign;
+  const statuses = [mine.status, foreign.status, ...(absent ? [absent.status] : [])];
+  const different =
+    absent !== null &&
+    absentRequest !== null &&
+    (!sameRefusal(foreign, absent, foreignRequest.selectors, absentRequest.selectors) ||
+      foreign.headers.get("location") !== absent.headers.get("location"));
+  const recordCount = datasetRecordCount(key, foreign.status, foreign.body);
+  const finding = findLeak(
+    foreign,
+    foreignRequest.selectors,
+    other.needles.filter((needle) => !own.needles.includes(needle)),
+    different,
+    { own: ownRecordCount, shared: recordCount }
+  );
+  if (!finding && foreign.status === 401 && mine.status === 401 && CREDENTIAL_REFUSAL.test(foreign.text)) {
     return {
       family,
       key,
-      reason: "person session is refused by this route's credential check (three requests returned 401)",
+      reason: "person session is refused by this route's credential check",
       result: "not-reachable",
       statuses,
     };
   }
-  const leaked =
-    foreign.status < 400 &&
-    other.needles.some((needle) => !own.needles.includes(needle) && containsTarget(foreign.text, needle));
-  const equal = sameRefusal(foreign, absent, foreignRequest.echo, absentRequest.echo);
-  const red = leaked || !equal;
-  const controlProof = proveOwnControl(mine, own, other, ownRequest);
-  const controlProven = controlProof !== null;
-  const result: IsolationStatus = red ? "red" : controlProven ? "green" : "unproven";
-  if (process.env.PEOPLE_ISOLATION_DEBUG && red) {
-    console.log("ISOLATION_DIFF", key, JSON.stringify({ absent: absent.body, foreign: foreign.body, mine: mine.body }));
+  const target = targetReason(template, absentRequest !== null);
+  if (finding) {
+    if (process.env.PEOPLE_ISOLATION_DEBUG) {
+      console.log("ISOLATION_DIFF", key, JSON.stringify({ absent: absent?.body, foreign: foreign.body, mine: mine.body }));
+    }
+    return { family, key, leak: finding.leak, reason: `${finding.reason}; ${target}`, result: "red", statuses };
   }
-  let reason = "identical normalized replies";
-  if (leaked) {
-    reason = "response contains B's seeded thing";
-  } else if (!equal) {
-    reason = "response differs from the unknown-id response";
+  const controlProof = proveOwnControl(key, mine, absent, own, other, ownRequest);
+  if (controlProof) {
+    return { family, key, reason: `${CONTROL_EVIDENCE[controlProof]}; ${target}`, result: "green", statuses };
   }
-  if (!controlProven && !red) {
-    reason = mine.status >= 400
-      ? `A's own control failed with ${mine.status}`
-      : "A's own control did not return A's seeded thing";
+  if (typeof ownRecordCount === "number" && ownRecordCount > 0 && recordCount === ownRecordCount) {
+    return { family, key, reason: "A's positive record count stayed the same after seeding B", result: "green", statuses };
   }
+  const reason = mine.status >= 400
+    ? `A's own control failed with ${mine.status}`
+    : "A's own control did not return A's seeded thing";
   return {
     family,
     key,
-    reason: `${reason}; ${targetReason(template)}${controlProof === "bodyless-selected-id" ? "; A's bodyless 2xx control selected A's seeded id" : ""}`,
-    result,
+    reason: `${reason}; ${target}`,
+    result: "unproven",
     statuses,
-    ...(red ? { leak: leaked ? ("content" as const) : ("existence" as const) } : {}),
   };
 }
 

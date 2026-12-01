@@ -28,7 +28,7 @@ export interface IsolationReply {
  * In particular, do not erase ids from successful data or strip messages,
  * timestamps, codes, nulls, or missing fields.
  */
-export function normalizeReply(reply: IsolationReply, echoedId: string): IsolationReply {
+export function normalizeReply(reply: IsolationReply, echoedIds: readonly string[]): IsolationReply {
   function visit(value: unknown, key = ""): unknown {
     if (Array.isArray(value)) {
       return value.map((item) => visit(item));
@@ -39,8 +39,8 @@ export function normalizeReply(reply: IsolationReply, echoedId: string): Isolati
       );
     }
     // The substituted id in a message is the echoed id; other ids stay observable.
-    return reply.status >= 400 && key === "message" && typeof value === "string" && echoedId.length > 0
-      ? value.replaceAll(echoedId, "")
+    return reply.status >= 400 && key === "message" && typeof value === "string"
+      ? echoedIds.reduce((message, id) => message.replaceAll(id, ""), value)
       : value;
   }
   return { body: visit(reply.body), status: reply.status };
@@ -49,10 +49,10 @@ export function normalizeReply(reply: IsolationReply, echoedId: string): Isolati
 export function sameRefusal(
   other: IsolationReply,
   unknown: IsolationReply,
-  otherId: string,
-  unknownId: string
+  otherIds: readonly string[],
+  unknownIds: readonly string[]
 ): boolean {
-  return isDeepStrictEqual(normalizeReply(other, otherId), normalizeReply(unknown, unknownId));
+  return isDeepStrictEqual(normalizeReply(other, otherIds), normalizeReply(unknown, unknownIds));
 }
 
 /** Both additions and stale entries fail: fixing a leak requires deleting its line. */

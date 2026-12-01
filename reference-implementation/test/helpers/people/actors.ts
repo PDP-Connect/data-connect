@@ -127,7 +127,7 @@ function headersFor(actor: Actor, p: Person): Record<string, string> {
 	}
 }
 
-async function send(
+export async function sendActorRequest(
 	base: string,
 	path: string,
 	headers: Record<string, string>,
@@ -182,7 +182,7 @@ export function actAs(world: PeopleWorld, actor: Actor): ActingClient {
 	const headers = headersFor(actor, person);
 	return {
 		actor,
-		as: (path, init) => send(world.asUrl, path, headers, init),
-		rs: (path, init) => send(world.rsUrl, path, headers, init),
+		as: (path, init) => sendActorRequest(world.asUrl, path, headers, init),
+		rs: (path, init) => sendActorRequest(world.rsUrl, path, headers, init),
 	};
 }

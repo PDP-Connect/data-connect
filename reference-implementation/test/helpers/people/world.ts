@@ -544,6 +544,8 @@ async function seedPerson(
 }
 
 export interface PeopleWorldOptions {
+	/** Observe A's data before the fixture adds B's data to the same server. */
+	readonly beforeSecondPersonData?: (asUrl: string, a: Person) => Promise<void>;
 	/**
 	 * Keep the sign-in password in the app's own store instead of the
 	 * `PDPP_OWNER_PASSWORD` environment, which is what a real install does and
@@ -709,6 +711,7 @@ export async function startPeopleWorld(
 		const sessionA = await signInAs(asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 		const sessionB = await signInAs(asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 		const A = await seedPerson(urls, "A", sessionA, manifest);
+		await options.beforeSecondPersonData?.(asUrl, A);
 		const B = await seedPerson(urls, "B", sessionB, manifest);
 		return {
 			asUrl,

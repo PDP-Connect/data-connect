@@ -31,8 +31,8 @@ test("only the error's echoed id and request id are blanked", () => {
     body: { error: { code: "not_found", message: `No connection ${id}`, request_id: request } },
     status: 404,
   });
-  assert.ok(sameRefusal(reply("b", "req1"), reply("unknown", "req2"), "b", "unknown"));
-  assert.deepEqual(normalizeReply({ body: { id: "b", updated_at: "today" }, status: 200 }, "b"), {
+  assert.ok(sameRefusal(reply("b", "req1"), reply("unknown", "req2"), ["b"], ["unknown"]));
+  assert.deepEqual(normalizeReply({ body: { id: "b", updated_at: "today" }, status: 200 }, ["b"]), {
     body: { id: "b", updated_at: "today" },
     status: 200,
   });
@@ -46,10 +46,10 @@ test("status, error code, message, and shape differences each remain RED", () =>
     { body: { error: { code: "not_found", message: "Exists" } }, status: 404 },
     { body: { error: { code: "not_found", detail: null, message: "Missing" } }, status: 404 },
   ]) {
-    assert.equal(sameRefusal(different, baseline, "b", "unknown"), false, JSON.stringify(different));
+    assert.equal(sameRefusal(different, baseline, ["b"], ["unknown"]), false, JSON.stringify(different));
   }
   assert.equal(
-    sameRefusal({ body: { code: "b" }, status: 404 }, { body: { code: "unknown" }, status: 404 }, "b", "unknown"),
+    sameRefusal({ body: { code: "b" }, status: 404 }, { body: { code: "unknown" }, status: 404 }, ["b"], ["unknown"]),
     false
   );
 });

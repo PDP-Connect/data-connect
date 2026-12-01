@@ -11,12 +11,13 @@ import { actAs, personActor } from "./helpers/people/actors.ts";
 import { redDrift } from "./helpers/people/server-isolation.ts";
 import {
   assertResourceServerTripwire,
+  datasetControl,
   type IsolationRow,
   RS_REASON,
   routeFamily,
   runIsolationRow,
 } from "./helpers/people/server-isolation-cases.ts";
-import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { type PeopleWorld, type PeopleWorldOptions, startPeopleWorld } from "./helpers/people/world.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
 const manifest = JSON.parse(
@@ -27,20 +28,29 @@ const manifest = JSON.parse(
 const serverKeys = Object.keys(manifest.entries)
   .filter((key) => key.startsWith("AS ") || key.startsWith("RS "))
   .sort();
+interface ExpectedRed {
+  key: string;
+  kind: "content" | "existence";
+  evidence: string;
+}
+type Backend = "sqlite" | "postgres";
+type BackendExpectations<T> = Record<Backend | "both", T>;
+
 const expectedRed = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-expected-red.json", import.meta.url), "utf8")
-) as {
-  both: { key: string; kind: "content" | "existence" }[];
-  postgres: { key: string; kind: "content" | "existence" }[];
-  sqlite: { key: string; kind: "content" | "existence" }[];
-};
+) as BackendExpectations<ExpectedRed[]>;
+const unprovenControls = JSON.parse(
+  readFileSync(new URL("./fixtures/people/server-unproven-controls.json", import.meta.url), "utf8")
+) as BackendExpectations<Record<string, string>>;
 const postgresUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
-const expectedRows = [...expectedRed.both, ...expectedRed[postgresUrl ? "postgres" : "sqlite"]];
+const backend: Backend = postgresUrl ? "postgres" : "sqlite";
+const expectedRows = [...expectedRed.both, ...expectedRed[backend]];
 const expected = expectedRows.map(({ key }) => key);
+const allowedUnproven = { ...unprovenControls.both, ...unprovenControls[backend] };
 
-async function freshWorld(body: (world: PeopleWorld) => Promise<void>): Promise<void> {
+async function freshWorld(body: (world: PeopleWorld) => Promise<void>, options?: PeopleWorldOptions): Promise<void> {
   async function run() {
-    const world = await startPeopleWorld();
+    const world = await startPeopleWorld(options);
     try {
       await body(world);
     } finally {
@@ -65,8 +75,20 @@ async function freshWorld(body: (world: PeopleWorld) => Promise<void>): Promise<
 
 test("a leaking fixture remains red when its own control fails", async () => {
   await freshWorld(async (world) => {
+    let loginResponses = 0;
     const server = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.pathname === "/owner/login") {
+        loginResponses += 1;
+        res.end(`signin form with fresh nonce ${loginResponses}`);
+        return;
+      }
+      if (url.pathname === "/_ref/records/version-stats") {
+        const exists = url.searchParams.get("connector_instance_id") === world.people.B.connectionId;
+        res.statusCode = exists ? 403 : 404;
+        res.end(exists ? "foreign" : "missing");
+        return;
+      }
       if (url.searchParams.get("connector_instance_id") === world.people.B.connectionId) {
         res.end(world.people.B.recordKey);
       } else {
@@ -78,8 +100,14 @@ test("a leaking fixture remains red when its own control fails", async () => {
     try {
       const address = server.address();
       assert.ok(address && typeof address !== "string");
-      const row = await runIsolationRow({ ...world, asUrl: `http://127.0.0.1:${address.port}` }, "AS GET /_ref/dataset/size");
+      const fixture = { ...world, asUrl: `http://127.0.0.1:${address.port}` };
+      const row = await runIsolationRow(fixture, "AS GET /_ref/dataset/size");
       assert.equal(row.result, "red", "B's marker is a leak even when A's control fails");
+      assert.equal(row.leak, "content");
+      const existence = await runIsolationRow(fixture, "AS GET /_ref/records/version-stats");
+      assert.equal(existence.leak, "existence", "403 for B and 404 for unknown proves B exists even without A's control");
+      const login = await runIsolationRow(fixture, "AS GET /owner/login");
+      assert.equal(login.result, "unproven", "fresh form nonces cannot show that B exists");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
@@ -103,8 +131,9 @@ test("person session cannot reach protected resource server routes (lane 1 tripw
       connectionId: b.connectionId, connectorInstanceId: b.connectionId, connectorId: b.connectorId,
       subscription_id: b.webhook.subscriptionId, stream: "messages", id: b.recordKey,
     };
-    for (const key of serverKeys.filter((entry) => entry.startsWith("RS "))) {
-      if (publicRsRoutes[key]) continue;
+    const protectedRoutes = serverKeys.filter((key) => key.startsWith("RS ") && !publicRsRoutes[key]);
+    for (const key of protectedRoutes) {
+      // biome-ignore lint/performance/noAwaitInLoops: The tripwires share one world. An admitted mutation must not race another probe.
       await t.test(key, async () => {
         const [, method, template] = key.split(" ") as [string, string, string];
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
@@ -117,7 +146,9 @@ test("person session cannot reach protected resource server routes (lane 1 tripw
 
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {
   assert.deepEqual(Object.keys(expectedRed).sort(), ["both", "postgres", "sqlite"]);
-  assert.ok(expectedRows.every(({ kind }) => kind === "content" || kind === "existence"));
+  assert.deepEqual(Object.keys(unprovenControls).sort(), ["both", "postgres", "sqlite"]);
+  assert.ok(expectedRows.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
+  assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
   assert.equal(new Set(expected).size, expected.length, "no duplicate expected-red lines");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {
@@ -126,9 +157,18 @@ test("every server manifest entry has a person-isolation outcome and red can onl
       if (key.startsWith("RS ")) {
         rows.push({ family: routeFamily(key), key, reason: publicRsRoutes[key] ?? RS_REASON, result: "not-reachable" });
       } else {
-        await freshWorld(async (world) => {
-          rows.push(await runIsolationRow(world, key));
+        let ownRecordCount: number | null | undefined;
+        const beforeSecondPersonData = datasetControl(key, (count) => {
+          ownRecordCount = count;
         });
+        await freshWorld(
+          async (world) => {
+            const row = await runIsolationRow(world, key, ownRecordCount);
+            const exception = row.result === "unproven" && allowedUnproven[key];
+            rows.push(exception ? { ...row, reason: `${row.reason}; ${exception}` } : row);
+          },
+          beforeSecondPersonData ? { beforeSecondPersonData } : undefined
+        );
       }
     });
   }
@@ -139,7 +179,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     counts[row.family] = count;
   }
   const report = {
-    backend: postgresUrl ? "postgres" : "sqlite",
+    backend,
     console: Object.keys(manifest.entries).filter((key) => key.startsWith("console ")).length,
     counts,
     jobs: Object.keys(manifest.entries).filter((key) => key.startsWith("job ")).length,
@@ -154,14 +194,12 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     serverKeys,
     "server routes without a row fail; fixture failures never become not-reachable"
   );
-  assert.deepEqual(rows.filter((row) => row.result === "unproven").map((row) => row.key), [], "every unproven control needs an explicit reason");
+  const unproven = rows.filter((row) => row.result === "unproven").map((row) => row.key);
+  const red = rows.filter((row) => row.result === "red").map((row) => row.key);
   assert.deepEqual(
-    redDrift(
-      expected,
-      rows.filter((row) => row.result === "red").map((row) => row.key)
-    ),
-    { newRed: [], noLongerRed: [] },
-    "new red rows are regressions; delete expected-red lines when their routes become green"
+    { red: redDrift(expected, red), unproven: redDrift(Object.keys(allowedUnproven), unproven) },
+    { red: { newRed: [], noLongerRed: [] }, unproven: { newRed: [], noLongerRed: [] } },
+    "unexpected or stale red findings and unproven controls must be reviewed"
   );
   for (const expectedRow of expectedRows) {
     const observed = rows.find((row) => row.key === expectedRow.key);
