@@ -36,6 +36,8 @@ test("each assistant renders appropriate steps for public, loopback, private and
       }
     }
 });
+const NO_QUESTION = /What did I order most recently|>Copy</;
+const NO_APPROVAL = /What did I order most recently|can read your data now/;
 test("connected questions need held kinds and an approval from this page's wait", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", clientIds: ["client-1"] };
@@ -45,11 +47,11 @@ test("connected questions need held kinds and an approval from this page's wait"
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", waited: ["client-1"] }),
-    /What did I order most recently|Ask it something only/
+    NO_QUESTION
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] }),
-    /What did I order most recently|You allowed an app/
+    NO_APPROVAL
   );
 });
 test("pending requests link to approval; failed reads are distinct from waiting", () => {
@@ -79,7 +81,7 @@ test("an unverified same-name pending request keeps the instructions and says it
   assert.match(html, /says it is ChatGPT · not verified/);
   assert.match(html, /aria-label="Server address"/);
   assert.match(html, /Add DataConnect in ChatGPT/);
-  assert.doesNotMatch(html, /data-state="done"|You allowed an app/);
+  assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
 });
 
@@ -101,7 +103,7 @@ test("a request approved from this page's wait finishes the setup", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const granted = { ...base, name: "ChatGPT", clientIds: ["client-1"], verified: false };
   const html = render({ origin: "https://data.example", apps: [granted], appId: "chatgpt", waited: ["client-1"] });
-  assert.match(html, /You allowed an app/);
+  assert.ok(html.includes("can read your data now"));
   assert.doesNotMatch(html, /Add DataConnect in ChatGPT|aria-label="Server address"/);
 });
 
@@ -110,7 +112,7 @@ test("a verified grant of another app with the same name does not finish the set
   const other = { ...base, name: "ChatGPT", clientIds: ["someone-else"], verified: true };
   const html = render({ origin: "https://data.example", apps: [other], appId: "chatgpt", waited: ["client-1"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
-  assert.doesNotMatch(html, /You allowed an app/);
+  assert.ok(!html.includes("can read your data now"));
 });
 
 test("same-label pending clients each show their verified address and their own review link", () => {
@@ -170,6 +172,68 @@ test("an unrelated unverified same-name grant leaves the assistant setup entry p
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /aria-label="Server address"/);
-  assert.doesNotMatch(html, /Ask it something only your data can answer/);
+  assert.ok(!html.includes("This page will show what it reads"));
   assert.match(html, /href="\/grants\/unrelated-grant"/);
+});
+
+const [assistant] = assistants;
+assert.ok(assistant);
+const sampleApp = buildAppPractice("several").apps.find(app => app.state === "reading");
+assert.ok(sampleApp);
+const access = {
+  ...sampleApp,
+  name: "Test Assistant",
+  clientIds: ["approved-client"],
+};
+const approvedProps = {
+  origin: "https://data.example",
+  apps: [access],
+  appId: assistant.id,
+  waited: access.clientIds,
+  heldKinds: ["orders"],
+};
+const now = Date.parse("2026-12-01T12:00:00Z");
+const records = Array.from({ length: 9 }, (_, index) => ({
+  connectorId: "notebook",
+  connectionId: "cin_notes",
+  connectionDisplayName: "Field journal",
+  displayIsSemantic: true,
+  stream: "field_notes",
+  recordId: `note-${index + 1}`,
+  displayAt: new Date(now - (9 - index) * 60_000).toISOString(),
+  emittedAt: new Date(now - (9 - index) * 60_000).toISOString(),
+}));
+
+test("approved setup offers a question to copy and keeps its access link", () => {
+  const html = render(approvedProps);
+  assert.ok(html.includes("Test Assistant can read your data now"));
+  assert.ok(html.includes("Ask it one of these. This page will show what it reads."));
+  assert.ok(html.includes(">Copy<"));
+  assert.ok(html.includes("What it can read"));
+  assert.ok(!["just read your data", ">Done<"].some(value => html.includes(value)));
+});
+
+test("a read of three records shows three Home rows and links to Activity", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), now } });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.equal(html.split("rr-g-record-name").length - 1, 3);
+  assert.ok(html.includes('href="/audit">Activity<'));
+  assert.ok(html.includes(">Done<"));
+});
+
+test("a read of nine records shows the newest six and the remaining count", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 9, sourceNames: ["Travel", "Mail", "Photos", "Notes"], records, now } });
+  assert.ok(html.includes("It read 9 records from Travel, Mail, and 2 more data sources."));
+  assert.equal(html.split("rr-g-record-name").length - 1, 6);
+  assert.ok(html.includes("and 3 more<"));
+  assert.ok(html.indexOf("/note-9") < html.indexOf("/note-8"));
+  assert.ok(!html.includes('/note-3"'));
+});
+
+test("a read with no remaining records shows only the heading and the count", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: [], now } });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
 });

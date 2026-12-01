@@ -2575,7 +2575,7 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
   return manifest.connector_id;
 }
 
-async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<ManifestMetadata> {
+async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
     feedRoles: new Map<string, FeedRole>(),
     recordLabels: new Map<string, string>(),
@@ -2604,7 +2604,7 @@ async function buildManifestMetadata(dataSource: DashboardDataSource): Promise<M
 export async function presentTimelineRecords(
   records: ExploreTimelinePage["data"],
   sources: readonly TimelineSource[],
-  dataSource: DashboardDataSource,
+  dataSource: Pick<DashboardDataSource, "listConnectorManifests">,
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,

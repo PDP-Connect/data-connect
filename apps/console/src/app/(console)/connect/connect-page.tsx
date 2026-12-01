@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
+import { AppReadRecordRows, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
@@ -16,6 +17,7 @@ import { AssistantRows } from "./assistant-rows.tsx";
 import { assistantNeedsAddress, selectedAssistant } from "./assistants.ts";
 import { mcpEndpoint } from "./remote-access.ts";
 import { questionsForKinds } from "./questions.ts";
+import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
@@ -24,6 +26,8 @@ export function ConnectView({
   apps,
   appId,
   heldKinds = [],
+  latestRead,
+  latestReadFailed = false,
   moreApprovals = 0,
   readFailed = false,
   remoteAccess,
@@ -33,6 +37,8 @@ export function ConnectView({
   apps: AppAccess[];
   appId?: string;
   heldKinds?: string[];
+  latestRead?: LatestAppRead | undefined;
+  latestReadFailed?: boolean;
   moreApprovals?: number;
   readFailed?: boolean;
   remoteAccess?: ReactNode;
@@ -76,29 +82,55 @@ export function ConnectView({
       {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
     </>
   );
-  if (approvedApps.length) {
+  const [approvedApp] = approvedApps;
+  if (approvedApp && latestRead) {
+    const names = latestRead.sourceNames.slice(0, 2);
+    const otherSources = latestRead.sourceNames.length - names.length;
+    if (otherSources > 0) {
+      names.push(`${otherSources} more data sources`);
+    }
+    const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
+    const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
+    const title = `${approvedApp.name} just read your data`;
+    if (!latestRead.records.length) {
+      return <TaskPage title={title} intro={countLine} />;
+    }
+    const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
+    const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
+    return (
+      <TaskPage
+        title={title}
+        intro={countLine}
+        submit={<Link className={primaryActionClass} href="/">Done</Link>}
+      >
+        <div>
+          <RowGroup>
+            <AppReadRecordRows records={records} now={latestRead.now} />
+          </RowGroup>
+          {more > 0 ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+        </div>
+        <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
+      </TaskPage>
+    );
+  }
+  if (approvedApp) {
     const questions = questionsForKinds(heldKinds);
     return (
       <TaskPage
-        title="You allowed an app"
-
-        intro="See which data the app can read."
-        submit={
-          <Link className={primaryActionClass} href="/">
-            Done
-          </Link>
-        }
+        title={`${approvedApp.name} can read your data now`}
+        intro={questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."}
       >
         {questions.length ? (
-          <RowGroup label="Ask it something only your data can answer">
+          <RowGroup>
             {questions.map((row) => (
               <QuestionRow key={row.kind} question={row.question} />
             ))}
           </RowGroup>
         ) : null}
-        <RowGroup label="Approved from this page">
-          {grantRows}
+        {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
+        <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
+          {grantRows}
         </RowGroup>
         {pendingRows}
       </TaskPage>

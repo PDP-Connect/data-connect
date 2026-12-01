@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { readAppHistory } from "../../lib/app-history.ts";
+import { readAppHistory, readRecentAppRecords } from "../../lib/app-history.ts";
 import { HistoryInputError } from "../../lib/history-query.ts";
 import { parseHistoryInput, type HistoryRequest, type HistoryResponse, type HistoryRouteApp, type HistoryRouteContext } from "./ref-sync-history.ts";
 export function mountRefAppHistory(app: HistoryRouteApp, ctx: HistoryRouteContext & { ownerSubjectId: (req: HistoryRequest) => string }): void {
@@ -12,6 +12,23 @@ export function mountRefAppHistory(app: HistoryRouteApp, ctx: HistoryRouteContex
         ...(clientIds ? { client_ids: String(clientIds).split(",").filter(Boolean) } : {}) }));
     } catch (error) {
       if (error instanceof HistoryInputError) return ctx.pdppError(res, 400, "invalid_request", error.message);
+      return ctx.handleError(res, error);
+    }
+  });
+  app.get("/_ref/app-history/records", ctx.requireOwnerSession, async (req: HistoryRequest, res: HistoryResponse) => {
+    try {
+      const { grant_ids, client_ids } = req.query ?? {};
+      const ids = grant_ids ?? client_ids;
+      if (typeof ids !== "string" || Boolean(grant_ids) === Boolean(client_ids)) {
+        throw new HistoryInputError("A grant or app is required");
+      }
+      const values = ids.split(",").filter(Boolean);
+      const scope = grant_ids ? { grant_ids: values } : { client_ids: values };
+      return res.json(await readRecentAppRecords(ctx.ownerSubjectId(req), scope));
+    } catch (error) {
+      if (error instanceof HistoryInputError) {
+        return ctx.pdppError(res, 400, "invalid_request", error.message);
+      }
       return ctx.handleError(res, error);
     }
   });

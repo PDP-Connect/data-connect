@@ -7529,6 +7529,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
+    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,

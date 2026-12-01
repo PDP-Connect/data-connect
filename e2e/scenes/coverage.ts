@@ -60,6 +60,8 @@ export const coverage = {
     "waiting at forwarded public address": ["assistant-waiting"],
     "request pending": ["assistant-request-pending"],
     "connected with questions": ["assistant-connected-questions"],
+    "first read": ["assistant-first-read"],
+    "app detail with latest records": ["app-latest-records"],
   } satisfies Record<string, Entry>,
   AddDataSource: {
     catalog: ["add-catalog"],

@@ -232,6 +232,16 @@ async function capture(
           } else {
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
             status = response?.status() ?? null
+            if (scenePage.approveRequest) {
+              const { as, readStream } = scenePage.approveRequest
+              await page.getByRole("link", { name: "See what it wants to read" }).waitFor()
+              const token = await seeded.approveRequest(as)
+              if (readStream) {
+                await page.getByRole("heading", { name: /can read your data now/ }).waitFor()
+                await page.locator('html[data-live-state="live"]').waitFor({ state: "attached" })
+                await seeded.readAsApp(token, readStream)
+              }
+            }
             if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             // Streaming pages can settle the network before their content arrives.
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
@@ -390,7 +400,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },

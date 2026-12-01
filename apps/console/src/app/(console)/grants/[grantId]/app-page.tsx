@@ -11,7 +11,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { personDate } from "../../history/day-cut.ts";
-import { RecentReading } from "./recent-reading.tsx";
+import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 
@@ -24,6 +24,7 @@ export function AppPage({
   demo?: string;
   recent?: Parameters<typeof RecentReading>[0];
 }) {
+  const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
   const removal = useAppRemoval(
@@ -140,10 +141,10 @@ export function AppPage({
               </Row>
             );
           })}
-          {recent && !recent.rows.length ? <p className="rr-g-second">{!app.lastRead ? (app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.") : "No recent reading to show."}</p> : null}
+          {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {recent?.rows.length ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
         <RowGroup>
           <p className="rr-g-second">{app.name} will no longer be able to read your data. It keeps anything it already read.</p>

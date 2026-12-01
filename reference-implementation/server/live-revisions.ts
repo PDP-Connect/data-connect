@@ -14,9 +14,9 @@
  *     and `remote-access.json` directly).
  */
 
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
-import { LIVE_TOPICS, type LiveTopic } from "./live-topics.ts"
+import type { LiveTopic } from "./live-topics.ts"
 
 export type LiveListener = (topic: LiveTopic, revision: string) => void
 
@@ -58,6 +58,8 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
   let tickingEpoch: number | null = null
   const latestRead = new Map<LiveTopic, symbol>()
   const pendingBumps = new Set<LiveTopic>()
+  let appReadsRevision = ABSENT_REVISION
+  sources.set("app-reads", async () => appReadsRevision)
 
   function beginRead(topic: LiveTopic): symbol {
     const ticket = Symbol()
@@ -135,6 +137,9 @@ export function createLiveRevisions({ tickMs = 1000 }: LiveRevisionsOptions = {}
     // An explicit bump always emits, even if the content hash is unchanged:
     // the writer knows it wrote, and a refetch is cheap.
     bump(topic) {
+      if (topic === "app-reads") {
+        appReadsRevision = randomUUID()
+      }
       if (listeners.size === 0) return
       const epoch = subscriberEpoch
       const ticket = beginRead(topic)
@@ -179,13 +184,7 @@ export interface DefaultLiveTopicPaths {
 }
 
 export function registerDefaultLiveTopics(live: LiveRevisions, paths: DefaultLiveTopicPaths): void {
-  const byTopic: Record<LiveTopic, string> = {
-    "desktop.app-config": paths.appConfigPath,
-    "desktop.autostart": paths.autostartPath,
-    "remote-access": paths.remoteAccessPath,
-  }
-  for (const topic of LIVE_TOPICS) {
-    const path = byTopic[topic]
-    live.register(topic, () => fileRevision(path))
-  }
+  live.register("desktop.app-config", () => fileRevision(paths.appConfigPath))
+  live.register("desktop.autostart", () => fileRevision(paths.autostartPath))
+  live.register("remote-access", () => fileRevision(paths.remoteAccessPath))
 }

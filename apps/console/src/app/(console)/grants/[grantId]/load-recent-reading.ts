@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AppAccess } from "../app-access.ts";
 import { listAppHistory, type AppHistory } from "../../lib/ref-client.ts";
+import { loadRecentAppRecords } from "../../lib/load-app-records.ts";
 import { groupAppHistory } from "../../history/history-apps.ts";
 import { loadHistorySources } from "../../history/load-sources.ts";
 import { appPractice, historyPracticeSources, practiceEnabled } from "../../history/practice.ts";
@@ -14,6 +15,10 @@ export async function loadRecentReading(app: AppAccess, demo?: string, readingHi
     const rows = history.mode === "days" ? history.data.filter(row=>readingHistory ? app.clientIds.includes(row.client_id) : true).map(row=>({...row,client_id: app.clientIds[0] ?? row.client_id})) : [];
     return { rows: groupAppHistory(rows,[app]).slice(0,5), sources: historyPracticeSources(), offset };
   }
-  const [history,sources] = await Promise.all([readingHistory ?? listAppHistory({ ...historyRange(offset), client_ids: app.clientIds }),loadHistorySources()]);
-  return { rows: history.mode === "days" ? groupAppHistory(history.data,[app]).filter(row=>row.reads > 0).slice(0,5) : [], sources, offset };
+  const [history, sources, records] = await Promise.all([
+    readingHistory ?? listAppHistory({ ...historyRange(offset), client_ids: app.clientIds }),
+    loadHistorySources(),
+    app.state !== "waiting" && app.clientIds.length ? loadRecentAppRecords({ client_ids: app.clientIds }) : [],
+  ]);
+  return { rows: history.mode === "days" ? groupAppHistory(history.data,[app]).filter(row=>row.reads > 0).slice(0,5) : [], sources, offset, records, now: Date.now() };
 }

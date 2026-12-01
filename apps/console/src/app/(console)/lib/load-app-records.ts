@@ -1,0 +1,38 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AppReadScope } from "pdpp-reference-implementation/app-history";
+import { liveDashboardDataSource } from "./data-source.ts";
+import { ResourceServerHttpError } from "./owner-token.ts";
+import { listRecentAppRecords } from "./ref-client.ts";
+import { resolveReadRecords } from "./resolve-read-records.ts";
+import { getRecord } from "./rs-client.ts";
+
+const reader = {
+  ...liveDashboardDataSource,
+  async getRecord(...args: Parameters<typeof getRecord>) {
+    try {
+      return await getRecord(...args);
+    } catch (error) {
+      if (error instanceof ResourceServerHttpError && (error.status === 404 || error.status === 410)) {
+        return null;
+      }
+      throw error;
+    }
+  },
+};
+
+export async function loadLatestAppRead(scope: AppReadScope) {
+  const { latest } = await listRecentAppRecords(scope);
+  if (!latest) {
+    return null;
+  }
+  const { count, source_names, records_sample } = latest;
+  const records = await resolveReadRecords(records_sample, reader);
+  return { count, sourceNames: source_names, records, now: Date.now() };
+}
+
+export async function loadRecentAppRecords(scope: AppReadScope) {
+  const { records_sample } = await listRecentAppRecords(scope);
+  return await resolveReadRecords(records_sample, reader);
+}

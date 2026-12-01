@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { AppReadRecordRows } from "../../components/app-read-records.tsx";
 import type { AppAccess } from "../app-access.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import Link from "next/link";
@@ -8,33 +10,43 @@ import { appDayHref, ReadDayLines } from "../../audit/activity-view.tsx";
 import { dayLabel } from "../../history/day-cut.ts";
 import type { NamedAppDay } from "../../history/history-apps.ts";
 import type { HistorySource } from "../../history/source-names.ts";
+export function recentReadingEmptyLine(app?: Pick<AppAccess, "state" | "lastRead">) {
+  if (!app || app.lastRead) {
+    return "No recent reading to show.";
+  }
+  return app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.";
+}
 export function RecentReading({
   rows,
+  records = [],
+  now = Date.now(),
   sources,
   offset,
   demo,
   app,
 }: {
   rows: NamedAppDay[];
+  records?: ExplorerFeedEntry[];
+  now?: number;
   sources: HistorySource[];
   offset: number;
   demo?: string;
   app?: Pick<AppAccess,"state"|"lastRead">;
 }) {
-  if (!rows.length) {
-    let empty="No recent reading to show.";
-    if(app && !app.lastRead) {empty=app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.";}
-    return <RowGroup label="What it has read lately"><EmptyRows note={empty} /></RowGroup>;
+  if (!(rows.length || records.length)) {
+    return <RowGroup label="What it has read lately"><EmptyRows note={recentReadingEmptyLine(app)} /></RowGroup>;
   }
   return (
     <RowGroup
-      action={
+      action={rows.length ? (
         <Link href={`/audit?app=${encodeURIComponent(rows[0]?.app.hrefId ?? "")}${demo ? "&demo=app" : ""}`}>
           All activity
         </Link>
-      }
+      ) : undefined}
       label="What it has read lately"
+      note={records.length ? "Latest records it read" : undefined}
     >
+      <AppReadRecordRows records={records} now={now} />
       {rows.slice(0, 5).map((row) => (
         <Row
           href={appDayHref(row, demo)}
