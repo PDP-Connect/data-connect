@@ -40,6 +40,7 @@ import {
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceName, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { loadSourceNames } from "../../load-source-names.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
 
@@ -93,10 +94,14 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
+  const [summaries, namesRead] = await Promise.all([
+    listGrants({ client_id: pkg.client_id, limit: 50 }),
+    readServerData(optionalServerData(loadSourceNames())),
+  ]);
+  const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
   const activeChildren = activePackageAccesses(pkg.children);
-  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
+  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source, sourceNames) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
 
@@ -221,7 +226,7 @@ export default async function GrantPackageDetailPage({
           <DataList>
             {pkg.children.map((child) => (
               <li key={child.grant_id}>
-                <ChildRow child={child} connectorIcons={connectorIcons} />
+                <ChildRow child={child} connectorIcons={connectorIcons} sourceNames={sourceNames} />
               </li>
             ))}
           </DataList>
@@ -303,12 +308,14 @@ export default async function GrantPackageDetailPage({
 function ChildRow({
   child,
   connectorIcons,
+  sourceNames,
 }: {
   child: GrantPackageChild;
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
+  sourceNames: ReadonlyMap<string, string> | undefined;
 }) {
   const grantHref = `/grants/${encodeURIComponent(child.grant_id)}`;
-  const sourceLabel = describeSource(child.source);
+  const sourceLabel = appSourceName(child.source, sourceNames) ?? "Data source not available";
   const memberStatus = child.member_status === child.grant_status ? null : child.member_status;
   const connectorId = child.source?.kind === "connector" ? child.source.connector_id ?? child.source.id : null;
   return (
@@ -344,11 +351,4 @@ function ChildRow({
       </div>
     </Link>
   );
-}
-
-function describeSource(source: GrantPackageChild["source"]): string {
-  if (!source) {
-    return "Data source not available";
-  }
-  return appSourceName(source) ?? "Data source not available";
 }

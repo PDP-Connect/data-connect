@@ -126,7 +126,7 @@ const GO_TO_RECORD_SCOPED_RE =
 const GO_TO_RECORD_UNSCOPED_RE =
   /function QueryInput[\s\S]*onSearchRecordId\(jumpId\);[\s\S]*const searchRecordId = useCallback[\s\S]*setDraft\(recordId\);[\s\S]*navigate\(\{ query: recordId, peek: undefined \}\)/;
 const GO_TO_RECORD_FEEDBACK_RE =
-  /recordIdJumpFeedback[\s\S]*No exact record ID matched in this view[\s\S]*No exact ID match in this page/;
+  /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
   /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =
@@ -364,7 +364,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
+  assert.ok(row.includes("second={detail ?? exploreRecordSecond(entry)}"));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -490,7 +490,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
+  assert.ok(row.includes("second={detail ?? exploreRecordSecond(entry)}"));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

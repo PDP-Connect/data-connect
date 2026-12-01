@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { HOME_RECORD_SAMPLE } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -90,7 +91,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       "source_page",
       () =>
         loadConnectorSummaryPage(pageState, (opts) =>
-          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false }),
+          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
     ),
@@ -191,7 +192,7 @@ export default async function DashboardPage({
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
   const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 8 });
+    const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
     return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
   }, []);
   return (

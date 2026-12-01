@@ -30,6 +30,11 @@ const accessTypes = "'consent.approved','consent.denied','grant.issued','grant.r
 function field(key: string, backend: HistoryBackend): string {
   return backend === "postgres" ? `e.data_json->>'${key}'` : `json_extract(e.data_json, '$.${key}')`;
 }
+function appReadCountSql(backend: HistoryBackend): string {
+  const rawCount = `CAST(${field("record_count", backend)} AS TEXT)`;
+  const countGuard = backend === "postgres" ? `${rawCount} ~ '^[0-9]{1,15}$'` : `length(${rawCount}) BETWEEN 1 AND 15 AND ${rawCount} NOT GLOB '*[^0-9]*'`;
+  return `CASE WHEN ${countGuard} THEN CAST(${rawCount} AS BIGINT) END`;
+}
 export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, subjectId: string) {
   const [first, end] = historyBounds(input);
   const client = "coalesce(e.client_id, g.client_id)";
@@ -38,9 +43,7 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const sourceKind = `CASE WHEN ${connection} IS NOT NULL THEN 'connector' ELSE e.source_kind END`;
   const shape = field("query_shape", backend);
   const reason = backend === "postgres" ? "e.data_json->'error'->>'code'" : "json_extract(e.data_json, '$.error.code')";
-  const rawCount = `CAST(${field("record_count", backend)} AS TEXT)`;
-  const countGuard = backend === "postgres" ? `${rawCount} ~ '^[0-9]{1,15}$'` : `length(${rawCount}) BETWEEN 1 AND 15 AND ${rawCount} NOT GLOB '*[^0-9]*'`;
-  const records = `CASE WHEN ${countGuard} THEN CAST(${rawCount} AS BIGINT) END`;
+  const records = appReadCountSql(backend);
   const values: unknown[] = [first, end, subjectId, subjectId, CONSOLE_OWNER_CLIENT_ID];
   let where = `e.occurred_at >= ? AND e.occurred_at < ? AND
     (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${client} <> ?`;
@@ -142,4 +145,102 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const hasMore=selected.length<eligible.length;
   return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
+}
+
+export const READ_RECORD_SAMPLE_LIMIT = 12;
+export interface ReadRecordReference {
+  connection_id: string;
+  stream: string;
+  record_id: string;
+}
+export type AppReadScope = { grant_ids: string[]; client_ids?: never } | { client_ids: string[]; grant_ids?: never };
+export interface RecentAppRecords {
+  latest: { count: number; source_names: string[]; records_sample: ReadRecordReference[] } | null;
+  records_sample: ReadRecordReference[];
+}
+
+function storedRecordSample(value: unknown): ReadRecordReference[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.slice(0, READ_RECORD_SAMPLE_LIMIT).flatMap(item => {
+    const { connection_id, stream, record_id } = jsonObject(item);
+    return typeof connection_id === "string" && typeof stream === "string" && typeof record_id === "string"
+      ? [{ connection_id, stream, record_id }]
+      : [];
+  });
+}
+
+/** Read proof stays in the same owner partition as Activity. */
+export async function readRecentAppRecords(
+  subjectId: string,
+  scope: AppReadScope,
+  backend = historyBackend()
+): Promise<RecentAppRecords> {
+  const ids = scope.grant_ids ?? scope.client_ids;
+  if (!ids.length || ids.length > 100) {
+    throw new HistoryInputError("A grant or app is required");
+  }
+  const client = "coalesce(e.client_id, g.client_id)";
+  const column = scope.grant_ids ? "e.grant_id" : client;
+  const shape = field("query_shape", backend);
+  const rows = await historyRows<{ data_json: unknown; connection_id: string | null }>(
+    `SELECT e.data_json, e.connector_instance_id AS connection_id
+      FROM spine_events e LEFT JOIN grants g ON g.grant_id=e.grant_id
+      WHERE coalesce(e.subject_id, g.subject_id) = ? AND ${client} <> ?
+        AND ${column} IN (${ids.map(() => "?").join(",")})
+        AND e.event_type = 'disclosure.served' AND e.actor_type = 'client'
+        AND ${shape} IN ('search', 'search_semantic', 'search_hybrid', 'record_list', 'record_detail')
+        AND ${appReadCountSql(backend)} > 0
+      ORDER BY e.occurred_at DESC, e.event_seq DESC LIMIT ?`,
+    [subjectId, CONSOLE_OWNER_CLIENT_ID, ...ids, READ_RECORD_SAMPLE_LIMIT],
+    backend
+  );
+  const [first] = rows;
+  if (!first) {
+    return { latest: null, records_sample: [] };
+  }
+
+  const latest = jsonObject(first.data_json);
+  const latestSample = storedRecordSample(latest.records_sample);
+  const otherSources: string[] = Array.isArray(latest.other_record_source_ids)
+    ? latest.other_record_source_ids.filter((id): id is string => typeof id === "string")
+    : [];
+  const latestSourceIds = [...new Set([
+    ...latestSample.map(record => record.connection_id),
+    ...otherSources,
+  ])];
+  if (!latestSourceIds.length && first.connection_id) {
+    latestSourceIds.push(first.connection_id);
+  }
+  const samples = rows.flatMap(row => storedRecordSample(jsonObject(row.data_json).records_sample));
+  const sourceIds = [...new Set([...latestSourceIds, ...samples.map(record => record.connection_id)])];
+  const sources = sourceIds.length ? await historyRows<{ connector_instance_id: string; display_name: string }>(
+    `SELECT connector_instance_id, display_name FROM connector_instances
+      WHERE owner_subject_id = ? AND connector_instance_id IN (${sourceIds.map(() => "?").join(",")})`,
+    [subjectId, ...sourceIds], backend
+  ) : [];
+  const names = new Map(sources.map(source => [source.connector_instance_id, source.display_name]));
+  const owned = (record: ReadRecordReference) => names.has(record.connection_id);
+  const unique = new Map<string, ReadRecordReference>();
+  for (const record of samples) {
+    if (!owned(record)) {
+      continue;
+    }
+    const key = JSON.stringify([record.connection_id, record.stream, record.record_id]);
+    if (!unique.has(key)) {
+      unique.set(key, record);
+    }
+    if (unique.size === READ_RECORD_SAMPLE_LIMIT) {
+      break;
+    }
+  }
+  return {
+    latest: {
+      count: Number(latest.record_count),
+      source_names: latestSourceIds.map(id => names.get(id)).filter((name): name is string => Boolean(name)),
+      records_sample: latestSample.filter(owned),
+    },
+    records_sample: [...unique.values()],
+  };
 }

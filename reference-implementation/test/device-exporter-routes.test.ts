@@ -3936,3 +3936,22 @@ test("drained-heartbeat settlement clears an explicit-false policy-budget gap bu
     );
   });
 });
+
+test("bulk cleanup revokes an unused device and refuses a device that checked in after listing", async () => {
+  await withServer(async ({ asUrl }) => {
+    const unused = await enrollDevice(asUrl, "unused-laptop");
+    const used = await enrollDevice(asUrl, "started-laptop");
+    const cleanup = (id: string) => postJson(`${asUrl}/_ref/device-exporters/${encodeURIComponent(id)}/revoke/unused`, {});
+    const heartbeat = () => postJson(
+      `${asUrl}/_ref/device-exporters/${encodeURIComponent(used.device_id)}/heartbeat`,
+      { source_instances: [{ source_instance_id: used.source_instance_id }] },
+      authHeaders(used.device_token)
+    );
+    const listing = await fetch(`${asUrl}/_ref/device-exporters/diagnostics`);
+    assert.equal(listing.status, 200);
+    assert.equal((await heartbeat()).status, 200);
+    assert.equal((await cleanup(used.device_id)).status, 409);
+    assert.equal((await cleanup(unused.device_id)).status, 200);
+    assert.equal((await heartbeat()).status, 200);
+  });
+});

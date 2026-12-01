@@ -113,6 +113,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 
 const row: PackageRow = {
   canUninstall: true,
+  upToDate: false,
   canUpdate: false,
   connectorId: "github",
   connectorKey: "github",
@@ -131,6 +132,12 @@ test("package table confirms uninstall and displays refusal or success without o
   refreshCalls = 0;
   confirmResult = false;
   await mounted(createElement(PackageTable, { rows: [row] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch(container.textContent ?? "", /Uninstall/);
+    await act(async () => detailsButton?.click());
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "true");
+    assert.match(container.textContent ?? "", /Uninstalling keeps your records/);
     const uninstall = button(container, "Uninstall");
     await act(async () => uninstall.click());
     assert.equal(uninstallCalls, 0);
@@ -154,14 +161,29 @@ test("package table offers Update only when a newer version exists, and it calls
   const { PackageTable } = await components;
   updateCalls = 0;
   await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateTo: "2.0.0" }] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.ok(detailsButton);
+    assert.equal(detailsButton.getAttribute("aria-expanded"), "false");
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
+    await act(async () => detailsButton.click());
+    assert.ok(button(container, "Uninstall"));
+    await act(async () => detailsButton.click());
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
     await act(async () => button(container, "Update").click());
     assert.equal(updateCalls, 1);
   });
   await mounted(createElement(PackageTable, { rows: [row] }), async (container) => {
     assert.equal([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Update"), false);
   });
-  await mounted(createElement(PackageTable, { rows: [{ ...row, canUninstall: false }] }), async (container) => {
-    assert.equal([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Uninstall"), false);
+  const blocked = { ...row, canUninstall: false, uninstallBlock: "Can't uninstall while 2 accounts use it." };
+  await mounted(createElement(PackageTable, { rows: [blocked] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch(container.textContent ?? "", /Can't uninstall/);
+    await act(async () => detailsButton?.click());
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "true");
+    assert.match(container.textContent ?? "", /Can't uninstall while 2 accounts use it\./);
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
   });
 });
 

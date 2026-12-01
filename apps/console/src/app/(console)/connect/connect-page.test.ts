@@ -36,6 +36,8 @@ test("each assistant renders appropriate steps for public, loopback, private and
       }
     }
 });
+const NO_QUESTION = /What did I order most recently|>Copy</;
+const NO_APPROVAL = /What did I order most recently|can read your data now/;
 test("connected questions need held kinds and an approval from this page's wait", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", clientIds: ["client-1"] };
@@ -45,11 +47,11 @@ test("connected questions need held kinds and an approval from this page's wait"
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", waited: ["client-1"] }),
-    /What did I order most recently|Ask it something only/
+    NO_QUESTION
   );
   assert.doesNotMatch(
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] }),
-    /What did I order most recently|You allowed an app/
+    NO_APPROVAL
   );
 });
 test("pending requests link to approval; failed reads are distinct from waiting", () => {
@@ -79,7 +81,7 @@ test("an unverified same-name pending request keeps the instructions and says it
   assert.match(html, /says it is ChatGPT · not verified/);
   assert.match(html, /aria-label="Server address"/);
   assert.match(html, /Add DataConnect in ChatGPT/);
-  assert.doesNotMatch(html, /data-state="done"|You allowed an app/);
+  assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/grants\/approvals\/request-1"/);
 });
 
@@ -101,7 +103,7 @@ test("a request approved from this page's wait finishes the setup", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const granted = { ...base, name: "ChatGPT", clientIds: ["client-1"], verified: false };
   const html = render({ origin: "https://data.example", apps: [granted], appId: "chatgpt", waited: ["client-1"] });
-  assert.match(html, /You allowed an app/);
+  assert.ok(html.includes("can read your data now"));
   assert.doesNotMatch(html, /Add DataConnect in ChatGPT|aria-label="Server address"/);
 });
 
@@ -110,7 +112,7 @@ test("a verified grant of another app with the same name does not finish the set
   const other = { ...base, name: "ChatGPT", clientIds: ["someone-else"], verified: true };
   const html = render({ origin: "https://data.example", apps: [other], appId: "chatgpt", waited: ["client-1"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
-  assert.doesNotMatch(html, /You allowed an app/);
+  assert.ok(!html.includes("can read your data now"));
 });
 
 test("same-label pending clients each show their verified address and their own review link", () => {
@@ -146,7 +148,7 @@ test("a single connected app shows its origin and verification line", () => {
   const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", place: "only.example", verified: false };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
-  assert.match(html, /only\.example · not verified/);
+  assert.ok(html.includes("only.example · Identity not verified"));
 });
 
 test("same-name grants do not prove the selected assistant is connected", () => {
@@ -158,6 +160,7 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
   assert.match(html, /Apps listed as ChatGPT/);
+  assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/grants/${app.hrefId}`));
     assert.ok(html.includes(app.place));
@@ -170,6 +173,158 @@ test("an unrelated unverified same-name grant leaves the assistant setup entry p
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt", heldKinds: ["orders"] });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /aria-label="Server address"/);
-  assert.doesNotMatch(html, /Ask it something only your data can answer/);
+  assert.ok(!html.includes("This page will show what it reads"));
   assert.match(html, /href="\/grants\/unrelated-grant"/);
+});
+
+const [assistant] = assistants;
+assert.ok(assistant);
+const sampleApp = buildAppPractice("several").apps.find(app => app.state === "reading");
+assert.ok(sampleApp);
+const access = {
+  ...sampleApp,
+  name: "Test Assistant",
+  clientIds: ["approved-client"],
+};
+const approvedProps = {
+  origin: "https://data.example",
+  apps: [access],
+  appId: assistant.id,
+  waited: access.clientIds,
+  heldKinds: ["orders"],
+};
+const now = Date.parse("2026-12-01T12:00:00Z");
+const records = Array.from({ length: 9 }, (_, index) => ({
+  connectorId: "notebook",
+  connectionId: "cin_notes",
+  connectionDisplayName: "Field journal",
+  displayIsSemantic: true,
+  stream: "field_notes",
+  recordId: `note-${index + 1}`,
+  displayAt: new Date(now - (9 - index) * 60_000).toISOString(),
+  emittedAt: new Date(now - (9 - index) * 60_000).toISOString(),
+}));
+
+test("approved setup offers a question to copy and keeps its access link", () => {
+  const html = render(approvedProps);
+  assert.ok(html.includes("Test Assistant can read your data now"));
+  assert.ok(html.includes("Ask it one of these. This page will show what it reads."));
+  assert.ok(html.includes(">Copy<"));
+  assert.ok(html.includes("What it can read"));
+  assert.ok(!["just read your data", ">Done<"].some(value => html.includes(value)));
+});
+
+test("a read of three records shows three Home rows and links to Activity", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), recordsFailed: false, now } });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.equal(html.split("rr-g-record-name").length - 1, 3);
+  assert.ok(html.includes('href="/audit">Activity<'));
+  assert.ok(html.includes(">Done<"));
+});
+
+test("a read of nine records shows the newest six and the remaining count", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 9, sourceNames: ["Travel", "Mail", "Photos", "Notes"], records, recordsFailed: false, now } });
+  assert.ok(html.includes("It read 9 records from Travel, Mail, and 2 more data sources."));
+  assert.equal(html.split("rr-g-record-name").length - 1, 6);
+  assert.ok(html.includes("and 3 more<"));
+  assert.ok(html.indexOf("/note-9") < html.indexOf("/note-8"));
+  assert.ok(!html.includes('/note-3"'));
+});
+
+test("a read with no remaining records shows only the heading and the count", () => {
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: [], recordsFailed: false, now } });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
+});
+
+const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/span>/;
+
+for (const [count, expected] of [
+  [1, "Steam"],
+  [2, "Steam and Gmail"],
+  [5, "Steam, Gmail and 3 more data sources"],
+] as const) {
+  test(`the approved access row shows "${expected}"`, () => {
+    const app = {
+      ...access,
+      place: "this computer",
+      verified: false,
+      sources: ["Steam", "Gmail", "Calendar", "Photos", "Notes"].slice(0, count),
+    };
+    const html = render({ ...approvedProps, apps: [app] });
+    const second = html.match(approvedAccessSecondLine)?.[1];
+    assert.equal(second, expected);
+  });
+}
+
+test("Connect keeps the first-read count and links to Activity when record lookups fail", () => {
+  const html = render({
+    ...approvedProps,
+    latestRead: { count: 3, sourceNames: ["Field journal"], records: [], recordsFailed: true, now },
+  });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.ok(!html.includes("rr-g-record-name"));
+  assert.match(html, /role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
+});
+
+test("Connect keeps previously loaded rows and reports a failed refresh", () => {
+  const html = render({
+    ...approvedProps,
+    latestRead: { count: 1, sourceNames: ["Field journal"], records: records.slice(0, 1), recordsFailed: false, now },
+    latestReadFailed: true,
+  });
+  assert.ok(html.includes("It read 1 record from Field journal."));
+  assert.ok(html.includes("/note-1"));
+  assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
+});
+
+test("an app verified at the assistant's address names the assistant and the types of data it can read", () => {
+  const assistant = assistants.find((entry) => entry.id === "claude");
+  const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
+  assert.ok(assistant?.url && readingApp);
+  const [access] = readingApp.sourceAccess;
+  assert.ok(access);
+  const app = {
+    ...readingApp,
+    name: assistant.name,
+    place: new URL(assistant.url).hostname,
+    clientIds: [`${assistant.url}/client-metadata`],
+    verified: true,
+    sourceAccess: [{ ...access, in_force: true, name: "Steam", kindNames: ["Owned games"] }],
+  };
+  const html = render({ origin: "https://data.example", apps: [app], appId: assistant.id });
+  assert.ok(html.includes(`>${assistant.name} can already read<`));
+  assert.ok(html.includes("Steam: Owned games"));
+  assert.ok(!html.includes("Identity not verified"));
+});
+
+test("a local return address is omitted from the access row while its identity warning links to the app", () => {
+  const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
+  assert.ok(readingApp);
+  const app = { ...readingApp, name: "ChatGPT", place: "this computer", verified: false };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
+  const row = html.match(new RegExp(`<a[^>]+href="/grants/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
+  assert.ok(row);
+  assert.ok(row.includes("Identity not verified"));
+  assert.ok(!row.includes("this computer"));
+});
+
+test("an assistant with a relative or schemeless address still renders", () => {
+  const assistant = assistants.find((entry) => entry.id === "claude");
+  assert.ok(assistant);
+  const originalUrl = assistant.url;
+  try {
+    for (const url of ["/apps/claude", "claude.ai"]) {
+      assistant.url = url;
+      const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
+      assert.match(html, /Connect Claude/);
+      assert.ok(html.includes(`href="${url}"`));
+      assert.doesNotMatch(html, /verified at/);
+    }
+  } finally {
+    assistant.url = originalUrl;
+  }
 });

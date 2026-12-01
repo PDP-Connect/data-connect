@@ -13,10 +13,6 @@ mock.module("@/app/(console)/components/recordroom-shell-with-palette.tsx", {
 mock.module("./add-source-header.tsx", {
 	namedExports: { AddSourceTask: ({ children }: { children: React.ReactNode }) => React.createElement("section", null, children) },
 });
-mock.module("../../components/button.tsx", {
-	namedExports: { Button: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => React.createElement("button", { onClick }, children) },
-});
-
 const boundary = import("./error.tsx");
 
 test("a failed source setup refresh shows an error and a retry action", async () => {

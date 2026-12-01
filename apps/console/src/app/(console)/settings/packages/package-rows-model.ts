@@ -23,6 +23,7 @@ export interface PackageRow {
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
   readonly updateTo: string | null;
+  readonly upToDate: boolean;
   readonly version: string | null;
 }
 
@@ -30,6 +31,7 @@ export interface PackageRowsInput {
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly existingAccountsUnavailable?: boolean;
   readonly catalogNotFresh?: ConnectorInstallSnapshot["catalogNotFresh"] | null;
+  readonly catalogTransientlyUnavailable?: boolean;
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
 }
@@ -37,6 +39,7 @@ export interface PackageRowsInput {
 export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   const rows: PackageRow[] = [];
   const seen = new Set<string>();
+  const catalogIsFresh = !(input.catalogNotFresh || input.catalogTransientlyUnavailable);
   const counts = new Map<string, number>();
   for (const [key, count] of Object.entries(input.existingConnectionCounts)) {
     const identity = connectorLookupKey(key);
@@ -71,10 +74,15 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       displayName: entry.displayName,
       icon: entry.icon,
       updateTo: model.activationState === "update_available" ? model.targetVersion : null,
+      upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
   }
   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+}
+
+export function countPackageUpdates(input: PackageRowsInput): number {
+  return buildPackageRows(input).filter((row) => row.canUpdate).length;
 }
 
 export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">): string | null {
@@ -83,7 +91,7 @@ export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">
 }
 
 export const packagesCopy = {
-  availableFor: (count: number) => `Updates available for ${count} ${count === 1 ? "service" : "services"}`,
+  availableFor: (count: number) => `Updates are ready for ${count} data ${count === 1 ? "source" : "sources"}.`,
   catalogUnavailable: "DataConnect couldn't reach the update catalog.",
   catalogBusy: "DataConnect is already checking for updates.",
   empty: "Every data source is up to date.",
@@ -91,6 +99,7 @@ export const packagesCopy = {
   readFailed: "Couldn't check for data source updates.",
   retryUpdate: "Retry update",
   serverChecks: "Server checks",
+  uninstallConsequence: "Uninstalling keeps your records, and you’ll need to reinstall before you can sync again.",
   uninstallConfirm: (service: string) => `Uninstall ${service} from DataConnect?`,
   uninstallFailed: (service: string) => `Couldn't uninstall ${service}.`,
   uninstallInUse: (count: number) => `Can't uninstall while ${count} ${count === 1 ? "account uses" : "accounts use"} it.`,
@@ -99,6 +108,7 @@ export const packagesCopy = {
   updateUnavailable: "DataConnect couldn't find an update it can install.",
   updated: (service: string) => `Updated ${service}.`,
   updateFailed: (service: string) => `Couldn't update ${service}.`,
+  upToDate: "Up to date",
   viewUpdates: "View updates",
 } as const;
 

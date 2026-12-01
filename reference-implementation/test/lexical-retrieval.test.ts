@@ -42,6 +42,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sweep.ts";
+import { createLiveRevisions } from "../server/live-revisions.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
@@ -115,6 +116,7 @@ interface SearchHitSnippet {
 }
 
 interface SearchHit {
+  connection_id?: string;
   authored_at?: string;
   connector_id: string;
   emitted_at: string;
@@ -470,6 +472,7 @@ async function ingest(
 }
 
 interface WithHarnessOpts {
+  ownerLive?: ReturnType<typeof createLiveRevisions>;
   lexicalRetrievalCapability?: Omit<LexicalRetrievalCapability, "supported"> & { supported: boolean };
   lexicalRetrievalSupported?: boolean;
 }
@@ -1148,6 +1151,47 @@ test("cross_stream:false advertisement requires streams[] in the request", async
 });
 
 // ─── 9.10 / 9.11 — grant subsetting + snippet grant safety (client) ─────────
+
+test("app read stores a bounded reference sample, omits search text and advances only the app-read revision", async () => {
+  const ownerLive = createLiveRevisions();
+  ownerLive.register("app-reads");
+  await withHarness({ ownerLive }, async ({ asUrl, rsUrl }) => {
+    const ownerToken = await issueOwnerToken(asUrl);
+    await ingest(rsUrl, ownerToken, REDDITISH_MANIFEST_A.connector_id, "posts", Array.from({ length: 15 }, (_, index) => ({
+      id: `read-${index}`, title: "clover report payload", source_created_at: "2026-04-10T00:00:00Z",
+    })));
+    const approved = await approveClientGrant(asUrl, {
+      access_mode: "continuous",
+      client_id: "longview",
+      purpose_code: "https://pdpp.dev/purpose/analytics",
+      purpose_description: "Test app reads",
+      source_id: REDDITISH_MANIFEST_A.source_declaration.source.id,
+      streams: [{ fields: ["id", "title", "source_created_at"], name: "posts", time_range: { since: "2026-04-09T00:00:00Z" } }],
+    });
+    const search = (token: string, query: string) => fetchJson<SearchListResponse>(`${rsUrl}/v1/search?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const before = (await ownerLive.snapshot())["app-reads"];
+    const ownerResult = await search(ownerToken, "q=clover");
+    assert.equal(ownerResult.status, 200);
+    assert.equal((await ownerLive.snapshot())["app-reads"], before);
+    const result = await search(approved.token, "q=clover&streams=posts");
+    assert.equal(result.status, 200);
+    assert.equal(result.body?.data.length, 15);
+    const event = () => getDb().prepare("SELECT data_json FROM spine_events WHERE event_type='disclosure.served' AND client_id='longview' ORDER BY event_seq DESC LIMIT 1").get() as { data_json: string };
+    const stored = event().data_json;
+    assert.deepEqual(JSON.parse(stored).records_sample, result.body?.data.slice(0, 12).map(record => ({
+      connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
+    })));
+    assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
+    const afterSample = (await ownerLive.snapshot())["app-reads"];
+    assert.notEqual(afterSample, before);
+    const empty = await search(approved.token, "q=unmatched");
+    assert.deepEqual(empty.body?.data, []);
+    assert.equal("records_sample" in JSON.parse(event().data_json), false);
+    assert.equal((await ownerLive.snapshot())["app-reads"], afterSample, "a stored read without records does not advance the topic");
+  });
+});
 
 test("client grant authorizing only one of two declared lexical_fields restricts matched_fields and snippet text", async () => {
   await withHarness({}, async ({ asUrl, rsUrl }) => {

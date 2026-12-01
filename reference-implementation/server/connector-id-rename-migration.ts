@@ -6,24 +6,30 @@
  * spelled with underscores (`claude_code`) to their manifest keys
  * (`claude-code`) in every stored row.
  *
- * The four old -> new pairs live here and nowhere else. Observation history
- * reads also use them to include conflicting rows retained under an old id.
- * Identity resolution still has no rename step.
+ * Observation history reads include conflicting rows retained under an old id.
+ * Some legacy registrations keep their stored identity and use the current id
+ * only for catalog artifacts.
  */
 
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
 
-const RENAMES: readonly (readonly [oldId: string, newId: string])[] = Object.freeze([
+export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
+  ["apple_contacts", "apple-contacts", true],
   ["apple_photos", "apple-photos"],
   ["claude_code", "claude-code"],
   ["google_messages", "google-messages"],
   ["google_takeout", "google-takeout"],
 ]);
 
+/** Resolve a catalog artifact without changing the connection's stored identity. */
+export function currentConnectorInstallId(connectorId: string): string {
+  return CONNECTOR_ID_RENAMES.find(([oldId]) => oldId === connectorId)?.[1] ?? connectorId;
+}
+
 /** Preserve stored provenance while reading a canonical connector's history. */
 export function connectorObservationSpellings(connectorId: string): string[] {
-  return [connectorId, ...RENAMES.filter(([, current]) => current === connectorId).map(([old]) => old)];
+  return [connectorId, ...CONNECTOR_ID_RENAMES.filter(([, current]) => current === connectorId).map(([old]) => old)];
 }
 
 /** Postgres migration receipt id. Versioned: a behavior change ships as a new id. */
@@ -354,7 +360,7 @@ function migrationTableError(table: string, cause: unknown): Error {
   );
 }
 
-const renameEntries = (): [string, string][] => RENAMES.map(([oldId, newId]) => [oldId, newId]);
+const renameEntries = (): [string, string][] => CONNECTOR_ID_RENAMES.filter(([, , installOnly]) => !installOnly).map(([oldId, newId]) => [oldId, newId]);
 
 /**
  * Rows written before connection ids exist under `local-device:<connector>:<source>`.
