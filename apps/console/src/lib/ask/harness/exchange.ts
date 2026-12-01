@@ -2,18 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { HarnessLimits } from "./types.ts";
+import type { FailureCode } from "./failure-words.ts";
 
 /** One tool call in the thread, with what came back. */
 export interface ToolStep {
 	arguments: unknown;
 	argumentsText: string;
 	durationMs?: number;
+	failureCode?: FailureCode;
+	failureStatus?: number;
 	id: string;
 	isError: boolean;
 	name: string;
 	/** Characters of the result the model was given (before the shortening note). */
 	shownChars?: number;
-	status: "done" | "running";
+	status: "done" | "not-run" | "running";
 	/** Display-only payload from the server. Never sent to the model or copied into reports. */
 	structured?: unknown;
 	/** What the model read, including any shortening note. */
@@ -23,6 +26,8 @@ export interface ToolStep {
 
 export type ExchangePart =
 	| { text: string; type: "text" }
+	/** What the model thought, in the order it thought it. Not part of the answer, the conversation it is sent, or the counts. */
+	| { text: string; type: "reasoning" }
 	| ({ type: "tool" } & ToolStep);
 
 export type ExchangeStatus =
@@ -33,11 +38,19 @@ export type ExchangeStatus =
 	| "step-cap"
 	| "stopped";
 
+/** What one model turn read: all its prompt tokens, and how many of them the engine reused (null: it did not say). */
+export interface PromptStep {
+	cached: number | null;
+	prompt: number;
+}
+
 /** Numbers under each answer, for the person judging it. */
 export interface RunDetails {
 	completionTokens: number;
 	limits: HarnessLimits;
 	modelName: string;
+	/** Every model turn's prompt, in order. */
+	promptSteps: PromptStep[];
 	promptTokens: number;
 	steps: number;
 	timeToFirstTokenMs: number | null;
@@ -47,6 +60,10 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
+	/** Technical failure text, shown only in Details and never copied into the report. */
+	detail?: string;
+	failureCode?: FailureCode;
+	failureStatus?: number;
 	id: string;
 	/** Set when the run ended without an answer: what the person should read. */
 	message?: string;
@@ -55,6 +72,23 @@ export interface Exchange {
 	/** "Not right" was pressed. */
 	marked: boolean;
 	status: ExchangeStatus;
+}
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * The prompt tokens line, said once for the page and the report: tokens worked
+ * through, and apart from them tokens the engine reused from its cache. A turn
+ * whose engine gave no cache figure is counted whole and said so.
+ */
+export function promptTokensWords(details: RunDetails): string {
+	const steps = details.promptSteps;
+	if (steps.length === 0 || steps.some((s) => s.cached === null)) {
+		return `${count(details.promptTokens)} prompt tokens (reuse not reported)`;
+	}
+	const processed = steps.map((s) => s.prompt - (s.cached ?? 0));
+	const reused = steps.reduce((sum, s) => sum + (s.cached ?? 0), 0);
+	return `prompt tokens processed ${count(processed.reduce((a, b) => a + b, 0))}${steps.length > 1 ? ` (${processed.map(count).join(" + ")} by step)` : ""}, reused ${count(reused)}`;
 }
 
 /** What the thread says when the steps run out; the page adds the records found so far after it. */

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { assessDevice, chooseBackend } from "./device-check.ts";
+import { assessDevice, chooseBackend, runsOn } from "./device-check.ts";
 import { customModelEntry, MODELS } from "./models.ts";
 import { escapeName, weightsDiskNames } from "./storage-names.ts";
 
@@ -89,4 +89,28 @@ test("weights file names follow the engine's two naming schemes", () => {
 	]);
 	assert.notDeepEqual(weightsDiskNames(stock), weightsDiskNames(other));
 	assert.equal(escapeName("a/b.c"), "a_2fb_2ec");
+});
+
+test("the Details line names the backend and adapter as read, and says unknown before any reading", () => {
+	assert.equal(runsOn(undefined), "unknown");
+	assert.equal(
+		runsOn({
+			webgl2: true,
+			webgpuAdapter: { architecture: "ampere", description: "NVIDIA GeForce RTX 3090", vendor: "nvidia" },
+		}),
+		"WebGPU · NVIDIA GeForce RTX 3090",
+	);
+	assert.equal(
+		runsOn({ webgl2: true, webglRenderer: "ANGLE (Apple, M2)", webgpuAdapter: undefined }),
+		"WebGL 2 · ANGLE (Apple, M2)",
+	);
+	assert.equal(
+		runsOn({ webgl2: true, webglRenderer: "Google SwiftShader" }),
+		"software rendering (no graphics card)",
+	);
+	assert.equal(runsOn({ webgl2: false }), "no graphics available");
+	assert.equal(
+		runsOn({ webgl2: true, webgpuAdapter: { architecture: "", description: "", vendor: "" } }),
+		"WebGPU · name hidden by the browser",
+	);
 });

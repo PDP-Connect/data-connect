@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CopyReportButton } from "../copy-report-button.tsx";
-import type { Exchange } from "../../lib/ask/harness/exchange.ts";
+import { type Exchange, promptTokensWords } from "../../lib/ask/harness/exchange.ts";
 import { buildReport } from "../../lib/ask/harness/report.ts";
 
 const seconds = (ms: number | null) =>
@@ -12,9 +12,12 @@ const seconds = (ms: number | null) =>
 export function AnswerFooter({
 	exchange,
 	onMark,
+	runsOn = "unknown",
 }: {
 	exchange: Exchange;
 	onMark: (marked: boolean) => void;
+	/** What the model ran on, as the page's device check read it. */
+	runsOn?: string;
 }) {
 	const { details } = exchange;
 	return (
@@ -25,14 +28,15 @@ export function AnswerFooter({
 						Details
 					</summary>
 					<p className="pb-2 text-muted-foreground" data-ask-details="">
-						{details.steps} steps · {details.toolCalls} tool calls ·{" "}
-						{details.promptTokens} prompt tokens over all steps ·{" "}
+						{promptTokensWords(details)} over all steps ·{" "}
 						{details.completionTokens} completion tokens · first word {seconds(details.timeToFirstTokenMs)}{" "}
-						· total {seconds(details.totalMs)} · AI: {details.modelName}
-						<br />
-						Limits: {details.limits.maxSteps} steps per question,{" "}
-						{details.limits.maxResultChars} characters per result
+						· total {seconds(details.totalMs)} · AI: {details.modelName} · runs on: {runsOn}
 					</p>
+					{exchange.detail ? (
+						<p className="rr-g-group__note" data-ask-detail="">
+							Detail: {exchange.detail}
+						</p>
+					) : null}
 				</details>
 				<button
 					aria-pressed={exchange.marked}

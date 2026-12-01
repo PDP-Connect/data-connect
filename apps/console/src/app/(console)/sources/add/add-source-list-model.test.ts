@@ -242,3 +242,12 @@ test("an account already added in a sign-in-blocked state links to its own page"
   const row = build({ chase: ["conn_1"] }, [blockedChase]).rows[0]!;
   assert.equal(row.href, "/sources/chase?connection_id=conn_1");
 });
+
+
+test("unchecked setup stays visible with a retry message", () => {
+  const unchecked = { ...amazon, disposition: "setup_unchecked", supportState: "unchecked", nextStepKind: "unchecked", deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" } } as ConnectorCatalogEntry;
+  const model = build({}, [unchecked, chase]);
+  assert.equal(model.rows.find((row) => row.connectorKey === "amazon")?.blockedNote, "Couldn't check this source's setup. Try again.");
+  assert.ok(model.rows.some((row) => row.connectorKey === "chase"));
+  assert.equal(isConnectableEntry(unchecked, null, false), false);
+});

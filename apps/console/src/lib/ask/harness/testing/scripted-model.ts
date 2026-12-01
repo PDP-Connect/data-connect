@@ -19,6 +19,8 @@ export interface ScriptedTurn {
 	hang?: boolean;
 	/** Report an error instead of finishing. */
 	error?: string;
+	/** The model's thinking, streamed before its text. */
+	reasoning?: string[];
 	text?: string[];
 	usage?: Usage;
 }
@@ -49,6 +51,10 @@ export function createScriptedModel(plan: ScriptedPlan, name = "scripted") {
 					: (plan[Math.min(index, plan.length - 1)] ?? {});
 			if (turn.delayMs) {
 				await sleep(turn.delayMs, input.signal);
+			}
+			for (const delta of turn.reasoning ?? []) {
+				input.signal.throwIfAborted();
+				yield { delta, type: "reasoning" } satisfies ModelEvent;
 			}
 			for (const delta of turn.text ?? []) {
 				input.signal.throwIfAborted();

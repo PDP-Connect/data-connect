@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Exchange } from "./exchange.ts";
+import { type Exchange, promptTokensWords } from "./exchange.ts";
+import { buildReport } from "./report.ts";
 import {
 	createAskHarness,
 	DEFAULT_SYSTEM_PROMPT,
@@ -543,7 +544,117 @@ test("a server that does not answer is an error, never an empty answer", async (
 	const { harness } = harnessFor([{ text: ["x"] }], down);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.match(exchange.message ?? "", /did not answer/);
+	assert.equal(
+		exchange.message,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	assert.match(exchange.detail ?? "", /did not answer the initialize request/);
+	assert.match(buildReport(exchange), /Detail: could_not_connect/);
+	assert.doesNotMatch(buildReport(exchange), /did not answer the initialize request/);
+});
+
+test("the model's reasoning is kept in order as reasoning parts, apart from the answer, the model's history and the details", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
+	const { harness, received } = harnessFor(
+		[
+			{
+				calls: [{ arguments: { q: "x" }, name: "search" }],
+				reasoning: ["I should ", "search."],
+				text: ["Searching."],
+				usage: { completionTokens: 7, promptTokens: 10 },
+			},
+			{
+				reasoning: ["Two hits."],
+				text: ["You have two."],
+				usage: { completionTokens: 3, promptTokens: 20 },
+			},
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	assert.deepEqual(
+		exchange.parts.map((p) =>
+			p.type === "tool" ? `tool:${p.name}` : `${p.type}:${p.text}`,
+		),
+		[
+			"reasoning:I should search.",
+			"text:Searching.",
+			"tool:search",
+			"reasoning:Two hits.",
+			"text:You have two.",
+		],
+	);
+	assert.equal(exchange.details.completionTokens, 10);
+	assert.equal(exchange.details.steps, 2);
+	assert.equal(exchange.details.toolCalls, 1);
+	const sent = JSON.stringify(received[1]?.messages);
+	assert.doesNotMatch(sent, /I should search|Two hits/);
+	const report = buildReport(exchange);
+	assert.match(report, /Reasoning:\nI should search\./);
+	assert.doesNotMatch(report, /Answer text:\nI should/);
+});
+
+test("a stopped run keeps the reasoning it had written", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([{ hang: true, reasoning: ["Thinking about it"] }], fake.fetch);
+	let last: Exchange | undefined;
+	for await (const exchange of harness.ask("q")) {
+		last = exchange;
+		if (exchange.parts.length > 0) {
+			harness.stop();
+		}
+	}
+	assert.equal(last?.status, "stopped");
+	assert.deepEqual(last?.parts, [{ text: "Thinking about it", type: "reasoning" }]);
+});
+
+test("a tool call that cannot connect keeps technical details out of its message and report", async () => {
+	const base = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
+	const flaky: McpFetch = (url, init) =>
+		(JSON.parse(init.body) as { method?: string }).method === "tools/call"
+			? Promise.reject(new TypeError("network"))
+			: base.fetch(url, init);
+	const { harness } = harnessFor(
+		[{ calls: [{ arguments: { q: "x" }, name: "search" }] }],
+		flaky,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "error");
+	const step = exchange.parts.find((p) => p.type === "tool");
+	assert.ok(step?.type === "tool");
+	assert.equal(step.isError, true);
+	assert.match(step.text ?? "", /search call/);
+	assert.match(step.text ?? "", /connection failed before any reply/);
+	assert.equal(step.failureCode, "could_not_connect");
+	assert.equal(
+		exchange.message,
+		"Couldn't read your records: DataConnect could not be reached.",
+	);
+	const report = buildReport(exchange);
+	assert.match(report, /Detail: could_not_connect/);
+	assert.doesNotMatch(report, /search call|connection failed before any reply/);
+});
+
+test("a server error keeps its technical text in the step and copies only its code and status", async () => {
+	const base = createFakeMcp({ tools: [lookupTool("query_records", { readOnlyHint: true })] });
+	const flaky: McpFetch = (url, init) =>
+		(JSON.parse(init.body) as { method?: string }).method === "tools/call"
+			? Promise.resolve(new Response('{"error":"PRIVATE_BODY_SENTINEL"}', { status: 500 }))
+			: base.fetch(url, init);
+	const { harness } = harnessFor(
+		[{ calls: [{ arguments: { q: "x" }, name: "query_records" }] }],
+		flaky,
+	);
+	const exchange = await ask(harness, "q");
+	const step = exchange.parts.find((p) => p.type === "tool");
+	assert.ok(step?.type === "tool");
+	assert.equal(step.failureCode, "server_error");
+	assert.equal(step.failureStatus, 500);
+	assert.match(step.text ?? "", /query_records call.*PRIVATE_BODY_SENTINEL/);
+	const report = buildReport(exchange);
+	assert.match(report, /Detail: server_error, HTTP 500/);
+	assert.doesNotMatch(report, /PRIVATE_BODY_SENTINEL|query_records call/);
 });
 
 test("a model error ends the run with its message and keeps what was shown", async () => {
@@ -554,7 +665,11 @@ test("a model error ends the run with its message and keeps what was shown", asy
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.equal(exchange.message, "out of memory");
+	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
+	assert.equal(exchange.failureCode, "unknown");
+	assert.equal(exchange.detail, "out of memory");
+	assert.match(buildReport(exchange), /Detail: unknown/);
+	assert.doesNotMatch(buildReport(exchange), /out of memory/);
 	assert.equal(
 		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
 		"So far",
@@ -682,4 +797,45 @@ test("readTool: reset() discards a result that arrives late; the caller's abort 
 test("the instructions say to write dates in words and never print internal ids", () => {
 	assert.match(DEFAULT_SYSTEM_PROMPT, /dates the way a person says them/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /Never write record ids/);
+});
+
+test("a latest question reaches the model with the instruction to list records sorted by their date, never to word-search", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness, received } = harnessFor([{ text: ["x"] }], fake.fetch);
+	await ask(harness, "what is my latest record");
+	const system = received[0]?.messages.find((m) => m.role === "system")?.content ?? "";
+	assert.match(system, /newest, oldest, latest, most recent or date-range/);
+	assert.match(system, /never use a word search/);
+	assert.match(system, /query_records sorted by that field/);
+});
+
+test("Details counts the prompt tokens worked through apart from the ones the engine reused, per step and in all", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("search", { readOnlyHint: true })] });
+	const { harness } = harnessFor(
+		[
+			{
+				calls: [{ arguments: { q: "x" }, name: "search" }],
+				usage: { cachedPromptTokens: 0, completionTokens: 5, promptTokens: 4_853 },
+			},
+			{
+				text: ["Done."],
+				usage: { cachedPromptTokens: 4_859, completionTokens: 5, promptTokens: 5_274 },
+			},
+		],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.details.promptTokens, 10_127);
+	assert.equal(
+		promptTokensWords(exchange.details),
+		"prompt tokens processed 5,268 (4,853 + 415 by step), reused 4,859",
+	);
+	assert.match(buildReport(exchange), /prompt tokens processed 5,268 .* reused 4,859 over all steps/);
+});
+
+test("a turn whose engine gave no cache figure is counted whole and said so", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([{ text: ["x"], usage: { promptTokens: 20 } }], fake.fetch);
+	const exchange = await ask(harness, "q");
+	assert.equal(promptTokensWords(exchange.details), "20 prompt tokens (reuse not reported)");
 });
