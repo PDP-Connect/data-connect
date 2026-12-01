@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -103,6 +103,11 @@ const CREDENTIAL_KEY_LOST_CAUSE: &str = "legacy_v1_kit_missing_credential_key";
 // either, so it is exactly as unable to activate ngrok as a plain self-hosted
 // deployment, and must report the same honest "unavailable" answer.
 const MANAGED_DESKTOP_HOST_ENV: &str = "PDPP_MANAGED_DESKTOP_HOST";
+const DESKTOP_LAUNCH_ID_ENV: &str = "PDPP_DESKTOP_LAUNCH_ID";
+// Stable for this DataConnect process so the console can distinguish a new app
+// launch from a page reload.
+static DESKTOP_LAUNCH_ID: LazyLock<String> =
+    LazyLock::new(|| uuid::Uuid::new_v4().as_simple().to_string());
 // With `MANAGED_DESKTOP_HOST_ENV`, tells the RI and the console that the
 // desktop keychain supplies `PDPP_OWNER_PASSWORD`. The value stays
 // `desktop_generated` after the owner sets their own password in the
@@ -1186,6 +1191,10 @@ fn managed_desktop_environment(
         env.insert(
             OsString::from(MANAGED_DESKTOP_HOST_ENV),
             OsString::from("1"),
+        );
+        env.insert(
+            OsString::from(DESKTOP_LAUNCH_ID_ENV),
+            OsString::from(DESKTOP_LAUNCH_ID.as_str()),
         );
         if matches!(owner_password_source, OwnerPasswordSource::DesktopGenerated) {
             env.insert(
@@ -7277,10 +7286,13 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         let key = |name: &'static str| std::ffi::OsStr::new(name);
 
         let (ri, console) = environments(OwnerPasswordSource::DesktopGenerated);
-        for name in [MANAGED_DESKTOP_HOST_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
+        for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
         assert_eq!(console.get(key(MANAGED_DESKTOP_HOST_ENV)), Some(&OsString::from("1")));
+        let launch_id = console.get(key(DESKTOP_LAUNCH_ID_ENV)).expect("desktop launch ID");
+        assert_eq!(launch_id.to_string_lossy().len(), 32);
+        assert_eq!(launch_id, ri.get(key(DESKTOP_LAUNCH_ID_ENV)).expect("RI launch ID"));
         assert_eq!(
             console.get(key(OWNER_PASSWORD_SOURCE_ENV)),
             Some(&OsString::from(OWNER_PASSWORD_SOURCE_DESKTOP_GENERATED))
@@ -7288,7 +7300,7 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         assert_eq!(console.get(key("PDPP_DATA_DIR")), Some(&OsString::from("/tmp/unified")));
 
         let (ri, console) = environments(OwnerPasswordSource::Configured);
-        for name in [MANAGED_DESKTOP_HOST_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
+        for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
         assert_eq!(console.get(key(OWNER_PASSWORD_SOURCE_ENV)), None);
