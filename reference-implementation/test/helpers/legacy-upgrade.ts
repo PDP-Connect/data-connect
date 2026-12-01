@@ -34,6 +34,7 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../../server/stores/connector-instance-store.ts";
 import { closeTestServer } from "./close-test-server.ts";
+import { OWNER_CSRF_COOKIE_NAME } from "../../server/owner-csrf.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-05-18T12:00:00.000Z";
@@ -146,7 +147,7 @@ export async function fetchJson(url: string, init: RequestInit = {}): Promise<{ 
   return { body, status: response.status };
 }
 
-async function issueOwnerToken(asUrl: string): Promise<string> {
+async function issueOwnerToken(asUrl: string, adminHeaders?: InstallAdminHeaders): Promise<string> {
   const form = { "Content-Type": "application/x-www-form-urlencoded" };
   const device = await fetchJson(`${asUrl}/oauth/device_authorization`, {
     body: new URLSearchParams({ client_id: "pdpp_cli" }).toString(),
@@ -154,8 +155,12 @@ async function issueOwnerToken(asUrl: string): Promise<string> {
     method: "POST",
   });
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: "owner_local", user_code: device.body.user_code }).toString(),
-    headers: form,
+    body: new URLSearchParams({
+      ...(adminHeaders ? { _csrf: adminHeaders["x-pdpp-csrf"] } : {}),
+      subject_id: "owner_local",
+      user_code: device.body.user_code,
+    }).toString(),
+    headers: { ...form, ...(adminHeaders ? { Cookie: adminHeaders.Cookie, "x-pdpp-csrf": adminHeaders["x-pdpp-csrf"] } : {}) },
     method: "POST",
   });
   const token = await fetchJson(`${asUrl}/oauth/token`, {
@@ -173,8 +178,33 @@ async function issueOwnerToken(asUrl: string): Promise<string> {
 
 export interface LegacyUrls {
   readonly asUrl: string;
+  readonly installAdminHeaders?: InstallAdminHeaders;
   readonly ownerToken: string;
   readonly rsUrl: string;
+}
+
+interface InstallAdminHeaders {
+  Cookie: string;
+  "x-pdpp-csrf": string;
+}
+
+const INSTALL_ADMIN_PASSWORD = "legacy-upgrade-admin-password";
+
+async function installAdminHeaders(asUrl: string): Promise<InstallAdminHeaders> {
+  const loginPage = await fetch(`${asUrl}/owner/login`, { headers: { Accept: "text/html" } });
+  const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith(`${OWNER_CSRF_COOKIE_NAME}=`));
+  assert.ok(csrfCookie, "owner login page issues a CSRF cookie");
+  const csrf = csrfCookie.slice(`${OWNER_CSRF_COOKIE_NAME}=`.length).split(";", 1)[0];
+  assert.ok(csrf, "owner login page issues a CSRF token");
+  const login = await fetch(`${asUrl}/owner/login`, {
+    body: JSON.stringify({ password: INSTALL_ADMIN_PASSWORD }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    method: "POST",
+    redirect: "manual",
+  });
+  const sessionCookie = login.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_session="));
+  assert.ok(sessionCookie, "install admin sign-in issues a session cookie");
+  return { Cookie: `${csrfCookie.split(";", 1)[0]}; ${sessionCookie.split(";", 1)[0]}`, "x-pdpp-csrf": csrf };
 }
 
 export async function withLegacyServer(
@@ -183,6 +213,8 @@ export async function withLegacyServer(
     databaseUrl?: string | undefined;
     /** Extra startServer options, for tests that run a connector (connectorPathResolver, run env). */
     serverOptions?: Record<string, unknown> | undefined;
+    /** Sign in as the install admin for routes that now require an owner session and CSRF proof. */
+    installAdminSession?: boolean | undefined;
     service?: InstallService | undefined;
   },
   body: (urls: LegacyUrls) => Promise<void>
@@ -195,13 +227,20 @@ export async function withLegacyServer(
     quiet: true,
     reconcilePolyfillManifests: false,
     rsPort: 0,
+    ...(options.installAdminSession ? { ownerAuthPassword: INSTALL_ADMIN_PASSWORD } : {}),
     ...(options.backend.name === "postgres" && options.databaseUrl
-      ? { databaseUrl: options.databaseUrl, ownerAuthPassword: "", storageBackend: "postgres" as const }
+      ? { databaseUrl: options.databaseUrl, ...(options.installAdminSession ? {} : { ownerAuthPassword: "" }), storageBackend: "postgres" as const }
       : {}),
   })) as TestServer;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
-    await body({ asUrl, ownerToken: await issueOwnerToken(asUrl), rsUrl: `http://localhost:${server.rsPort}` });
+    const adminHeaders = options.installAdminSession ? await installAdminHeaders(asUrl) : undefined;
+    await body({
+      asUrl,
+      ...(adminHeaders ? { installAdminHeaders: adminHeaders } : {}),
+      ownerToken: await issueOwnerToken(asUrl, adminHeaders),
+      rsUrl: `http://localhost:${server.rsPort}`,
+    });
   } finally {
     await closeTestServer(server);
   }
@@ -390,7 +429,7 @@ async function assertPausedReadRefused(urls: LegacyUrls): Promise<void> {
 export async function assertUpdatePreservesOwnerRows(backend: LegacyBackend, dataDir: string, databaseUrl?: string) {
   const catalog = fakeCatalogFor(catalogGithubProfile());
   const service = installServiceFor(dataDir, catalog);
-  await withLegacyServer({ backend, databaseUrl, service }, async (urls) => {
+  await withLegacyServer({ backend, databaseUrl, installAdminSession: true, service }, async (urls) => {
     await seedLegacyRegistration(
       backend,
       urls,
@@ -419,7 +458,7 @@ export async function assertUpdatePreservesOwnerRows(backend: LegacyBackend, dat
 
     const updated = await fetchJson(`${urls.rsUrl}/v1/owner/connector-install/update`, {
       body: JSON.stringify({ connector_id: "github" }),
-      headers: { Authorization: `Bearer ${urls.ownerToken}`, "Content-Type": "application/json" },
+      headers: { ...urls.installAdminHeaders!, "Content-Type": "application/json" },
       method: "POST",
     });
     assert.equal(updated.status, 200, JSON.stringify(updated.body));
@@ -474,7 +513,7 @@ export async function assertUpdateWithoutCatalogEntryCreatesNothing(
   const service = installServiceFor(dataDir, fakeCatalogFor(hyphenProfile), () => {
     registrations += 1;
   });
-  await withLegacyServer({ backend, databaseUrl, service }, async (urls) => {
+  await withLegacyServer({ backend, databaseUrl, installAdminSession: true, service }, async (urls) => {
     await seedLegacyRegistration(
       backend,
       urls,
@@ -485,7 +524,7 @@ export async function assertUpdateWithoutCatalogEntryCreatesNothing(
     const before = await snapshotOwnerRows(backend);
     const updated = await fetchJson(`${urls.rsUrl}/v1/owner/connector-install/update`, {
       body: JSON.stringify({ connector_id: "apple_contacts" }),
-      headers: { Authorization: `Bearer ${urls.ownerToken}`, "Content-Type": "application/json" },
+      headers: { ...urls.installAdminHeaders!, "Content-Type": "application/json" },
       method: "POST",
     });
     // Pinned as observed: the service throws a plain Error, which handleError maps to 500 api_error.

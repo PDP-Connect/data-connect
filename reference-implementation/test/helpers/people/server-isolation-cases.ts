@@ -701,6 +701,6 @@ export async function runIsolationRow(
 
 export function assertResourceServerTripwire(reply: ActorResponse): void {
   const message = "re-run the 122 resource-server rows as a person";
-  assert.equal(reply.status, 401, message);
-  assert.ok(reply.text.includes("Missing Bearer token"), message);
+  assert.ok([401, 403].includes(reply.status), message);
+  if (reply.status === 401) assert.ok(reply.text.includes("Missing Bearer token"), message);
 }

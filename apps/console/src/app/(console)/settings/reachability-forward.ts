@@ -49,7 +49,7 @@ export async function forwardReachability(
     if (controller.signal.aborted) throw new Error("dropped");
     const token = body === undefined ? await getOwnerToken() : null;
     const session = body === undefined ? null : await getOwnerSessionCookieHeader();
-    let csrf = body === undefined ? undefined : (await cookies()).get("pdpp_owner_csrf")?.value;
+    let csrf = !session ? undefined : (await cookies()).get("pdpp_owner_csrf")?.value;
     if (session && !csrf) {
       const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
       csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);

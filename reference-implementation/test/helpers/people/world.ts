@@ -666,9 +666,9 @@ export async function startPeopleWorld(
 		preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
 		quiet: true,
 		rsPort: 0,
-		reachability: options.reachability,
-		appConfigStore: options.appConfigStore,
-		autostartStore: options.autostartStore,
+		...(options.reachability ? { reachability: options.reachability } : {}),
+		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
+		...(options.autostartStore ? { autostartStore: options.autostartStore } : {}),
 		startClientEventDeliveryWorker: false,
 		...(options.credentialCaptureTest ? {
 			staticSecretCredentialProber: () => Promise.resolve({ ok: true as const, skipped: true as const }),

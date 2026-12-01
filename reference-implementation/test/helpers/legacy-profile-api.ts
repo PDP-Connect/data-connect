@@ -176,6 +176,7 @@ export async function runApiProfile(
 			{
 				backend,
 				databaseUrl,
+				installAdminSession: true,
 				serverOptions: {
 					connectionScopedRunEnvResolver: () => ({
 						...credentials,
@@ -200,7 +201,7 @@ export async function runApiProfile(
 			},
 			async (urls) => {
 				const owner = {
-					Authorization: `Bearer ${urls.ownerToken}`,
+					...urls.installAdminHeaders!,
 					"Content-Type": "application/json",
 				};
 				await seedLegacyRegistration(
