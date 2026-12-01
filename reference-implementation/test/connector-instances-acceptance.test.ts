@@ -51,10 +51,13 @@ for (const multiplePeople of [false, true]) test(`legacy state backfill with ${m
     closeDb();
     initDb(dbPath);
     const row = getDb().prepare("SELECT connector_instance_id FROM connector_state WHERE connector_id = ?").get(GMAIL) as { connector_instance_id: string };
+    const visible = await createSqliteConnectorStateStore().getState({ connectorId: GMAIL, connectorInstanceId: instanceId });
     if (multiplePeople) {
       assert.notEqual(row.connector_instance_id, instanceId);
+      assert.deepEqual(visible.state, {});
     } else {
       assert.equal(row.connector_instance_id, instanceId);
+      assert.deepEqual(visible.state, { messages: { cursor: "person-b" } });
     }
   } finally {
     closeDb();
