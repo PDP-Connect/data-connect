@@ -14,6 +14,8 @@ import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../grants/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
+import { homeFullAccessLine } from "./home-copy.ts";
+import type { HistorySource } from "../../history/source-names.ts";
 import { HOME_APP_LIMIT, type HomeData, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
@@ -104,7 +106,7 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
   );
 }
 
-function NeedRow({ need }: { need: HomeNeedRow }) {
+function NeedRow({ need, first }: { need: HomeNeedRow; first: boolean }) {
   // Lead decision (home-pictures 4): under 560px the button sits beneath the
   // text, aligned with it, instead of squeezing the text into a narrow column.
   return (
@@ -115,7 +117,7 @@ function NeedRow({ need }: { need: HomeNeedRow }) {
       </div>
       {need.actionLabel ? (
         <Link
-          className={`${buttonClass({ tone: "filled" })} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
+          className={`${buttonClass({ tone: first ? "filled" : "outlined" })} col-start-2 justify-self-start min-[560px]:col-start-3 min-[560px]:justify-self-end`}
           href={need.actionHref}
         >
           {need.actionLabel}
@@ -125,7 +127,7 @@ function NeedRow({ need }: { need: HomeNeedRow }) {
   );
 }
 
-function NeedsBlock({ data }: { data: HomeData }) {
+export function NeedsBlock({ data }: { data: HomeData }) {
   if (!data.needsVisible) {
     return null;
   }
@@ -138,8 +140,8 @@ function NeedsBlock({ data }: { data: HomeData }) {
       <div className="overflow-hidden rounded-md border border-border-strong">
         {data.needs.length > 0 ? (
           <div className="divide-y divide-border/70">
-            {data.needs.map((need) => (
-              <NeedRow key={need.id} need={need} />
+            {data.needs.map((need, index) => (
+              <NeedRow first={index === 0} key={need.id} need={need} />
             ))}
           </div>
         ) : null}
@@ -217,6 +219,15 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
   );
 }
 
+/** While something needs the person, the sources list would show a second, different problem list; one line points to it. */
+function SourcesSummary({ data }: { data: HomeData }) {
+  return (
+    <RowGroup label="Data sources">
+      <Row href={data.sourcesHref} name={data.sourcesSummary ?? "All data sources"} />
+    </RowGroup>
+  );
+}
+
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
   return <Row href={app.href} name={app.name} second={appHomeReadingLine(app.reads, app.lastRead)} />;
 }
@@ -241,10 +252,9 @@ function AppsBlock({ data }: { data: HomeData }) {
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
           className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
-          href={data.tokensHref}
+          href={data.allAppsHref}
         >
-          {data.activeTokenCount.toLocaleString("en-US")}{" "}
-          {data.activeTokenCount === 1 ? "sign-in has" : "sign-ins have"} full access
+          {homeFullAccessLine(data.activeTokenCount)}
         </Link>
       ) : null}
       {data.appsEmpty ? (
@@ -257,7 +267,7 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; timezoneOffset?: number }) {
+export function StandingOverview({ data, notice, records = [], recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, kindSentences, now = Date.now(), sources = [], timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; kindSentences?: ReadonlyMap<string, string>; now?: number; sources?: HistorySource[]; timezoneOffset?: number }) {
   // Today leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
@@ -274,28 +284,21 @@ export function StandingOverview({ data, notice, records = [], recordsFailed = f
       action={nextStep ? (
         <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
-      summary={[data.title, data.subtitle].filter(Boolean).join(" · ")}
+      summary={addSourceFirst ? "Nothing needs you · No data sources yet" : [data.title, data.subtitle].filter(Boolean).join(" · ")}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
       {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
-      {addSourceFirst && data.appsEmpty ? (
-        <RowGroup>
-          <Row href={data.appsHref} name="Connect an app" second="Choose which apps and assistants may read your data." />
-        </RowGroup>
-      ) : null}
-      <div className={addSourceFirst ? undefined : "rr-g-split"}>
+      <div className="rr-g-split">
         <div className="min-w-0">
           <NeedsBlock data={data} />
           {todayChoicesUnavailable ? <p className="rr-g-second">Couldn't load your Today choices.</p> : null}
-          {!addSourceFirst || recordsFailed || records.length > 0 ? (
-            <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} now={now} timezoneOffset={timezoneOffset} />
-          ) : null}
-          {addSourceFirst ? null : <DataSourcesBlock data={data} />}
+          <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} kindSentences={kindSentences} now={now} sources={sources} timezoneOffset={timezoneOffset} />
+          {data.needsVisible ? <SourcesSummary data={data} /> : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
-          {connectAppFirst || (addSourceFirst && data.appsEmpty) ? null : <AppsBlock data={data} />}
+          {connectAppFirst ? null : <AppsBlock data={data} />}
         </div>
       </div>
     </ListPage>

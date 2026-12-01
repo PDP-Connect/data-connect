@@ -21,7 +21,7 @@ export function homeNeedGroupLine(kind: HomeNeedKind, count: number, knownStoppe
 }
 
 export function homeOldestLine(when: string): string {
-  return `oldest: ${when}`;
+  return `Oldest: ${when}`;
 }
 
 export function homeMoreNeeds(count: number): string {
@@ -46,6 +46,15 @@ export function homeNeedsTitle(sources: number, requests: number): string {
 
 export function homeLastSyncedLine(when: string): string {
   return `last synced ${when}`;
+}
+
+export function homeSourcesSummary(total: number, syncedToday: number | null): string {
+  const sources = `${total.toLocaleString("en-US")} data source${total === 1 ? "" : "s"}`;
+  return syncedToday ? `${sources} · ${syncedToday.toLocaleString("en-US")} synced today` : sources;
+}
+
+export function homeFullAccessLine(count: number): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool" : "scripts or tools"} can read everything`;
 }
 
 export function homeMoreNames(count: number): string {

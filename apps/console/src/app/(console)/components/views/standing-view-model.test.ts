@@ -1257,7 +1257,7 @@ test("Home groups multiple sources with the same action and links to Data source
   assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
   assert.equal(data.needs[0]?.actionHref, HREFS.sources);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");
-  assert.ok(data.needs[0]?.syncNote?.startsWith("oldest: "));
+  assert.ok(data.needs[0]?.syncNote?.startsWith("Oldest: "));
 });
 
 test("Home caps Sources at five and orders syncing, retrying and last synced", () => {
@@ -1303,4 +1303,27 @@ test("Home and Syncs agree on unknown failure attention", () => {
     assert.equal(home.needingSources.length, expected, `${name}: Home`);
     assert.equal(syncs.band.needYourHand, expected, `${name}: Syncs`);
   }
+});
+
+test("Home names the first two sources in a group, then how many more", () => {
+  const sources = ["Ava’s messages", "Old books", "Library", "Photos"].map((name, index) =>
+    statusSource(4, name, { connection_health: health({ last_success_at: `2026-09-0${index + 1}T12:00:00Z` }) }));
+  const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
+});
+
+test("the sources summary counts only what was read, and drops what it cannot back", () => {
+  const sources = [statusSource(20, "A"), statusSource(20, "B")];
+  const complete = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
+  assert.match(complete.sourcesSummary ?? "", /^2 data sources( · \d+ synced today)?$/);
+  const partial = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources } }));
+  assert.equal(partial.sourcesSummary, null);
+  const failed = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } }));
+  assert.equal(failed.sourcesSummary, null);
+});
+
+test("homeSourcesSummary says synced today only when some synced today", async () => {
+  const { homeSourcesSummary } = await import("./home-copy.ts");
+  assert.equal(homeSourcesSummary(34, 22), "34 data sources · 22 synced today");
+  assert.equal(homeSourcesSummary(1, 0), "1 data source");
 });

@@ -77,7 +77,7 @@ test("completed setup summarizes more than two sources and preserves the current
   data.setupSourceCount = 7;
   const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
   assert.match(html, /href="\/sources"[^>]*>[\s\S]*?7 data sources/);
-  assert.match(html, /data-tone="attention"[\s\S]*?2 need you/);
+  assert.doesNotMatch(html, /2 need you/);
   assert.doesNotMatch(html, /Needs sign-in/);
   assert.match(html, /Add another/);
   assert.match(html, /data-state="current" aria-current="step"[^>]*>[\s\S]*?Connect your assistant/);
@@ -123,7 +123,12 @@ test("setup links a failed source's shared status and next action to its source 
   const data = buildHomeViewModel(inputs);
   const html = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
   const { document } = new JSDOM(html).window;
-  const row = document.querySelector('a[href="/sources/example-source"]');
-  assert.ok(row);
-  assert.equal(row.querySelector(".rr-g-row__second")?.textContent, `${status.words} · ${status.action.label}`);
+  // What needs the person is above the steps, in the Needs you box, with its action as a button.
+  const needs = document.querySelector("#home-needs-heading")?.closest("section");
+  assert.ok(needs);
+  assert.ok(needs.compareDocumentPosition(document.querySelector("ol")!) & 4, "Needs you comes before the steps");
+  assert.equal(needs.querySelector("[data-status-row]")?.textContent, status.words);
+  const button = needs.querySelector('a[href="/sources/example-source"]');
+  assert.equal(button?.textContent, status.action.label);
+  assert.equal(document.querySelector("ol")?.textContent?.includes(status.action.label), false, "never inside a checked step");
 });
