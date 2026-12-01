@@ -3,6 +3,20 @@
 
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
+import { createSHA256 } from "hash-wasm";
+
+async function createStreamHash() {
+	try {
+		return await createSHA256();
+	} catch {
+		// Browsers can disable WebAssembly. Choose the JS verifier before reading any bytes.
+		const hash = sha256.create();
+		return {
+			update: (chunk: Uint8Array) => hash.update(chunk),
+			digest: () => bytesToHex(hash.digest()),
+		};
+	}
+}
 
 /** Hashes a byte stream, reporting bytes read so far. */
 export async function sha256OfStream(
@@ -10,7 +24,7 @@ export async function sha256OfStream(
 	onProgress?: (bytes: number) => void,
 	signal?: AbortSignal,
 ): Promise<{ bytes: number; sha256: string }> {
-	const hash = sha256.create();
+	const hash = await createStreamHash();
 	let bytes = 0;
 	const reader = stream.getReader();
 	try {
@@ -28,5 +42,5 @@ export async function sha256OfStream(
 	} finally {
 		reader.releaseLock();
 	}
-	return { bytes, sha256: bytesToHex(hash.digest()) };
+	return { bytes, sha256: hash.digest() };
 }

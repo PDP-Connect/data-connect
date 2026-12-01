@@ -89,3 +89,20 @@ test("an abort during the final read rejects the digest", async () => {
 		name: "AbortError",
 	});
 });
+
+test("verifies the same bytes when the browser disallows WebAssembly", async (t) => {
+	const instantiate = t.mock.method(WebAssembly, "instantiate", () => {
+		throw new WebAssembly.CompileError("Blocked by browser policy");
+	});
+	const bytes = Uint8Array.of(1, 2, 3);
+	const result = await sha256OfStream(streamOf(bytes));
+	assert.equal(instantiate.mock.callCount(), 1);
+	assert.deepEqual(result, { bytes: 3, sha256: reference(bytes) });
+});
+
+test("hashes exactly the bytes in unaligned views of signed data", async () => {
+	const signed = Int8Array.from({ length: 65_543 }, (_, i) => (i % 256) - 128);
+	const bytes = new Uint8Array(signed.buffer, 1, signed.length - 3);
+	const result = await sha256OfStream(streamOf(bytes.subarray(0, 17), bytes.subarray(17)));
+	assert.deepEqual(result, { bytes: bytes.byteLength, sha256: reference(bytes) });
+});
