@@ -6,6 +6,9 @@
 //! The OS keychain is the primary store. The app-data file is used only when
 //! the keychain backend is unavailable at runtime, such as headless Linux.
 
+mod startup;
+pub(crate) use startup::load_startup_secrets;
+
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -116,8 +119,10 @@ impl SystemKeyring {
         }
     }
 
-    fn owner() -> Self {
-        Self::new(OWNER_KEYRING_USERNAME)
+    fn entry(&self) -> Result<keyring::Entry, String> {
+        refuse_keychain_under_test()?;
+        keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
+            .map_err(|error| format!("could not initialize OS keychain: {error}"))
     }
 
     fn provider_credential_reference(provider_id: &str) -> Result<Self, String> {
@@ -126,17 +131,15 @@ impl SystemKeyring {
             "{PROVIDER_CREDENTIAL_USERNAME_PREFIX}{provider_id}"
         )))
     }
-}
 
-impl CredentialStore for SystemKeyring {
-    fn load(&mut self) -> Result<Option<String>, String> {
+    fn read<T>(
+        &self,
+        read: impl FnOnce(&keyring::Entry) -> keyring::Result<T>,
+    ) -> Result<Option<T>, String> {
         log::info!("OS keychain load: entry username={}", self.username);
         let started = Instant::now();
         let result = (|| {
-            refuse_keychain_under_test()?;
-            let entry = keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
-                .map_err(|error| format!("could not initialize OS keychain: {error}"))?;
-            match entry.get_password() {
+            match read(&self.entry()?) {
                 Ok(value) => Ok(Some(value)),
                 Err(keyring::Error::NoEntry) => Ok(None),
                 Err(error) => Err(format!("could not read OS keychain: {error}")),
@@ -151,15 +154,11 @@ impl CredentialStore for SystemKeyring {
         result
     }
 
-    fn save(&mut self, credential: &str) -> Result<(), String> {
+    fn write(&self, write: impl FnOnce(&keyring::Entry) -> keyring::Result<()>) -> Result<(), String> {
         log::info!("OS keychain save: entry username={}", self.username);
         let started = Instant::now();
         let result = (|| {
-            refuse_keychain_under_test()?;
-            let entry = keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
-                .map_err(|error| format!("could not initialize OS keychain: {error}"))?;
-            entry
-                .set_password(credential)
+            write(&self.entry()?)
                 .map_err(|error| format!("could not write OS keychain: {error}"))
         })();
         log::info!(
@@ -169,6 +168,16 @@ impl CredentialStore for SystemKeyring {
             result.is_ok()
         );
         result
+    }
+}
+
+impl CredentialStore for SystemKeyring {
+    fn load(&mut self) -> Result<Option<String>, String> {
+        self.read(keyring::Entry::get_password)
+    }
+
+    fn save(&mut self, credential: &str) -> Result<(), String> {
+        self.write(|entry| entry.set_password(credential))
     }
 }
 
@@ -222,8 +231,9 @@ pub(crate) fn configured_owner_password() -> Option<String> {
 
 /// Load the one credential for this app-data path, or create it once.
 pub(crate) fn load_or_create_owner_credential(path: &Path) -> Result<String, String> {
-    let mut store = SystemKeyring::owner();
-    load_or_create_owner_credential_with_store(path, &mut store)
+    startup::with_item(path, OWNER_KEYRING_USERNAME, |store| {
+        load_or_create_owner_credential_with_store(path, store)
+    })?
 }
 
 /// Distinguishes "the key is missing while an encrypted vault exists" (the
@@ -268,8 +278,10 @@ pub(crate) fn load_or_create_database_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, DatabaseKeyError> {
-    let mut store = SystemKeyring::new(DATABASE_ENCRYPTION_KEYRING_USERNAME);
-    load_or_create_database_encryption_key_with_store(path, database_path, &mut store)
+    startup::with_item(path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
+        load_or_create_database_encryption_key_with_store(path, database_path, store)
+    })
+    .map_err(DatabaseKeyError::Other)?
 }
 
 /// Replace the durable database encryption key in the OS keychain (with the
@@ -281,8 +293,9 @@ pub(crate) fn save_database_encryption_key(
     credential: &str,
 ) -> Result<(), String> {
     let path = database_encryption_key_path(app)?;
-    let mut store = SystemKeyring::new(DATABASE_ENCRYPTION_KEYRING_USERNAME);
-    save_database_encryption_key_with_store(&path, &mut store, credential)
+    startup::with_item(&path, DATABASE_ENCRYPTION_KEYRING_USERNAME, |store| {
+        save_database_encryption_key_with_store(&path, store, credential)
+    })?
 }
 
 /// Replace the durable instance credential key after a v2 recovery kit has
@@ -292,8 +305,9 @@ pub(crate) fn save_credential_encryption_key(
     credential: &str,
 ) -> Result<(), String> {
     let path = credential_encryption_key_path(app)?;
-    let mut store = SystemKeyring::new(CREDENTIAL_ENCRYPTION_KEYRING_USERNAME);
-    save_credential_encryption_key_with_store(&path, &mut store, credential)
+    startup::with_item(&path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
+        save_credential_encryption_key_with_store(&path, store, credential)
+    })?
 }
 
 pub(crate) fn generate_recovered_v1_credential_encryption_key() -> Result<String, String> {
@@ -314,8 +328,9 @@ pub(crate) fn load_or_create_credential_encryption_key(
     path: &Path,
     database_path: &Path,
 ) -> Result<String, String> {
-    let mut store = SystemKeyring::new(CREDENTIAL_ENCRYPTION_KEYRING_USERNAME);
-    load_or_create_credential_encryption_key_with_store(path, database_path, &mut store)
+    startup::with_item(path, CREDENTIAL_ENCRYPTION_KEYRING_USERNAME, |store| {
+        load_or_create_credential_encryption_key_with_store(path, database_path, store)
+    })?
 }
 
 /// Durable record that this install's credential key lives in the OS
@@ -430,8 +445,9 @@ pub(crate) fn save_owner_credential<R: Runtime>(
     credential: &str,
 ) -> Result<(), String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    save_owner_credential_with_store(&path, &mut store, credential)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        save_owner_credential_with_store(&path, store, credential)
+    })?
 }
 
 pub(crate) fn owner_password_owner_set_marker_path<R: Runtime>(
@@ -1480,8 +1496,9 @@ pub(crate) async fn set_desktop_owner_password<R: Runtime>(
 /// a credential: a status check is not a boot path.
 pub(crate) fn owner_credential_exists(app: &AppHandle) -> Result<bool, String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    owner_credential_exists_with_store(&path, &mut store)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        owner_credential_exists_with_store(&path, store)
+    })?
 }
 
 /// Constant-time check of a submitted password against the one owner
@@ -1491,8 +1508,9 @@ pub(crate) fn owner_credential_exists(app: &AppHandle) -> Result<bool, String> {
 /// `owner_credential_exists` first.
 pub(crate) fn verify_owner_credential(app: &AppHandle, submitted: &str) -> Result<bool, String> {
     let path = owner_credential_path(app)?;
-    let mut store = SystemKeyring::owner();
-    verify_owner_credential_with_store(&path, &mut store, submitted)
+    startup::with_item(&path, OWNER_KEYRING_USERNAME, |store| {
+        verify_owner_credential_with_store(&path, store, submitted)
+    })?
 }
 
 fn owner_credential_exists_with_store(

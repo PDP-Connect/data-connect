@@ -19,9 +19,9 @@ use crate::commands::{
     login_reference_server_with_password_and_host, DESKTOP_OWNER_SESSION_LABEL,
 };
 use crate::owner_credential::{
-    configured_owner_password, credential_encryption_key_path, database_encryption_key_path,
-    load_or_create_credential_encryption_key, load_or_create_database_encryption_key,
-    load_or_create_owner_credential, owner_credential_path, DatabaseKeyError,
+    configured_owner_password, credential_encryption_key_path,
+    load_or_create_credential_encryption_key, load_or_create_owner_credential,
+    load_startup_secrets, owner_credential_path, DatabaseKeyError,
 };
 use crate::remote_access::{
     load_remote_access_config, off_remote_access_config, save_remote_access_config,
@@ -2798,8 +2798,8 @@ pub(crate) fn unified_database_path(app: &AppHandle) -> Result<PathBuf, String> 
 /// credential encryption keys and the remote-access config. Loaded together
 /// because every one of them is a synchronous OS keychain (D-Bus
 /// secret-service on Linux) or filesystem call -- see
-/// owner_credential.rs::load_or_create_owner_credential and its
-/// load_or_create_*_encryption_key siblings, all backed by SystemKeyring.
+/// owner_credential::load_startup_secrets, which reads the startup keychain
+/// item or loads the app-data fallback files.
 struct BootstrapSecrets {
     password: String,
     owner_password_source: OwnerPasswordSource,
@@ -2828,10 +2828,25 @@ fn load_bootstrap_secrets(
     app: &AppHandle,
     attach_mode: bool,
 ) -> Result<BootstrapSecrets, DatabaseKeyError> {
-    let credential_path =
-        owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
-    let stored_credential =
-        load_or_create_owner_credential(&credential_path).map_err(DatabaseKeyError::Other)?;
+    let remote_access = if attach_mode {
+        off_remote_access_config()
+    } else {
+        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
+    };
+    let credential_path = owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
+    let (stored_credential, credential_encryption_key, database_encryption_key) = if attach_mode {
+        let owner = load_or_create_owner_credential(&credential_path)
+            .map_err(DatabaseKeyError::Other)?;
+        (owner, None, None)
+    } else {
+        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
+        let secrets = load_startup_secrets(&credential_path, &database_path)?;
+        (
+            secrets.owner,
+            Some(secrets.credential_key),
+            Some(secrets.database_key),
+        )
+    };
     let configured_password = configured_owner_password();
     let owner_password_source = if configured_password.is_some() {
         OwnerPasswordSource::Configured
@@ -2839,35 +2854,6 @@ fn load_bootstrap_secrets(
         OwnerPasswordSource::DesktopGenerated
     };
     let password = configured_password.unwrap_or(stored_credential);
-    let remote_access = if attach_mode {
-        off_remote_access_config()
-    } else {
-        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
-    };
-
-    let (credential_encryption_key, database_encryption_key) = if attach_mode {
-        (None, None)
-    } else {
-        let credential_encryption_key_path =
-            credential_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key_path =
-            database_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key = load_or_create_database_encryption_key(
-            &database_encryption_key_path,
-            &database_path,
-        )?;
-        (
-            Some(
-                load_or_create_credential_encryption_key(
-                    &credential_encryption_key_path,
-                    &database_path,
-                )
-                .map_err(DatabaseKeyError::Other)?,
-            ),
-            Some(database_encryption_key),
-        )
-    };
 
     Ok(BootstrapSecrets {
         password,
