@@ -153,6 +153,8 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			if (turn.failure) {
 				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
 					yield finish("error", turn.failure.message);
+				} else if (turn.failure.code === "context-length-exceeded") {
+					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
 				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
 					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
 				} else {
@@ -326,7 +328,9 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				} else if (event.type === "error") {
 					return {
 						calls,
-						failure: event.source === "provider"
+						failure: event.code === "context-length-exceeded"
+							? { code: "context-length-exceeded", message: "" }
+							: event.source === "provider"
 							? { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE }
 							: { code: "model_error", message: event.message },
 						text,

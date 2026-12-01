@@ -42,9 +42,10 @@ export function buildReport(exchange: Exchange, runsOn = "unknown"): string {
 	if (exchange.diagnostic) {
 		lines.push(`Diagnostic: ${exchange.diagnostic}`);
 	}
-	const hasFailedStep = exchange.parts.some(
-		(part) => part.type === "tool" && part.isError,
-	);
+	const lastPart = exchange.parts.at(-1);
+	const hasFailedStep = lastPart?.type === "tool" && lastPart.isError &&
+		lastPart.failureCode !== undefined && lastPart.failureCode === exchange.failureCode &&
+		lastPart.failureStatus === exchange.failureStatus;
 	if (exchange.failureCode && !hasFailedStep) {
 		const modelDetail =
 			exchange.failureCode === "model_error" || exchange.failureCode === "provider_error"

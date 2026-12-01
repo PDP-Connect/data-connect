@@ -781,6 +781,28 @@ test("a local model diagnostic is coded and appears only in the report Detail", 
 	assert.doesNotMatch(exchange.message ?? "", new RegExp(diagnostic));
 });
 
+test("a recovered tool failure does not hide the final model diagnostic", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([
+		{ calls: [{ arguments: {}, name: "unknown" }] },
+		{ error: "FINAL-DIAGNOSTIC", errorSource: "diagnostic" },
+	], fake.fetch);
+	const report = buildReport(await ask(harness, "q"));
+	assert.match(report, /Detail: unknown/);
+	assert.match(report, /Detail: model_error: FINAL-DIAGNOSTIC/);
+});
+
+test("a model memory limit before the step cap gives a clear recovery instruction", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const model = { name: "memory", async *generate() {
+		yield { type: "error" as const, source: "provider" as const, message: "secret provider prose", code: "context-length-exceeded" as const };
+	} };
+	const { harness } = harnessFor([], fake.fetch, { model });
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.message, "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+	assert.doesNotMatch(buildReport(exchange), /secret provider prose/);
+});
+
 test("one question at a time", async () => {
 	const fake = createFakeMcp({ tools: [] });
 	const { harness } = harnessFor([{ delayMs: 20, text: ["a"] }], fake.fetch);

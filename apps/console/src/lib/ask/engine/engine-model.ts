@@ -148,7 +148,14 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				);
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), source: "provider", type: "error" };
+				yield {
+					message: plainEngineError(error),
+					source: "provider",
+					type: "error",
+					...((error as { code?: unknown })?.code === "context-length-exceeded"
+						? { code: "context-length-exceeded" as const }
+						: {}),
+				};
 				return;
 			}
 			const calls = new Map<number, PendingCall>();
@@ -181,7 +188,14 @@ export function createEngineModel(options: EngineModelOptions): Model {
 				}
 			} catch (error) {
 				if (input.signal.aborted || isAbort(error)) throw error;
-				yield { message: plainEngineError(error), source: "provider", type: "error" };
+				yield {
+					message: plainEngineError(error),
+					source: "provider",
+					type: "error",
+					...((error as { code?: unknown })?.code === "context-length-exceeded"
+						? { code: "context-length-exceeded" as const }
+						: {}),
+				};
 				return;
 			}
 			const ordered = [...calls.entries()]
