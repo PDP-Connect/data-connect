@@ -184,7 +184,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
   assert.deepEqual(result, { row: 10, words: "Paused", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
 test("an automatic schedule paused by its owner uses the server action, not lifecycle resume", () => {
-  const schedule = fixture(12).schedule;
+  const { schedule } = fixture(12);
   assert.ok(schedule);
   const ownerPaused = source({
     status: "active",
