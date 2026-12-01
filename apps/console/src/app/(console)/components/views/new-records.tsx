@@ -1,41 +1,90 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { Fragment } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { exploreRecordTitle, isMixedFeedRow } from "../../explore/explore-presentation.ts";
-import { humanizeFieldLabel } from "@pdpp/display";
-import { dayLabel } from "../../explore/explore-feed-grouping.ts";
-import { RowGroup, EmptyRows } from "../row.tsx";
+import { Fragment, type ReactNode } from "react";
+import { isMixedFeedRow } from "../../explore/explore-presentation.ts";
+import { clockLabel, dayLabel, personDay } from "../../history/day-cut.ts";
 import { RecordRow } from "../record-row.tsx";
-export function newRecordsForToday(entries: ExplorerFeedEntry[], offset = 0) {
-  const rows = entries.filter(entry => isMixedFeedRow(entry));
-  const day = (entry: ExplorerFeedEntry) => Number.isFinite(Date.parse(entry.displayAt)) ? new Date(Date.parse(entry.displayAt) - offset * 60000).toISOString().slice(0, 10) : "";
-  const fallback = (entry: ExplorerFeedEntry) => exploreRecordTitle(entry) === (entry.recordLabel ?? humanizeFieldLabel(entry.stream));
-  return (rows.length ? rows : entries.filter(entry => entry.feedRole === "part")).slice().sort((a,b) => day(a) === day(b) ? Number(fallback(a)) - Number(fallback(b)) : Date.parse(b.displayAt) - Date.parse(a.displayAt)).slice(0, 8);
+import { EmptyRows, RowGroup } from "../row.tsx";
+import { homeMoreRecords } from "./home-copy.ts";
+
+export const HOME_RECORD_SAMPLE = 32;
+const TOTAL_ROW_LIMIT = 6;
+const SOURCE_DAY_ROW_LIMIT = 2;
+
+function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
+  return JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
 }
-/** Day boundaries belong to the viewer, never to the server's timezone. */
-export function NewRecords({ entries, failed, now, timezoneOffset }: { entries: ExplorerFeedEntry[]; failed: boolean; now: number; timezoneOffset: number }) {
-  const day = (value: string) => {
-    const ms = Date.parse(value);
-    return Number.isFinite(ms) ? new Date(ms - timezoneOffset * 60000).toISOString().slice(0, 10) : "";
-  };
-  const visible = newRecordsForToday(entries, timezoneOffset);
+
+export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
+  const sample = entries.slice(0, HOME_RECORD_SAMPLE)
+    .filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)))
+    .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
+  const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
+  const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
+
+  for (const entry of sample) {
+    const day = personDay(entry.displayAt, offset);
+    const key = sourceDayKey(entry, day);
+    let group = groups.get(key);
+    if (!group) {
+      group = { total: 0, shown: 0, lastShown: null };
+      groups.set(key, group);
+    }
+    group.total += 1;
+    if (visible.length < TOTAL_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
+      group.shown += 1;
+      group.lastShown = entry;
+      visible.push({ day, entry, key });
+    }
+  }
+
+  // The response is ordered by record time. A page-level has_more flag cannot
+  // say which source or day is missing a record. One extra eligible row can.
+  const next = entries[HOME_RECORD_SAMPLE];
+  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
+    ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
+
+  return visible.map(({ day, entry, key }) => {
+    const group = groups.get(key);
+    const lastForSourceDay = group?.lastShown === entry;
+    const unshown = lastForSourceDay ? group.total - group.shown : 0;
+    const knownExtra = lastForSourceDay && key === incompleteKey;
+    return { day, entry, more: unshown || Number(knownExtra), partial: unshown > 0 && knownExtra };
+  });
+}
+
+export function NewRecords({ entries, failed, now, timezoneOffset }: {
+  entries: ExplorerFeedEntry[];
+  failed: boolean;
+  now: number;
+  timezoneOffset: number;
+}) {
+  const offset = -timezoneOffset;
+  const rows = homeRecordRows(entries, offset);
+  let content: ReactNode;
+  if (failed) {
+    content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
+  } else if (rows.length === 0) {
+    content = <EmptyRows note="Your newest records will appear here." />;
+  } else {
+    content = rows.map(({ day, entry, more, partial }, index) => (
+      <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
+        {day === rows[index - 1]?.day ? null : (
+          <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
+        )}
+        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} detail={entry.preview?.author} />
+        {more ? (
+          <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
+            <span className="rr-g-second">{homeMoreRecords(more, entry.connectionDisplayName ?? "this data source", partial)}</span>
+          </a>
+        ) : null}
+      </Fragment>
+    ));
+  }
   return (
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
-      {failed ? (
-        <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />
-      ) : !visible.length ? (
-        <EmptyRows note="Your newest records will appear here." />
-      ) : (
-        visible.map((entry, index) => (
-          <Fragment key={`${entry.connectionId}:${entry.stream}:${entry.recordId}`}>
-            {index === 0 || day(entry.displayAt) !== day(visible[index - 1]!.displayAt) ? (
-              <p className="rr-g-record-day">{dayLabel(day(entry.displayAt), now - timezoneOffset * 60000)}</p>
-            ) : null}
-            <RecordRow entry={entry} now={now} underDayHeading={day(entry.displayAt) !== day(new Date(now).toISOString())} />
-          </Fragment>
-        ))
-      )}
+      {content}
     </RowGroup>
   );
 }

@@ -36,6 +36,7 @@ export default async function AppsPage({
   const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
   const keysIncomplete = keyPage === null || keyPage.has_more === true;
+  const now = Date.now();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   return (
     <RecordroomShellWithPalette>
@@ -70,10 +71,12 @@ export default async function AppsPage({
           <RowGroup label="No app can read your data yet.">
             <p>Ask an app about your data.</p>
           </RowGroup>
-        ) : apps.length || approvals.length ? (
+        ) : null}
+        {!empty && (apps.length > 0 || approvals.length > 0) ? (
           <AppsGroups
             apps={apps}
             demo={demo}
+            now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {
               const approval = requests[0]!;
               const app = apps.find((item) => item.clientIds.includes(approval.client_id || ""));

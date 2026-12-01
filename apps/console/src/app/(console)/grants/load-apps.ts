@@ -6,7 +6,7 @@ import { readPersonOffset } from "../history/server-day.ts";
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
-import { appSourceNamer, groupGrantAccessByApp } from "./app-access.ts";
+import { appSourceNamer, appSourceNames, groupGrantAccessByApp } from "./app-access.ts";
 import { loadGrantConnectorManifests } from "./load-grant-connector-manifests.ts";
 import { loadSourceNames } from "./load-source-names.ts";
 export async function loadApps(demo?: string) {
@@ -34,6 +34,9 @@ export async function loadApps(demo?: string) {
       );
       row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
+  }
+  for (const app of apps) {
+    app.sources = appSourceNames(app);
   }
   return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, connectorDetailsUnavailable, readingHistory };
 }

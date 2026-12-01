@@ -11,7 +11,7 @@ import { resolvePersistentWebPushConfig } from "./web-push-key-config.ts";
  */
 import { manifestDeclaresSemanticFields, queueStartupSearchIndexRetry } from "./startup-search-index-retry.ts";
 import { unknownFieldMessage } from "./readable-fields.ts";
-import { currentStorageGeneration } from "./storage-generation.ts";
+import { currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import os from "node:os";
@@ -198,6 +198,7 @@ import {
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
+import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
 import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
@@ -8735,6 +8736,7 @@ export async function startServer(
 
   const webPushConfig = opts.webPushConfig || await resolvePersistentWebPushConfig({ store: createRequestProviderAppConfigStore() });
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
+  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   // Reference-internal run-target registry, lifted out of buildAsApp so the
   // controller can hand the same instance the per-run nonce hooks it needs
   // for Mode-A (in-process runtime) streaming registration. The buildAsApp
@@ -8802,6 +8804,9 @@ export async function startServer(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    ...(connectorInstallService.peekVerifiedCatalog
+      ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
+      : {}),
     localConnectorSourceStore: createFileLocalConnectorSourceStore(),
     resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
       (await createRequestConnectorInstanceStore().get(connectorInstanceId))?.ownerSubjectId ?? null,
@@ -9074,7 +9079,6 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9623,6 +9627,48 @@ export async function startServer(
     if (!opts.reachability) reachability?.service?.closeObservers();
     releaseDeliveryWorkerLease(1);
   });
+  // Restore missing installs after schedule hydration. A restored implementation
+  // may make a previously skipped schedule runnable.
+  const reconcileInstalls = connectorInstallService.reconcileMissingInstalls;
+  const startupConnectorInstallReconciliationDone = nativeConfig?.nativeManifest || !reconcileInstalls
+    ? Promise.resolve()
+    : (async () => {
+        const generation = currentStorageGeneration();
+        const stop = new AbortController();
+        const abort = () => stop.abort();
+        rsServer.once("close", abort);
+        try {
+          const instances = await listOwnerVisibleConnectorInstances(ownerAuthSubjectId);
+          if (stop.signal.aborted || !isCurrentStorageGeneration(generation)) return;
+          const connectorIds = instances
+            .filter((instance) => (
+              (instance.status === "active" || instance.status === "paused") && !isLocalDeviceConnection(instance)
+            ))
+            .map((instance) => instance.connectorId);
+          await reconcileInstalls(connectorIds, (result) => {
+            if (stop.signal.aborted || !isCurrentStorageGeneration(generation)) return;
+            if (result.status === "installed") {
+              invalidateConnectorSummariesCache();
+              logger.info(result, "restored catalog connector install on startup");
+              void schedulerManager?.refresh().catch((err) => {
+                logger.warn({ err }, "could not refresh schedules after restoring connector install");
+              });
+            } else {
+              const { connectorId, digest, error } = result;
+              logger.warn({ connectorId, digest, err: error }, "catalog connector install deferred until a later start");
+            }
+          }, stop.signal);
+        } catch (error) {
+          if (!stop.signal.aborted) {
+            logger.warn({ err: error }, "could not reconcile catalog connector installs on startup");
+          }
+        } finally {
+          rsServer.off("close", abort);
+          if (!stop.signal.aborted && isCurrentStorageGeneration(generation)) {
+            invalidateConnectorSummariesCache();
+          }
+        }
+      })();
   return {
     abortStartupBackfill: (reason: unknown) => startupBackfillAbortController.abort(reason),
     asPort,
@@ -9644,6 +9690,7 @@ export async function startServer(
     rsServer,
     schedulerManager,
     startupBackfillDone,
+    startupConnectorInstallReconciliationDone,
     startupRunHistoryBackfillDone,
     startupSummaryEvidenceSweepDone,
     // Exposed so the CLI shutdown path (and tests that start/stop many

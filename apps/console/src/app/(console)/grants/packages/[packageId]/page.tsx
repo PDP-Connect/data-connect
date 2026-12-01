@@ -41,6 +41,7 @@ import { loadGrantConnectorManifests } from "../../load-grant-connector-manifest
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
+import { loadSourceNames } from "../../load-source-names.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
 import { revokePackageAction } from "./revoke-action.ts";
 
@@ -94,11 +95,15 @@ export default async function GrantPackageDetailPage({
     notFound();
   }
 
-  const summaries = await listGrants({ client_id: pkg.client_id, limit: 50 });
+  const [summaries, namesRead] = await Promise.all([
+    listGrants({ client_id: pkg.client_id, limit: 50 }),
+    readServerData(optionalServerData(loadSourceNames())),
+  ]);
+  const sourceNames = namesRead.available ? namesRead.data ?? undefined : undefined;
   const appName = summaries?.data.find((grant) => grant.client?.client_name?.trim())?.client?.client_name?.trim() ?? UNKNOWN_APP_NAME;
   const appSourceName = appSourceNamer(connectorManifests);
   const activeChildren = activePackageAccesses(pkg.children);
-  const sources = [...new Set(activeChildren.flatMap((child) => appSourceName(child.source) ?? []))];
+  const sources = [...new Set(activeChildren.flatMap((child) => sourceNames?.get(child.source?.connection_id ?? "") ?? appSourceName(child.source) ?? []))];
   const childIds = new Set(pkg.children.map((child) => child.grant_id));
   const lastRead = summaries?.data.filter((grant) => childIds.has(grant.grant_id)).map((grant) => grant.last_at).sort().at(-1) ?? null;
 
@@ -225,7 +230,7 @@ export default async function GrantPackageDetailPage({
           <DataList>
             {pkg.children.map((child) => (
               <li key={child.grant_id}>
-                <ChildRow child={child} connectorIcons={connectorIcons} sourceLabel={appSourceName(child.source) ?? "Data source not available"} />
+                <ChildRow child={child} connectorIcons={connectorIcons} sourceLabel={sourceNames?.get(child.source?.connection_id ?? "") ?? appSourceName(child.source) ?? "Data source not available"} />
               </li>
             ))}
           </DataList>

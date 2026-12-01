@@ -12,8 +12,9 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
+import { appHomeReadingLine } from "../../grants/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
-import type { HomeData, HomeNeedRow, HomeSourceRow } from "./standing-view-model.ts";
+import { HOME_APP_LIMIT, type HomeData, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
 const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
@@ -83,30 +84,21 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
     );
   }
 
-  // Lead decision (home-pictures 1): two lines, the name, then the status words
-  // and, only when there is one, the sync time in faint text.
   return (
     <>
       <Text as="p" className="truncate font-medium text-[15px] text-foreground leading-5">
         {need.name}
       </Text>
-      {need.status && need.source ? (
-        <Text as="p" className="mt-0.5 text-[13px] leading-5">
+      <Text as="p" className={SECOND_LINE}>
+        {need.status && need.source ? (
           <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
             <SourceStatusText status={need.status} />
           </span>
-          {need.syncNote ? (
-            <span className={`${FAINT_TEXT} tabular-nums`}>
-              <span className="hidden min-[560px]:inline"> · </span>
-              <span className="block whitespace-nowrap min-[560px]:inline">{need.syncNote}</span>
-            </span>
-          ) : null}
-        </Text>
-      ) : null}
-      {need.nextStep ? (
-        <Text as="p" className={`${SECOND_LINE} mt-0.5`}>
-          {need.nextStep}
-        </Text>
+        ) : need.detail}
+        {need.kind !== "group" && need.syncNote ? <span className={FAINT_TEXT}> · {need.syncNote}</span> : null}
+      </Text>
+      {need.kind === "group" && need.syncNote ? (
+        <Text as="p" className={SECOND_LINE}>{need.syncNote}</Text>
       ) : null}
     </>
   );
@@ -155,6 +147,11 @@ function NeedsBlock({ data }: { data: HomeData }) {
           <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
             <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." />
           </div>
+        ) : null}
+        {data.moreSourceNeeds ? (
+          <Link className={`${SECOND_LINE} block`} href={data.sourcesHref}>
+            {data.moreSourceNeeds}
+          </Link>
         ) : null}
         {data.needsMore ? (
           <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
@@ -221,24 +218,23 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return <Row href={app.href} name={app.name} second={`${app.reads} · ${app.lastRead ? `Last read ${app.lastRead}` : "Has not read anything yet"}`} />;
+  return <Row href={app.href} name={app.name} second={appHomeReadingLine(app.reads, app.lastRead)} />;
 }
 
 function AppsBlock({ data }: { data: HomeData }) {
   return (
     <RowGroup label="Apps that can read your data" action={
-      <>
-        {data.allAppsLink ? <Link href={data.allAppsHref}>All apps</Link> : null}{" "}
-        {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}{" "}
+      <span className="rr-g-buttons">
+        {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}
         <Link href={data.appsHref}>Connect an app</Link>
-      </>
+      </span>
     }>
-      {data.apps.slice(0, 3).map((app) => (
+      {data.apps.slice(0, HOME_APP_LIMIT).map((app) => (
         <AppRow app={app} key={app.id} />
       ))}
-      {data.apps.length > 3 ? (
+      {data.allAppsLink ? (
         <Link className={`${SECOND_LINE} block py-3`} href={data.allAppsHref}>
-          and {data.apps.length - 3} more
+          {data.allAppsLink}
         </Link>
       ) : null}
       {data.activeTokenCount > 0 ? (
