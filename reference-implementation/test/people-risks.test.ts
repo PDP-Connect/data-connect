@@ -515,10 +515,15 @@ peopleTest(
 		];
 		for (const path of reads) {
 			const response = await bToken.rs(path);
-			assert.ok(
-				response.status === 403 || response.status === 404,
-				`${path} gave ${response.status}`,
-			);
+			const absent = await bToken.rs(path.replace(a.connectionId, "missing-connection-id"));
+			assert.equal(absent.status, 404, `control: absent connection ${path}`);
+			assert.equal(response.status, absent.status, `${path} reveals whether the connection exists`);
+			const normalizeError = (body: unknown, connectionId: string) => {
+				const error = { ...(body as { error: Record<string, unknown> }).error };
+				delete error.request_id;
+				return JSON.stringify(error).replaceAll(connectionId, "<connection>");
+			};
+			assert.equal(normalizeError(response.body, a.connectionId), normalizeError(absent.body, "missing-connection-id"));
 			assert.deepEqual(
 				leakedFromA(response.text).filter((n) => n !== a.connectionId),
 				[],

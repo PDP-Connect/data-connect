@@ -73,7 +73,7 @@
 		},
 		"P9b-owner-token-record-reads-refuse-another-persons-connection": {
 			"file": "people-risks.test.ts",
-			"reason": "Resource-server reads resolve the connection's owner and return connector_instance_owner_mismatch (403). Records, a record, blobs and search hold today. Keep them true.",
+			"reason": "Resource-server record and blob reads answer a foreign connection like an absent one. Search remains scoped to the token owner.",
 			"slice": "S2",
 			"status": "green_guard"
 		},
