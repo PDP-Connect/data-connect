@@ -13,6 +13,8 @@ struct FakeKeychain {
     unavailable: bool,
     mutations: usize,
     interrupt_after: Option<usize>,
+    denied_delete: Option<&'static str>,
+    obstruct_record_removal: Option<PathBuf>,
 }
 
 impl FakeKeychain {
@@ -72,9 +74,22 @@ impl StartupKeychain for FakeKeychain {
     }
 
     fn delete(&mut self, username: &str) -> Result<(), String> {
+        if self.denied_delete == Some(username) {
+            return Err("legacy delete denied".into());
+        }
         self.items.remove(username);
         self.mutation();
+        if username == LEGACY_ITEMS[2] {
+            if let Some(path) = self.obstruct_record_removal.take() {
+                fs::rename(&path, path.with_extension("backup")).unwrap();
+                fs::create_dir(path).unwrap();
+            }
+        }
         Ok(())
+    }
+
+    fn schedule_legacy_cleanup(&mut self, pending: &Path) {
+        cleanup_legacy_items(pending, self);
     }
 }
 
@@ -138,9 +153,7 @@ fn resumes_after_the_combined_write_and_each_legacy_delete() {
 }
 
 #[test]
-fn corrupt_combined_item_fails_closed() {
-    let dir = tempdir().unwrap();
-    let mut keychain = FakeKeychain::with_legacy_items();
+fn corrupt_combined_item_recovers_from_complete_legacy_items() {
     for corrupt in [
         &b"\xff"[..],
         b"invalid JSON",
@@ -148,18 +161,24 @@ fn corrupt_combined_item_fails_closed() {
         br#"{"version":1,"owner":"","database_key":"db","credential_key":"key"}"#,
         br#"{"version":2,"owner":"owner","database_key":"db","credential_key":"key"}"#,
     ] {
+        let dir = tempdir().unwrap();
+        let mut keychain = FakeKeychain::with_legacy_items();
         keychain.items.insert(STARTUP_ITEM.into(), corrupt.to_vec());
-        keychain.reads.clear();
-        let error = keychain
-            .load_startup(dir.path())
-            .err()
-            .expect("must fail closed");
-        assert!(
-            matches!(error, DatabaseKeyError::Other(message) if message.contains("Invalid startup secrets"))
-        );
-        assert_eq!(keychain.reads, [STARTUP_ITEM]);
-        assert_eq!(keychain.mutations, 0);
+        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+        assert_eq!(keychain.items.len(), 1);
+        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
     }
+}
+
+#[test]
+fn corrupt_combined_item_with_partial_legacy_fails_closed() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain::with_legacy_items();
+    keychain.items.remove(LEGACY_ITEMS[1]);
+    keychain.items.insert(STARTUP_ITEM.into(), b"{}".to_vec());
+
+    assert!(keychain.load_startup(dir.path()).is_err());
+    assert_eq!(keychain.mutations, 0);
 }
 
 #[test]
@@ -187,7 +206,7 @@ fn unavailable_keychain_keeps_the_file_fallback() {
 }
 
 #[test]
-fn mismatched_readback_keeps_legacy_items_even_after_restart() {
+fn mismatched_readback_keeps_legacy_items_and_retries_on_restart() {
     let dir = tempdir().unwrap();
     let mut keychain = FakeKeychain {
         replace_combined_write: Some(
@@ -195,17 +214,132 @@ fn mismatched_readback_keeps_legacy_items_even_after_restart() {
         ),
         ..FakeKeychain::with_legacy_items()
     };
-    for _ in 0..2 {
-        let error = keychain
-            .load_startup(dir.path())
-            .err()
-            .expect("reject mismatched write");
-        assert!(error.into_message().contains("did not match"));
-        assert_eq!(keychain.mutations, 1, "only the combined write may occur");
-        assert!(LEGACY_ITEMS
-            .iter()
-            .all(|username| keychain.items.contains_key(*username)));
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert_eq!(keychain.mutations, 1, "only the combined write may occur");
+    assert!(LEGACY_ITEMS
+        .iter()
+        .all(|username| keychain.items.contains_key(*username)));
+
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert_eq!(keychain.items.len(), 1);
+}
+
+#[test]
+fn failed_legacy_delete_does_not_block_startup_or_later_updates() {
+    for username in LEGACY_ITEMS {
+        let dir = tempdir().unwrap();
+        let mut keychain = FakeKeychain {
+            denied_delete: Some(username),
+            ..FakeKeychain::with_legacy_items()
+        };
+        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+        assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+        let pending = dir.path().join(MIGRATION_FILE);
+        assert!(pending.is_file());
+
+        let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
+        with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
+            item.save("updated-password")
+        })
+        .unwrap()
+        .unwrap();
+        let updated = keychain.load_startup(dir.path()).unwrap();
+        assert!(updated.owner == "updated-password");
+        assert!(keychain.items.contains_key(username));
+
+        keychain.denied_delete = None;
+        let cleaned = keychain.load_startup(dir.path()).unwrap();
+        assert!(cleaned == updated);
+        assert_eq!(keychain.items.len(), 1);
+        assert!(!pending.exists());
     }
+}
+
+#[test]
+fn failed_record_removal_does_not_block_startup() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain {
+        obstruct_record_removal: Some(pending.clone()),
+        ..FakeKeychain::with_legacy_items()
+    };
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert!(pending.is_dir());
+
+    fs::remove_dir(&pending).unwrap();
+    fs::rename(pending.with_extension("backup"), &pending).unwrap();
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert!(!pending.exists());
+}
+
+#[test]
+fn resurrected_legacy_digest_does_not_reject_an_updated_combined_item() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain::with_legacy_items();
+    let original = keychain.load_startup(dir.path()).unwrap();
+    let old_record = hex::encode(Sha256::digest(original.serialize().unwrap().as_bytes()));
+    let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
+    with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
+        item.save("updated-password")
+    })
+    .unwrap()
+    .unwrap();
+    fs::write(&pending, serde_json::to_vec(&old_record).unwrap()).unwrap();
+
+    let updated = keychain.load_startup(dir.path()).unwrap();
+    assert!(updated.owner == "updated-password");
+    assert!(updated.database_key == original.database_key);
+    assert!(updated.credential_key == original.credential_key);
+}
+
+#[test]
+fn verified_migration_does_not_fall_back_to_legacy_after_an_update() {
+    let dir = tempdir().unwrap();
+    let mut keychain = FakeKeychain {
+        denied_delete: Some(LEGACY_ITEMS[0]),
+        ..FakeKeychain::with_legacy_items()
+    };
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
+    with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
+        item.save("updated-password")
+    })
+    .unwrap()
+    .unwrap();
+    let verified_mutations = keychain.mutations;
+    keychain.items.insert(STARTUP_ITEM.into(), b"{}".to_vec());
+
+    assert!(keychain.load_startup(dir.path()).is_err());
+    assert_eq!(keychain.mutations, verified_mutations);
+}
+
+#[test]
+fn resurrected_verified_record_keeps_warm_start_to_one_read() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain {
+        denied_delete: Some(LEGACY_ITEMS[0]),
+        ..FakeKeychain::with_legacy_items()
+    };
+    keychain.load_startup(dir.path()).unwrap();
+    let record = fs::read(&pending).unwrap();
+    keychain.denied_delete = None;
+    keychain.load_startup(dir.path()).unwrap();
+    assert!(!pending.exists());
+
+    let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
+    with_keychain_item(&owner_path, OWNER_KEYRING_USERNAME, &mut keychain, |item| {
+        item.save("updated-password")
+    })
+    .unwrap()
+    .unwrap();
+    fs::write(&pending, record).unwrap();
+    keychain.reads.clear();
+
+    assert!(keychain.load_startup(dir.path()).unwrap().owner == "updated-password");
+    assert_eq!(keychain.reads, [STARTUP_ITEM]);
+    assert!(!pending.exists());
 }
 
 #[test]
