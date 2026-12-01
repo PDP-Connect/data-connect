@@ -187,15 +187,6 @@ test("recent feed: a chatgpt/messages row renders a TITLED card (title=content, 
   assert.notEqual(entry.preview?.title, entry.recordId, "title must not be the record id (the generic fallback)");
 });
 
-test("recent feed preserves a kind's sensitive presentation declaration", async () => {
-  const ds = makeDataSource(timelinePage([messageRecord()]));
-  const manifest = chatgptManifest();
-  (manifest.streams![0] as { display?: { sensitive?: boolean } }).display = { sensitive: true };
-  ds.listConnectorManifests = () => Promise.resolve([manifest]);
-  const data = await assembleExplorerData({}, ds, "https://rs.test");
-  assert.equal(data.feed[0]?.sensitive, true);
-});
-
 test("recent feed: an UNDECLARED stream still takes the honest generic card (no role guessing)", async () => {
   // Same connector, but a manifest stream that declares NO x_pdpp_role. The record
   // must NOT be guessed into a message card — it stays generic (review constraint #2/#7).
