@@ -666,7 +666,14 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
+		},
+		"AS GET /owner/people/invites": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS GET /owner/recover": {
 			"evidence": "read",
@@ -1301,6 +1308,18 @@
 			"reason": "Public: the pairing code proves itself, and the desktop session it opens belongs to the person who made the code.",
 			"result": "not_applicable"
 		},
+		"AS POST /owner/invite/accept": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 409
+		},
+		"AS POST /owner/invite/preview": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 409
+		},
 		"AS POST /owner/login": {
 			"evidence": "read",
 			"reason": "Public: the caller proves itself with a sign-in name and password, and the session issued is for that person.",
@@ -1325,7 +1344,21 @@
 			"evidence": "replayed",
 			"result": "refused",
 			"status": 403,
-			"readAuthority": "pending:S3"
+			"readAuthority": "function"
+		},
+		"AS POST /owner/people/invites": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
+		},
+		"AS POST /owner/people/invites/:inviteId/cancel": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function"
 		},
 		"AS POST /owner/recover": {
 			"evidence": "test",

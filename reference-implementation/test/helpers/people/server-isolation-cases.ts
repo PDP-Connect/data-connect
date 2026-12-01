@@ -615,6 +615,15 @@ export async function runIsolationRow(
   if (listener === "RS") {
     return { family, key, reason: RS_REASON, result: "not-reachable" };
   }
+  if (template === "/owner/people/first-invite" || template.startsWith("/owner/people/invites")) {
+    const person = actAs(world, personActor(world, "B"));
+    const response = await person.as(template.replace(":inviteId", "invite_unknown"), {
+      method,
+      ...(method === "POST" ? { body: {} } : {}),
+    });
+    assert.equal(response.status, 403, `${key}: a non-admin cannot manage invitations`);
+    return { family, key, reason: "a non-admin person is refused", result: "not-reachable", statuses: [response.status] };
+  }
   const noAccess = unavailable(template);
   if (noAccess) {
     return { family, key, reason: noAccess, result: "not-reachable" };
