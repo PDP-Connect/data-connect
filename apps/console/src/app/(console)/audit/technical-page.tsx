@@ -266,7 +266,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
           <TableHeader>App</TableHeader>
           <TableHeader>What it read</TableHeader>
           <TableHeader>When</TableHeader>
-          <TableHeader>Details</TableHeader>
+          <TableHeader>Event data</TableHeader>
         </TableHeaderRow>
         {traces.map((trace) => {
           const peeked = params.peek === trace.trace_id;
@@ -286,7 +286,7 @@ function TracesDesktopTable({ traces, params }: { traces: TraceSummary[]; params
               </TableCell>
               <TableCell>
                 <details>
-                  <summary className="cursor-pointer">Details</summary>
+                  <summary className="cursor-pointer">Technical event data</summary>
                   <TypedSm>{trace.status} · {traceKindLabel(trace.kinds)} · {trace.event_count} events</TypedSm>
                   {kinds ? <TypedSm>{kinds}</TypedSm> : null}
                   <code>{trace.trace_id}</code>
@@ -395,7 +395,7 @@ function TraceMobileCard({
         </div>
       </Link>
       <details className="pdpp-caption mt-1">
-        <summary className="cursor-pointer">Details</summary>
+        <summary className="cursor-pointer">Technical event data</summary>
         <code>{trace.trace_id}</code> · <Endorse label={trace.status} status={traceEndorseStatus(trace.status)} /> · <Tag>{traceKindLabel(trace.kinds)}</Tag>
         {kinds ? <TypedSm>{kinds}</TypedSm> : null}<TypedSm>{trace.event_count} events</TypedSm>
       </details>

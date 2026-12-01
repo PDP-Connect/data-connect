@@ -11,9 +11,9 @@ import { test } from "node:test";
 
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
 
-test("audit failure shows the server address, not the trace endpoint", () => {
+test("audit failure shows the server address, not the trace endpoint, and gives the desktop app no address", () => {
   const page = readFileSync(new URL("../audit/[traceId]/page.tsx", import.meta.url), "utf8");
-  assert.match(page, /<ServerUnreachableView[\s\S]*?url=\{getAsInternalUrl\(\)\}/);
+  assert.match(page, /<ServerUnreachableView[\s\S]*?desktop=\{desktop\}[\s\S]*?url=\{desktop \? "" : getAsInternalUrl\(\)\}/);
 });
 
 async function renderDetectedHost(desktop: boolean): Promise<string> {
@@ -186,18 +186,18 @@ test("the unreachable view follows the existing desktop host signal", async () =
   assert.match(desktop, /DataConnect needs to restart/);
   assert.doesNotMatch(desktop, /rs\.internal|deployment|Docker/);
   const selfHosted = await renderDetectedHost(false);
-  assert.match(selfHosted, /Can't reach the server/);
+  assert.match(selfHosted, /DataConnect can’t reach its server/);
   assert.match(selfHosted, /http:\/\/rs\.internal/);
-  assert.match(selfHosted, /Confirm the PDPP service is running in your deployment/);
+  assert.match(selfHosted, /Check that your server is running, then reload this page\./);
 });
 
-test("self-hosted unreachable copy keeps the URL and deployment steps", async () => {
-  const { root, text } = await mount({ desktop: false, launchId: "unused", url: "http://rs.internal" });
-  assert.match(text(), /Can't reach the server/);
+test("self-hosted unreachable copy keeps the URL behind Technical details and links to Server checks", async () => {
+  const { dom, root, text } = await mount({ desktop: false, launchId: "unused", url: "http://rs.internal" });
+  assert.match(text(), /DataConnect can’t reach its server/);
   assert.match(text(), /http:\/\/rs\.internal/);
-  assert.match(text(), /Confirm the PDPP service is running in your deployment/);
-  assert.match(text(), /Check the deployment logs/);
-  assert.match(text(), /Once the server responds, try again\./);
+  assert.match(text(), /Check that your server is running, then reload this page\./);
+  assert.match(text(), /Technical details/);
+  assert.equal(dom.window.document.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
   await act(async () => root.unmount());
 });
 
