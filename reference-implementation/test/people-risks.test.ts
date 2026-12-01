@@ -75,6 +75,54 @@ test("recovery kit export requires an active admin owner bearer", async () => {
 	}
 });
 
+test("pending run interactions are available only to their owner", async () => {
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (runId: string) => string | null;
+		getPendingInteraction: (runId: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+	};
+	const run = "run_pending_isolation";
+	let responses = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? A().subject : null;
+	controller.getPendingInteraction = (id) => id === run
+		? { connector_id: "gmail", interaction_id: "interaction-private", kind: "otp", run_id: run }
+		: null;
+	controller.respondToInteraction = () => { responses++; return { status: "success" }; };
+	const a = actAs(world, personActor(world, "A"));
+	const b = asB();
+	const calls = [
+		{ path: `/_ref/inbox/${run}.json` },
+		{ path: `/_ref/inbox/${run}` },
+		{ path: `/_ref/inbox/${run}/respond`, method: "POST", body: { interaction_id: "interaction-private", data_json: "{}" } },
+		{ path: `/_ref/inbox/${run}/dismiss`, method: "POST", body: { interaction_id: "interaction-private" } },
+		{ path: `/_ref/runs/${run}/interaction`, method: "POST", body: { interaction_id: "interaction-private", status: "success" } },
+		{ path: `/_ref/runs/${run}/run-interaction-stream/reach-failure`, method: "POST", body: { interaction_id: "wrong" } },
+	] as const;
+	try {
+		assert.equal((await a.as(`/_ref/inbox/${run}.json`)).status, 200);
+		for (const { path, ...init } of calls) {
+			const foreign = await b.as(path, init);
+			const absent = await b.as(path.replace(run, "unknown-run"), init);
+			assert.equal(foreign.status, 404, path);
+			assert.equal(foreign.status, absent.status, path);
+			assert.equal((foreign.body as { error: { code: string } }).error.code, (absent.body as { error: { code: string } }).error.code);
+			assert.ok(!foreign.text.includes("interaction-private"));
+		}
+		assert.equal(responses, 0);
+		assert.equal((await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction-private", status: "success" } })).status, 202);
+		assert.equal(responses, 1);
+	} finally {
+		controller.getActiveRunOwnerSubjectId = previous.getActiveRunOwnerSubjectId;
+		controller.getPendingInteraction = previous.getPendingInteraction;
+		controller.respondToInteraction = previous.respondToInteraction;
+	}
+});
+
 /** Names from A's objects that must never appear in an answer given to B. */
 function leakedFromA(text: string): string[] {
 	const a = A();

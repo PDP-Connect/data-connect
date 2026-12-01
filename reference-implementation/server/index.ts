@@ -885,6 +885,8 @@ interface ServerOpts {
   connectorInstanceId?: string;
   connectorPathResolver?: ((connectorId: string, manifest?: ConnectorManifest) => string | null) | null;
   controller?: Controller | null;
+  onOwnerAuthReady?: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => void;
+  recoveryOwnerAuth?: ReturnType<typeof createOwnerAuthPlaceholder> | null;
   databaseUrl?: string;
   dbPath?: string;
   deviceExporterStore?: unknown;
@@ -4578,6 +4580,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
     instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   });
+  opts.onOwnerAuthReady?.(ownerAuth);
   app.use((..._args: never[]) => {
     const [req, res, next] = _args as unknown as [ReqLike, ResLike, () => void];
     (res as ResLike).setHeader("Request-Id", (req as ReqLike).get("Request-Id") || generateSpineId("req"));
@@ -4675,6 +4678,19 @@ export function buildAsApp(opts: ServerOpts = {}) {
     }
     const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
     return page.events.length > 0;
+  }
+
+  async function requireRunAccess(req: ReqLike, res: ResLike, next: () => void) {
+    try {
+      const runId = decodeURIComponent(String(req.params?.runId ?? ""));
+      if (!(await canAccessRun(runId, ownDataOwner(req)))) {
+        pdppError(res, 404, "not_found", "Run not found");
+        return;
+      }
+      next();
+    } catch (err) {
+      handleError(res, err as ApiError);
+    }
   }
 
   function getOwnerSubjectId(req: ReqLike): string {
@@ -5793,6 +5809,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     ownerAuth,
     pdppError,
+    requireReadAuthority,
+    requireRunAccess,
   });
 
   mountOwnerLiveAs(app, {
@@ -5872,6 +5890,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
+    requireRunAccess,
   } as unknown as Parameters<typeof mountRefRunInteraction>[1]);
 
   // Reference-only, owner-only control surface: cancel a single active
@@ -8240,11 +8260,14 @@ function buildRsApp(opts: ServerOpts = {}) {
     exporter: createServerRecoveryKitExporter(),
     handleError,
     requireAdmin: (req: ReqLike, res: ResLike, next: () => void) => {
+      const recoveryOwnerAuth = opts.recoveryOwnerAuth;
       const check = async () => {
         try {
           const refusal = await recoveryKitAdminRefusal({
-            people: readAuthorityPeople,
-            readSession: (request) => ownerAuth.readOwnerSession(request as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0]),
+            people: createPeopleStore(),
+            readSession: (request) => recoveryOwnerAuth
+              ? recoveryOwnerAuth.readOwnerSession(request as unknown as Parameters<typeof recoveryOwnerAuth.readOwnerSession>[0])
+              : Promise.resolve(null),
           }, req as unknown as ReadAuthorityRequest);
           if (refusal) return pdppError(res, refusal.status, refusal.code, refusal.message);
           return next();
@@ -8253,9 +8276,10 @@ function buildRsApp(opts: ServerOpts = {}) {
         }
       };
       if (req.headers?.authorization) return requireToken(req, res, () => { void check(); });
-      return ownerAuth.requireCookieMutationCsrf(
-        req as unknown as Parameters<typeof ownerAuth.requireCookieMutationCsrf>[0],
-        res as unknown as Parameters<typeof ownerAuth.requireCookieMutationCsrf>[1],
+      if (!recoveryOwnerAuth) return pdppError(res, 401, "no_credential", "Sign in to read this.");
+      return recoveryOwnerAuth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof recoveryOwnerAuth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof recoveryOwnerAuth.requireCookieMutationCsrf>[1],
         () => { void check(); },
       );
     },
@@ -9088,7 +9112,9 @@ export async function startServer(opts: ServerOpts = {}) {
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
   const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService();
+  const recoveryAuthBridge: { current: ReturnType<typeof createOwnerAuthPlaceholder> | null } = { current: null };
   const asApp = buildAsApp({
+    onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
     agentConnectTtlMs: opts.agentConnectTtlMs,
@@ -9227,6 +9253,7 @@ export async function startServer(opts: ServerOpts = {}) {
     })
     .catch(() => logger.warn("reachability restart reconcile failed"));
   const rsApp = buildRsApp({
+    recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,

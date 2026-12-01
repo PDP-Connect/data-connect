@@ -139,7 +139,7 @@ const SETTLED_BUDGET = {
  * slice that converts them. Converting a route changes its entry and lowers
  * this number; a new route cannot start as pending without a reviewer raising it.
  */
-const READ_AUTHORITY_BUDGET = { function: 85, "pending:S2": 81, "pending:S3": 59 };
+const READ_AUTHORITY_BUDGET = { function: 92, "pending:S2": 74, "pending:S3": 59 };
 
 let world: PeopleWorld;
 let inventory: string[];
@@ -504,6 +504,8 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS GET /_ref/grant-packages/count",
 		"AS GET /_ref/grants",
 		"AS GET /_ref/grants/:grantId/timeline",
+		"AS GET /_ref/inbox/:runId",
+		"AS GET /_ref/inbox/:runId.json",
 		"AS GET /_ref/records/timeline",
 		"AS GET /_ref/records/version-stats",
 		"AS GET /_ref/runs",
@@ -544,8 +546,13 @@ test("a server route that reads a person's data goes through the read authority 
 		"AS POST /_ref/dataset/summary/reconcile",
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable",
 		"AS POST /_ref/grant-packages/:id/revoke",
+		"AS POST /_ref/inbox/:runId/dismiss",
+		"AS POST /_ref/inbox/:runId/respond",
+		"AS POST /_ref/owner-live/sessions",
 		"AS POST /_ref/runs/:runId/cancel",
+		"AS POST /_ref/runs/:runId/interaction",
 		"AS POST /_ref/runs/:runId/run-interaction-stream",
+		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure",
 		"AS POST /consent/approve",
 		"AS POST /consent/deny",
 		"AS POST /consent/review",

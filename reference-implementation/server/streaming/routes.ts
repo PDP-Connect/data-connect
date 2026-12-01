@@ -2231,11 +2231,15 @@ body>p{display:none!important}
   app.post(
     "/_ref/runs/:runId/run-interaction-stream/reach-failure",
     ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     async (req, res) => {
       if (!controller || typeof controller.getPendingInteraction !== "function") {
         return pdppError(res, 404, "not_found", "Controller is not configured on this server");
       }
       const runId = safeRunId(req);
+      if (!(await canAccessRun(runId, req))) {
+        return pdppError(res, 404, "not_found", "Run not found");
+      }
       const body = recordOrEmpty(req.body);
       const interactionId = String(body.interaction_id || "").trim();
       if (!interactionId) {

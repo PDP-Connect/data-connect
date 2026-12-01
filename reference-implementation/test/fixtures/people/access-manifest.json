@@ -409,19 +409,17 @@
 		},
 		"AS GET /_ref/inbox/:runId": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/inbox/:runId.json": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
 			"class": "person",
@@ -1039,19 +1037,17 @@
 		},
 		"AS POST /_ref/inbox/:runId/dismiss": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/inbox/:runId/respond": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Inbox items are looked up by run id with no subject check (inbox.ts). Not replayed: the world's runs have no inbox item.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/owner-live/sessions": {
 			"class": "person",
@@ -1059,7 +1055,7 @@
 			"reason": "Acts only on the caller's own data (probed: none of A's objects appear in the answer).",
 			"result": "claimed_not_tested",
 			"status": 201,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/provider-app-config": {
 			"class": "admin",
@@ -1093,11 +1089,10 @@
 		},
 		"AS POST /_ref/runs/:runId/interaction": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream": {
 			"class": "person",
@@ -1109,11 +1104,10 @@
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream/reach-failure": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Acts on a run's interaction by run id with no subject check (routes/run-interaction.ts, streaming/routes.ts). Not replayed: the replay stops at 409 (no open interaction).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
+			"result": "green_guard",
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/web-push/subscriptions": {
 			"class": "person",

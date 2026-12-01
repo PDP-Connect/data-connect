@@ -60,6 +60,8 @@ export interface MountRefRunInteractionContext {
   handleError: (res: unknown, err: unknown) => void;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
+  requireRunAccess: MiddlewareHandler;
 }
 
 function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
@@ -72,6 +74,8 @@ export function mountRefRunInteraction(app: AppLike, ctx: MountRefRunInteraction
     "/_ref/runs/:runId/interaction",
     { contract: "refRunInteraction" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
+    ctx.requireRunAccess,
     (req: RouteRequest, res: RouteResponse) => {
       try {
         if (!ctx.controller || typeof ctx.controller.respondToInteraction !== "function") {
