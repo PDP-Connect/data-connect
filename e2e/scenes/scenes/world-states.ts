@@ -68,7 +68,12 @@ export const worldStateScenes = [
     id: "packages-catalogue-down",
     journey: "data-source-updates",
     pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/packages" }],
-    steps: [{ catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] }, steam("a", steamRun(2))],
+    steps: [
+      { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] },
+      steam("a", steamRun(2)),
+      // Let the five-minute in-memory catalog expire before turning the registry off.
+      { clock: "+6m" },
+    ],
     title: "Data source updates: the registry cannot be reached; the kept list still offers Update",
   }),
   defineScene({

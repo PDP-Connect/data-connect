@@ -93,7 +93,7 @@ export const packagesCopy = {
   serverChecks: "Server checks",
   uninstallConfirm: (service: string) => `Uninstall ${service} from DataConnect?`,
   uninstallFailed: (service: string) => `Couldn't uninstall ${service}.`,
-  uninstallInUse: (count: number) => `Can't uninstall while this service is used by ${count} ${count === 1 ? "account" : "accounts"}.`,
+  uninstallInUse: (count: number) => `Can't uninstall while ${count} ${count === 1 ? "account uses" : "accounts use"} it.`,
   uninstallUnknown: "Can't uninstall until DataConnect can check which accounts use this service.",
   updateHostBlocked: "This server can't run the new version.",
   updateUnavailable: "DataConnect couldn't find an update it can install.",

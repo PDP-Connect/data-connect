@@ -25,7 +25,7 @@ export function UpdatesReadySlot({
 
 function ResolvedUpdates({ updates }: { updates: UpdateRead }) {
   const model = use(updates);
-  if (model === "unavailable") return <p role="alert">{packagesCopy.readFailed} <Link href="/settings/packages">{packagesCopy.viewUpdates}</Link></p>;
+  if (model === "unavailable") return <p role="alert">{packagesCopy.readFailed} <Link className="rr-g-inline" href="/settings/packages">{packagesCopy.viewUpdates}</Link></p>;
   return model ? <UpdatesReady model={model} /> : null;
 }
 

@@ -83,14 +83,14 @@ function PackageRowView({
         {failure ? (
           <p role="alert">
             <StateMark tone="attention">{packagesCopy.updateFailed(row.displayName)}</StateMark>{" "}
-            {failure.note} {failure.checks ? <Link href="/deployment">{packagesCopy.serverChecks}</Link> : null}
+            {failure.note} {failure.checks ? <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link> : null}
           </p>
         ) : null}
         {row.updateBlock ? <p>{row.updateBlock}</p> : null}
         {row.uninstallBlock ? <p>{row.uninstallBlock}</p> : null}
         {update && uninstall ? uninstall : null}
         {uninstallFailed ? (
-          <p role="alert">{packagesCopy.uninstallFailed(row.displayName)} <Link href="/deployment">{packagesCopy.serverChecks}</Link></p>
+          <p role="alert">{packagesCopy.uninstallFailed(row.displayName)} <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link></p>
         ) : null}
       </Row>
     </div>

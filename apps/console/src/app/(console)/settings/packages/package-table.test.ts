@@ -52,7 +52,7 @@ test("the packages table uses only the allowed words, no badges, and no fold", a
   assert.match(html, />Update</);
   assert.match(html, />Uninstall</);
   assert.match(html, /1\.2\.3 → 1\.3\.0/);
-  assert.match(html, /used by 1 account/);
+  assert.match(html, /1 account uses it/);
   assert.doesNotMatch(html, /aria-expanded/);
   const empty = renderToStaticMarkup(createElement(PackageTable, { rows: [] }));
   assert.deepEqual(bannedCopyProblems(empty, { allowWords: ["package"] }), []);
@@ -96,5 +96,5 @@ test("an update blocked by the server still shows its reported target and can ex
   assert.equal(blocked?.canUpdate, false);
   assert.equal(blocked?.updateTo, "1.3.0");
   assert.equal(blocked?.updateBlock, "This server can't run the new version.");
-  assert.equal(blocked?.uninstallBlock, "Can't uninstall while this service is used by 2 accounts.");
+  assert.equal(blocked?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
 });
