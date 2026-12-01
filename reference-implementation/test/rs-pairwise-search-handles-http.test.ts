@@ -8,6 +8,7 @@ import {
 	assertNoInternalIds,
 	CLIENT_A,
 	CLIENT_B,
+	CLIENT_TOKEN,
 	CONNECTOR_ID,
 	INTERNAL_A,
 	INTERNAL_B,
@@ -37,12 +38,16 @@ test("a client's schema and warnings name connections by handle and never by sto
 	assert.match(search.text, new RegExp(CLIENT_A), "the skipped-source warning quotes the handle");
 });
 
-test("a client's list rows carry the handle alone, and each row's self link opens that row", async (t) => {
+test("a client can open every listed record using its account handle", async (t) => {
 	const fx = await makeFixture(t);
-	const list = await fx.client("/v1/streams/top_artists/records?limit=10");
-	assert.equal(list.status, 200, list.text);
-	assertNoInternalIds(list.text);
-	const rows = rowsOf(list.body);
+	const list = await fx.requestRaw("/v1/streams/top_artists/records?limit=10", `Bearer ${CLIENT_TOKEN}`, {
+		headers: { "PDPP-Version": "2026-04-06" },
+	});
+	const text = new TextDecoder().decode(list.body);
+	assert.equal(list.status, 200, text);
+	assert.equal(list.headers.get("pdpp-version"), "2026-04-06");
+	assertNoInternalIds(text);
+	const rows = rowsOf(JSON.parse(text));
 	assert.deepEqual(
 		rows.map((row) => row.instance_id).sort(),
 		[CLIENT_A, CLIENT_A, CLIENT_B],
@@ -50,10 +55,11 @@ test("a client's list rows carry the handle alone, and each row's self link open
 	for (const row of rows) {
 		assert.equal(Object.hasOwn(row, "connection_id"), false);
 		assert.equal(Object.hasOwn(row, "connector_instance_id"), false);
-		const self = row.links?.self;
-		if (self === undefined) continue;
-		const opened = await fx.client(self);
-		assert.equal(opened.status, 200, `${self}: ${opened.text}`);
+		assert.ok(row.instance_id);
+		const path = row.links?.self
+			?? `/v1/streams/top_artists/records/${encodeURIComponent(row.id)}?instance_id=${encodeURIComponent(row.instance_id)}`;
+		const opened = await fx.client(path);
+		assert.equal(opened.status, 200, `${path}: ${opened.text}`);
 		assert.equal(opened.body.instance_id, row.instance_id);
 		assert.deepEqual(opened.body.data, row.data);
 	}

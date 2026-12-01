@@ -216,7 +216,7 @@ const SUPPORTED_AGGREGATE_QUERY_KEYS = new Set([
 ]);
 
 const INSTANCE_ID_DESCRIPTION =
-  "Optional connection scope. Omit to fan in across granted connections. Get it from `schema` or typed 409 `available_connections` entries with `connector_key` and `instance_id`; persist `instance_id`, not `grant_id`, across reconnects.";
+  "Use `instance_id` from `schema` or `available_connections` (`connector_key`, `instance_id`). Omit to use all granted connections.";
 
 const LIMIT_DESCRIPTION =
   "Records per page. Omit for the default page of 25; the maximum is 100 (the spec-core §8 contract). Values above 100 are rejected here rather than silently clamped, so the page size you request is always the page size you get. Page forward with the returned `cursor` instead of asking for a larger page.";
@@ -498,7 +498,7 @@ function applyExpandLimitToQuery(
 }
 
 const DEPRECATED_CONNECTION_ID_DESCRIPTION =
-  "Deprecated alias of `instance_id`. It takes the same public handle, never a stored id; send only one of the two.";
+  "Deprecated alias of `instance_id`. Use the public handle.";
 
 const InstanceIdInputShape = {
   instance_id: z.string().min(1).describe(INSTANCE_ID_DESCRIPTION).optional(),
@@ -638,7 +638,7 @@ const SCHEMA_STREAM_DESCRIPTION =
   "Optional stream name from the compact `schema` stream list. Omit to describe every granted stream. Stream names are not globally unique; pair with `instance_id` when you need one configured source.";
 
 const SCHEMA_INSTANCE_ID_DESCRIPTION =
-  "Optional. Scope schema detail to one configured connection when a stream name is shared by multiple connectors or connections. Obtain from schema results or typed ambiguity errors. This is source identity, not a profile selector.";
+  "Connection handle from schema or ambiguity errors. Use it to select one connection for a shared stream.";
 
 /**
  * Resolve the `schema` tool `detail` grade defensively. Absent → the compact
