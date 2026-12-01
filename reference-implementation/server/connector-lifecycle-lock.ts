@@ -3,9 +3,10 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { PoolClient } from "pg";
+import { CONNECTOR_ID_RENAMES, currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { tryAcquireDirectoryLock } from "./connector-install/directory-lock.ts";
 import { getDb } from "./db.ts";
 import { isPostgresStorageBackend, withPostgresTransaction } from "./postgres-storage.ts";
@@ -17,14 +18,32 @@ function validateConnectorId(connectorId: string): void {
   if (!connectorId.trim()) throw new Error("Connector id is required.");
 }
 
-function lifecycleMarkerPath(dataDir: string, connectorId: string): string {
+function markerPathForKey(dataDir: string, connectorId: string): string {
   validateConnectorId(connectorId);
   const markerKey = createHash("sha256").update(connectorId).digest("hex");
   return resolve(dataDir, ".connector-lifecycle-locks", `${markerKey}.uninstalled`);
 }
 
+function lifecycleMarkerPath(dataDir: string, connectorId: string): string {
+  return markerPathForKey(dataDir, currentConnectorInstallId(connectorId));
+}
+
+// The old and current files record the same uninstall decision. Atomic rename
+// preserves that decision even if a previous boot stopped during migration.
+export function migrateConnectorLifecycleUninstallMarkers(dataDir: string): void {
+  for (const [retiredId, currentId] of CONNECTOR_ID_RENAMES) {
+    try {
+      renameSync(markerPathForKey(dataDir, retiredId), markerPathForKey(dataDir, currentId));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error;
+      }
+    }
+  }
+}
+
 export function isConnectorLifecycleUninstalled(dataDir: string, connectorId: string): boolean {
-  return existsSync(lifecycleMarkerPath(dataDir, connectorId));
+  return statSync(lifecycleMarkerPath(dataDir, connectorId), { throwIfNoEntry: false }) !== undefined;
 }
 
 export function assertConnectorLifecycleAvailable(dataDir: string, connectorId: string): void {
@@ -229,7 +248,8 @@ async function acquirePostgresAdvisoryXactLock(
   }
 }
 
-export function withConnectorLifecycleLockSync<T>(_dataDir: string, connectorId: string, operation: () => T): T {
+export function withConnectorLifecycleLockSync<T>(_dataDir: string, id: string, operation: () => T): T {
+  const connectorId = currentConnectorInstallId(id);
   if (heldLifecycleLocks.getStore()?.has(connectorId)) return operation();
   const release = acquireSqliteSync(connectorId);
   try {
@@ -248,11 +268,12 @@ export function withConnectorLifecycleLockSync<T>(_dataDir: string, connectorId:
  */
 export async function withConnectorLifecycleLock<T>(
   _dataDir: string,
-  connectorId: string,
+  id: string,
   operation: () => Promise<T>,
   options: { readonly signal?: AbortSignal } = {}
 ): Promise<T> {
   const { signal } = options;
+  const connectorId = currentConnectorInstallId(id);
   if (heldLifecycleLocks.getStore()?.has(connectorId)) return operation();
   validateConnectorId(connectorId);
   const nested = new Set(heldLifecycleLocks.getStore() ?? []);
