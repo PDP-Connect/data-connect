@@ -1766,7 +1766,7 @@ test("list schedule words use the schedule mode and interval as plain language",
   // DIRECTION.md, “Data sources /sources”: unknown schedules are a dash.
   assert.equal(formatSourceRowSchedule(scheduleFixture({ enabled: undefined as never })), "—");
   assert.equal(formatSourceRowSchedule(null), "Manual");
-  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "Every hour");
+  assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 3600 })), "About every hour");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 21_600 })), "Every 6 hours");
   assert.equal(formatSourceRowSchedule(scheduleFixture({ interval_seconds: 172_800 })), "Every 2 days");
   // DIRECTION.md, “Data sources /sources”: an enabled schedule keeps its cadence even if it cannot run now.

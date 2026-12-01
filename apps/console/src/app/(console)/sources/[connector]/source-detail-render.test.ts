@@ -402,7 +402,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.doesNotMatch(visibleOutsideDetails(raw), /offset=|refusing_to_advance|machine_failure/);
   assert.match(visibleOutsideDetails(raw), /Not copied: messages/);
   const waiting = await renderDemo("waiting-unknown");
-  assert.match(visibleOutsideDetails(waiting), /Something stopped Northwind from syncing/);
+  assert.match(visibleOutsideDetails(waiting), /The last sync stopped for a reason DataConnect could not name/);
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
@@ -591,8 +591,8 @@ test("a schedule that has not produced a sync for days does not read as if all i
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
-  assert.match(html, /It should check every hour, but the last successful sync was 10 days ago\./);
-  assert.doesNotMatch(html, /DataConnect checks Steam every hour/);
+  assert.match(html, /It should check about every hour, but the last successful sync was 10 days ago\./);
+  assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
 
 test("every required recovery action on the source page is filled; optional ones are not", async (t) => {
