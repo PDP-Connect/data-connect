@@ -26,7 +26,7 @@ import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
-import { introspect, registerConnector } from "../server/auth.ts";
+import { getGrantPackageAccess, introspect, registerConnector } from "../server/auth.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
 import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
@@ -743,6 +743,63 @@ peopleTest(
 			response_type: "code",
 			state: "people",
 		});
+		const asA = actAs(world, personActor(world, "A"));
+		const aAuthorize = await asA.as(`/oauth/authorize?${query}`);
+		const aChallenge = new URL(aAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(aChallenge, "control: A starts an approval challenge");
+		assert.equal((await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`)).status, 200, "control: A can review A's challenge");
+		const foreignReview = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}`);
+		const foreignReject = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}/reject`, { method: "POST", body: {} });
+		const afterReject = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
+		const extraViolations = [
+			...([401, 403, 404].includes(foreignReview.status) ? [] : [`B reviewed A's challenge (${foreignReview.status})`]),
+			...([401, 403, 404].includes(foreignReject.status) ? [] : [`B rejected A's challenge (${foreignReject.status})`]),
+			...(afterReject.status === 200 ? [] : ["B changed A's challenge"]),
+		];
+		// Exercise the compatibility form with its real signed CSRF pair.
+		const legacyAuthorize = await asB().as(`/oauth/authorize?${query}`);
+		const legacyChallenge = new URL(legacyAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(legacyChallenge, "control: B starts a legacy approval challenge");
+		const legacyModel = await asB().as(`/oauth/authorize/consent-challenges/${legacyChallenge}`);
+		assert.equal(legacyModel.status, 200, "control: B reads the legacy picker");
+		const legacyPicker = legacyModel.body as HostedMcpConsentChallengeModel;
+		assert.ok(legacyPicker.sources.length, "control: the legacy picker offers sources");
+		const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: B().sessionCookie } });
+		const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		assert.ok(csrfCookie, "control: sign-in page issues CSRF cookie");
+		const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
+		const legacyForm = new URLSearchParams({
+			_csrf: csrf, consent_challenge: legacyChallenge, access_mode: "continuous",
+			grant_expiry: legacyPicker.grantExpiry.defaultId, review_digest: legacyPicker.reviewDigest,
+			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId,
+				grantExpiry: legacyPicker.grantExpiry.defaultId,
+				sources: legacyPicker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }),
+		});
+		for (const source of legacyPicker.sources) {
+			legacyForm.append("selection", source.selectionValue);
+			for (const stream of source.streams) legacyForm.append("stream", stream.selectionValue);
+		}
+		const legacyApproval = await fetch(`${world.asUrl}/oauth/authorize/mcp-package`, {
+			method: "POST", body: legacyForm, redirect: "manual",
+			headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${B().sessionCookie}; ${csrfCookie}` },
+		});
+		assert.equal(legacyApproval.status, 302, `control: legacy approval succeeds: ${await legacyApproval.clone().text()}`);
+		const legacyCode = new URL(legacyApproval.headers.get("location") ?? "").searchParams.get("code");
+		assert.ok(legacyCode, "control: legacy form issues a code");
+		const legacyToken = await asB().as("/oauth/token", { method: "POST", body: new URLSearchParams({
+			client_id: clientId, code: legacyCode, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri,
+		}), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+		assert.equal(legacyToken.status, 200, "control: legacy code exchanges");
+		const legacyId = (legacyToken.body as { grant_package_id?: string }).grant_package_id;
+		assert.ok(legacyId, "control: legacy form creates a package");
+		const [legacyGrant] = await sqlAll<{ subject_id: string }>("SELECT subject_id FROM grant_packages WHERE package_id = ?", [legacyId]);
+		assert.ok(legacyGrant, "control: legacy package is stored");
+		if (legacyGrant.subject_id !== B().subject) extraViolations.push(`legacy form issued for ${legacyGrant.subject_id}`);
+		const legacyAccess = await getGrantPackageAccess(legacyId) as { members?: Array<{ connection_id: string | null }> } | null;
+		assert.ok(legacyAccess?.members?.length, "control: legacy package has active members");
+		const legacyMemberIds = legacyAccess.members.map((member) => member.connection_id);
+		if (legacyMemberIds.includes(A().connectionId)) extraViolations.push("legacy form included A's connection");
+		if (!legacyMemberIds.includes(B().connectionId)) extraViolations.push("legacy form omitted B's connection");
 		const authorize = await asB().as(`/oauth/authorize?${query}`);
 		const location = authorize.headers.get("location") ?? "";
 		const challengeId = new URL(location, world.asUrl).searchParams.get(
@@ -789,7 +846,29 @@ peopleTest(
 		assert.ok(packageId, "approval creates a grant package");
 		const [grant] = await sqlAll<{ subject_id: string; package_json: string }>("SELECT subject_id, package_json FROM grant_packages WHERE package_id = ?", [packageId]);
 		assert.ok(grant);
+		const access = await getGrantPackageAccess(packageId) as { members?: Array<{ connection_id: string | null }> } | null;
+		assert.ok(access?.members?.length, "control: issued package has active members");
+		const memberIds = access.members.map((member) => member.connection_id);
+		const accessToken = (token.body as { access_token?: string }).access_token;
+		assert.ok(accessToken, "control: exchange returned an access token");
+		const read = async (connectionId: string) => {
+			const response = await fetch(`${world.rsUrl}/mcp`, { method: "POST", headers: {
+				Accept: "application/json, text/event-stream", Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json",
+			}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+				name: "query_records", arguments: { connection_id: connectionId, stream: "messages", limit: 10 },
+			} }) });
+			assert.equal(response.status, 200, "control: package token reaches MCP");
+			return await response.json() as { result?: { isError?: boolean } };
+		};
+		for (const person of [A(), B()]) {
+			const result = await read(person.connectionId);
+			assert.ok(result.result, "control: MCP returns a tool result");
+			const allowed = result.result?.isError === false || (result.result !== undefined && result.result.isError === undefined);
+			if (allowed !== memberIds.includes(person.connectionId)) extraViolations.push(`token read disagrees with package membership for ${person.subject}`);
+			if (person.subject === A().subject && allowed) extraViolations.push("token read A's connection");
+		}
 		const violations = [
+			...extraViolations,
 			...leakedFromA(model.text).map((value) => `picker offered A's ${value}`),
 			...(model.text.includes(B().connectionId) ? [] : ["picker omitted B's connection"]),
 			...(grant.subject_id === B().subject ? [] : [`approval belonged to ${grant.subject_id}`]),
