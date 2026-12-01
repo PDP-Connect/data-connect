@@ -2,6 +2,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto"
 import {
   cpSync,
   existsSync,
@@ -117,6 +118,17 @@ function assertTrustedReleaseUrl(value) {
   return url
 }
 
+// github.com caches the release-download redirect at its edge, and a cached
+// 302 can outlive the 5-minute signed link it points to. Re-requesting the
+// identical URL then returns the same expired link, so a retry asks for a
+// redirect the cache has not seen. The query does not select the asset; the
+// signature check on the downloaded bytes still decides what is installed.
+function bypassRedirectCache(url) {
+  const fresh = new URL(url instanceof Request ? url.url : String(url))
+  fresh.searchParams.set("pdpp-fresh-redirect", randomUUID())
+  return url instanceof Request ? new Request(fresh, url) : fresh.toString()
+}
+
 async function fetchGithubReleaseArtifact(fetchImpl, url, options) {
   let current = url instanceof Request ? url.url : String(url)
   for (let hop = 0; hop <= RELEASE_REDIRECT_LIMIT; hop += 1) {
@@ -145,14 +157,19 @@ export function createRetryingReleaseFetch({
   return async (url, options) => {
     const isLegacyArtifact = isLegacyReleaseArtifactUrl(url)
     const isGithubArtifact = isGithubReleaseArtifactUrl(url)
-    const fetchRelease = isGithubReleaseArtifactUrl(url)
-      ? () => fetchGithubReleaseArtifact(fetchImpl, url, options)
+    const fetchRelease = isGithubArtifact
+      ? attempt =>
+          fetchGithubReleaseArtifact(
+            fetchImpl,
+            attempt === 1 ? url : bypassRedirectCache(url),
+            options
+          )
       : () => fetchImpl(url, options)
     if (!isLegacyArtifact && !isGithubArtifact) return fetchRelease()
 
     const requestedUrl = url instanceof Request ? url.url : String(url)
     for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
-      const response = await fetchRelease()
+      const response = await fetchRelease(attempt)
       const finalHost = response.url
         ? new URL(response.url).hostname
         : null

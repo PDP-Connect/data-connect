@@ -40,7 +40,7 @@ test("a missing icon catalog keeps the exact account's successful health report"
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
     assert.match(html, /Every checked record has Order total/);
     assert.match(html, /Second account/);
-    assert.doesNotMatch(html, /What arrived is not available/);
+    assert.doesNotMatch(html, /Couldn’t check what arrived/);
   }
 });
 test("missing records still show the bounded unavailable health state", async () => {
@@ -48,7 +48,8 @@ test("missing records still show the bounded unavailable health state", async ()
   manifestStatus = null;
   healthStatus = 404;
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
-  assert.match(html, /What arrived is not available/);
+  assert.ok(html.includes("Couldn’t check what arrived for Orders"));
+  assert.ok(html.includes('href="/sources/account-2">this data source'));
 });
 
 test("icon-service 5xx responses keep healthy records visible", async () => {
@@ -59,7 +60,7 @@ test("icon-service 5xx responses keep healthy records visible", async () => {
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
     assert.match(html, /Every checked record has Order total/);
     assert.match(html, /Second account/);
-    assert.doesNotMatch(html, /What arrived is not available/);
+    assert.doesNotMatch(html, /Couldn’t check what arrived/);
   }
 });
 

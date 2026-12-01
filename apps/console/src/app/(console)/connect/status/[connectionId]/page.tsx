@@ -1,4 +1,3 @@
-import { readServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -14,6 +13,7 @@ import {
   RefNotFoundError,
   RefRequestError,
 } from "../../../lib/ref-client.ts";
+import { readServerData } from "../../../lib/server-read.ts";
 import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
@@ -23,7 +23,7 @@ import { extractKnownGapsFromEventData, extractTerminalKnownGaps } from "../../.
 import { hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { setupStatusName } from "./setup-status-name.ts";
-import { type FirstSyncFacts, firstSyncOutcome } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, scheduleReadApplies } from "./first-sync-outcome.ts";
 
 import { flowPreview, flowPreviewState, previewStatus, previewFacts } from "../../flow-preview.ts";
 
@@ -46,7 +46,7 @@ async function readFacts(
 ): Promise<FirstSyncFacts & { readUnavailable: boolean }> {
   const runId = status.run?.run_id;
   // The schedule endpoint only accepts active connections. A draft can already be syncing.
-  const scheduleReadPromise = status.status === "active"
+  const scheduleReadPromise = scheduleReadApplies(status)
     ? readServerData(
       getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id }),
       // The connection can be paused or disconnected after the setup status was read.
@@ -95,7 +95,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, name, facts);
   return (
     <RecordroomShellWithPalette>
-      {facts.readUnavailable ? <p role="alert">Some sync details could not be loaded. Reload this page to try again.</p> : null}
+      {facts.readUnavailable ? <p role="alert">Couldn’t load all sync details. Reload to try again.</p> : null}
       <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
         connectionId={status.connection_id}

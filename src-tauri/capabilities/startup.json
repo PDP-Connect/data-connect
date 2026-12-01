@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "startup",
+  "description": "Capabilities for the desktop startup window.",
+  "windows": ["startup"],
+  "permissions": ["core:default", "core:event:allow-listen"]
+}

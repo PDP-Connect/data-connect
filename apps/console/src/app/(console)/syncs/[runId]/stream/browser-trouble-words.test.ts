@@ -44,8 +44,8 @@ test("the helper says what a lost browser means, offers Try again and hides Done
 test("a lost browser's card keeps no sign-in instruction, and the round buttons say what they do in words", async () => {
   const src = await readFile(VIEWER, "utf8");
   const dock = src.slice(src.indexOf("Finish signing in"));
-  assert.match(dock, /\{browserLost \? null : <p className="pdpp-caption text-muted-foreground">\{interactionStepLabel\(interactionKind, message\)\}<\/p>\}/);
-  assert.match(dock, /\{browserLost \? null : <p className="pdpp-caption text-foreground">\{message\}<\/p>\}/);
+  assert.match(dock, /\{browserLost && !folded \? null : \(\s*<p className=\{`pdpp-caption[^`]*`\}>\{stepLabel\}<\/p>/);
+  assert.match(dock, /\{folded \|\| browserLost \? null : <p className="pdpp-caption text-foreground">\{message\}<\/p>\}/);
   assert.match(src, /pdpp-stream-control-label">More</);
   assert.match(src, /pdpp-stream-control-label">Stop</);
 });
@@ -67,7 +67,7 @@ test("a failed remote-browser mount reaches the parent, hides Done, and Try agai
   const src = await readFile(VIEWER, "utf8");
   assert.match(src, /onMountFailure=\{\(message\) => onStatus\(\{ cause: "network", display: "trouble", troubleMessage: message \}\)\}/);
   assert.match(src, /onMountFailureRef\.current\?\.\(plainBrowserTrouble\(error\)\)/);
-  assert.match(src, /onClick=\{\(\) => \{\s*if \(retryPlan\(errorKind\) === "new-session" && onRetry\) \{\s*onRetry\(\);\s*return;/);
+  assert.match(src, /onClick: \(\) => \{\s*if \(retryPlan\(errorKind\) === "new-session" && onRetry\) \{\s*onRetry\(\);\s*return;/);
   assert.match(src, /function submitInteraction\(data\?: Record<string, string>\) \{\s*if \(browserLost\) return;/);
 });
 
