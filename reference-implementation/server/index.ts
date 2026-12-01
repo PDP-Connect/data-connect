@@ -282,7 +282,7 @@ import {
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
-import { createPeopleStore } from "./stores/people-store.ts";
+import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -4694,7 +4694,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const device = await (exporterStore.getDevice as (id: unknown) => Promise<Record<string, unknown> | null>)(
         credential.deviceId
       );
-      if (device?.status !== "active") {
+      if (
+        device?.status !== "active" ||
+        typeof device.ownerSubjectId !== "string" ||
+        await isPersonDisabled(device.ownerSubjectId)
+      ) {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
       await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<void>)(
@@ -9962,16 +9966,18 @@ function createReferenceSchedulerManager({
   }
 
   // The SAME connection-scoped setup-material resolver the controller uses for
-  // manual runs, bound to the scheduler's owner subject. Scheduled and manual
+  // manual runs, bound to the admitted connection's owner subject. Scheduled and manual
   // runs MUST resolve credentials/import bindings identically: a connection row
   // satisfies both, and a scheduled launch never falls back to process-global
   // setup material when a connection-scoped binding exists.
   const resolveScheduledConnectionScopedRunEnv = ({
     connectorId,
     connectorInstanceId,
+    ownerSubjectId,
   }: {
     connectorId: string;
     connectorInstanceId: string;
+    ownerSubjectId: string;
   }) =>
     connectionScopedRunEnvResolver({
       connectorId,
@@ -10025,11 +10031,15 @@ function createReferenceSchedulerManager({
         // Scheduler rows are not capabilities. Authorize their exact stored
         // connection (or materialize this owner's default only when the legacy
         // row lacks a selector) before the scheduler can create run.started.
+        const connectorInstanceStore = createRequestConnectorInstanceStore();
+        const instanceId = schedule.connector_instance_id;
+        const instance = instanceId ? await connectorInstanceStore.get(instanceId) : null;
+        if (instanceId && !instance) continue;
         const namespace = await admitOwnerRunConnection({
           connectorId,
-          connectorInstanceId: schedule.connector_instance_id ?? null,
-          connectorInstanceStore: createRequestConnectorInstanceStore(),
-          ownerSubjectId,
+          connectorInstanceId: instanceId ?? null,
+          connectorInstanceStore,
+          ownerSubjectId: instance?.ownerSubjectId ?? ownerSubjectId,
         });
         connectors.push({
           connectorId: namespace.connectorId,
@@ -10037,8 +10047,8 @@ function createReferenceSchedulerManager({
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
           manifest,
-          ownerSubjectId,
-          ownerToken: await controller.issueRuntimeOwnerToken(ownerSubjectId),
+          ownerSubjectId: namespace.ownerSubjectId,
+          ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
         });
       } catch (err) {
         logScheduleRefreshSkip(logger, schedule, err);
@@ -10354,6 +10364,8 @@ function createReferenceSchedulerManager({
       // so a push delivery failure never crashes the scheduler loop.
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
+        const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId ?? connectorId);
+        if (!instance || await isPersonDisabled(instance.ownerSubjectId)) return;
         let connectorDisplayName = connectorId;
         let connectionUrl = "/deployment";
         // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
@@ -10377,7 +10389,7 @@ function createReferenceSchedulerManager({
             config: webPushConfig,
             connectionUrl,
             connectorDisplayName,
-            ownerSubjectId,
+            ownerSubjectId: instance.ownerSubjectId,
             reason,
             store: webPushSubscriptionStore,
             ...(renderedVerdict === null
@@ -10408,14 +10420,16 @@ function createReferenceSchedulerManager({
               : "Connector";
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const runId = typeof interaction?.run_id === "string" ? (interaction.run_id as string) : null;
-        if (runId) {
+        const instanceId = interaction?.connector_instance_id;
+        const instance = typeof instanceId === "string" ? await createRequestConnectorInstanceStore().get(instanceId) : null;
+        if (runId && instance && !(await isPersonDisabled(instance.ownerSubjectId))) {
           try {
             await fanoutPendingInteractionWebPush({
               config: webPushConfig,
               connectorDisplayName,
               interaction: interaction as import("../server/web-push-notifications.ts").PendingInteractionInput,
               log: logger,
-              ownerSubjectId,
+              ownerSubjectId: instance.ownerSubjectId,
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
               // id is the runtime writer's default `att_<runId>_<requestId>`

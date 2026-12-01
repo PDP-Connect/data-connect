@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isPersonDisabled } from "./people-store.ts";
 import { createHash } from "node:crypto";
 import {
   type ConnectorInstanceGroupRow,
@@ -1238,6 +1239,9 @@ export async function admitOwnerRunConnection({
   displayName?: string | null;
   now?: string;
 }): Promise<ConnectorInstanceNamespace> {
+  if (await isPersonDisabled(ownerSubjectId)) {
+    throw new ConnectorInstanceResolutionError("person_inactive", "This person can no longer start a sync.");
+  }
   const namespace = await resolveOwnerConnectorInstanceNamespace({
     // Explicit selectors never materialize or fall through. The broader
     // resolver still supports legacy read compatibility independently.
@@ -1272,6 +1276,9 @@ export async function admitOwnerBrowserEnrollmentRunConnection({
   connectorInstanceId: string | null;
   connectorInstanceStore: ConnectorInstanceStoreLike;
 }): Promise<ConnectorInstanceNamespace> {
+  if (await isPersonDisabled(ownerSubjectId)) {
+    throw new ConnectorInstanceResolutionError("person_inactive", "This person can no longer start a sync.");
+  }
   if (!connectorInstanceId) {
     throw new ConnectorInstanceResolutionError(
       "connector_instance_selector_required",

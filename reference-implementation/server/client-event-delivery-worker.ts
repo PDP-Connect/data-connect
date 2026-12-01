@@ -33,6 +33,7 @@ import {
   type QueueRow,
   updateQueueAttempt,
 } from "./stores/client-event-subscription-store.ts";
+import { sqlAll } from "./stores/people-store.ts";
 
 export type HttpTransport = (req: {
   url: string;
@@ -215,6 +216,16 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
   let stopping = false;
   const store = getDefaultClientEventSubscriptionStore();
 
+  async function mayDeliver(row: QueueRow): Promise<boolean> {
+    const [subscription] = await sqlAll<{ status: string }>(
+      `SELECT s.status FROM client_event_subscriptions s
+       LEFT JOIN people p ON p.subject_id = s.subject_id
+       WHERE s.subscription_id = ? AND p.removed_at IS NULL`,
+      [row.subscription_id]
+    );
+    return subscription?.status === row.subscription_status;
+  }
+
   async function processOne(row: QueueRow): Promise<DeliveryOutcome> {
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
@@ -236,6 +247,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       },
       deliveryDeps
     );
+    if (!(await mayDeliver(row))) return outcome;
     const attemptedAt = new Date(nowMs()).toISOString();
 
     if (outcome.kind === "delivered" || outcome.kind === "verified") {
@@ -366,7 +378,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
           await dropRow(row, disposition.reason);
           continue;
         }
-        outcomes.push(await processOne(row));
+        if (await mayDeliver(row)) outcomes.push(await processOne(row));
       }
       return { attempted: outcomes.length, outcomes };
     } finally {

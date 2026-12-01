@@ -1,0 +1,128 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { introspect } from "../server/auth.ts";
+import { createDeliveryWorker } from "../server/client-event-delivery-worker.ts";
+import {
+  admitOwnerRunConnection,
+  createPostgresConnectorInstanceStore,
+  createSqliteConnectorInstanceStore,
+} from "../server/stores/connector-instance-store.ts";
+import { sqlAll } from "../server/stores/people-store.ts";
+import { actAs, credentialActor, personActor } from "./helpers/people/actors.ts";
+import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
+
+let world: PeopleWorld;
+
+before(async () => { world = await startPeopleWorld(); });
+after(async () => { await world?.close(); });
+
+async function removedBetweenAdmissionAndDispatch(body: () => Promise<void>) {
+  const subject = world.people.B.subject;
+  await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, subject]);
+  try {
+    await body();
+  } finally {
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [subject]);
+  }
+}
+
+test("a removed person's existing session stops while the other session still works", async () => {
+  const a = actAs(world, personActor(world, "A"));
+  const b = actAs(world, personActor(world, "B"));
+  assert.equal((await b.as("/owner/session")).status, 204);
+  await removedBetweenAdmissionAndDispatch(async () => {
+    assert.equal((await b.as("/owner/session")).status, 401);
+    assert.equal((await a.as("/owner/session")).status, 204);
+  });
+});
+
+for (const credential of ["ownerToken", "app"] as const) {
+  test(`a removed person's ${credential} is refused at introspection`, async () => {
+    const token = (person: Person) => credential === "app" ? person.app.accessToken : person.ownerToken;
+    const { A, B } = world.people;
+    assert.equal((await introspect(token(B))).active, true);
+    await removedBetweenAdmissionAndDispatch(async () => {
+      assert.equal((await introspect(token(B))).active, false);
+      assert.equal((await introspect(token(A))).active, true);
+    });
+  });
+}
+
+test("a removed person's collector cannot write another checkpoint", async () => {
+  async function write(person: Person, cursor: string) {
+    const client = actAs(world, credentialActor(person.id, person.subject, "collector"));
+    const { deviceId, sourceInstanceId } = person.collector;
+    return await client.as(`/_ref/device-exporters/${deviceId}/source-instances/${sourceInstanceId}/state`, {
+      method: "PUT",
+      body: { state: { messages: { cursor } } },
+    });
+  }
+  const { A, B } = world.people;
+  assert.equal((await write(B, "before-removal-B")).status, 200);
+  await removedBetweenAdmissionAndDispatch(async () => {
+    assert.equal((await write(B, "after-removal-B")).status, 401);
+    assert.equal((await write(A, "still-active-A")).status, 200);
+  });
+  const rows = await sqlAll<{ state_json: unknown }>(
+    "SELECT state_json FROM connector_state WHERE connector_instance_id = ?",
+    [B.collector.connectorInstanceId],
+  );
+  assert.match(JSON.stringify(rows), /before-removal-B/u);
+  assert.doesNotMatch(JSON.stringify(rows), /after-removal-B/u);
+});
+
+test("a queued delivery is refused if its owner is removed after the queue was read", async () => {
+  const { A, B } = world.people;
+  for (const person of [A, B]) {
+    await sqlAll("UPDATE client_event_queue SET next_attempt_at = ? WHERE event_id = ? RETURNING event_id", [
+      person.id === "A" ? "2000-01-01T00:00:00.000Z" : "2000-01-02T00:00:00.000Z",
+      person.webhook.queuedEventId,
+    ]);
+  }
+  const delivered: string[] = [];
+  let markEntered!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const worker = createDeliveryWorker({
+    async transport({ url }) {
+      delivered.push(new URL(url).pathname);
+      if (url.endsWith("/a")) {
+        markEntered();
+        await released;
+      }
+      return { bodyText: "", errorMessage: null, latencyMs: 0, statusCode: 200 };
+    },
+  });
+  const tick = worker.tick();
+  await Promise.race([
+    entered,
+    tick.then(() => { throw new Error("the first queued event never reached transport"); }),
+  ]);
+  await removedBetweenAdmissionAndDispatch(async () => {
+    release();
+    await tick;
+    assert.deepEqual(delivered, ["/hook/a"]);
+  });
+});
+
+test("run admission checks the owner after the connection was queued", async () => {
+  const connectorInstanceStore = world.backend === "sqlite"
+    ? createSqliteConnectorInstanceStore()
+    : createPostgresConnectorInstanceStore();
+  const admit = (person: Person) => admitOwnerRunConnection({
+    connectorId: person.connectorId,
+    connectorInstanceId: person.scheduleConnectionId,
+    connectorInstanceStore,
+    ownerSubjectId: person.subject,
+  });
+  const { A, B } = world.people;
+  assert.equal((await admit(B)).connectorInstanceId, B.scheduleConnectionId);
+  await removedBetweenAdmissionAndDispatch(async () => {
+    await assert.rejects(admit(B), { code: "person_inactive" });
+    assert.equal((await admit(A)).connectorInstanceId, A.scheduleConnectionId);
+  });
+});

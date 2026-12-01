@@ -91,6 +91,14 @@ export async function sqlAll<T extends QueryResultRow>(
 		.all<T>(...params);
 }
 
+/** Disabled subjects keep their data and identity, but cannot act on it. */
+export async function isPersonDisabled(subjectId: string): Promise<boolean> {
+	return Boolean(await first(
+		"SELECT 1 FROM people WHERE subject_id = ? AND removed_at IS NOT NULL",
+		[subjectId],
+	));
+}
+
 async function first<T extends QueryResultRow>(
 	sql: string,
 	params: readonly unknown[] = [],
