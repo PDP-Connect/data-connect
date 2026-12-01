@@ -10,13 +10,14 @@ import { TechnicalDetailsLink } from "../../../components/technical-details-link
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import { recordCountLabel } from "../../../lib/record-count-label.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { durationWords } from "../../../syncs/[runId]/one-sync-model.ts";
 import { ConnectTask, ConnectWorkingMark } from "../../../sources/add/connect-parts.tsx";
 import { resultHref, sourceDetailHref } from "./connect-status-links.ts";
 import type { FirstSyncOutcome, OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
 
 function LinkButton({ link, primary }: { link: OutcomeLink; primary: boolean }) {
-  const className = buttonClass({ tone: primary ? "filled" : "outlined" });
+  const className = buttonClass({ tone: primary ? "filled" : link.quiet ? "link" : "outlined" });
   if (link.href.startsWith("/connect/status/")) {
     // Check again must perform a fresh read, including when the URL is the same.
     return <a className={className} href={link.href}>{link.label}</a>;
@@ -32,7 +33,7 @@ function PrimaryButton({
   resumeAction,
   retryAction,
 }: {
-  primary: FirstSyncOutcome["primary"];
+  primary: NonNullable<FirstSyncOutcome["primary"]>;
   connectionId: string;
   resumeAction: FormAction;
   retryAction?: FormAction;
@@ -71,6 +72,8 @@ export function FirstSyncBody({
   retryFailed?: boolean;
 }) {
   const { collected, missing, progress } = outcome;
+  // The page re-renders on its own refresh, so this stays current without a timer.
+  const elapsed = progress?.startedAt ? durationWords(progress.startedAt, new Date().toISOString()) : null;
   const crumb = connectorId
     ? {
         href: sourceDetailHref({ connection_id: connectionId, connector_id: connectorId }),
@@ -89,10 +92,11 @@ export function FirstSyncBody({
       >
         <div className="rr-g-stack">
           {progress ? <ConnectWorkingMark label={progress.label} /> : null}
+          {elapsed ? <p className="text-muted-foreground" role="status">{words.runningFor(elapsed)}</p> : null}
           {progress?.signedIn ? <p className="text-muted-foreground" role="status">{words.signedIn}</p> : null}
           {collected?.length ? (
             <div className="rr-g-contents" data-testid="collected-kinds">
-              <RowGroup label={words.copied}>
+              <RowGroup label={outcome.collectedLabel ?? words.copied}>
                 {collected.map((kind) => (
                   <Row
                     href={`/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(kind.stream)}`}
@@ -113,8 +117,11 @@ export function FirstSyncBody({
           {outcome.note ? <p className="text-muted-foreground">{outcome.note}</p> : null}
           {retryFailed ? <p role="alert">{words.retryFailed}</p> : null}
           <div className="rr-g-buttons">
-            <PrimaryButton connectionId={connectionId} primary={outcome.primary} resumeAction={resumeAction} retryAction={retryAction} />
+            {outcome.primary ? (
+              <PrimaryButton connectionId={connectionId} primary={outcome.primary} resumeAction={resumeAction} retryAction={retryAction} />
+            ) : null}
             {outcome.secondary ? <LinkButton link={outcome.secondary} primary={false} /> : null}
+            {outcome.tertiary ? <LinkButton link={outcome.tertiary} primary={false} /> : null}
             {progress?.runId ? <StopCopying intent="copy" name={name} preview={preview} runId={progress.runId} /> : null}
           </div>
           {outcome.technical ? <TechnicalDetailsLink href={outcome.technical.href} /> : null}

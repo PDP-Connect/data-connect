@@ -8,7 +8,7 @@ import { readServerData, optionalServerData } from "../../../lib/server-read.ts"
 import { ReferenceServerUnreachableError } from "../../../lib/owner-token.ts";
 import {
   getConnectionSetupStatus,
-  getStaticSecretSetup,
+  getStaticSecretSetupIfAny,
   getRunStatus,
   getRunTimeline,
   listConnectorSummaries,
@@ -212,7 +212,7 @@ export default async function RunInteractionStreamPage({
     : null;
 
   const credentialSetup = currentAssistance?.kind === "credentials" && connectorId
-    ? await readServerData(optionalServerData(getStaticSecretSetup(connectorId)))
+    ? await readServerData(optionalServerData(getStaticSecretSetupIfAny(connectorId)))
     : { available: true as const, data: null };
   if (!credentialSetup.available) return <SignInFrame connector={connector} title="Sign-in options could not be loaded."><p role="alert">Sign-in options could not be loaded. <a href={`/syncs/${encodeURIComponent(runId)}/stream`}>Try again</a>.</p></SignInFrame>;
   const credentialFields = currentAssistance?.kind === "credentials"
