@@ -240,8 +240,7 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const matchingRows = (rows: readonly AddSourceRow[]) => filterCatalogForDevelopmentVisibility(rows, developerMode)
-    .filter((row) => row.displayName.toLowerCase().includes(needle))
+  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && row.displayName.toLowerCase().includes(needle)))
     .sort((a, b) => Number(b.displayName.toLowerCase() === needle) - Number(a.displayName.toLowerCase() === needle));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];

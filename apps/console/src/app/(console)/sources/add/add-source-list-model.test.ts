@@ -329,3 +329,10 @@ test("known missing key storage blocks a key service before its package download
   assert.equal(model.blocked[0]?.block?.message, "This server can't save your sign-in key yet.");
   assert.equal(model.blocked[0]?.block?.links[0]?.label, "Open setup guide");
 });
+
+test("saved sources remain visible under search and development filters", () => {
+  const model = build({ whoop: ["cin_w"] }, [{ ...whoop, publicTier: "development" }, amazon]);
+  const result = searchAddSourceList(model, "amazon");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon", "WHOOP"]);
+});
