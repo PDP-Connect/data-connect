@@ -65,7 +65,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             </Row>
           </RowGroup>
         ) : null}
-        <AboutSection identity={identity} />
+        <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>
   )

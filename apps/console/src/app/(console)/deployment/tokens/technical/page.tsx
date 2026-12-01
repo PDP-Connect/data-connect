@@ -4,10 +4,7 @@ import { SCRIPT_ACCESS_LABEL } from "../script-access-label.ts";
 
 import { developersTrail } from "../../../settings/settings-trail.ts";
 import { buttonClass } from "../../../components/button.tsx";
-import {
-  buttonVariants,
-  IcTimestamp,
-} from "@pdpp/brand-react"
+import { IcTimestamp } from "@pdpp/brand-react"
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button"
 import { Callout } from "@pdpp/operator-ui/components/primitives"
 import { TechnicalPage } from "../../../components/page-kinds.tsx"

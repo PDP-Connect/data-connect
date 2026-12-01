@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ProductIdentity } from "@pdpp/brand-react"
 import { KV, KVRow } from "@pdpp/brand-react"
 import Link from "next/link"
 import { OpenExternalLink } from "../components/open-external-link.tsx"
@@ -18,7 +17,7 @@ const SUPPORT_URL = `${PROJECT_URL}/issues`
 // TODO(legal): replace the repository NOTICE link with a complete third-party
 // notices artifact for every dependency shipped in the desktop bundle.
 
-export function AboutSection({ identity }: { identity: ProductIdentity }) {
+export function AboutSection() {
   return (
     <RowGroup label="About">
       <KV>
