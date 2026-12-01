@@ -9,9 +9,10 @@ import {
   listPendingApprovals,
   RefNotFoundError,
 } from "../../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
+import { appSourceNamer } from "../../app-access.ts";
+import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ApprovalReview, hostedApprovalHref } from "./approval-review.tsx";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,6 @@ export default async function ApprovalReviewPage({
   searchParams: Promise<{ approval_error?: string; confirm?: string }>;
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
-  let detail: ApprovalReviewData;
   // One read of the approvals list says who is asking and whether the request can be read at all.
   // If that read fails the page still decides on what it has.
   let clientUnreadable = false;
@@ -45,21 +45,26 @@ export default async function ApprovalReviewPage({
   if (listed?.kind === "consent" && listed.batch) {
     redirect(hostedApprovalHref(approvalId));
   }
-  const connectorManifests = await listConnectorManifests();
-  const connectorIcons = Object.fromEntries(
-    connectorManifests.flatMap((manifest) => [
-      [manifest.connector_id, manifest.icon] as const,
-      ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
-    ])
-  );
+  let detail: ApprovalReviewData;
+  let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>>;
   try {
-    detail = await getPendingApprovalReview(approvalId);
+    [detail, manifestRead] = await Promise.all([
+      getPendingApprovalReview(approvalId),
+      loadGrantConnectorManifests(),
+    ]);
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       notFound();
     }
     throw err;
   }
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
+  const connectorIcons = Object.fromEntries(
+    connectorManifests.flatMap((manifest) => [
+      [manifest.connector_id, manifest.icon] as const,
+      ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
+    ])
+  );
   const client = listed?.client ?? null;
   return (
     <RecordroomShellWithPalette>
@@ -68,10 +73,12 @@ export default async function ApprovalReviewPage({
         client={client}
         clientUnreadable={clientUnreadable}
         confirm={!query.approval_error && query.confirm === "1"}
+        connectorDetailsUnavailable={connectorDetailsUnavailable}
         connectorIcons={connectorIcons}
         denyAction={denyPendingApprovalAction}
         detail={detail}
         error={query.approval_error}
+        nameSource={appSourceNamer(connectorManifests)}
       />
     </RecordroomShellWithPalette>
   );

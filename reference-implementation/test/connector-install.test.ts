@@ -3125,3 +3125,44 @@ for (const concurrentRead of [false, true]) {
     } finally { rmSync(dataDir, { force: true, recursive: true }); }
   });
 }
+
+test("restore transitions notify list readers while another restore remains pending", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-restore-list-"));
+  let releaseFirst: () => void = () => {};
+  let releaseSecond: () => void = () => {};
+  let firstStarted: () => void = () => {};
+  let secondStarted: () => void = () => {};
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const firstReady = new Promise<void>((resolve) => { firstStarted = resolve; });
+  const secondReady = new Promise<void>((resolve) => { secondStarted = resolve; });
+  const first = { ...entry, latest: true };
+  const second = { ...first, connector_id: "second", connector_key: "second" };
+  const snapshots: boolean[][] = [];
+  const service = createConnectorInstallService({
+    dataDir, store: createFileConnectorInstallStore(dataDir),
+    catalogLoader: async () => [first, second],
+    registerManifest: async () => {},
+    installArtifact: async (_root, selected) => {
+      if (selected.connector_id === "github") { firstStarted(); await firstGate; }
+      else { secondStarted(); await secondGate; }
+      throw Error("offline");
+    },
+  });
+  try {
+    const work = service.reconcileMissingInstalls!(["github", "second"], () => {}, undefined, () => {
+      snapshots.push([!!service.isConnectorRestorePending?.("github"), !!service.isConnectorRestorePending?.("second")]);
+    });
+    try {
+      await firstReady;
+      assert.deepEqual(snapshots.at(-1), [true, true]);
+      releaseFirst();
+      await secondReady;
+      assert.deepEqual(snapshots.at(-1), [false, true]);
+    } finally {
+      releaseFirst(); releaseSecond(); await work;
+    }
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});

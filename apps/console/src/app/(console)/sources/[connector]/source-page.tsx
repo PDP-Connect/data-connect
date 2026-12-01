@@ -1,3 +1,4 @@
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../connect/browser-session/browser-session-query.ts";
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
@@ -163,12 +164,12 @@ function updateCredentialHref(connectorId: string, connectionId: string): string
 /**
  * Build the "Reconnect" href for a browser-bound connection that needs
  * re-authentication. Uses the browser-session connect page in repair mode
- * (?connectionId=<existing>), so the owner's records, history, and schedule
+ * (?connection_id=<existing>), so the owner's records, history, and schedule
  * are preserved (Plaid update-mode equivalent).
  */
 function browserSessionReconnectHref(connectorId: string, connectionId: string): string {
   const key = canonicalConnectorKey(connectorId);
-  const params = new URLSearchParams({ connectionId });
+  const params = new URLSearchParams({ [BROWSER_SESSION_CONNECTION_PARAM]: connectionId });
   return `/connect/browser-session/${encodeURIComponent(key)}?${params.toString()}`;
 }
 
@@ -872,7 +873,8 @@ export function ConnectorPageView({
     hasLocalDeviceProgress: Boolean(overview.localDeviceProgress),
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
-  const scheduleSyncAvailable = connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync";
+  const restoring = source.connector_implementation?.state === "restoring";
+  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync";
   const renderedAt = new Date(now);
   const signInRepairAvailable = credentialUpdateHref !== null;
   // The Schedule section reads this page's own schedule; do not promise cadence when that read failed.
@@ -939,7 +941,7 @@ export function ConnectorPageView({
         {recordTotal.conflicting && !/can.t yet tell whether/.test(stateSentence.text) ? <p className="rr-g-second">{UNMEASURED_CAVEAT}</p> : null}
         {manualUploadHref ? <div className="rr-g-buttons">
           <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{source.acquisition_coverage?.latest_batch || source.last_successful_run ? "Add another export" : "Add an export"}</Link>
-          <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" />
+          {!restoring ? <SyncNowButton connectionId={connectorInstanceId ?? connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Read the files again" initialRunning={running} runningLabel="Reading the files" title="Reads the files already uploaded for this data source again." variant="outline" /> : null}
         </div> : null}
       </RowGroup> : null}
       {!neverConnected && (model.newestRecordsFailed || model.newestRecords !== undefined) ? <RowGroup label="Newest records">{model.newestRecordsFailed ? <p role="alert"><StateMark tone="attention">Could not load the newest records. Reload this page to try again.</StateMark></p> : model.newestRecords?.length ? model.newestRecords.map(entry => <RecordRow key={`${entry.stream}/${entry.recordId}`} entry={entry} now={renderedAt.getTime()} />) : <p>No records yet.</p>}</RowGroup> : null}
@@ -977,7 +979,7 @@ export function ConnectorPageView({
               noun={savedSecretNoun(manifestCredentialKind(manifest))}
             />
             {!neverConnected && !revoked ? addAnotherAccountAction : null}
-            <ConnectionDangerZone
+            {!restoring ? <ConnectionDangerZone
               section="manage"
               connectorNotInstalled={connectorNotInstalled}
               activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
@@ -991,7 +993,7 @@ export function ConnectorPageView({
               setupFailed={setupFailed}
               inactive={revoked || archived || oneTime}
               neverConnected={neverConnected}
-            />
+            /> : null}
           </SourceManage>
           {<ConnectionDangerZone
             section="remove"
@@ -1301,6 +1303,7 @@ function ConnectorPrimaryHeaderAction({
         displayName={displayName}
         installPromptShown={installPromptShown}
         idleLabel={statusAction.label}
+        retryOlderItems={statusAction.retryOlderItems}
         initialRunning={running}
         variant={statusAction.filled ? "default" : "outline"}
       />
@@ -1941,7 +1944,9 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
   let installText = `Not checked until ${displayName} is installed again.`;
-  if (connectorImplementation?.state === "not_published") {
+  if (connectorImplementation?.state === "restoring") {
+    installText = "Not checked while DataConnect restores this connection.";
+  } else if (connectorImplementation?.state === "not_published") {
     installText = `Not checked because ${displayName} can’t sync in this version of DataConnect yet.`;
   } else if (connectorImplementation?.state === "catalog_unavailable") {
     installText = "Not checked while DataConnect can’t check the connector catalog.";

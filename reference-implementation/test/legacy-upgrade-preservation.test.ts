@@ -278,6 +278,7 @@ test("startup preserves a pre-upgrade uninstall marker under a retired id", asyn
     });
     await service.reconcileMissingInstalls?.(["apple_contacts"], () => assert.fail("uninstalled connector was restored"));
     assert.equal(catalogReads, 0, "a legacy uninstall must block automatic restoration");
+    assert.equal(service.isConnectorRestorePending?.("apple_contacts"), false);
     assert.throws(() => assertConnectorLifecycleAvailable(dir, "apple-contacts"), /Connector is not installed/);
   } finally {
     rmSync(dir, { force: true, recursive: true });

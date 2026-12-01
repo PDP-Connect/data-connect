@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire, Module } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,6 +11,7 @@ import { after, before, test, type TestContext } from "node:test";
 import React, { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { projectAppAccess } from "pdpp-reference-implementation/app-access";
 import { exploreRecordTitle, isMixedFeedRow } from "../explore/explore-presentation.ts";
 
 // Bare Node does not supply the RSC bundler's empty server-only marker.
@@ -18,6 +20,7 @@ const markerPath = require.resolve("server-only");
 const marker = new Module(markerPath);
 marker.loaded = true;
 require.cache[markerPath] = marker;
+Object.assign(globalThis, { AsyncLocalStorage, React });
 
 const MANIFEST_READ_ERROR = /Connector manifest storage unavailable/;
 
@@ -80,6 +83,122 @@ test("the console surfaces a failed manifest read", async (t) => {
     { status: 503 }
   ));
   await assert.rejects(listConnectorManifests(), MANIFEST_READ_ERROR);
+});
+
+const approvalId = "apr_manifest_outage";
+const CONNECTOR_DETAILS_NOTICE = /Connector details could not be loaded\./g;
+
+test("Apps shows one manifest outage notice and keeps the grant and pending request", async (t) => {
+  const source = { kind: "connector", id: "heb" } as const;
+  const apps = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(apps[0]);
+  apps[0].client_name = "Receipt organizer";
+  apps[0].client_name_source = "stored";
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input));
+    switch (pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/app-access":
+        return Response.json({ data: apps });
+      case "/_ref/approvals":
+        return Response.json({ data: [{ approval_id: approvalId, kind: "consent", grant_preview: { source } }] });
+      case "/_ref/connectors":
+        return Response.json({ data: [], has_more: false });
+      case "/_ref/clients":
+        return Response.json({ object: "list", data: [], has_more: false });
+      case "/_ref/app-history":
+        return Response.json({ mode: "days", data: [] });
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${pathname}`);
+    }
+  });
+
+  const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
+  const { AppRouterContext } = require("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { default: AppsPage } = await import("../grants/page.tsx");
+  const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({}) }));
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, shell.props.children));
+  assert.ok(html.includes("Receipt organizer"));
+  assert.ok(html.includes(`/grants/approvals/${approvalId}`));
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
+});
+
+test("Technical shows one manifest outage notice and keeps the grant links", async (t) => {
+  const { buildGrantsDemoData } = await import("../grants/grants-demo-data.ts");
+  const { grants } = buildGrantsDemoData();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    switch (new URL(String(input)).pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/grants":
+        return Response.json(grants);
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${String(input)}`);
+    }
+  });
+
+  const { default: TechnicalPage } = await import("../grants/technical/page.tsx");
+  const shell = await TechnicalPage({ searchParams: Promise.resolve({}) });
+  const html = renderToStaticMarkup(shell.props.children);
+  assert.ok(html.includes("grt_demo_claude_chatgpt"));
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
+});
+
+test("the approval page shows one manifest outage notice and keeps its review action", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input));
+    switch (pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/approvals":
+        return Response.json({ data: [{ approval_id: approvalId, kind: "consent" }] });
+      case `/_ref/approvals/${approvalId}`:
+        return Response.json({ approval_id: approvalId, kind: "consent" });
+      case "/consent/review":
+        return Response.json({
+          approval_review: {
+            version: "reference.approval-review.v1",
+            source: { kind: "connector", id: "heb" },
+            source_declaration: { version: "reference.source-declaration.v1", digest: "sha256:fixture" },
+            client: { client_id: "app", client_display: { name: "Receipt organizer" } },
+            subject: { id: "owner" },
+            resolved_streams: [],
+          },
+          approval_review_revision: "review-revision",
+          request_uri: "urn:pdpp:pending-consent:manifest-outage",
+        });
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${pathname}`);
+    }
+  });
+
+  const { default: ApprovalPage } = await import("../grants/approvals/[approvalId]/page.tsx");
+  const shell = await ApprovalPage({
+    params: Promise.resolve({ approvalId }),
+    searchParams: Promise.resolve({ confirm: "1" }),
+  });
+  const html = renderToStaticMarkup(shell.props.children);
+  assert.match(html, /name="approval_review_revision" value="review-revision"/);
+  assert.match(html, /Allow Receipt organizer/);
+  assert.match(html, /will be able to read Heb/);
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 
 test("the console orders readable manifests by connector ID", async (t) => {

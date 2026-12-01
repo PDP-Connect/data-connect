@@ -11,6 +11,7 @@ import { loadAppsForConnect } from "./load-connect-status.ts";
 
 export interface ConnectModel {
   apps: AppAccess[];
+  approvedGrantIds?: string[];
   moreApprovals?: number;
   heldKinds: string[];
   heldSources: ConnectSource[];

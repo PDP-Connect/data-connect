@@ -55,12 +55,23 @@ const LEGACY_BLOB_DDL = `
   )
 `;
 
+let previousPgOptions: string | undefined;
+test.beforeEach(() => {
+  previousPgOptions = process.env.PGOPTIONS;
+});
+test.afterEach(() => {
+  if (previousPgOptions === undefined) {
+    delete process.env.PGOPTIONS;
+  } else {
+    process.env.PGOPTIONS = previousPgOptions;
+  }
+});
+
 function withSearchPath(url: string, schema: string): string {
-  const parsed = new URL(url);
-  // Resolve unqualified names in the scratch schema first; keep `public` so
-  // the pgvector `vector` type (installed in `public`) stays visible.
-  parsed.searchParams.set("options", `-csearch_path=${schema},public`);
-  return parsed.toString();
+  // pg applies PGOPTIONS to every new pooled connection, including the bulk
+  // and lock pools. Keep public visible for the pgvector type.
+  process.env.PGOPTIONS = `-c search_path=${schema},public`;
+  return url;
 }
 
 // Mirrors the legacy JS scoring path this change replaced, so parity is

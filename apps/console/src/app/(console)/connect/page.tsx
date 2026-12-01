@@ -9,7 +9,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
   const { demo, app } = await searchParams;
   const model = await loadConnect(demo, app);
   return (
-    <RecordroomShellWithPalette>
+    <RecordroomShellWithPalette showLiveStatus={false}>
       <RefreshConnect
         appId={app}
         initial={model}
