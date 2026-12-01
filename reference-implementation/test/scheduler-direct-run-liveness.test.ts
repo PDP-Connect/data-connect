@@ -232,6 +232,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
 
   assert.equal(registration.connectorId, CONNECTOR_ID);
   assert.equal(registration.connectorInstanceId, CONNECTOR_INSTANCE_ID);
+  assert.equal(registration.ownerSubjectId, "owner_scheduler_liveness");
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
   assert.match(registration.runId, /^run_/);
 

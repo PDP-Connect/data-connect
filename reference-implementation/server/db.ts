@@ -1151,12 +1151,12 @@ CREATE TABLE IF NOT EXISTS people (
   is_admin           INTEGER NOT NULL DEFAULT 0,
   created_at         INTEGER NOT NULL,
   last_signed_in_at  INTEGER,
-  removed_at         INTEGER
+  removed_at         INTEGER,
+  paused_at          INTEGER,
+  purged_at          INTEGER
 );
 
--- removed_at is set when a person is removed (the screen for that is a later
--- slice); a person with removed_at set cannot sign in and their sessions stop
--- working at once.
+-- A pause has no deletion date. Removal starts the seven-day retention window.
 
 -- What this install is, decided once. adopted_subject_id is the subject of the
 -- install owner (person #1); startup refuses to run under a different one.
@@ -6791,6 +6791,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // retained records or changing any evidence authority.
   addColumnIfMissing(raw, "connector_summary_evidence_repair_chunk", "page_size", "INTEGER");
   ensureRetainedSizeRejectionColumns(raw);
+  addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
+  addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the

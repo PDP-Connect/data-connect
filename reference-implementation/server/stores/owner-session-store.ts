@@ -38,7 +38,7 @@ interface VerifierFenceRow {
 
 /** Session admission requires its person to exist and not be removed. Same SQL on both backends. */
 const ACTIVE_PERSON =
-  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL)";
+  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL AND p.paused_at IS NULL)";
 
 function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   return {
@@ -97,14 +97,15 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
     async createSession(record, expectedCredentialRevision): Promise<boolean> {
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
-          // A session is only ever minted for a person who exists and is not removed.
-          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL", [record.sub]);
+          // Match the password-change lock order, then hold the person's row
+          // until the session write commits. Pause or removal can then revoke it.
+          if (expectedCredentialRevision !== undefined) await lockOwnerPasswordVerifierRevision(client);
+          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR NO KEY UPDATE", [record.sub]);
           if (person.rows.length === 0) return false;
           if (expectedCredentialRevision !== undefined) {
-            await lockOwnerPasswordVerifierRevision(client);
             const row = (
               await client.query<VerifierFenceRow>(
-                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND removed_at IS NULL FOR UPDATE",
+                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL FOR UPDATE",
                 [record.sub]
               )
             ).rows[0];
@@ -124,10 +125,10 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       }
       return getDb()
         .transaction(() => {
-          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL").get(record.sub)) return false;
+          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL").get(record.sub)) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
-              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL")
+              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL")
               .get<VerifierFenceRow>(record.sub);
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
           }
