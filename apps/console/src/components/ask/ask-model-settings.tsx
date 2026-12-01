@@ -283,25 +283,20 @@ function StatusBlock({
 				</div>
 			);
 		case "checking-storage":
-			return (
-				<div className="space-y-2">
-					<p role="status">Checking storage…</p>
-					<button className={buttonClass} onClick={() => provider.cancel()} type="button">
-						Cancel
-					</button>
-				</div>
-			);
 		case "downloading":
 		case "verifying":
 		case "loading": {
+			const checkingStorage = status.kind === "checking-storage";
 			const saved = status.kind === "verifying" && status.saved;
 			const checkedDownload = status.kind === "verifying" && !saved;
-			const pct =
-				status.kind === "loading"
+			const pct = checkingStorage
+				? 0
+				: status.kind === "loading"
 					? Math.round(status.progress * 100)
 					: percent(status.loaded, status.total);
-			const label =
-				status.kind === "downloading"
+			const label = checkingStorage
+				? "Checking storage…"
+				: status.kind === "downloading"
 					? "Downloading"
 					: status.kind === "verifying"
 						? saved
@@ -310,16 +305,15 @@ function StatusBlock({
 						: "Loading into memory";
 			return (
 				<div className="space-y-2">
-					<p>
-						{checkedDownload ? label : `${label}: ${pct}%`}
+					<p role={checkingStorage ? "status" : undefined}>
+						{checkingStorage || checkedDownload ? label : `${label}: ${pct}%`}
 						{status.kind === "downloading"
 							? ` (${gb(status.loaded)} of ${gb(size)})`
 							: ""}
 					</p>
-					<ProgressBar
-						label={label}
-						percent={checkedDownload ? 100 : pct}
-					/>
+					{checkingStorage ? null : (
+						<ProgressBar label={label} percent={checkedDownload ? 100 : pct} />
+					)}
 					<button
 						className={buttonClass}
 						onClick={() => provider.cancel()}
