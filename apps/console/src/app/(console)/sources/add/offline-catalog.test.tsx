@@ -7,6 +7,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseConnectorInstallCatalogResponse } from "../../lib/connector-install-contract.ts";
 import { isRegistryUnreachableCatalogError } from "../../lib/connector-install-transient.ts";
+import { amazon } from "./add-flow-fixtures.ts";
 import { buildAddSourceList, notFreshCopy } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
@@ -66,19 +67,13 @@ test("a list that is the kept copy shows the line above the services, in local t
 
 test("services already installed still list when the catalog leg failed", () => {
   const model = buildAddSourceList({
-    catalog: [
-      {
-        connectorKey: "github",
-        displayName: "GitHub",
-        icon: null,
-      } as never,
-    ],
+    catalog: [amazon],
     existingAccountsUnavailable: false, catalogTransientlyUnavailable: true,
-    existingConnectionIds: { github: ["conn_1"] },
+    existingConnectionIds: { amazon: ["conn_1"] },
     lifecycleFor: () => null,
   });
   assert.deepEqual(
     model.rows.map((row) => [row.displayName, row.added]),
-    [["GitHub", true]]
+    [["Amazon", true]]
   );
 });

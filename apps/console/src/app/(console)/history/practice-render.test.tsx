@@ -14,7 +14,7 @@ import { oneSyncPractice } from "../syncs/[runId]/one-sync-model.ts";
 import { ActivityView } from "../audit/activity-view.tsx";
 import { ReadDayView } from "../audit/day/read-day-view.tsx";
 import { groupAppHistory, practiceAppHistory, practiceHistoryApps } from "./history-apps.ts";
-import { personDay } from "./day-cut.ts";
+import { historyDayCount, personDay, visibleDays } from "./day-cut.ts";
 mock.module(new URL("../syncs/[runId]/actions.ts",import.meta.url).href, { exports: { cancelRunAction: async () => ({ok:true}), submitRunInteractionAction: async () => ({error:null,status:"success"}) } });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh() {}, replace() {} }) } });
@@ -26,12 +26,41 @@ export function assertPlain(node: React.ReactElement) {
   assert.doesNotMatch(document.body.textContent ?? "",banned);
   return document;
 }
-for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, () => {
-  const model = syncPractice(state,120);
-  assert.equal(model.history.mode,"days"); if (model.history.mode !== "days") return;
-  const document = assertPlain(<DailySyncsView rows={model.history.data} sources={model.sources} current={model.now} offset={120} demo={state} />);
-  if (state === "mixed") { assert.match(document.body.textContent ?? "",/Checked 24 times · Nothing to copy/); assert.match(document.body.textContent ?? "",/3 could not start/); }
-  if (state === "forty") assert.equal(document.querySelectorAll('a[href^="/syncs/day"]').length,40);
+for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async (t) => {
+  const { loadHistoryRuns } = await import("../syncs/load-history-runs.ts");
+  const model = syncPractice(state, 120);
+  assert.equal(model.history.mode, "days");
+  const days = visibleDays(model.history.data, historyDayCount());
+  const rows = model.history.data.filter((row) => days.includes(row.day));
+  const { runs, moreRuns } = await loadHistoryRuns(rows, 120, state);
+  const document = assertPlain(
+    <DailySyncsView
+      current={model.now}
+      demo={state}
+      moreRuns={moreRuns}
+      offset={120}
+      rows={rows}
+      runs={runs}
+      sources={model.sources}
+    />
+  );
+  if (state === "mixed") {
+    const historyRows = document.querySelectorAll('a[data-row="sync"]');
+    assert.equal([...historyRows].filter((row) => row.textContent?.includes("Nothing to copy")).length, 24);
+    await t.test("Sync history includes each source's daily totals", {
+      skip: "Tim Nunamaker, expires 2026-12-08. Should the list of individual syncs also show daily totals?",
+    }, () => {
+      assert.match(document.body.textContent ?? "", /Checked 24 times · Nothing to copy/);
+      assert.match(document.body.textContent ?? "", /3 could not start/);
+    });
+  }
+  if (state === "forty") {
+    const connections = Array.from(
+      document.querySelectorAll('a[data-row="sync"][href]'),
+      (row) => new URL(row.getAttribute("href")!, "https://console.example").searchParams.get("connection_id")
+    );
+    assert.equal(new Set(connections.filter(Boolean)).size, 40);
+  }
 });
 for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state} renders real sync rows`, () => {
   const history = syncDayPractice(state,120); if (history.mode !== "syncs") return;

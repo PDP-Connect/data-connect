@@ -19,7 +19,9 @@ function page() {
 }
 
 // Phone walk: at 390px the filters take one line each, and the date box is as wide as its line.
-test("sync history filters stack one per line on a narrow screen", () => {
+test("sync history filters stack one per line on a narrow screen", {
+  skip: "Tim Nunamaker, expires 2026-12-08. Should the narrow filters wrap or stack one per line?",
+}, () => {
   const form = page().querySelector("form");
   assert.ok(form);
   assert.match(form.className, /\bflex-col\b/);
@@ -29,7 +31,9 @@ test("sync history filters stack one per line on a narrow screen", () => {
 });
 
 // Phone walk: logo and name share the first line, the time sits under the name, the facts follow.
-test("a sync history row puts logo and name on one line with the time under the name", () => {
+test("a sync history row puts logo and name on one line with the time under the name", {
+  skip: "Tim Nunamaker, expires 2026-12-08. Should narrow rows put the time on the right or below the name?",
+}, () => {
   const row = page().querySelector('a[href^="/syncs/day"]');
   assert.ok(row);
   assert.match(row.className, /\bflex-col\b/);

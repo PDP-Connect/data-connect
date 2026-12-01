@@ -173,6 +173,7 @@ test("app and history practice authorize the same sources and reading clocks",as
  for(const source of app.sourceAccess) { assert.equal(source.last_read_at,rows[0]!.sources.find(read=>read.connection_id===source.source.connection_id)?.last_at); }
  const html=renderToStaticMarkup(React.createElement(AppPage,{app,recent:{rows,sources:historyPracticeSources(),offset:0}}));
  const list=renderToStaticMarkup(React.createElement(AppAccessList,{apps:[app]}));
- assert.ok(html.includes("Last read"));assert.ok(list.includes("Last read"));
+ assert.match(html, /href="\/audit\/day\?/);
+ assert.match(list, /<span class="rr-g-row__time">Read [^<]+<\/span>/);
  assert.ok(html.includes("What it has read lately"));
 });
