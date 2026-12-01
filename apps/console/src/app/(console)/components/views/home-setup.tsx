@@ -11,6 +11,7 @@ import { SourceStatusText } from "../source-status-text.tsx";
 import { StateMark } from "../state-mark.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import type { HomeData, HomeSourceRow } from "./standing-view-model.ts";
+import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data }: { data: HomeData }) {
   const noSources = data.firstRun || data.noSources;
@@ -36,8 +37,7 @@ export function HomeSetup({ data }: { data: HomeData }) {
             content: noSources ? (
               <>
                 <p className="rr-g-second">
-                  DataConnect keeps a copy of your own data on a computer you choose and shows how current it is. Later
-                  you choose which apps and assistants may read it.
+                  {ADD_SOURCE_INTRO} Later you choose which apps and assistants may read it.
                 </p>
                 <div className="rr-g-buttons">
                   {data.offeredSources.map((source) => (
@@ -56,16 +56,22 @@ export function HomeSetup({ data }: { data: HomeData }) {
                     href={data.sourcesHref}
                     second={needingSources > 0 ? <StateMark tone="attention">{needingSources} need you</StateMark> : undefined}
                   />
-                ) : sources.map((source) => (
-                  <Row
-                    key={source.id}
-                    name={source.name}
-                    href={source.href}
-                    mark={<ConnectorMark connectorId={source.source.connector_id} name={source.name} />}
-                    second={<SourceStatusText status={source.status} />}
-                    time={sourceRecordCountLabel(source.source)}
-                  />
-                ))}
+                ) : sources.map((source) => {
+                  const action = source.status.needsYou ? source.status.action?.label : undefined;
+                  return (
+                    <Row
+                      key={source.id}
+                      name={source.name}
+                      href={source.href}
+                      mark={<ConnectorMark connectorId={source.source.connector_id} name={source.name} />}
+                      second={<>
+                        <SourceStatusText status={source.status} />
+                        {action ? ` · ${action}` : null}
+                      </>}
+                      time={action ? undefined : sourceRecordCountLabel(source.source)}
+                    />
+                  );
+                })}
                 <Row name="Add another" href={data.addSourceHref} add />
               </>
             ),

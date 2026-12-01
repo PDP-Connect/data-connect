@@ -126,7 +126,7 @@ const GO_TO_RECORD_SCOPED_RE =
 const GO_TO_RECORD_UNSCOPED_RE =
   /function QueryInput[\s\S]*onSearchRecordId\(jumpId\);[\s\S]*const searchRecordId = useCallback[\s\S]*setDraft\(recordId\);[\s\S]*navigate\(\{ query: recordId, peek: undefined \}\)/;
 const GO_TO_RECORD_FEEDBACK_RE =
-  /recordIdJumpFeedback[\s\S]*No exact record ID matched in this view[\s\S]*No exact ID match in this page/;
+  /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
   /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =

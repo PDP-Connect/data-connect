@@ -19,6 +19,7 @@ import type {
 import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
 import { isScheduled } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
+import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 
 
 export const HOME_GRANT_LIMIT = 12;
@@ -349,13 +350,13 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // and link to the full list instead of a count that may be short.
   const tokenReadIncomplete = input.ownerClientsFailed || input.ownerClientsHaveMore;
   const appError = input.grantsFailed || input.tracesFailed || input.ownerClientsFailed;
+  // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
     apps.length === 0 &&
     activeTokenCount === 0 &&
     !input.grantsFailed &&
     !input.grantsHaveMore &&
     !input.tracesFailed &&
-    !input.tracesHaveMore &&
     !tokenReadIncomplete;
   const sourceReadComplete = !sourceReadFailed && !input.sourcePage.hasMore;
   const needsReadFailed = input.approvalsFailed;
@@ -370,27 +371,23 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !appError &&
     !input.grantsHaveMore &&
     !input.tracesHaveMore;
-  // No data sources, but something else exists (an app, a token): the title
-  // says so and carries the one filled button, unless something needs the person.
+  // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
-  const title = firstRun
-    ? "Start with one data source"
-    : !sourceReadComplete || needsReadIncomplete
-      ? "Data sources"
-      : needs.length === 1
-        ? "1 thing needs you"
-        : needs.length > 1
-          ? `${needs.length} things need you`
-          : syncingSources.length === 1
-            ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
-            : syncingSources.length > 1
-              ? `Syncing ${syncingSources.length} data sources`
-              : noSources
-                ? "No data sources yet."
-                : activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))
-                  ? "Everything is up to date"
-                  : "Nothing needs you";
+  let title = "Nothing needs you";
+  if (firstRun || noSources) {
+    title = ADD_SOURCE_INTRO;
+  } else if (!sourceReadComplete || needsReadIncomplete) {
+    title = "Data sources";
+  } else if (needs.length > 0) {
+    title = needs.length === 1 ? "1 thing needs you" : `${needs.length} things need you`;
+  } else if (syncingSources.length > 0) {
+    title = syncingSources.length === 1
+      ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
+      : `Syncing ${syncingSources.length} data sources`;
+  } else if (activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))) {
+    title = "Everything is up to date";
+  }
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
@@ -401,13 +398,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
   const recordTotal = sourceReadComplete && sourceCounts.every((count) => count !== null) ? sourceCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0) : null;
-  const subtitle =
-    [
-      dataSourceTotal === null ? null : counted(dataSourceTotal, "data source", "data sources"),
-      recordTotal === null ? null : counted(recordTotal, "record", "records"),
-    ]
-      .filter(Boolean)
-      .join(" · ") || null;
+  const subtitle = dataSourceTotal
+    ? [
+        counted(dataSourceTotal, "data source", "data sources"),
+        recordTotal === null ? null : counted(recordTotal, "record", "records"),
+      ].filter(Boolean).join(" · ")
+    : null;
   // A stale total with no error is the ordinary state after a sync: nothing
   // failed, and Home counts the source list itself. Only a failed rebuild, or a
   // stale total that carries an error, means the totals could not be checked.

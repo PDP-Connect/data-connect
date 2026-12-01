@@ -19,9 +19,9 @@ use crate::commands::{
     login_reference_server_with_password_and_host, DESKTOP_OWNER_SESSION_LABEL,
 };
 use crate::owner_credential::{
-    configured_owner_password, credential_encryption_key_path, database_encryption_key_path,
-    load_or_create_credential_encryption_key, load_or_create_database_encryption_key,
-    load_or_create_owner_credential, owner_credential_path, DatabaseKeyError,
+    configured_owner_password, credential_encryption_key_path,
+    load_or_create_credential_encryption_key, load_or_create_owner_credential,
+    load_startup_secrets, owner_credential_path, DatabaseKeyError,
 };
 use crate::remote_access::{
     load_remote_access_config, off_remote_access_config, save_remote_access_config,
@@ -872,19 +872,17 @@ pub(crate) fn startup_show_logs(app: AppHandle) -> Result<(), String> {
     open_log_file(&app)
 }
 
-/// Shared reaction to a `bootstrap_and_open_console` failure for both of its
-/// callers above: a plain error just flips the tray to "Error" (unchanged
-/// behavior), but `NeedsRecovery` additionally opens the dedicated recovery
-/// window so the owner has an actionable next step instead of a silent tray
-/// label change.
+/// Show the appropriate recovery page or report the failure in the startup window.
 fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFailure) {
     match failure {
-        BootstrapFailure::NeedsRecovery => {
-            log::error!(
-                "{context} failed: database encryption key is missing while an encrypted vault exists"
-            );
-            set_status(app, UnifiedStatus::NeedsRecovery);
-            open_recovery_window(app);
+        BootstrapFailure::Recovery { page, message } => {
+            log::error!("{context} failed: {message}");
+            let status = match page {
+                RecoveryPage::Vault => UnifiedStatus::NeedsRecovery,
+                RecoveryPage::StartupSecrets => UnifiedStatus::Error,
+            };
+            set_status(app, status);
+            open_recovery_window(app, page);
             close_startup_window(app);
         }
         BootstrapFailure::Other { message: error, kind } => {
@@ -2767,6 +2765,14 @@ fn open_log_file(app: &AppHandle) -> Result<(), String> {
     open::that_detached(log_file).map_err(|error| format!("Failed to open log file: {error}"))
 }
 
+#[tauri::command]
+pub(crate) fn show_startup_recovery_log(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != RECOVERY_WINDOW_LABEL {
+        return Err("Open the DataConnect recovery window to show the log.".into());
+    }
+    open_log_file(window.app_handle())
+}
+
 /// Resolve the unified SQLite database path -- the same
 /// `<app-data-dir>/unified/pdpp.sqlite` path every one of `ri_environment`,
 /// `start_managed_stack`, and `load_bootstrap_secrets` needs, pulled into one
@@ -2920,8 +2926,8 @@ pub(crate) fn unified_database_path(app: &AppHandle) -> Result<PathBuf, String> 
 /// credential encryption keys and the remote-access config. Loaded together
 /// because every one of them is a synchronous OS keychain (D-Bus
 /// secret-service on Linux) or filesystem call -- see
-/// owner_credential.rs::load_or_create_owner_credential and its
-/// load_or_create_*_encryption_key siblings, all backed by SystemKeyring.
+/// owner_credential::load_startup_secrets, which reads the startup keychain
+/// item or loads the app-data fallback files.
 struct BootstrapSecrets {
     password: String,
     owner_password_source: OwnerPasswordSource,
@@ -2942,18 +2948,30 @@ pub(crate) enum OwnerPasswordSource {
 /// or on disk I/O, none of which should run inline on a Tokio worker thread
 /// borrowed from the shared async runtime.
 ///
-/// Returns `DatabaseKeyError` (not a plain `String`) specifically so the one
-/// caller below can distinguish "the database key is missing while an
-/// encrypted vault exists" -- which should open the recovery window -- from
-/// every other bootstrap failure, which should not.
+/// Preserve the failure type so bootstrap can offer the appropriate recovery.
 fn load_bootstrap_secrets(
     app: &AppHandle,
     attach_mode: bool,
 ) -> Result<BootstrapSecrets, DatabaseKeyError> {
-    let credential_path =
-        owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
-    let stored_credential =
-        load_or_create_owner_credential(&credential_path).map_err(DatabaseKeyError::Other)?;
+    let remote_access = if attach_mode {
+        off_remote_access_config()
+    } else {
+        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
+    };
+    let credential_path = owner_credential_path(app).map_err(DatabaseKeyError::Other)?;
+    let (stored_credential, credential_encryption_key, database_encryption_key) = if attach_mode {
+        let owner = load_or_create_owner_credential(&credential_path)
+            .map_err(DatabaseKeyError::StartupSecrets)?;
+        (owner, None, None)
+    } else {
+        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
+        let secrets = load_startup_secrets(&credential_path, &database_path)?;
+        (
+            secrets.owner,
+            Some(secrets.credential_key),
+            Some(secrets.database_key),
+        )
+    };
     let configured_password = configured_owner_password();
     let owner_password_source = if configured_password.is_some() {
         OwnerPasswordSource::Configured
@@ -2961,35 +2979,6 @@ fn load_bootstrap_secrets(
         OwnerPasswordSource::DesktopGenerated
     };
     let password = configured_password.unwrap_or(stored_credential);
-    let remote_access = if attach_mode {
-        off_remote_access_config()
-    } else {
-        load_remote_access_config(app).map_err(DatabaseKeyError::Other)?
-    };
-
-    let (credential_encryption_key, database_encryption_key) = if attach_mode {
-        (None, None)
-    } else {
-        let credential_encryption_key_path =
-            credential_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key_path =
-            database_encryption_key_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_path = unified_database_path(app).map_err(DatabaseKeyError::Other)?;
-        let database_encryption_key = load_or_create_database_encryption_key(
-            &database_encryption_key_path,
-            &database_path,
-        )?;
-        (
-            Some(
-                load_or_create_credential_encryption_key(
-                    &credential_encryption_key_path,
-                    &database_path,
-                )
-                .map_err(DatabaseKeyError::Other)?,
-            ),
-            Some(database_encryption_key),
-        )
-    };
 
     Ok(BootstrapSecrets {
         password,
@@ -3000,13 +2989,11 @@ fn load_bootstrap_secrets(
     })
 }
 
-/// Bootstrap failure shapes `bootstrap_and_open_console` needs to react to
-/// differently: `NeedsRecovery` opens the dedicated recovery window instead
-/// of just flipping the tray to an inert "Error" state, because this one
-/// failure has a real owner-actionable next step (import a recovery code)
-/// that no other bootstrap failure has.
 enum BootstrapFailure {
-    NeedsRecovery,
+    Recovery {
+        page: RecoveryPage,
+        message: String,
+    },
     Other {
         message: String,
         kind: StartupFailureKind,
@@ -3016,7 +3003,14 @@ enum BootstrapFailure {
 impl From<DatabaseKeyError> for BootstrapFailure {
     fn from(error: DatabaseKeyError) -> Self {
         match error {
-            DatabaseKeyError::Missing(_) => Self::NeedsRecovery,
+            DatabaseKeyError::Missing(message) => Self::Recovery {
+                page: RecoveryPage::Vault,
+                message,
+            },
+            DatabaseKeyError::StartupSecrets(message) => Self::Recovery {
+                page: RecoveryPage::StartupSecrets,
+                message,
+            },
             DatabaseKeyError::Other(message) => Self::Other {
                 message,
                 kind: StartupFailureKind::Server,
@@ -3580,13 +3574,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
     let secrets = tokio::task::spawn_blocking(move || load_bootstrap_secrets(&secrets_app, attach))
         .await
         .map_err(|error| format!("Bootstrap secrets task failed: {error}"))?;
-    // Only the database key was missing (that's the precondition for this
-    // command being reachable at all -- the recovery window only opens on
-    // DatabaseKeyError::Missing). Owner password, remote-access config, and
-    // the credential encryption key must already have loaded successfully;
-    // load_bootstrap_secrets fails all-or-nothing per encryption key, so a
-    // fresh Missing here (keychain still down) or an unrelated Other error
-    // both need to surface rather than be silently retried.
+    // The vault recovery form offers code import when only the database key
+    // is missing. If the key is still missing, load the other secrets
+    // independently. Surface keychain read failures before attempting recovery.
     let (password, remote_access, credential_encryption_key) = match secrets {
         Ok(secrets) => (
             secrets.password,
@@ -3673,7 +3663,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
                 credential_encryption_key,
             )
         }
-        Err(DatabaseKeyError::Other(message)) => return Err(message),
+        Err(DatabaseKeyError::StartupSecrets(message) | DatabaseKeyError::Other(message)) => {
+            return Err(message);
+        }
     };
 
     let app_for_attempt = app.clone();
@@ -3794,8 +3786,9 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
     )
     .await
     .map_err(|failure| match failure {
-        BootstrapFailure::NeedsRecovery => "Database recovery is required".to_string(),
-        BootstrapFailure::Other { message, .. } => message,
+        BootstrapFailure::Recovery { message, .. } | BootstrapFailure::Other { message, .. } => {
+            message
+        }
     })
 }
 
@@ -3904,21 +3897,13 @@ async fn restart_managed_stack_with_stack_guard(
     // the start-minimized preference (that preference only governs the
     // very first launch of the app).
     //
-    // A NeedsRecovery failure here is surfaced the same way every other
-    // bootstrap failure from this call site always has been (as a returned
-    // error string for the watcher to log) rather than opening the recovery
-    // window directly -- restarting after a remote-access config change is
-    // not the moment to also introduce new recovery-window UI; the tray
-    // status still reaches NeedsRecovery on the NEXT natural bootstrap
-    // attempt (app relaunch or "Open console"), which does open it.
+    // Return startup failures for the watcher to log. The next launch or
+    // "Open console" request can show the recovery window.
     bootstrap_and_open_console_with_stack_guard(app, true, preserved_path, owner_session_reset)
         .await
         .map_err(|failure| match failure {
-            BootstrapFailure::NeedsRecovery => {
-                "Database encryption key is missing while an encrypted SQLite vault exists"
-                    .to_string()
-            }
-            BootstrapFailure::Other { message, .. } => message,
+            BootstrapFailure::Recovery { message, .. }
+            | BootstrapFailure::Other { message, .. } => message,
         })
 }
 
@@ -4394,7 +4379,12 @@ fn tick_autostart_watcher(app: &AppHandle) -> Result<(), String> {
     )
 }
 
-/// Open the standalone recovery-code entry window, or focus it if it's
+enum RecoveryPage {
+    Vault,
+    StartupSecrets,
+}
+
+/// Open the standalone recovery window, or focus it if it's
 /// already open (a repeat bootstrap failure, e.g. after a rejected code,
 /// must not stack duplicate windows).
 ///
@@ -4419,8 +4409,25 @@ fn tick_autostart_watcher(app: &AppHandle) -> Result<(), String> {
 /// a bundled *resource* (`tauri.conf.json`'s `bundle.resources`), because
 /// `WebviewUrl::App` paths are frontend-asset-root-relative, not
 /// resource-root-relative.
-fn open_recovery_window(app: &AppHandle) {
+fn open_recovery_window(app: &AppHandle, page: RecoveryPage) {
+    let (path, title) = match page {
+        RecoveryPage::Vault => ("recovery.html", "DataConnect — Restore vault access"),
+        RecoveryPage::StartupSecrets => (
+            "recovery.html?startup-secrets",
+            "DataConnect — Could not start",
+        ),
+    };
     if let Some(window) = app.get_webview_window(RECOVERY_WINDOW_LABEL) {
+        if let Ok(mut url) = window.url() {
+            let query = path.split_once('?').map(|(_, query)| query);
+            if url.path() == "/recovery.html" && url.query() != query {
+                url.set_query(query);
+                if let Err(error) = window.navigate(url) {
+                    log::error!("Failed to update the DataConnect recovery window: {error}");
+                }
+            }
+        }
+        let _ = window.set_title(title);
         let _ = window.show();
         let _ = window.set_focus();
         return;
@@ -4428,9 +4435,9 @@ fn open_recovery_window(app: &AppHandle) {
     let result = WebviewWindowBuilder::new(
         app,
         RECOVERY_WINDOW_LABEL,
-        WebviewUrl::App("recovery.html".into()),
+        WebviewUrl::App(path.into()),
     )
-    .title("DataConnect — Restore vault access")
+    .title(title)
     .inner_size(560.0, 420.0)
     .min_inner_size(480.0, 360.0)
     .center()
@@ -5547,6 +5554,20 @@ mod tests {
         let copy = startup_window_copy(UnifiedStatus::Error, Some(StartupFailureKind::Window));
         assert!(copy.failed);
         assert!(copy.message.contains("window"));
+    }
+
+    #[test]
+    fn startup_keychain_failure_routes_to_the_recovery_window() {
+        let failure = BootstrapFailure::from(DatabaseKeyError::StartupSecrets(
+            "keychain read denied".into(),
+        ));
+        assert!(matches!(
+            failure,
+            BootstrapFailure::Recovery {
+                page: RecoveryPage::StartupSecrets,
+                ..
+            }
+        ));
     }
 
     #[test]

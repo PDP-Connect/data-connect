@@ -46,7 +46,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       <RecordroomShellWithPalette>
         <NotificationsFrame>
           <p>
-            This could not be loaded. <Link className="text-primary underline" href="/notifications">Try again</Link>.
+            Couldn’t load notification settings. <Link className="text-primary underline" href="/notifications">Try again</Link>.
           </p>
           <SupportCopy details={loadError} />
         </NotificationsFrame>
@@ -65,7 +65,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
 function NotificationsFrame({ children }: { children: ReactNode }) {
   return (
-    <ListPage intro="A message on this device when a sync needs you." title="Notifications" >
+    <ListPage intro="A message on this device when a data source needs you." title="Notifications" >
       {children}
     </ListPage>
   );

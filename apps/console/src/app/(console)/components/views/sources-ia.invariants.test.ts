@@ -163,7 +163,7 @@ test("the Add page builds one list of connectable services from the catalog", as
   assert.match(read, LIST_CONNECTOR_MANIFESTS_RE);
   assert.match(read, LIST_OWNER_CONNECTOR_TEMPLATES_RE);
   assert.match(read, BUILD_CONNECTOR_CATALOG_RE);
-  assert.match(page, /readAddSourceCatalog\(\)/);
+  assert.match(page, /readAddSourceCatalog\(\{ checkKeyStorage: true \}\)/);
   assert.match(page, /buildAddSourceList\(/);
   assert.match(page, /<AddSourceList /);
   assert.match(page, /<AddSourceTask>/);

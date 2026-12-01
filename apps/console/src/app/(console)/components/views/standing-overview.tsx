@@ -48,10 +48,10 @@ function PageWarning({ href }: { href: string }) {
   );
 }
 
-function ReadFailure({ href }: { href: string }) {
+function ReadFailure({ href, message }: { href: string; message: string }) {
   return (
     <Text as="p" className={SECOND_LINE}>
-      This could not be loaded.{" "}
+      {message}{" "}
       <Link
         className="text-primary underline-offset-4 hover:underline"
         href={href}
@@ -153,7 +153,7 @@ function NeedsBlock({ data }: { data: HomeData }) {
         ) : null}
         {data.needsError ? (
           <div className={data.needs.length > 0 ? "border-border/70 border-t px-3 py-3" : "px-3 py-3"}>
-            <ReadFailure href={data.reloadHref} />
+            <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." />
           </div>
         ) : null}
         {data.needsMore ? (
@@ -181,7 +181,7 @@ function DataSourcesBlock({ data }: { data: HomeData }) {
   return (
     <RowGroup label="Data sources" action={<Link href={data.addSourceHref}>Add a data source</Link>}>
 
-      {data.dataSourceError ? <ReadFailure href={data.reloadHref} /> : null}
+      {data.dataSourceError ? <ReadFailure href={data.reloadHref} message="Couldn’t load data sources." /> : null}
       {!data.dataSourceError && data.dataSources.length > 0 ? (
         <div>
           {data.dataSources.map((source) => (
@@ -229,7 +229,7 @@ function AppsBlock({ data }: { data: HomeData }) {
     <RowGroup label="Apps that can read your data" action={
       <>
         {data.allAppsLink ? <Link href={data.allAppsHref}>All apps</Link> : null}{" "}
-        {data.allTokensLink ? <Link href={data.tokensHref}>All access tokens</Link> : null}{" "}
+        {data.allTokensLink ? <Link href={data.tokensHref}>Manage full access</Link> : null}{" "}
         <Link href={data.appsHref}>Connect an app</Link>
       </>
     }>
@@ -248,39 +248,57 @@ function AppsBlock({ data }: { data: HomeData }) {
           href={data.tokensHref}
         >
           {data.activeTokenCount.toLocaleString("en-US")}{" "}
-          {data.activeTokenCount === 1 ? "sign-in key can" : "sign-in keys can"} read everything
+          {data.activeTokenCount === 1 ? "sign-in has" : "sign-ins have"} full access
         </Link>
       ) : null}
       {data.appsEmpty ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
-          No app can read your data yet. ChatGPT, Claude and other assistants read only what you allow.
+          No app can read your data yet.
         </Text>
       ) : null}
-      {data.appError ? <ReadFailure href={data.reloadHref} /> : null}
+      {data.appError ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}
     </RowGroup>
   );
 }
 
 export function StandingOverview({ data, notice, records = [], recordsFailed = false, now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; now?: number; timezoneOffset?: number }) {
-
+  // Today leads with the next setup action and what it does. Once setup is complete,
+  // show what needs attention, recent records, data sources, then app access.
+  const addSourceFirst = data.firstRun || data.noSources;
+  const connectAppFirst = data.appsEmpty && data.shownSourceCount > 0 && !data.needsVisible;
+  let nextStep: { href: string; label: string } | undefined;
+  if (addSourceFirst) {
+    nextStep = { href: data.addSourceHref, label: "Add a data source" };
+  } else if (connectAppFirst) {
+    nextStep = { href: data.appsHref, label: "Connect an app" };
+  }
 
   return (
     <ListPage
-      action={data.noSources ? <Link className={buttonClass({ tone: "filled" })} href={data.addSourceHref}>Add a data source</Link> : undefined}
+      action={nextStep ? (
+        <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
+      ) : undefined}
       summary={[data.title, data.subtitle].filter(Boolean).join(" · ")}
       title="Today"
     >
       {notice ? <p className="rr-g-second">{notice}</p> : null}
       {data.warning ? <PageWarning href={data.deploymentHref} /> : null}
-      {data.summaryError ? <ReadFailure href={data.reloadHref} /> : null}
-      <div className="rr-g-split">
+      {data.summaryError ? <ReadFailure href={data.reloadHref} message="Couldn’t load the Home summary." /> : null}
+      {addSourceFirst && data.appsEmpty ? (
+        <RowGroup>
+          <Row href={data.appsHref} name="Connect an app" second="Choose which apps and assistants may read your data." />
+        </RowGroup>
+      ) : null}
+      <div className={addSourceFirst ? undefined : "rr-g-split"}>
         <div className="min-w-0">
           <NeedsBlock data={data} />
-          <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
-          <DataSourcesBlock data={data} />
+          {!addSourceFirst || recordsFailed || records.length > 0 ? (
+            <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
+          ) : null}
+          {addSourceFirst ? null : <DataSourcesBlock data={data} />}
         </div>
         <div className="min-w-0">
-          <AppsBlock data={data} />
+          {connectAppFirst || (addSourceFirst && data.appsEmpty) ? null : <AppsBlock data={data} />}
         </div>
       </div>
     </ListPage>

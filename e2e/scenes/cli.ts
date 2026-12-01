@@ -318,13 +318,14 @@ async function runShoot() {
     themes,
   })
   const findings = result.records.reduce((n, r) => n + r.checks.length, 0)
+  const failedScenes = new Set(result.failures.map(failure => failure.scene)).size
   emit(
     { failures: result.failures, findings, manifest: result.manifest, shots: result.records.length },
-    () => `${result.records.length} shots, ${findings} findings, ${result.failures.length} failed scenes\n${result.manifest}`
+    () => `${result.records.length} shots, ${findings} findings, ${failedScenes} failed scenes\n${result.manifest}`
   )
   if (result.failures.length) {
     const [first] = result.failures
-    fail(first.code === "environment" ? "environment" : "scene", `${result.failures.length} scene(s) failed; first: ${first.scene}: ${first.message}`, first.hint)
+    fail(first.code === "environment" ? "environment" : "scene", `${failedScenes} scene(s) failed; first: ${first.scene}: ${first.message}`, first.hint)
   }
 }
 
@@ -341,7 +342,8 @@ function check() {
   const byRule: Record<string, number> = {}
   for (const finding of findings) byRule[finding.rule] = (byRule[finding.rule] ?? 0) + 1
   emit({ byRule, failures: manifest.failures, findings }, () =>
-    [`${findings.length} findings`, ...Object.entries(byRule).map(([rule, n]) => `  ${rule}: ${n}`)].join("\n")
+    [`${findings.length} findings`, ...Object.entries(byRule).map(([rule, n]) => `  ${rule}: ${n}`),
+      ...manifest.failures.map(failure => `  FAILED ${failure.scene}: ${failure.message}`)].join("\n")
   )
   process.exit(findings.length || manifest.failures.length ? EXIT.findings : EXIT.ok)
 }
