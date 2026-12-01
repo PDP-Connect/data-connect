@@ -733,6 +733,7 @@ export interface RefConnectorSummary {
   freshness: Record<string, unknown>;
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
+  scheduled_failure_streak?: number | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
