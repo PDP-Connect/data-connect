@@ -754,6 +754,34 @@ test("a rate-limited failed run without automatic retry shows the unfilled retry
   assert.equal(result.needsYou, false);
 });
 
+test("a partial outage with an automatic retry scheduled keeps the outage cause in the words", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const outage = source({
+    connector_display_name: "Steam",
+    owner_state: healthyState,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }]),
+    schedule: Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never,
+  });
+  const result = sourceStatusWords(outage, { now: NOW });
+  assert.equal(result.words, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+  assert.equal(result.needsYou, false);
+});
+
+test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    owner_state: { ...healthyState, resolver: "system_degraded" as const },
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+    schedule: automaticSchedule,
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down.");
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
+});
+
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.
 test("a device that needs the owner but has no step to offer still counts as needing the owner", () => {
   const value = source({ source_kind: "local_device", local_device_progress: { device_name: "Den PC" } as RefConnectorSummary["local_device_progress"], owner_state: { resolver: "needs_owner" } as RefConnectorSummary["owner_state"], rendered_verdict: verdict("Some records stuck", [requiredAction({ surface: { kind: "local_device" } })]) });

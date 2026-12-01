@@ -4,7 +4,7 @@
 import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
-import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause, unknownSyncStop } from "./sync-cause.ts";
+import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
 import { isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatConnectorKeyForDisplay, formatRelative } from "@pdpp/display";
@@ -413,17 +413,27 @@ function joinNames(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+function notCopiedKinds(source: RefConnectorSummary): string[] {
+  return [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
+}
+
+/** The recognized cause the partial sync's gaps name, if any. */
+function partialCause(source: RefConnectorSummary, name: string): SyncCause | null {
+  const kinds = notCopiedKinds(source);
+  const gaps = (Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : [])
+    .filter(gap => typeof gap === "object" && gap !== null && "stream" in gap && kinds.includes(String((gap as { stream: unknown }).stream)));
+  const cause = gaps.length > 0 ? resolveSyncCause({ connector_error: gaps }, name) : null;
+  return cause?.known === true ? cause : null;
+}
+
 /** Some record kinds did not come at the last sync: which ones, why when known, and what happens next. */
 function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
-  const kinds = [...new Set((source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition)).map(entry => entry.stream))];
+  const kinds = notCopiedKinds(source);
   if (kinds.length === 0) {
     return null;
   }
   const labels = kinds.map(kind => sourceRecordLabelInSentence(kind, options.streams));
-  const gaps = (Array.isArray(source.last_run?.known_gaps) ? source.last_run?.known_gaps ?? [] : [])
-    .filter(gap => typeof gap === "object" && gap !== null && "stream" in gap && kinds.includes(String((gap as { stream: unknown }).stream)));
-  const cause = gaps.length > 0 ? resolveSyncCause({ connector_error: gaps }, name) : null;
-  const known = cause?.known === true ? cause : null;
+  const known = partialCause(source, name);
   const head = `Not copied: ${joinNames(labels)}.`;
   const words = known ? `${head} ${known.sentence}` : head;
   if (known?.needsPerson && known.action === "Sign in again") {
@@ -431,7 +441,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
     return { needsOwner: true, row: 16, words, tone: "attention", action: canStartSync(source) ? action("repair_sign_in", savedKey ? "Enter the key again" : "Sign in again", true) : null, sentence: { text: words, slot: null }, problem: true };
   }
   if (automaticRetry(source)) {
-    return retryingStatus(source, options, name);
+    return retryingStatus(source, options, name, false, known?.sentence);
   }
   return { row: 16, words, tone: "plain", action: retryAfterFailure(source, !known?.slowDown), sentence: { text: words, slot: null }, problem: true };
 }
@@ -529,7 +539,8 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     return olderItems;
   }
   if (automaticRetry(source)) {
-    return retryingStatus(source, options, name);
+    // The partial sync's recognized cause, when it has one, is the answer; a gap-less retry is the generic one.
+    return gap ?? retryingStatus(source, options, name);
   }
   if (resolver === "system_degraded" && source.rendered_verdict?.pill.label === "Needs refresh") {
     // Nothing stopped: the last copy is old.
@@ -543,6 +554,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       if (known) {
         return known;
       }
+    }
+    // A recognized partial cause (for example a slow-down) outranks the generic degraded words and their filled retry.
+    if (gap && partialCause(source, name)) {
+      return gap;
     }
     let base = unknownSyncStop(name);
     if (label === "Missing optional data") {
