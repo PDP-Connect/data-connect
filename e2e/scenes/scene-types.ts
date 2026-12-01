@@ -52,6 +52,8 @@ export type SceneStep =
     }
   /** Start adding a static-secret source and stop before the sign-in is saved. */
   | { readonly draft: ConnectorKey; readonly as: string; readonly displayName?: string; readonly fields?: Readonly<Record<string, string>> }
+  /** Start browser setup and abandon it before signing in. */
+  | { readonly abandonSetup: ConnectorKey; readonly as: string }
   /**
    * Make the connector's program unavailable (no install answers for it), as
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.

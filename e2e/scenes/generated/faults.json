@@ -164,6 +164,13 @@
     },
     {
       "pages": [
+        "/sources",
+        "/sources/{conn:retired}"
+      ],
+      "scene": "sources-retired-setup"
+    },
+    {
+      "pages": [
         "/sources"
       ],
       "scene": "sources-one"

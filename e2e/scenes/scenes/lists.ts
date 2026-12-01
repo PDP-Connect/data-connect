@@ -14,6 +14,20 @@ const FIFTEEN = ["amazon", "chase", "doordash", "github", "gmail", "groupme", "h
 
 export const listScenes = [
   defineScene({
+    id: "sources-retired-setup",
+    journey: "data-sources",
+    pages: [
+      { expect: "Steam", name: "list", path: "/sources" },
+      { expect: "Back to Data sources", name: "old-address", path: "/sources/{conn:retired}" },
+    ],
+    steps: [
+      steam("a", steamRun(2)),
+      { catalog: [{ available: "0.2.23", connector: "chase", installed: "0.2.23" }] },
+      { as: "retired", abandonSetup: "chase" },
+    ],
+    title: "Data sources: an abandoned Chase setup and its old address",
+  }),
+  defineScene({
     id: "sources-one",
     journey: "data-sources",
     pages: [{ expect: "Steam", path: "/sources" }],

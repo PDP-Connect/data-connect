@@ -71,6 +71,9 @@ export const coverage = {
     "cannot be added here": ["add-source-blocked"],
     "setup in progress": ["add-setup-in-progress"],
   } satisfies Record<string, Entry>,
+  DataSources: {
+    "retired setup and its old address": ["sources-retired-setup"],
+  } satisfies Record<string, Entry>,
   Settings: {
     "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
     "remote access on": { none: "Needs the background service (the remote-access embedding); a scene server has none, and a direct write would not be an honest state" },

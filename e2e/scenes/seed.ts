@@ -442,6 +442,21 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   for (const step of scene.steps) {
     if ("connect" in step) await connect(step)
     else if ("draft" in step) await draft(step)
+    else if ("abandonSetup" in step) {
+      await register(step.abandonSetup)
+      const shell = must(
+        await call(request, "POST", `${stack.asUrl}/_ref/connectors/${opKey(step.abandonSetup)}/browser-enrollment-shell`, {}),
+        `Starting ${step.abandonSetup} setup`,
+        "Use a connector that supports browser enrollment"
+      )
+      must(
+        await call(request, "POST", `${stack.asUrl}/_ref/connections/${shell.connection_id}/abandon-enrollment`, {}),
+        `Abandoning ${step.abandonSetup} setup`,
+        ""
+      )
+      connections[step.as] = shell.connection_id
+      keys[step.as] = step.abandonSetup
+    }
     else if ("register" in step) for (const key of step.register) await register(key)
     else if ("uninstall" in step) {
       const key = keys[step.uninstall]
