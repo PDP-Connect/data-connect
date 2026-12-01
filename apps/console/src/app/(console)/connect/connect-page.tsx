@@ -185,8 +185,9 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        <CopyField value={mcpEndpoint(origin)} label="Server address" />
-        {assistant.id === "claude-code" ? <CopyField value={claudeCodeCommand(origin)} label="Command" /> : null}
+        {assistant.id === "claude-code"
+          ? <CopyField value={claudeCodeCommand(origin)} label="Command" />
+          : <CopyField value={mcpEndpoint(origin)} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
       </>

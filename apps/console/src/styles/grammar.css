@@ -703,6 +703,7 @@ button.rr-g-row {
 }
 /* A long value (a command) wraps inside the field rather than widening the page. */
 code.rr-g-copy__value {
+  font-family: var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
