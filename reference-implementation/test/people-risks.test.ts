@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
+import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -56,6 +57,39 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+peopleTest("review-13-semantic-query-cache-separates-people", async () => {
+	const previous = getSemanticBackend();
+	const base = makeStubBackend();
+	let embeddings = 0;
+	configureSemanticBackend({ ...base, embedQuery: (query) => { embeddings++; return base.embedQuery(query); } });
+	const a = actAs(world, credentialActor("A", A().subject, "owner_token"));
+	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+	try {
+		const path = "/v1/search/semantic?q=review-thirteen-private-query";
+		assert.equal((await a.rs(path)).status, 200, "control: A can search");
+		assert.equal((await a.rs(path)).status, 200, "control: A can repeat the search");
+		assert.equal(embeddings, 1, "control: repeated searches for A reuse A's embedding");
+		assert.equal((await b.rs(path)).status, 200, "control: B can search");
+		assert.equal(embeddings, 2, "B reused A's cached query embedding");
+	} finally {
+		configureSemanticBackend(previous);
+	}
+});
+
+peopleTest("review-8-deployment-requires-admin", async () => {
+	const admin = actAs(world, personActor(world, "A"));
+	assert.equal((await admin.as("/_ref/deployment")).status, 200, "control: admin can read deployment");
+	const response = await asB().as("/_ref/deployment");
+	assert.equal(response.status, 403, "non-admin can read deployment progress");
+});
+
+peopleTest("review-8-provider-app-settings-require-admin", async () => {
+	const admin = actAs(world, personActor(world, "A"));
+	assert.equal((await admin.as("/_ref/provider-app-config")).status, 200, "control: admin can read provider settings");
+	const response = await asB().as("/_ref/provider-app-config");
+	assert.equal(response.status, 403, "non-admin can read shared provider settings");
+});
 
 test("recovery kit export requires an active admin owner bearer", async () => {
 	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;

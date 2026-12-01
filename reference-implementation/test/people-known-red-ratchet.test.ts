@@ -115,6 +115,9 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"review-8-deployment-requires-admin",
+	"review-8-provider-app-settings-require-admin",
+	"review-13-semantic-query-cache-separates-people",
 	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P1-console-bearer-belongs-to-the-asking-person",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",

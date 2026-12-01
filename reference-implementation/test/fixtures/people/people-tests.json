@@ -1,5 +1,26 @@
 {
 	"tests": {
+		"review-8-deployment-requires-admin": {
+			"failsWith": "non-admin can read deployment progress",
+			"file": "people-risks.test.ts",
+			"reason": "Deployment exposes shared search-index progress to a non-admin person's session.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-8-provider-app-settings-require-admin": {
+			"failsWith": "non-admin can read shared provider settings",
+			"file": "people-risks.test.ts",
+			"reason": "Provider app settings are shared across the install but the settings route accepts any person's session.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-13-semantic-query-cache-separates-people": {
+			"failsWith": "B reused A's cached query embedding",
+			"file": "people-risks.test.ts",
+			"reason": "Semantic query vectors are cached by backend and text without the reader or data owner, so another person reuses the same embedding.",
+			"slice": "S2",
+			"status": "known_red"
+		},
 		"review-9-unbound-source-webhook-does-not-choose-configured-owner": {
 			"failsWith": "unbound webhook chose the configured owner",
 			"file": "source-webhook-route-namespace.test.ts",
