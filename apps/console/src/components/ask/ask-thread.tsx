@@ -206,7 +206,7 @@ function ThreadBody({
 			>
 				<ThreadPrimitive.Viewport
 					autoScroll={false}
-					className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 rr-g-wrap-anywhere data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
+					className="rr-g-wrap-anywhere relative min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 data-[scrolled]:[mask-image:linear-gradient(to_bottom,transparent_1rem,black_1.25rem)]"
 					data-ask-viewport=""
 					onScroll={(event) => {
 						event.currentTarget.toggleAttribute(

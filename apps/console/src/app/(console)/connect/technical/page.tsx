@@ -380,7 +380,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </Section>
 
       <details className="group border-y border-border py-3">
-        <summary className="min-h-11 cursor-pointer rr-g-text-body text-foreground">
+        <summary className="rr-g-text-body min-h-11 cursor-pointer text-foreground">
           Other apps
         </summary>
         <p className="pdpp-caption text-muted-foreground">
@@ -403,7 +403,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </Link>
         </div>
         <details className="mt-4 border-t border-border pt-3">
-          <summary className="min-h-11 cursor-pointer pdpp-label text-muted-foreground">
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">
             Technical details
           </summary>
           <Section title="Connection details">

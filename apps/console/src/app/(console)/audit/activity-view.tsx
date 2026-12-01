@@ -33,7 +33,7 @@ export function ReadDayLines({
   const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${source.reads.toLocaleString("en-US")} time${source.reads===1?"":"s"}${source.records === null ? "" : ` · ${source.records.toLocaleString("en-US")} record${source.records===1?"":"s"}`}` }));
   if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${row.across_sources.toLocaleString("en-US")} time${row.across_sources===1?"":"s"}` }); }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
-  return <div className="mt-1 rr-g-text-small text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {lines.length-4} more</p> : null}</div>;
+  return <div className="rr-g-text-small mt-1 text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {lines.length-4} more</p> : null}</div>;
 }
 function currentAccessNames(app:AppAccess,sources:HistorySource[]):string[] {
     const currentNames=new Map<string,string>();

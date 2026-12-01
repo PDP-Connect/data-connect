@@ -179,7 +179,7 @@ export function OnCard({
   const access = accessStatuses(route, way?.reach);
   return (
     <section aria-label="On" className="grid">
-      <p className="border-b border-border/70 py-3 rr-g-text-body" role="status">
+      <p className="rr-g-text-body border-border/70 border-b py-3" role="status">
         <span className="text-primary">On</span>
         <span className="text-muted-foreground"> · {way?.reach === "tailnet" ? "Works on your devices" : proofLine(route, now, { synthetic })}</span>
       </p>

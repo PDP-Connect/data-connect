@@ -392,7 +392,7 @@ export default async function DeploymentTokensPage({
       <Link className="underline" href="/deployment/tokens">Create and manage tokens</Link>
 
       <details className="mt-6 border-t border-border/70 pt-4">
-        <summary className="min-h-11 cursor-pointer pdpp-label text-muted-foreground">
+        <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">
           Token setup and troubleshooting
         </summary>
         <div className="grid gap-5 border-b border-border/70 pb-5">

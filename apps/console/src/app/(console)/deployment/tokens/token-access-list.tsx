@@ -19,12 +19,12 @@ export interface AccessTokenRow extends OwnerIssuedClient {
 
 export function TokenAccessList({ tokens }: { tokens: AccessTokenRow[] }) {
   if (tokens.length === 0) {
-    return <p className="border-y border-border/70 py-4 rr-g-text-body text-muted-foreground">No access tokens yet.</p>;
+    return <p className="rr-g-text-body border-border/70 border-y py-4 text-muted-foreground">No access tokens yet.</p>;
   }
 
   return (
     <>
-      <div className="hidden grid-cols-[minmax(8rem,1.3fr)_minmax(6rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)_2.75rem] border-y border-border/70 py-2 rr-g-text-small text-muted-foreground sm:grid">
+      <div className="rr-g-text-small hidden grid-cols-[minmax(8rem,1.3fr)_minmax(6rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)_2.75rem] border-border/70 border-y py-2 text-muted-foreground sm:grid">
         <span>Name</span><span>What it can read</span><span>Created</span><span>Last used</span><span />
       </div>
       <ul className="divide-y divide-border/70 border-b border-border/70">
@@ -71,11 +71,11 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
   return (
     <li className="grid min-w-0 grid-cols-[minmax(0,1fr)_2.75rem] gap-x-2 py-3 sm:grid-cols-[minmax(8rem,1.3fr)_minmax(6rem,1fr)_minmax(7rem,1fr)_minmax(7rem,1fr)_2.75rem] sm:items-center">
       <div className="min-w-0">
-        <p className="truncate rr-g-text-body text-foreground">{token.client_name ?? "Unnamed access token"}</p>
+        <p className="rr-g-text-body truncate text-foreground">{token.client_name ?? "Unnamed access token"}</p>
         <p className="rr-g-text-small text-muted-foreground sm:hidden">Can read everything</p>
       </div>
       <p className="rr-g-text-small hidden text-muted-foreground sm:block">Everything</p>
-      <p className="rr-g-text-small tabular-nums text-muted-foreground">
+      <p className="rr-g-text-small text-muted-foreground tabular-nums">
         <span className="sm:hidden">Created </span>{token.createdLabel}
       </p>
       <p className="rr-g-text-small text-muted-foreground">
@@ -85,7 +85,7 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
         <Menu.Root>
           <Menu.Trigger
             aria-label={`More actions for ${token.client_name ?? "access token"}`}
-            className="inline-flex size-11 items-center justify-center rounded-control text-xl text-muted-foreground hover:bg-muted"
+            className="inline-flex size-11 items-center justify-center rounded-control text-muted-foreground text-xl hover:bg-muted"
             type="button"
           >
             …

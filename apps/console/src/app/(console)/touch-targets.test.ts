@@ -29,7 +29,7 @@ test("the row menu trigger is 44px on a coarse pointer", () => {
 // Round 11 (F3) drew every button 44px tall on a touch screen. The grammar (round 2, owner's decision):
 // the drawn button is 36px or 44px; the press area is at least 44px through an invisible hit area.
 test("every button's press area is at least 44px on a coarse pointer, without drawing it 44px", () => {
-  const hitArea = /@media \(pointer: coarse\) \{\s*@layer base \{\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\) \{\s*position: relative;\s*\}\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\)::after \{[^}]*width: max\(100%, 44px\);\s*height: max\(100%, 44px\);/;
+  const hitArea = /@media \(pointer: coarse\) \{\s*@layer base \{\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\) \{\s*position: relative;\s*\}\s*:where\(a\[href\], button, summary, \[role="button"\], \[role="link"\]\)::after \{[^}]*width: max\(100%, var\(--scale-44\)\);\s*height: max\(100%, var\(--scale-44\)\);/;
   assert.match(globals, hitArea);
   assert.doesNotMatch(globals, /min-height: 44px !important/);
   assert.doesNotMatch(globals, /\.pdpp-btn--sm\.min-h-11/);

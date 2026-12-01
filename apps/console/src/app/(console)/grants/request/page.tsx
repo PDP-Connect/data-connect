@@ -304,7 +304,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
       <div className="grid gap-3">
         <details className="rounded-md border border-border p-3">
-          <summary className="min-h-11 cursor-pointer pdpp-label text-foreground">Allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-foreground">Allow</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">This lets the app read the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
@@ -315,7 +315,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           </form>
         </details>
         <details className="rounded-md border border-border p-3">
-          <summary className="min-h-11 cursor-pointer pdpp-label text-muted-foreground">Don't allow</summary>
+          <summary className="pdpp-label min-h-11 cursor-pointer text-muted-foreground">Don't allow</summary>
           <p className="pdpp-caption my-2 text-muted-foreground">The app will not get access to the requested data.</p>
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />

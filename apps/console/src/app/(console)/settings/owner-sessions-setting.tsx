@@ -110,7 +110,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
             <div className="grid min-w-0 gap-1">
               <p className="rr-g-text-body text-foreground">
                 {session.label}
-                {session.current ? <span className="ml-2 rr-g-text-small text-muted-foreground">Current</span> : null}
+                {session.current ? <span className="rr-g-text-small ml-2 text-muted-foreground">Current</span> : null}
               </p>
               <p className="rr-g-text-small text-muted-foreground">
                 Last seen {formatTimestamp(session.lastSeenAt)}
@@ -142,7 +142,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
       </div>}
 
       <div className="grid gap-1">
-        <h3 className="py-2 pdpp-label text-muted-foreground">Apps and scripts signed in as you</h3>
+        <h3 className="pdpp-label py-2 text-muted-foreground">Apps and scripts signed in as you</h3>
         {bearers.length === 0 ? <p className="rr-g-text-small py-2 text-muted-foreground">No apps or scripts are signed in as you.</p> : null}
         {bearers.map(bearer => (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/70 py-3" key={bearer.id}>

@@ -214,7 +214,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           ) : null}
         </form>
         {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
-          <p className="border-b border-border py-2 rr-g-text-small text-muted-foreground">
+          <p className="rr-g-text-small border-border border-b py-2 text-muted-foreground">
             Filtered results{params.status ? ` · state ${params.status}` : ""}
             {params.q ? ` · search ${params.q}` : ""}
             {params.client_id ? " · app selected" : ""}
@@ -367,7 +367,7 @@ function GrantRow({
   return (
     <div
       aria-current={peeked ? "true" : undefined}
-      className={`block px-3 py-2.5  ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
+      className={`block px-3 py-2.5 ${peeked ? "bg-muted" : "hover:bg-muted/40"}`}
     >
       {/* Mobile (below xl): navigate to full-page detail route. */}
       <Link className="block xl:hidden" href={detailHref}>

@@ -342,12 +342,12 @@ function RecentSyncRow({
           ) : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block break-words rr-g-text-body text-foreground">{entry.connectionName}</span>
+          <span className="rr-g-text-body block break-words text-foreground">{entry.connectionName}</span>
           <span className="rr-g-text-small block text-muted-foreground">
             {visiblePhrase}
           </span>
         </span>
-        <span className="shrink-0 text-right rr-g-text-small tabular-nums text-muted-foreground">
+        <span className="rr-g-text-small shrink-0 text-right text-muted-foreground tabular-nums">
           <IcTimestamp mode="relative" value={entry.at} />
         </span>
       </Link>
@@ -490,7 +490,7 @@ function RecentSyncsSection({
           {paging ? <RecentSyncsPager paging={paging} /> : null}
         </>
       ) : (
-        <div className="border-y border-border/70 py-5 rr-g-text-body text-muted-foreground">
+        <div className="rr-g-text-body border-border/70 border-y py-5 text-muted-foreground">
           {hasFilter ? "No syncs match these filters." : "Syncs appear here when a data source finishes."}
         </div>
       )}

@@ -495,7 +495,7 @@
 
 @media (max-width: 899px) {
   .page {
-    padding: 20px var(--page-margin, 16px) calc(24px + env(safe-area-inset-bottom));
+    padding: var(--scale-20) var(--page-margin, var(--scale-16)) calc(var(--scale-24) + env(safe-area-inset-bottom));
   }
   .headline {
     font-size: var(--text-title);
@@ -560,7 +560,7 @@
 .page :global(input:not([type=checkbox])) { min-height: var(--scale-44); }
 .page :global(summary), .page :global(button), .page :global(a) { min-height: var(--scale-44); }
 .page :global(summary), .page :global(a) { align-content: center; }
-.page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: 16px calc(var(--consent-bar-height) + 16px); }
+.page :global(input), .page :global(summary), .page :global(button), .page :global(a), .sourceLabel { scroll-margin-block: var(--scale-16) calc(var(--consent-bar-height) + var(--scale-16)); }
 .identity { display: flex; flex-direction: column; gap: var(--scale-8); }
 .identityWarning { font-size: var(--text-body); color: var(--foreground); }
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
@@ -582,7 +582,7 @@
 .serviceGroup[hidden], .sourceRow[hidden] { display: none; }
 .streamList { padding-left: 0; }
 .streamRow { position: relative; padding-left: 28px; }
-.streamRow > input { position: absolute; top: 20px; left: 0; }
+.streamRow > input { position: absolute; top: var(--scale-20); left: 0; }
 .streamContent { width: 100%; }
 .kindLabel { min-height: var(--scale-44); display: flex; align-items: center; cursor: pointer; margin-left: -28px; padding-left: 28px; }
 .streamContent > button { display: inline-flex; align-self: flex-start; justify-content: flex-start; align-items: flex-end; padding-block: 0; line-height: var(--leading-second); text-align: left; }

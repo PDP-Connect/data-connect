@@ -93,7 +93,7 @@ export function TurnOnCard({
   // Everything the service reports that the short lines do not carry, one click away.
   const details = complete ? (
     <div className="grid gap-2" data-disclosure="">
-      <h4 className="cursor-pointer rr-g-text-body text-muted-foreground">
+      <h4 className="rr-g-text-body cursor-pointer text-muted-foreground">
         Details · everything {plain(candidate.display.label)} tells us about this connection
       </h4>
       <div className="grid gap-3">
@@ -127,7 +127,7 @@ export function TurnOnCard({
   return (
     <section aria-label="Turn on" className="grid gap-4">
       {changed ? (
-        <p className="border-y border-border/70 py-3 rr-g-text-body text-attention" role="status">
+        <p className="rr-g-text-body border-border/70 border-y py-3 text-attention" role="status">
           Details of this connection changed: {changed.length > 0 ? changed.map((label) => plain(label)).join(", ") : "see Details"}.
         </p>
       ) : null}
@@ -270,7 +270,7 @@ export function TurningOnChecklist({
           const text = index === 1 ? `${label} ${plain(service)}…` : label;
           const mark = index < step ? "✓" : index === step ? "◌" : "○";
           return (
-            <li aria-current={index === step ? "step" : undefined} className="flex items-center gap-2.5 border-b border-border/70 py-2 rr-g-text-body last:border-b-0" key={label}>
+            <li aria-current={index === step ? "step" : undefined} className="rr-g-text-body flex items-center gap-2.5 border-border/70 border-b py-2 last:border-b-0" key={label}>
               <span
                 aria-hidden="true"
                 className={`rr-g-text-small w-5 flex-none text-center ${

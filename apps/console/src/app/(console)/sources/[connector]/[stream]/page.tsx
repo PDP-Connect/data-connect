@@ -398,7 +398,7 @@ export default async function StreamPage({
                   <span className="ml-auto flex shrink-0 items-center gap-4">
                     {row.time ? <span className="rr-x-row__time rr-g-text-body">{row.time}</span> : null}
                     {preview?.amount ? (
-                      <span className="rr-g-text-body tabular-nums text-foreground">{preview.amount}</span>
+                      <span className="rr-g-text-body text-foreground tabular-nums">{preview.amount}</span>
                     ) : null}
                   </span>
                 </Link>
@@ -625,7 +625,7 @@ function RecordCard({
 }) {
   return (
     <div>
-      <dl className="pdpp-caption grid rr-g-auto-grid gap-x-3 gap-y-1">
+      <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
           const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);

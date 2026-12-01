@@ -434,7 +434,7 @@ function CollectedKindsSection({ events }: { events: SpineEvent[] }) {
 function AssistanceDetails({ active, assistance }: { active: boolean; assistance: CurrentRunAssistance }) {
   return (
     <Section title="Request details">
-      <dl className="pdpp-caption grid rr-g-auto-grid gap-x-3 gap-y-1">
+      <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">message</dt>
         <dd>{assistance.message}</dd>
         <dt className="text-muted-foreground">state</dt>
@@ -535,7 +535,7 @@ function LatestProgressSection({
       surface="protocol"
       title="Latest progress"
     >
-      <dl className="pdpp-caption grid rr-g-auto-grid gap-x-3 gap-y-1">
+      <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         <dt className="text-muted-foreground">message</dt>
         <dd>{latestProgress.message}</dd>
         {latestProgress.stream ? (
@@ -1076,7 +1076,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
           Connector-authored output captured before exit. This is untrusted evidence, not a verified PDPP error. Use it
           as a hint for what the connector was doing, not as the authoritative failure reason.
         </p>
-        <dl className="pdpp-caption mt-2 grid rr-g-auto-grid gap-x-3 gap-y-1">
+        <dl className="pdpp-caption rr-g-auto-grid mt-2 grid gap-x-3 gap-y-1">
           {metaPills.map((pill) => (
             <Fragment key={pill.label}>
               <dt className="text-muted-foreground">{pill.label}</dt>
@@ -1100,7 +1100,7 @@ function ConnectorStderrTailSection({ failure }: { failure: SpineEvent | undefin
 
 function Stat({ title, rows, emphasis }: { title: string; rows: [string, string][]; emphasis?: boolean }) {
   return (
-    <section className={`py-3 ${emphasis ? "border-l-2 border-destructive pl-3" : ""}`}>
+    <section className={`py-3 ${emphasis ? "border-destructive border-l-2 pl-3" : ""}`}>
       <h3 className="pdpp-eyebrow mb-2 text-muted-foreground">{title}</h3>
       <dl className="pdpp-caption grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
         {rows.map(([k, v]) => (
