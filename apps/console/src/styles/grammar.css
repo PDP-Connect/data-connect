@@ -706,6 +706,15 @@ code.rr-g-copy__value {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+@media (max-width: 600px) {
+  .rr-g-copy {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .rr-g-copy__value {
+    max-width: 100%;
+  }
+}
 .rr-g-copy__button {
   flex: none;
   min-height: var(--copy-button);

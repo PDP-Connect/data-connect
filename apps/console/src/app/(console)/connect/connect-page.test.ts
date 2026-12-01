@@ -328,3 +328,18 @@ test("an assistant with a relative or schemeless address still renders", () => {
     assistant.url = originalUrl;
   }
 });
+
+test("a waiting request does not expose unreachable address instructions", () => {
+  for (const appId of ["chatgpt", "claude"]) {
+    const html = render({ origin: "http://localhost:18700", apps: [waiting({})], appId });
+    assert.match(html, /Get an address/);
+    assert.match(html, /href="\/grants\/approvals\/request-1"/);
+    assert.doesNotMatch(html, /aria-label="Server address"|paste/i);
+  }
+});
+
+test("copy values are selectable wrapping text rather than single-line fields", () => {
+  const html = render({ origin: "https://data.example", apps: [], appId: "claude-code" });
+  assert.match(html, /<code[^>]*aria-label="Server address"/);
+  assert.match(html, /<code[^>]*aria-label="Command"/);
+});

@@ -159,7 +159,7 @@ export function ConnectView({
       </TaskPage>
     );
   }
-  const blocked = !pending.length && assistantNeedsAddress(assistant.id, origin);
+  const blocked = assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
   if (blocked)
     steps.push({
@@ -212,7 +212,7 @@ export function ConnectView({
   steps.push({
     title: `Choose what ${assistant.name} may read`,
     state: pending.length ? "current" : blocked ? "later" : "waiting",
-    content: blocked ? undefined : requestStatus,
+    content: blocked && !pending.length ? undefined : requestStatus,
   });
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
