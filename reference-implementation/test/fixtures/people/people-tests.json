@@ -43,7 +43,7 @@
 			"status": "known_red"
 		},
 		"review-8-provider-app-settings-require-admin": {
-			"failsWith": "non-admin can read shared provider settings",
+			"failsWith": "non-admin can access shared provider settings",
 			"file": "people-risks.test.ts",
 			"reason": "Provider app settings are shared across the install but the settings route accepts any person's session.",
 			"slice": "S3",
@@ -77,7 +77,7 @@
 			"status": "green_guard"
 		},
 		"P3-authorize-picker-offers-only-the-signed-in-persons-connections": {
-			"failsWith": "offered B a connection that is A's",
+			"failsWith": "B's picker or approval crossed people",
 			"file": "people-risks.test.ts",
 			"reason": "The MCP authorize adapter reads req.ownerAuth, which cookie sessions do not set, and falls back to the default owner. B's picker lists A's connection.",
 			"slice": "S2",

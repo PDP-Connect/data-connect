@@ -25,6 +25,10 @@ import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
+import { registerConnector } from "../server/auth.ts";
+import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
+import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
+import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -323,9 +327,36 @@ peopleTest("review-8-deployment-requires-admin", async () => {
 
 peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	const admin = actAs(world, personActor(world, "A"));
-	assert.equal((await admin.as("/_ref/provider-app-config")).status, 200, "control: admin can read provider settings");
-	const response = await asB().as("/_ref/provider-app-config");
-	assert.equal(response.status, 403, "non-admin can read shared provider settings");
+	const manifest = readShippedManifests().find((entry) => entry.file === "google_calendar.json");
+	assert.ok(manifest);
+	await registerConnector(manifest.manifest as Record<string, unknown>);
+	const previousKey = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "people-provider-settings-test-key";
+	const group = "shared-google-oauth-app";
+	const store = world.backend === "postgres" ? createPostgresProviderAppConfigStore() : createSqliteProviderAppConfigStore();
+	const path = `/_ref/provider-app-config?identity_group=${group}`;
+	const post = (client: ReturnType<typeof actAs>, value: string) => client.as("/_ref/provider-app-config", {
+		method: "POST", body: { identity_group: group, values: { client_id: value, client_secret: "fixture-secret" } },
+	});
+	try {
+		assert.equal((await admin.as(path)).status, 200, "control: admin can read provider settings");
+		const initial = await post(admin, "admin-fixture");
+		assert.equal(initial.status, 200, `control: admin can write provider settings: ${initial.text}`);
+		const read = await asB().as(path);
+		const write = await post(asB(), "non-admin-fixture");
+		const value = await store.get({ identityGroup: group, logicalKey: "client_id" });
+		const violations = [
+			...(read.status === 403 ? [] : [`read returned ${read.status}`]),
+			...(write.status === 403 ? [] : [`write returned ${write.status}`]),
+			...(value === "admin-fixture" ? [] : ["write changed the shared client ID"]),
+		];
+		assert.deepEqual(violations, [], `non-admin can access shared provider settings: ${violations.join(", ")}`);
+	} finally {
+		await store.delete({ identityGroup: group, logicalKey: "client_id" });
+		await store.delete({ identityGroup: group, logicalKey: "client_secret" });
+		if (previousKey === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = previousKey;
+	}
 });
 
 async function withInstalledGmail(fn: () => Promise<void>) {
@@ -590,8 +621,9 @@ peopleTest(
 			client_id: string;
 		};
 		const { createHash, randomBytes } = await import("node:crypto");
+		const verifier = randomBytes(32).toString("base64url");
 		const challenge = createHash("sha256")
-			.update(randomBytes(32).toString("base64url"))
+			.update(verifier)
 			.digest("base64url");
 		const query = new URLSearchParams({
 			client_id: clientId,
@@ -618,16 +650,42 @@ peopleTest(
 			200,
 			`control: B must be able to read the consent picker, got ${model.status}`,
 		);
-		const seen = leakedFromA(model.text);
-		assert.equal(
-			seen.length,
-			0,
-			`the authorize picker offered B a connection that is A's: ${seen.join(", ")}`,
-		);
-		assert.ok(
-			model.text.includes(B().connectionId),
-			"after the fix, B's picker must offer B's own connection",
-		);
+		const picker = model.body as HostedMcpConsentChallengeModel;
+		assert.ok(picker.sources.length > 0, "control: picker offers a source for approval");
+		const selected = picker.sources;
+		const approval = await asB().as(`/oauth/authorize/consent-challenges/${challengeId}/accept`, {
+			method: "POST",
+			body: {
+				access_mode: "continuous",
+				decision_digest: computeHostedMcpDecisionDigest({
+					accessMode: "continuous", clientId, grantExpiry: picker.grantExpiry.defaultId,
+					sources: selected.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })),
+				}),
+				grant_expiry: picker.grantExpiry.defaultId,
+				review_digest: picker.reviewDigest,
+				source_id: selected.map((source) => source.id),
+				stream: selected.flatMap((source) => source.streams.map((stream) => stream.id)),
+			},
+		});
+		assert.equal(approval.status, 200, `control: B can approve the offered sources: ${approval.text}`);
+		const callback = new URL((approval.body as { redirect_url: string }).redirect_url);
+		const code = callback.searchParams.get("code");
+		assert.ok(code, "approval returns an authorization code");
+		const token = await asB().as("/oauth/token", { method: "POST", body: new URLSearchParams({
+			client_id: clientId, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri,
+		}), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+		assert.equal(token.status, 200, `control: approval code can be exchanged: ${token.text}`);
+		const packageId = (token.body as { grant_package_id?: string }).grant_package_id;
+		assert.ok(packageId, "approval creates a grant package");
+		const [grant] = await sqlAll<{ subject_id: string; package_json: string }>("SELECT subject_id, package_json FROM grant_packages WHERE package_id = ?", [packageId]);
+		assert.ok(grant);
+		const violations = [
+			...leakedFromA(model.text).map((value) => `picker offered A's ${value}`),
+			...(model.text.includes(B().connectionId) ? [] : ["picker omitted B's connection"]),
+			...(grant.subject_id === B().subject ? [] : [`approval belonged to ${grant.subject_id}`]),
+			...leakedFromA(JSON.stringify(grant.package_json)).map((value) => `approval included A's ${value}`),
+		];
+		assert.deepEqual(violations, [], `B's picker or approval crossed people: ${violations.join(", ")}`);
 	},
 );
 
