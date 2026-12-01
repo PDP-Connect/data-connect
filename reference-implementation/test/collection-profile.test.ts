@@ -778,6 +778,35 @@ function buildCoEmittedStreamManifest(connectorId = "test-co-emitted-stream") {
   };
 }
 
+test("a never-run connector has unresolved connection health", async () => {
+  const server = await startTestServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registration = await fetchJson(`${asUrl}/connectors`, {
+      body: JSON.stringify(withTestSourceDeclaration(MINIMAL_MANIFEST)),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.ok(
+      [200, 201].includes(registration.status),
+      `connector registration failed: ${JSON.stringify(registration.body)}`
+    );
+    const detail = await fetchJson(`${asUrl}/_ref/connectors/${encodeURIComponent(MINIMAL_MANIFEST.connector_id)}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.body.connection_resolution, "unresolved");
+    assert.equal(detail.body.connection_health, null);
+  } finally {
+    await closeServer(server);
+  }
+});
+
 test("Collection Profile conformance", async (t) => {
   t.after(async () => {
     await Promise.allSettled([...trackedTestServers].map((server) => closeServer(server)));
