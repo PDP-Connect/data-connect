@@ -15,6 +15,7 @@ import { installedConnectorManifestRegistration } from "../server/connector-inst
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 
 // The approval page names each source. When the source is not registered under its
 // declared ID, that lookup must not wait on the signed connector catalog registry.
@@ -26,50 +27,6 @@ const SOURCE_ID = "https://sources.example.test/offline-name/spotify";
 const RENDER_BOUND_MS = 5000;
 const BDI_TAG_RE = /<\/?bdi>/gu;
 const DECLARED_NAME_RE = /Offline Spotify/;
-
-interface TestHttpServer {
-  close: (callback: () => void) => void;
-  closeAllConnections?: () => void;
-}
-
-interface TestServerHandle {
-  abortStartupBackfill: (reason: string) => void;
-  asPort: number;
-  asServer: TestHttpServer;
-  rsServer: TestHttpServer;
-  schedulerManager?: { stop: () => void };
-  startupBackfillDone: Promise<unknown>;
-  startupRunHistoryBackfillDone: Promise<unknown>;
-  startupSummaryEvidenceSweepDone: Promise<unknown>;
-  stopBrowserSurfaceLeaseSweep: () => void;
-  stopClientEventDeliveryWorker: () => Promise<void>;
-  stopConnectorMaintenanceSweep: () => void;
-}
-
-async function closeServer(server: TestServerHandle): Promise<void> {
-  server.abortStartupBackfill("consent source name offline test shutdown");
-  server.schedulerManager?.stop();
-  server.stopBrowserSurfaceLeaseSweep();
-  server.stopConnectorMaintenanceSweep();
-  server.asServer.closeAllConnections?.();
-  server.rsServer.closeAllConnections?.();
-  const closeOne = (target: TestHttpServer) =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      target.close(() => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  await Promise.allSettled([
-    closeOne(server.asServer),
-    closeOne(server.rsServer),
-    server.startupBackfillDone,
-    server.startupRunHistoryBackfillDone,
-    server.startupSummaryEvidenceSweepDone,
-    server.stopClientEventDeliveryWorker(),
-  ]);
-}
 
 function spotifyWithDeclaredSource(): Record<string, unknown> & { connector_id: string } {
   const manifest = JSON.parse(readFileSync(join(__dirname, "../fixtures/seed-manifests/spotify.json"), "utf8"));
@@ -110,13 +67,13 @@ for (const [label, catalogLoader] of [
         return catalogLoader();
       },
     });
-    const server = (await startServer({
+    const server = await startServer({
       asPort: 0,
       connectorInstallService,
       dbPath: ":memory:",
       quiet: true,
       rsPort: 0,
-    })) as TestServerHandle;
+    });
     try {
       const asUrl = `http://localhost:${server.asPort}`;
       const manifest = spotifyWithDeclaredSource();
@@ -172,7 +129,7 @@ for (const [label, catalogLoader] of [
       assert.match(html, DECLARED_NAME_RE, "the page names the source from what is already known");
       assert.equal(catalogCalls, 0, "a page render never asks the catalog loader");
     } finally {
-      await closeServer(server);
+      await closeTestServer(server);
       rmSync(dataDir, { force: true, recursive: true });
     }
   });
