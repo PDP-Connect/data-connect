@@ -43,9 +43,9 @@ export default async function ApprovalReviewPage({
     );
   }
   let detail: ApprovalReviewData;
-  let connectorManifests: Awaited<ReturnType<typeof loadGrantConnectorManifests>>;
+  let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>>;
   try {
-    [detail, connectorManifests] = await Promise.all([
+    [detail, manifestRead] = await Promise.all([
       getPendingApprovalReview(approvalId),
       loadGrantConnectorManifests(),
     ]);
@@ -55,6 +55,7 @@ export default async function ApprovalReviewPage({
     }
     throw err;
   }
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -69,6 +70,7 @@ export default async function ApprovalReviewPage({
         client={client}
         clientUnreadable={clientUnreadable}
         confirm={!query.approval_error && query.confirm === "1"}
+        connectorDetailsUnavailable={connectorDetailsUnavailable}
         connectorIcons={connectorIcons}
         denyAction={denyPendingApprovalAction}
         detail={detail}

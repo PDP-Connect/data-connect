@@ -9,6 +9,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
+import { ConnectorDetailsNotice } from "./connector-details-notice.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
 import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps } from "./load-apps.ts";
@@ -24,7 +25,7 @@ export default async function AppsPage({
   async function denyPracticeAction(_formData: FormData) {
     "use server";
   }
-  const { apps, approvals } = await loadApps(demo);
+  const { apps, approvals, connectorDetailsUnavailable } = await loadApps(demo);
   const waiting = new Map<string, typeof approvals>();
   for (const approval of approvals) {
     const app = apps.find((item) => item.state !== "waiting" && item.clientIds.includes(approval.client_id || ""));
@@ -50,6 +51,7 @@ export default async function AppsPage({
         {query.approval_error ? (
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
+        {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
         {keysIncomplete ? <p role="alert"><StateMark tone="attention">Could not check all sign-in keys. Reload this page to try again.</StateMark></p> : null}
         {keys.length ? <RowGroup label="Can read everything">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name="Sign-in key" second="Can read everything" />)}</RowGroup> : null}
         {empty ? (

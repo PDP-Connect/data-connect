@@ -21,6 +21,7 @@ import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } fr
 import { clientCaption } from ".././client-caption.ts";
 
 import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceNamer } from "../app-access.ts";
+import { ConnectorDetailsNotice } from "../connector-details-notice.tsx";
 import { loadGrantConnectorManifests } from "../load-grant-connector-manifests.ts";
 
 
@@ -62,7 +63,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
 
   const demoMode = process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty");
   let result: ListResponse<GrantSummary>;
-  let connectorManifests: Awaited<ReturnType<typeof loadGrantConnectorManifests>> = [];
+  let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>> = { manifests: [], unavailable: false };
   let peekUnavailable = false;
   let peekEnvelope: Awaited<ReturnType<typeof getGrantTimeline>> = null;
   if (demoMode) {
@@ -71,7 +72,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     result = demoData.grants;
   } else {
     try {
-      [result, connectorManifests] = await Promise.all([listGrants(filters), loadGrantConnectorManifests()]);
+      [result, manifestRead] = await Promise.all([listGrants(filters), loadGrantConnectorManifests()]);
       if (params.peek) {
         const read = await readServerData(getGrantTimeline(params.peek));
         peekUnavailable = !read.available;
@@ -91,6 +92,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     }
   }
 
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -116,6 +118,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+        {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
           <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/packages">

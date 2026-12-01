@@ -20,7 +20,7 @@ const markerPath = require.resolve("server-only");
 const marker = new Module(markerPath);
 marker.loaded = true;
 require.cache[markerPath] = marker;
-Object.assign(globalThis, { AsyncLocalStorage });
+Object.assign(globalThis, { AsyncLocalStorage, React });
 
 const MANIFEST_READ_ERROR = /Connector manifest storage unavailable/;
 
@@ -86,8 +86,9 @@ test("the console surfaces a failed manifest read", async (t) => {
 });
 
 const approvalId = "apr_manifest_outage";
+const CONNECTOR_DETAILS_NOTICE = /Connector details could not be loaded\./g;
 
-test("Apps keeps the grant and the pending request during a manifest outage", async (t) => {
+test("Apps shows one manifest outage notice and keeps the grant and pending request", async (t) => {
   const source = { kind: "connector", id: "heb" } as const;
   const apps = projectAppAccess([{
     grant_id: "g",
@@ -100,6 +101,9 @@ test("Apps keeps the grant and the pending request during a manifest outage", as
     trust_signal_json: null,
     metadata_json: null,
   }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(apps[0]);
+  apps[0].client_name = "Receipt organizer";
+  apps[0].client_name_source = "stored";
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input));
     switch (pathname) {
@@ -111,6 +115,8 @@ test("Apps keeps the grant and the pending request during a manifest outage", as
         return Response.json({ data: [{ approval_id: approvalId, kind: "consent", grant_preview: { source } }] });
       case "/_ref/connectors":
         return Response.json({ data: [], has_more: false });
+      case "/_ref/clients":
+        return Response.json({ object: "list", data: [], has_more: false });
       case "/_ref/app-history":
         return Response.json({ mode: "days", data: [] });
       case "/_ref/connector-manifests":
@@ -121,13 +127,39 @@ test("Apps keeps the grant and the pending request during a manifest outage", as
   });
 
   const { workAsyncStorage } = require("next/dist/server/app-render/work-async-storage.external");
-  const { loadApps } = await import("../grants/load-apps.ts");
-  const list = await workAsyncStorage.run({ forceStatic: true }, () => loadApps()) as Awaited<ReturnType<typeof loadApps>>;
-  assert.equal(list.apps.find((app) => app.state === "reading")?.sourceAccess[0]?.name, "Heb");
-  assert.equal(list.approvals[0]?.approval_id, approvalId);
+  const { AppRouterContext } = require("next/dist/shared/lib/app-router-context.shared-runtime");
+  const { default: AppsPage } = await import("../grants/page.tsx");
+  const shell = await workAsyncStorage.run({ forceStatic: true }, () => AppsPage({ searchParams: Promise.resolve({}) }));
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, shell.props.children));
+  assert.ok(html.includes("Receipt organizer"));
+  assert.ok(html.includes(`/grants/approvals/${approvalId}`));
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 
-test("the approval page keeps its review action during a manifest outage", async (t) => {
+test("Technical shows one manifest outage notice and keeps the grant links", async (t) => {
+  const { buildGrantsDemoData } = await import("../grants/grants-demo-data.ts");
+  const { grants } = buildGrantsDemoData();
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    switch (new URL(String(input)).pathname) {
+      case "/owner/session":
+        return new Response(null, { status: 204 });
+      case "/_ref/grants":
+        return Response.json(grants);
+      case "/_ref/connector-manifests":
+        return new Response(null, { status: 503 });
+      default:
+        assert.fail(`Unexpected request: ${String(input)}`);
+    }
+  });
+
+  const { default: TechnicalPage } = await import("../grants/technical/page.tsx");
+  const shell = await TechnicalPage({ searchParams: Promise.resolve({}) });
+  const html = renderToStaticMarkup(shell.props.children);
+  assert.ok(html.includes("grt_demo_claude_chatgpt"));
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
+});
+
+test("the approval page shows one manifest outage notice and keeps its review action", async (t) => {
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input));
     switch (pathname) {
@@ -139,7 +171,14 @@ test("the approval page keeps its review action during a manifest outage", async
         return Response.json({ approval_id: approvalId, kind: "consent" });
       case "/consent/review":
         return Response.json({
-          approval_review: { version: "reference.approval-review.v1", source: { kind: "connector", id: "heb" } },
+          approval_review: {
+            version: "reference.approval-review.v1",
+            source: { kind: "connector", id: "heb" },
+            source_declaration: { version: "reference.source-declaration.v1", digest: "sha256:fixture" },
+            client: { client_id: "app", client_display: { name: "Receipt organizer" } },
+            subject: { id: "owner" },
+            resolved_streams: [],
+          },
           approval_review_revision: "review-revision",
           request_uri: "urn:pdpp:pending-consent:manifest-outage",
         });
@@ -155,11 +194,11 @@ test("the approval page keeps its review action during a manifest outage", async
     params: Promise.resolve({ approvalId }),
     searchParams: Promise.resolve({ confirm: "1" }),
   });
-  const { props } = shell.props.children;
-  assert.equal(props.detail.approval_review_revision, "review-revision");
-  assert.equal(props.confirm, true);
-  assert.equal(typeof props.approveAction, "function");
-  assert.equal(props.nameSource(props.detail.approval_review.source), "Heb");
+  const html = renderToStaticMarkup(shell.props.children);
+  assert.match(html, /name="approval_review_revision" value="review-revision"/);
+  assert.match(html, /Allow Receipt organizer/);
+  assert.match(html, /will be able to read Heb/);
+  assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 
 test("the console orders readable manifests by connector ID", async (t) => {

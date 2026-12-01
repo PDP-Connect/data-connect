@@ -12,16 +12,17 @@ import { loadSourceNames } from "./load-source-names.ts";
 export async function loadApps(demo?: string) {
   if (process.env.NODE_ENV !== "production" && demo) {
     const { buildAppPractice } = await import("./app-practice.ts");
-    return buildAppPractice(demo);
+    return { ...buildAppPractice(demo), connectorDetailsUnavailable: false };
   }
   const offset = await readPersonOffset();
-  const [list, approvals, sourceNames, manifests, readingHistory] = await Promise.all([
+  const [list, approvals, sourceNames, manifestRead, readingHistory] = await Promise.all([
     listAppAccess(),
     listPendingApprovals(),
     loadSourceNames(),
     loadGrantConnectorManifests(),
     listAppHistory(historyRange(offset)),
   ]);
+  const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, appSourceNamer(manifests));
   for (const app of apps) {
     for (const row of app.sourceAccess) {
@@ -32,5 +33,5 @@ export async function loadApps(demo?: string) {
       row.kindNames = row.kinds.filter(kind=>isOwnerRecordKind(kind,canonicalConnectorKey(connector))).map((name) => sourceRecordLabel(name, manifest?.streams));
     }
   }
-  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, readingHistory };
+  return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, connectorDetailsUnavailable, readingHistory };
 }

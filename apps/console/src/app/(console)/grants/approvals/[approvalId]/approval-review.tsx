@@ -9,6 +9,7 @@ import { Fragment } from "react";
 import { Check } from "lucide-react";
 import { appSourceName, type AppSourceNamer } from "../../app-access.ts";
 import { pendingClientLine } from "../../app-access-words.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
@@ -271,6 +272,7 @@ export function ApprovalReview({
   error,
   client,
   clientUnreadable = false,
+  connectorDetailsUnavailable = false,
   connectorIcons = {},
   nameSource = appSourceName,
 }: {
@@ -283,6 +285,7 @@ export function ApprovalReview({
   client?: PendingApprovalClient | null;
   /** True when the approvals list could not be read, as opposed to the request not being on it. */
   clientUnreadable?: boolean;
+  connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
 }) {
@@ -384,6 +387,7 @@ export function ApprovalReview({
           <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
         </p>
       ) : null}
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
       {artifact ? (
         <div>
           <RowGroup label="Who is asking">
