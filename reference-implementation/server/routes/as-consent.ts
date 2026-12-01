@@ -26,7 +26,6 @@
 
 import type {
   AsConsentDecisionDependencies,
-  AsConsentDecisionPending,
   AsConsentDecisionPendingRow,
 } from "../../operations/as-consent-decision/index.ts";
 import { executeAsConsentDecision } from "../../operations/as-consent-decision/index.ts";
@@ -123,7 +122,7 @@ export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
   canReadPendingConsent: (deviceCode: string, subjectId: string, opts: { allowUnbound: boolean }) => Promise<boolean>;
-  getPersonalPendingConsent: (selector: { approvalId: string }, subjectId: string, opts: { allowUnbound: "single-person" }) => Promise<AsConsentDecisionPendingRow | null>;
+  getPersonalPendingConsent: (selector: { approvalId: string } | { deviceCode: string }, subjectId: string, opts: { allowUnbound: "single-person" | true }) => Promise<AsConsentDecisionPendingRow | null>;
   consentStore: ConsentStore;
   requireReadAuthority: MiddlewareFn;
   consentUi: ConsentUiRenderer;
@@ -627,13 +626,17 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       buildPendingConsentRequestUri: (deviceCode) => ctx.buildPendingConsentRequestUri(deviceCode),
       denyGrant: (deviceCode) => ctx.consentStore.denyGrant(deviceCode, { subjectId: owner }),
       getPendingConsentByApprovalId: (id) => pendingApprovalForPerson(id, owner),
-      // PendingGrant is structurally richer than AsConsentDecisionPending; cast
-      // is safe because the operation only reads trace_context from the pending row.
-      getPendingFromRequestUri: (uri) =>
-        getPendingGrantFromRequestUri(uri, { baseUrl, subjectId: owner }) as Promise<{
-          deviceCode: string | null;
-          pending: AsConsentDecisionPending | null;
-        }>,
+      getPendingFromRequestUri: async (uri) => {
+        const deviceCode = ctx.consentStore.parseRequestUri(uri);
+        if (!deviceCode) {
+          return { deviceCode: null, pending: null };
+        }
+        const row = await ctx.getPersonalPendingConsent({ deviceCode }, owner, { allowUnbound: true });
+        const pending = row?.status === "pending" && typeof row.request_id === "string" && typeof row.trace_id === "string"
+          ? { request: { trace_context: { request_id: row.request_id, trace_id: row.trace_id } } }
+          : null;
+        return { deviceCode, pending };
+      },
     };
   }
 

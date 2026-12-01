@@ -117,9 +117,10 @@ async function issueOwnerToken(asUrl: string, subjectId = "owner_local"): Promis
 
 async function withHarness(
   fn: (handles: TestHarness) => Promise<void>,
-  options: { mutateManifest?: (manifest: JsonObject) => void } = {}
+  options: { ownerSubjectId?: string; mutateManifest?: (manifest: JsonObject) => void } = {}
 ): Promise<void> {
   const server = await startServer({
+    ...(options.ownerSubjectId ? { ownerAuthSubjectId: options.ownerSubjectId } : {}),
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -658,7 +659,7 @@ test("connector discovery scopes client tokens to the granted source and streams
     assert.equal(serialized.includes("fields"), false);
     assert.equal(serialized.includes("saved_tracks"), false);
     assert.equal(serialized.includes("recently_played"), false);
-  });
+  }, { ownerSubjectId: "schema_discovery_owner" });
 });
 
 test("schema discovery enumerates owner-visible polyfill connectors with full per-stream capabilities", async () => {
@@ -706,7 +707,7 @@ test("schema discovery enumerates owner-visible polyfill connectors with full pe
     const messages = gmail.streams.find((s: JsonObject) => s.name === "messages");
     assert.equal(messages.field_capabilities.subject.lexical_search.usable, true);
     assert.ok(messages.expand_capabilities.some((entry: JsonObject) => entry.name === "attachments"));
-  });
+  }, { ownerSubjectId: "schema_owner" });
 });
 
 test("schema discovery scopes a client token to its grant source and streams", async () => {
@@ -756,7 +757,7 @@ test("schema discovery scopes a client token to its grant source and streams", a
     const serialized = JSON.stringify(body);
     assert.equal(serialized.includes(gmailManifest.connector_id), false, "must not leak other connectors");
     assert.equal(serialized.includes("saved_tracks"), false, "must not leak ungranted streams");
-  });
+  }, { ownerSubjectId: "schema_client_owner" });
 });
 
 test("schema discovery returns an empty connector array when no connectors are registered", async () => {
@@ -860,13 +861,13 @@ test("stream metadata advertises lexical, semantic, and expansion capabilities f
         },
       ]
     );
-  });
+  }, { ownerSubjectId: "gmail_capability_owner" });
 });
 
 test("stream metadata projects only frozen grant fields for client tokens", async () => {
   await withHarness(async ({ asUrl, rsUrl, spotifyManifest }) => {
-    await materializeSpotifyConnection(spotifyManifest.connector_id, "capability_limited_spotify_owner");
-    const approved = await approveGrant(asUrl, "capability_limited_spotify_owner", {
+    await materializeSpotifyConnection(spotifyManifest.connector_id, "capability_limited_stream_owner");
+    const approved = await approveGrant(asUrl, "capability_limited_stream_owner", {
       access_mode: "continuous",
       client_id: "longview",
       purpose_code: "https://pdpp.dev/purpose/analytics",
@@ -897,9 +898,9 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
       connectorId: gmailManifest.connector_id,
       connectorInstanceId: "cin_query_contract_gmail",
       displayName: "Gmail",
-      ownerSubjectId: "capability_limited_gmail_owner",
+      ownerSubjectId: "capability_limited_stream_owner",
     });
-    const gmailGrant = await approveGrant(asUrl, "capability_limited_gmail_owner", {
+    const gmailGrant = await approveGrant(asUrl, "capability_limited_stream_owner", {
       access_mode: "continuous",
       client_id: "longview",
       connector_id: gmailManifest.connector_id,
@@ -925,7 +926,7 @@ test("stream metadata projects only frozen grant fields for client tokens", asyn
     assert.equal(gmailMetadata.body.field_capabilities.from_email, undefined);
     assert.equal(gmailMetadata.body.field_capabilities.snippet, undefined);
     assert.deepEqual(gmailMetadata.body.expand_capabilities, []);
-  });
+  }, { ownerSubjectId: "capability_limited_stream_owner" });
 });
 
 test("stream metadata publishes query.aggregations for declared aggregate fields", async () => {
@@ -1066,7 +1067,7 @@ test("stream aggregate enforces grants and declared aggregate fields", async () 
     const undeclaredGroup = await fetchJson(`${base}?metric=count&group_by=source_updated_at`, { headers });
     assert.equal(undeclaredGroup.status, 400);
     assert.equal(undeclaredGroup.body.error.code, "invalid_request");
-  });
+  }, { ownerSubjectId: "aggregation_grant_owner" });
 });
 
 test("stream aggregate enforces grant resources and time while rejecting client filters", async () => {
@@ -1117,7 +1118,7 @@ test("stream aggregate enforces grant resources and time while rejecting client 
     assert.equal(status, 200);
     assert.equal(body.filtered_record_count, 1);
     assert.equal(body.value, 40);
-  });
+  }, { ownerSubjectId: "aggregation_scope_owner" });
 });
 
 test("stream metadata includes freshness when records exist", async () => {
@@ -1429,7 +1430,7 @@ test("fields projection on a manifest-unknown field is rejected under a restrict
     assert.equal(body.error.code, "unknown_field");
     // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
     assert.match(body.error.message || "", /Unknown field: not_a_real_field/);
-  });
+  }, { ownerSubjectId: "restricted_fields_owner" });
 });
 
 test("fields projection on a declared but ungranted field is rejected under a restricted grant", async () => {
@@ -1455,7 +1456,7 @@ test("fields projection on a declared but ungranted field is rejected under a re
     assert.equal(status, 403, JSON.stringify(body));
     assert.equal(body.error.code, "field_not_granted");
     assert.equal(body.error.type, "permission_error");
-  });
+  }, { ownerSubjectId: "ungranted_fields_owner" });
 });
 
 test("query-time view applies a real projection (not a silent no-op)", async () => {
@@ -1848,7 +1849,7 @@ test("owner expansion hydrates declared has_many relations", async () => {
     const child = record.expanded.recently_played.data[0];
     assert.deepEqual(Object.keys(child.data || {}).sort(), ["id", "played_at", "track_id", "track_name"]);
     assert.equal(child.id, "play_1");
-  });
+  }, { ownerSubjectId: "expand_owner" });
 });
 
 test("owner single-record fetch honors declared expand and expand_limit", async () => {
@@ -1894,7 +1895,7 @@ test("owner single-record fetch honors declared expand and expand_limit", async 
     assert.equal(body.expanded.recently_played.has_more, true);
     assert.equal(body.expanded.recently_played.data.length, 1);
     assert.equal(body.expanded.recently_played.data[0].id, "play_1");
-  });
+  }, { ownerSubjectId: "record_expand_owner" });
 });
 
 test("client expansion rejects before related-stream grant evaluation", async () => {
@@ -1946,7 +1947,7 @@ test("client expansion rejects before related-stream grant evaluation", async ()
     assert.equal(status, 400);
     assert.equal(body.error.code, "invalid_request");
     assert.equal(body.error.param, "expand");
-  });
+  }, { ownerSubjectId: "expand_scope_owner" });
 });
 
 test("owner Gmail message reads expand message_bodies on list and detail", async () => {
@@ -2000,7 +2001,7 @@ test("owner Gmail message reads expand message_bodies on list and detail", async
     assert.equal(detail.status, 200);
     assert.equal(detail.body.expanded.message_bodies.id, "body-msg-1");
     assert.equal(detail.body.expanded.message_bodies.data.body_text, "Here is your train receipt for Milan.");
-  });
+  }, { ownerSubjectId: "gmail_expand_body_owner" });
 });
 
 test("owner Gmail message reads expand attachment metadata with limits and missing-child parity", async () => {
@@ -2047,7 +2048,7 @@ test("owner Gmail message reads expand attachment metadata with limits and missi
     assert.equal(messageWithoutAttachments.expanded.attachments.object, "list");
     assert.equal(messageWithoutAttachments.expanded.attachments.has_more, false);
     assert.deepEqual(messageWithoutAttachments.expanded.attachments.data, []);
-  });
+  }, { ownerSubjectId: "gmail_expand_attachment_owner" });
 });
 
 test("owner Gmail message reads expand hydrated attachments with blob fetch_url", async () => {
@@ -2156,7 +2157,7 @@ test("owner Gmail message reads expand hydrated attachments with blob fetch_url"
     });
     assert.equal(blobResp.status, 200);
     assert.deepEqual(Buffer.from(await blobResp.arrayBuffer()), bytes);
-  });
+  }, { ownerSubjectId: "gmail_expand_attachment_blob_owner" });
 });
 
 test("gmail message expansion rejects missing child grant and reverse thread relation", async () => {
@@ -2192,7 +2193,7 @@ test("gmail message expansion rejects missing child grant and reverse thread rel
     );
     assert.equal(reverseThread.status, 400);
     assert.equal(reverseThread.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "gmail_expand_reject_owner" });
 });
 
 function readSlackManifest() {
@@ -2579,7 +2580,7 @@ test("owner GitHub user reads expand user_stats by current user_id relation", as
     const hubot = list.body.data.find((record: JsonObject) => record.id === "202");
     assert.equal(hubot.expanded.user_stats.data.length, 1);
     assert.equal(hubot.expanded.user_stats.data[0].data.user_id, "202");
-  });
+  }, { ownerSubjectId: "github_expand_owner" });
 });
 
 test("owner GitHub user_stats expand_limit caps the child fan-out and reports has_more", async () => {
@@ -2598,7 +2599,7 @@ test("owner GitHub user_stats expand_limit caps the child fan-out and reports ha
     assert.equal(detail.status, 200, JSON.stringify(detail.body));
     assert.equal(detail.body.expanded.user_stats.data.length, 2);
     assert.equal(detail.body.expanded.user_stats.has_more, true, "octocat has 3 stats rows, capped at 2");
-  });
+  }, { ownerSubjectId: "github_expand_limit_owner" });
 });
 
 test("github user expansion rejects requests missing the user_stats grant", async () => {
@@ -2636,7 +2637,7 @@ test("github user expansion rejects requests missing the user_stats grant", asyn
     );
     assert.equal(reverse.status, 400);
     assert.equal(reverse.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "github_expand_reject_owner" });
 });
 
 test("github repositories → issues expansion is not declared in this change", async () => {
@@ -2656,7 +2657,7 @@ test("github repositories → issues expansion is not declared in this change", 
     );
     assert.equal(resp.status, 400);
     assert.equal(resp.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "github_repo_issues_owner" });
 });
 
 test("github user stream metadata surfaces the user_stats expand capability with target naming", async () => {
@@ -2680,7 +2681,7 @@ test("github user stream metadata surfaces the user_stats expand capability with
     assert.equal(usableEntry.cardinality, "has_many");
     assert.equal(usableEntry.usable, true);
     assert.equal(usableEntry.granted, true);
-  });
+  }, { ownerSubjectId: "github_metadata_owner" });
 });
 
 test("owner Slack message reads expand attachments and reactions on list and detail", async () => {
@@ -2750,7 +2751,7 @@ test("owner Slack message reads expand attachments and reactions on list and det
     );
     assert.equal(detail.status, 200);
     assert.equal(detail.body.expanded.message_attachments.data.length, 3);
-  });
+  }, { ownerSubjectId: "slack_expand_owner" });
 });
 
 test("owner Slack expand_limit caps attachments and reactions independently", async () => {
@@ -2779,7 +2780,7 @@ test("owner Slack expand_limit caps attachments and reactions independently", as
     );
     assert.equal(overMax.status, 400);
     assert.equal(overMax.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "slack_expand_limit_owner" });
 });
 
 test("slack message expansion rejects requests missing the child grant", async () => {
@@ -2815,7 +2816,7 @@ test("slack message expansion rejects requests missing the child grant", async (
     );
     assert.equal(reverseChannel.status, 400);
     assert.equal(reverseChannel.body.error.code, "invalid_expand");
-  });
+  }, { ownerSubjectId: "slack_expand_reject_owner" });
 });
 
 test("connector manifest validation rejects unsafe query.expand declarations", async () => {
@@ -2943,7 +2944,7 @@ test("blob upload requires owner authority and validates binding inputs", async 
     );
     assert.equal(unknownStream.status, 404);
     assert.equal(unknownStream.body.error.code, "not_found");
-  });
+  }, { ownerSubjectId: "blob_upload_validation_owner" });
 });
 
 test("blob upload is content-addressed, idempotent, and fetch-safe through visible blob_ref", async () => {
@@ -3036,7 +3037,7 @@ test("blob upload is content-addressed, idempotent, and fetch-safe through visib
     assert.equal(blobResp.headers.get("content-type"), "application/pdf");
     assert.equal(blobResp.headers.get("content-length"), String(bytes.length));
     assert.deepEqual(Buffer.from(await blobResp.arrayBuffer()), bytes);
-  });
+  }, { ownerSubjectId: "blob_upload_owner" });
 });
 
 test("blob upload preserves non-UTF-8 bytes whose declared MIME type is text/plain", async () => {
@@ -3059,7 +3060,7 @@ test("blob upload preserves non-UTF-8 bytes whose declared MIME type is text/pla
     assert.equal(uploaded.body.sha256, expectedSha);
     assert.equal(uploaded.body.size_bytes, bytes.byteLength);
     assert.equal(uploaded.body.mime_type, "text/plain");
-  });
+  }, { ownerSubjectId: "blob_upload_text_binary_owner" });
 });
 
 test("blob fetch injects fetch_url and requires blob_ref visibility under the grant", async () => {
@@ -3146,5 +3147,5 @@ test("blob fetch injects fetch_url and requires blob_ref visibility under the gr
     });
     assert.equal(hiddenBlobResp.status, 404);
     assert.equal(hiddenBlobResp.body.error.code, "blob_not_found");
-  });
+  }, { ownerSubjectId: "blob_owner" });
 });

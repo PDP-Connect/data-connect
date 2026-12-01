@@ -559,7 +559,6 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   // Spine — run-handle status lookups (bounded LIMIT 1 lifecycle reads).
   readonly spineGetRunRecordOutcomes: ReadOneQuery;
   readonly spineGetRunStartedEvent: ReadOneQuery;
-  readonly spineHasRunForOwner: ReadOneQuery;
   readonly spineGetRunTerminalEvent: ReadOneQuery;
   readonly spineGetTerminalRunCommitReceipt: ReadOneQuery;
   // Spine — append and correlation search.

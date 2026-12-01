@@ -912,7 +912,7 @@ test("HTTP single consent must be reviewed before approve", async () => {
 test("HTTP single final approval derives custom subject from persisted review", async () => {
   const manifest = loadSpotifyManifest();
   const customSubjectId = "owner_custom_review_subject";
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  const server = (await startServer({ ownerAuthSubjectId: customSubjectId, asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const register = await fetch(`${asUrl}/connectors`, {

@@ -116,18 +116,17 @@ test("the shipped manifest is well formed", () => {
  */
 const KNOWN_RED_BASELINE = [
 	"P1-console-bearer-belongs-to-the-asking-person",
-	"P2-consent-approval-is-by-the-person-signed-in",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
-	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P6-silent-collector-alert-goes-to-its-owner",
 	"P7-token-reveal-flow-is-private-to-the-person-who-started-it",
+	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
+];
+const GREEN_GUARD_BASELINE = [
+	"P2-consent-approval-is-by-the-person-signed-in",
+	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions",
 	"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections",
 	"P11-schedule-list-shows-only-the-signed-in-persons-schedules",
-	"P12-resource-server-webhooks-belong-to-the-person-who-made-them",
-];
-// S1 flipped P5: each person has their own password, so the guard now holds.
-const GREEN_GUARD_BASELINE = [
 	"P10-collector-queues-and-browser-profiles-do-not-cross-people",
 	"P5-changing-my-password-does-not-change-another-persons",
 	"P9b-owner-token-record-reads-refuse-another-persons-connection",

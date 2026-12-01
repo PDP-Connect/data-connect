@@ -321,8 +321,9 @@ async function seedStream(
   }
 }
 
-async function withHarness(fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>) {
+async function withHarness(fn: (harness: { asUrl: string; rsUrl: string; server: TestServer }) => Promise<void>, ownerSubjectId = "owner_local") {
   const server = (await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -476,7 +477,7 @@ test("field-window route enforces client grant field projections", async () => {
     assert.ok(denied.body, "expected an error response body");
     const deniedBody = denied.body as ErrorResponseBody;
     assert.equal(deniedBody.error.code, "field_not_granted");
-  });
+  }, "field_window_grant_owner");
 });
 
 test("field-window route honors an explicit small window", async () => {

@@ -1162,8 +1162,11 @@ async function captureOnPausedArchiveWithBothHooks(
   };
   let stored: Record<string, unknown> | null = null;
   let handler: ((req: unknown, res: unknown) => Promise<unknown>) | null = null;
+  const authorityGate = () => undefined;
   const app = {
-    post(_path: string, ...args: unknown[]) {
+    post(path: string, ...args: unknown[]) {
+      assert.equal(path, "/_ref/connections/:connectorInstanceId/static-secret-credential");
+      assert.equal(args.at(1), authorityGate);
       handler = args.at(-1) as typeof handler;
       return app;
     },
@@ -1213,8 +1216,12 @@ async function captureOnPausedArchiveWithBothHooks(
       code: string
     ) => errorRes.status(status).json({ error: { code } }),
     requireOwnerSession: () => undefined,
-    requireReadAuthority: () => undefined,
-    resolveOwnerConnectorNamespace: async () => ({ connectorId, connectorInstanceId: connectionId }),
+    requireReadAuthority: authorityGate,
+    resolveOwnerConnectorNamespace: (_req: unknown, _connector: unknown, namespace: { connectorInstanceId: string; ownerSubjectId: string }) => {
+      assert.equal(namespace.connectorInstanceId, connectionId);
+      assert.equal(namespace.ownerSubjectId, OWNER_SUBJECT_ID);
+      return Promise.resolve({ connectorId, connectorInstanceId: connectionId });
+    },
     resolveRegisteredConnectorManifest: async () => syntheticNoProbeStaticSecretManifest(),
     // Same shape as server/index.ts: resume the row, then `controller.runNow`.
     resumeHistoricalArchiveConnectionAndRunFirstSync: options.omitArchiveResumeHook
@@ -1245,7 +1252,7 @@ async function captureOnPausedArchiveWithBothHooks(
     {
       body: { credential_kind: "personal_access_token", secret: GOOD_SECRET },
       ownerSession: { sub: OWNER_SUBJECT_ID },
-      params: { connectorInstanceId: connectionId },
+      params: { connectorInstanceId: connectionId.replace("c", "%63") },
       readAuthority: await mintReadAuthority("person_session", OWNER_SUBJECT_ID),
     },
     res

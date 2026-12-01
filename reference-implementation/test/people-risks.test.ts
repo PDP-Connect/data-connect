@@ -16,6 +16,7 @@
  */
 
 import assert from "node:assert/strict";
+import { emitSpineEvent } from "../lib/spine.ts";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -234,8 +235,7 @@ peopleTest(
 	},
 );
 
-// P4. History and audit reads have no acting-person filter. Lists, details
-// and timelines are separate handlers, so each is read on its own.
+// P4. Check lists, run details and timelines under both browser sessions.
 peopleTest(
 	"P4-activity-and-audit-reads-show-only-the-signed-in-persons",
 	async () => {
@@ -264,17 +264,29 @@ peopleTest(
 			);
 		}
 		const leaks: string[] = [];
-		for (const path of [...lists, ...details]) {
+		for (const path of lists) {
 			const response = await asB().as(path);
 			for (const needle of leakedFromA(response.text)) {
 				leaks.push(`${path} -> ${needle}`);
 			}
 		}
-		assert.equal(
-			leaks.length,
-			0,
-			`B's session read A's activity: ${leaks.join("; ")}`,
-		);
+		assert.equal(leaks.length, 0, `B's session read A's activity: ${leaks.join("; ")}`);
+
+		const detailResponses = await Promise.all(details.map((path) => asB().as(path)));
+		for (const [index, response] of detailResponses.entries()) {
+			assert.equal(response.status, 404, `B's session can read A's activity at ${details[index]}`);
+		}
+
+		const traceId = "trc_people_legacy_unowned";
+		await emitSpineEvent({
+			actor_id: "pdpp_as",
+			actor_type: "authorization_server",
+			event_type: "request.submitted",
+			status: "succeeded",
+			trace_id: traceId,
+		});
+		assert.equal((await asA.as(`/_ref/traces/${traceId}`)).status, 404);
+		assert.equal((await asB().as(`/_ref/traces/${traceId}`)).status, 404);
 	},
 );
 

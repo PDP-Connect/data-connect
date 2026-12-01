@@ -7,7 +7,7 @@ import {
   listRecordVersionGroundTruthStreams,
 } from "./record-version-stats.ts";
 import { isPostgresStorageBackend } from "./postgres-storage.ts";
-import { listDatasetSummaryStreamProjectionSeeds } from "./records.ts";
+import { getDatasetBlobBytes, listDatasetSummaryStreamProjectionSeeds } from "./records.ts";
 import {
   getPersonalRetainedSize,
   listPersonalRetainedSizeConnections,
@@ -15,6 +15,7 @@ import {
   listPersonalRetainedSizeTop,
   rebuildPersonalRetainedSize,
   reconcilePersonalRetainedSize,
+  reconcilePersonalRetainedSizeBatch,
 } from "./retained-size-read-model.ts";
 import { createRequestConnectorInstanceStore } from "./request-store-factories.ts";
 import type { RefDatasetReads } from "./routes/ref-dataset.ts";
@@ -78,7 +79,7 @@ export function personalDatasetReads(
       },
       record_time_bounds: bounds(rows, "record_time"),
       retained_bytes: {
-        blob_bytes: size.blob_bytes,
+        blob_bytes: await getDatasetBlobBytes(subjectId),
         record_changes_json_bytes: size.record_history_json_bytes,
         record_json_bytes: rows.reduce((sum, row) => sum + row.record_json_bytes, 0),
       },
@@ -96,7 +97,7 @@ export function personalDatasetReads(
       listStreams,
     }),
     ensureDatasetSummaryProjectionHealthy: projection,
-    getDatasetBlobBytes: async () => (await retained()).blob_bytes,
+    getDatasetBlobBytes: () => Promise.resolve(getDatasetBlobBytes(subjectId)),
     getDatasetRecordChangesBytes: async () => (await retained()).record_history_json_bytes,
     getDatasetRecordsAggregate: async () => {
       const snapshot = await projection();
@@ -133,11 +134,7 @@ export function personalDatasetReads(
       return projection();
     },
     rebuildRetainedSize: rebuild,
-    reconcileDirtyDatasetSummaryRecordTimeBounds: async () => ({
-      deferred: 0,
-      reconciled: (await reconcile()).streams,
-      residual: 0,
-    }),
+    reconcileDirtyDatasetSummaryRecordTimeBounds: () => Promise.resolve(reconcilePersonalRetainedSizeBatch(subjectId, 256)),
     reconcileDirtyRetainedSize: reconcile,
   };
 }

@@ -2468,7 +2468,12 @@ export async function reconcilePersonalRetainedSize(subjectId: string) {
   return isPostgresStorageBackend() ? await reconcileDirtyPostgres(subjectId) : reconcileDirtySqlite(subjectId);
 }
 
-function reconcileDirtySqlite(subjectId?: string): { streams: number; connections: number } {
+export function reconcilePersonalRetainedSizeBatch(subjectId: string, limit: number) {
+  const result = reconcileDirtySqlite(subjectId, limit);
+  return { deferred: 0, reconciled: result.streams, residual: result.residual ?? 0 };
+}
+
+function reconcileDirtySqlite(subjectId?: string, limit?: number): { streams: number; connections: number; residual?: number } {
   const ownerFilter = subjectId === undefined ? "" : ` AND connector_instance_id IN (${ownerConnectionsSql("?")})`;
   const parameters = subjectId === undefined ? [] : [subjectId];
   const db = getDb();
@@ -2476,15 +2481,20 @@ function reconcileDirtySqlite(subjectId?: string): { streams: number; connection
     .prepare(
       `SELECT connector_instance_id, connector_id, stream
          FROM retained_size_stream
-        WHERE dirty <> 0${ownerFilter}`
+        WHERE dirty <> 0${ownerFilter}
+        ORDER BY connector_instance_id, stream${limit === undefined ? "" : " LIMIT ?"}`
     )
-    .all(...parameters);
+    .all(...parameters, ...(limit === undefined ? [] : [limit + 1]));
+  const residual = limit !== undefined && dirtyStreams.length > limit ? 1 : 0;
   const reconciled = { connections: 0, streams: 0 };
-  for (const row of dirtyStreams) {
+  for (const row of dirtyStreams.slice(0, limit)) {
     reconcileDirtyStreamSqlite(db, row as RetainedSizeRow);
     reconciled.streams += 1;
   }
 
+  if (residual) {
+    return { ...reconciled, residual };
+  }
   const dirtyConnections = db
     .prepare(
       `SELECT connector_instance_id

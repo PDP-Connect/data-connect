@@ -4637,16 +4637,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     if (activeOwner === subjectId) {
       return true;
     }
-    if (isPostgresStorageBackend()) {
-      const result = await postgresQuery(
-        `SELECT 1 FROM spine_events e
-         JOIN connector_instances c ON c.connector_instance_id = e.connector_instance_id
-         WHERE e.run_id = $1 AND c.owner_subject_id = $2 LIMIT 1`,
-        [runId, subjectId]
-      );
-      return result.rows.length > 0;
-    }
-    return Boolean(getOne(referenceQueries.spineHasRunForOwner, [runId, subjectId]));
+    const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
+    return page.events.length > 0;
   }
 
   function getOwnerSubjectId(req: ReqLike): string {
@@ -5060,9 +5052,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // same contract metadata, same auth posture (none — public endpoints),
   // same trace-id header wiring, same response envelopes, same status codes.
   const asDeviceAuthContext = {
-    initiateDeviceAuth: async (clientId: string, opts2: { baseUrl: string; loginHint?: string }) => {
-      const person = opts2.loginHint ? await readAuthorityPeople.findBySignInName(opts2.loginHint.trim().toLowerCase()) : null;
-      const subjectId = person?.removedAt === null ? person.subjectId : null;
+    initiateDeviceAuth: async (clientId: string, opts2: { baseUrl: string; loginHint?: string }, req: ReqLike) => {
+      const session = await ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0]);
+      const hint = !session && opts2.loginHint
+        ? await readAuthorityPeople.findBySignInName(opts2.loginHint.trim().toLowerCase())
+        : null;
+      const subjectId = session?.sub ?? (hint?.removedAt === null ? hint.subjectId : null);
       return ownerDeviceAuthStore.initiate(clientId, { baseUrl: opts2.baseUrl, subjectId });
     },
     initiateMcpDeviceAuth: async (
@@ -5430,8 +5425,18 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (!controller) {
         return [];
       }
-      const connections = await createRequestConnectorInstanceStore().listByOwnerIncludingDrafts(subjectId);
-      return [...(await controller.listSchedulesForConnections(connections.map((row) => row.connectorInstanceId))).values()];
+      const postgres = isPostgresStorageBackend();
+      const owner = postgres ? "$1" : ":owner";
+      const sql = `SELECT schedule.connector_instance_id FROM connector_schedules schedule
+        LEFT JOIN connector_instances connection USING (connector_instance_id)
+        WHERE connection.owner_subject_id = ${owner}
+           OR (connection.connector_instance_id IS NULL AND NOT EXISTS (
+             SELECT 1 FROM people WHERE subject_id <> ${owner}
+           ))`;
+      const rows = postgres
+        ? (await postgresQuery<{ connector_instance_id: string }>(sql, [subjectId])).rows
+        : getDb().prepare(sql).all<{ connector_instance_id: string }>({ owner: subjectId });
+      return [...(await controller.listSchedulesForConnections(rows.map((row) => row.connector_instance_id))).values()];
     },
     pdppError,
     requireReadAuthority,

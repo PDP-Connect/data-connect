@@ -424,8 +424,9 @@ async function fetchJson<T = GenericJsonBody>(url: string, opts: RequestInit = {
   return { body, status: resp.status };
 }
 
-async function withHarness(fn: (ctx: HarnessContext) => Promise<void>) {
+async function withHarness(fn: (ctx: HarnessContext) => Promise<void>, ownerSubjectId = "cli_owner") {
   const server = await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -454,11 +455,12 @@ async function withHarness(fn: (ctx: HarnessContext) => Promise<void>) {
   }
 }
 
-async function withNativeHarness(fn: (ctx: NativeHarnessContext) => Promise<void>) {
+async function withNativeHarness(fn: (ctx: NativeHarnessContext) => Promise<void>, ownerSubjectId = "cli_owner") {
   const nativeManifest = JSON.parse(
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
   ) as TestManifest;
   const server = await startServer({
+    ownerAuthSubjectId: ownerSubjectId,
     asPort: 0,
     dbPath: ":memory:",
     nativeManifest,
@@ -893,6 +895,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
     readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/spotify.json"), "utf8")
   ) as TestManifest;
   let server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
     asPort: 0,
     dbPath,
     dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -951,6 +954,7 @@ async function withMalformedPolyfillClientGrant(fn: (ctx: MalformedPolyfillClien
 
     await closeServer(server);
     server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
       asPort: server.asPort,
       dbPath,
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -1209,6 +1213,7 @@ test("PDPP CLI smoke", async (t) => {
       readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
     );
     let server = await startServer({
+      ownerAuthSubjectId: "cli_owner",
       asPort: 0,
       dbPath,
       nativeManifest,
@@ -1234,6 +1239,7 @@ test("PDPP CLI smoke", async (t) => {
 
       await closeServer(server);
       server = await startServer({
+      ownerAuthSubjectId: "cli_owner",
         asPort: server.asPort,
         dbPath,
         nativeManifest,
@@ -2870,7 +2876,7 @@ test("PDPP CLI smoke", async (t) => {
         assert.equal(asRecord(tokenIssued.data?.source).id, spotifyManifest.connector_id);
         assert.equal(tokenIssued.data?.issuance_path, "grant_approval");
         assert.equal(result.stderr, "");
-      });
+      }, "u1");
     }
   );
 
@@ -3510,7 +3516,7 @@ test("PDPP CLI smoke", async (t) => {
         assert.equal(rejectedFromTrace.request_id, requestId);
         assert.equal(rejectedFromTrace.trace_id, traceId);
         assert.equal(asRecord(rejectedFromTrace.data?.error).code, "grant_invalid");
-      });
+      }, "u1");
     }
   );
 
@@ -4165,7 +4171,7 @@ test("PDPP CLI smoke", async (t) => {
         assert.equal(asRecord(rejectedEvent.data?.error).code, "invalid_request");
         assert.match(String(asRecord(rejectedEvent.data?.error).message ?? ""), TOP_LEVEL_REGEX_60);
         assert.equal(timeline.stderr, "");
-      });
+      }, "employee_1");
     }
   );
 
@@ -7302,6 +7308,7 @@ rl.on('line', (line) => {
     );
 
     const server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
       asPort: 0,
       dbPath: ":memory:",
       dynamicClientRegistrationInitialAccessTokens: [TEST_DCR_INITIAL_ACCESS_TOKEN],
@@ -7983,6 +7990,7 @@ rl.on('line', (line) => {
         readFileSync(join(REFERENCE_IMPL_DIR, "fixtures/seed-manifests/northstar-hr.json"), "utf8")
       );
       let server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
         asPort: 0,
         dbPath,
         nativeManifest,
@@ -8016,6 +8024,7 @@ rl.on('line', (line) => {
 
         await closeServer(server);
         server = await startServer({
+    ownerAuthSubjectId: "cli_owner",
           asPort: server.asPort,
           dbPath,
           nativeManifest,

@@ -8,11 +8,10 @@
 			"status": "known_red"
 		},
 		"P2-consent-approval-is-by-the-person-signed-in": {
-			"failsWith": "B (reviewed|approved) A's pending request",
 			"file": "people-risks.test.ts",
-			"reason": "Consent resolves the configured install owner. B's session reviews and approves a pending request that names A's connection.",
+			"reason": "Consent review and approval resolve the person signed in and refuse pending requests for another person.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P3-authorize-picker-offers-only-the-signed-in-persons-connections": {
 			"failsWith": "offered B a connection that is A's",
@@ -22,11 +21,10 @@
 			"status": "known_red"
 		},
 		"P4-activity-and-audit-reads-show-only-the-signed-in-persons": {
-			"failsWith": "read A's activity",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/runs, /_ref/traces and /_ref/grants have no acting-person filter. B sees A's runs and grants.",
+			"reason": "Runs, grants, and trace reads resolve the person signed in. Shared installs keep unowned legacy events out of both accounts.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P5-changing-my-password-does-not-change-another-persons": {
 			"file": "people-risk-password.test.ts",
@@ -49,18 +47,16 @@
 			"status": "known_red"
 		},
 		"P8-webhook-list-shows-only-the-signed-in-persons-subscriptions": {
-			"failsWith": "shows A's subscriptions",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/event-subscriptions filters by client, grant and status, never by person. B sees A's subscription.",
+			"reason": "The webhook list includes only subscriptions belonging to the person signed in.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P11-schedule-list-shows-only-the-signed-in-persons-schedules": {
-			"failsWith": "shows A's schedules",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/schedules lists every connection's schedule, never filtered by person. B sees A's schedule.",
+			"reason": "The schedule list includes only schedules for the signed-in person's connections.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P12-resource-server-webhooks-belong-to-the-person-who-made-them": {
 			"failsWith": "B's webhook list shows A's webhook",
@@ -70,11 +66,10 @@
 			"status": "known_red"
 		},
 		"P9-session-record-reads-are-limited-to-the-signed-in-persons-connections": {
-			"failsWith": "read A's records",
 			"file": "people-risks.test.ts",
-			"reason": "/_ref/explore/records and /_ref/records/timeline skip connection-owner resolution. B's session reads A's record text.",
+			"reason": "Session record selectors and results include only the connections of the person signed in.",
 			"slice": "S2",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"P9b-owner-token-record-reads-refuse-another-persons-connection": {
 			"file": "people-risks.test.ts",

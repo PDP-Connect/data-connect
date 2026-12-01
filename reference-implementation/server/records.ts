@@ -8230,11 +8230,22 @@ export function getDatasetRecordChangesBytes() {
 }
 
 /** Sum of `blobs` table bytes. */
-export function getDatasetBlobBytes() {
-  if (isPostgresStorageBackend()) {
+export function getDatasetBlobBytes(subjectId?: string) {
+  const postgres = isPostgresStorageBackend();
+  if (subjectId) {
+    const owner = postgres ? "$1" : "?";
+    const sql = `SELECT COALESCE(SUM(size_bytes), 0) AS blob_bytes FROM blobs
+        WHERE connector_instance_id IN (
+          SELECT connector_instance_id FROM connector_instances WHERE owner_subject_id = ${owner}
+        )`;
+    if (postgres) {
+      return postgresQuery<DatasetBytesRow>(sql, [subjectId]).then(({ rows }) => Number(rows.at(0)?.blob_bytes ?? 0));
+    }
+    return Number(getDb().prepare(sql).get<DatasetBytesRow>(subjectId)?.blob_bytes ?? 0);
+  }
+  if (postgres) {
     return postgresGetDatasetBlobBytes();
   }
-
   const blobAgg = getOne<DatasetBytesRow>(referenceQueries.recordsDatasetGetBlobBytes);
   return Number(blobAgg?.blob_bytes || 0);
 }

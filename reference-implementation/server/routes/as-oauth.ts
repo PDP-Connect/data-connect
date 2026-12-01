@@ -78,7 +78,8 @@ export interface MountAsDeviceAuthorizationContext {
    */
   initiateDeviceAuth: (
     clientId: string,
-    opts: { baseUrl: string; loginHint: string | undefined }
+    opts: { baseUrl: string; loginHint: string | undefined },
+    req: RouteRequest
   ) => Promise<AsDeviceAuthInitStoreResult> | AsDeviceAuthInitStoreResult;
   /**
    * Initiates grant-scoped MCP device authorization. This is distinct from
@@ -191,7 +192,7 @@ export function mountAsDeviceAuthorization(app: AppLike, ctx: MountAsDeviceAutho
         clientId: bodyString(req.body?.client_id),
       },
       {
-        initiate: (clientId, opts2) => ctx.initiateDeviceAuth(clientId, { ...opts2, loginHint: bodyString(req.body?.login_hint) || undefined }),
+        initiate: (clientId, opts2) => ctx.initiateDeviceAuth(clientId, { ...opts2, loginHint: bodyString(req.body?.login_hint) || undefined }, req),
       }
     );
     if (outcome.outcome === "success") {

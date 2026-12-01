@@ -12116,6 +12116,7 @@ export async function initiateOwnerDeviceAuthorization(
       request_id: traceContext.request_id,
       scenario_id: traceContext.scenario_id,
       status: "succeeded",
+      ...(subjectId ? { subject_id: subjectId, subject_type: "subject" } : {}),
       trace_id: traceContext.trace_id,
     });
 
