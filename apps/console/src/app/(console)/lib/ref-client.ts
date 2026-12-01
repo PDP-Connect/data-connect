@@ -2973,12 +2973,13 @@ export async function listDeviceExporterDiagnostics(): Promise<ListResponse<Devi
   return (await refFetch("/_ref/device-exporters/diagnostics")) as ListResponse<DeviceExporter>;
 }
 
-export async function revokeDeviceExporter(deviceId: string): Promise<{
+export async function revokeDeviceExporter(deviceId: string, onlyUnused = false): Promise<{
   device_id: string;
   object: "device_exporter_revocation";
   revoked_at: string;
 }> {
-  return (await refFetch(`/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`, undefined, {
+  const path = `/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`;
+  return (await refFetch(onlyUnused ? `${path}/unused` : path, undefined, {
     method: "POST",
   })) as {
     device_id: string;
