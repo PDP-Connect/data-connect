@@ -28,6 +28,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import {
@@ -741,7 +742,7 @@ test("an app without a verified domain says so, with a monogram and no logo", as
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
 
   // server-consent.md item 1: the trust line is the domain and its state.
-  assert.match(html, /Website not verified/, "an app without a domain remains unverified");
+  assert.match(html, /not verified/, "an app without a domain remains unverified");
   assert.doesNotMatch(html, /Website \(not verified\)/, "trust wording matches the console");
   assert.equal(html.includes("Verified domain"), false, "nothing was verified, so nothing is claimed");
   // spec-core.md:676 — never a remote logo for a client with no positive
@@ -767,7 +768,7 @@ test("the approval summary uses the console's unverified website wording", () =>
   );
   // server-consent-r3 P3: use the console wording for an app without a verified domain.
   // message-order-3 requires the console warning words on single consent.
-  assert.match(html, /Not verified/);
+  assert.ok(html.includes(unverifiedAppWarning));
   assert.doesNotMatch(html, /Website \(not verified\)/);
 });
 
@@ -797,7 +798,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read your data<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -809,7 +810,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // server-consent.md item 1: verified apps show only the tone-colored word.
   assert.match(
     html,
-    /<p class="hosted-ui-client-trust" data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain<\/span><\/p>/,
+    /<p class="hosted-ui-client-trust"><bdi>Sends you back to client\.example · chatgpt\.com · Verified domain<\/bdi><\/p>/,
     "the trust line is concise and visually marked"
   );
   // The claim never widens past domain control. "Verified app" would be the
@@ -826,7 +827,7 @@ test("H1 falls back to the registered name for a client with no distinct origin 
   // Pre-registered/public clients have no verifiable origin distinct from
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
-  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read your data<\/h1>/, "H1 uses the single registered name");
+  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 uses the single registered name");
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -840,8 +841,8 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read your data</h1>");
-  const trustIndex = html.indexOf('data-trust="domain-verified"><span class="hosted-ui-trust-verified">Verified domain');
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
+  const trustIndex = html.indexOf('chatgpt.com · Verified domain');
   const sourceIndex = html.indexOf(">Choose data sources</h2>");
   const allowIndex = html.indexOf('name="decision" value="allow"');
   const refuseIndex = html.indexOf('name="decision" value="cancel"');
@@ -852,15 +853,19 @@ test("the approval surface follows the console wording and order", async () => {
   assert.ok(trustIndex < sourceIndex, "trust comes before the source choices");
   assert.ok(sourceIndex < allowIndex && allowIndex < refuseIndex, "source choices come before Allow and Don't allow");
   assert.ok(refuseIndex < privacyIndex && privacyIndex < termsIndex, "policy links sit below the decision buttons");
-  assert.match(html, /"It will read " \+ total \+ " " \+ typeWord \+ " from " \+ namedSources \+ "\."/);
+  const decisionText = html.slice(0, allowIndex).replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ").replace(/<[^>]+>/g, " ");
+  for (const fact of [approvalLabels.identity, approvalLabels.types, approvalLabels.duration, approvalCopies("ChatGPT")]) {
+    assert.ok(decisionText.includes(fact), fact);
+  }
 
   const visible = html
+    .replace(/<(?:style|script)\b[\s\S]*?<\/(?:style|script)>/gi, " ")
+    .replace(/<ul\b[^>]* hidden>[\s\S]*?<\/ul>/gi, " ")
     .replace(/<details\b[^>]*>[\s\S]*?<\/details>/gi, " ")
-    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
     .replace(/<[^>]+>/g, " ");
   assert.doesNotMatch(
     visible,
-    /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i,
+    /\b(?:grant|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i,
     "technical terms stay inside Details or machine-only form fields"
   );
 });
@@ -954,7 +959,9 @@ test("picker offers grant expiry as its own control, tied to the access-mode cho
   const reviewSummaryIndex = html.indexOf("data-hosted-mcp-review-scope");
   assert.ok(sourceSelectionIndex >= 0, "the source choices must be named in plain words");
   assert.ok(sourceSelectionIndex < accessModeIndex && accessModeIndex < expiryIndex, "access controls follow source choices");
-  assert.ok(expiryIndex < reviewSummaryIndex, "the decision summary follows the access choices");
+  const durationIndex = html.indexOf("data-hosted-approval-duration");
+  assert.ok(sourceSelectionIndex < reviewSummaryIndex && reviewSummaryIndex < accessModeIndex, "chosen data precedes the duration");
+  assert.ok(expiryIndex < durationIndex, "the duration sentence follows the access choices");
 });
 
 // ── FIX 5: resolved fields and time range are stated ──────────────────────────
@@ -964,15 +971,10 @@ test("picker states the resolved field/time-range scope once, on the approval ar
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
     html,
-    /<details class="hosted-ui-details"><summary>Details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
+    /<details class="hosted-ui-details"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
-  // The approval artifact keeps the same terms available in Details.
-  assert.match(
-    html,
-    /data-hosted-mcp-review[\s\S]*data-hosted-mcp-review-terms[\s\S]*<dt>What it includes<\/dt><dd>Everything in each type of data you check, unless you narrowed it above\.<\/dd>/,
-    "the reviewed terms remain available in Details"
-  );
+  assert.match(html, /data-hosted-mcp-review[\s\S]*Types of data/);
   // The old wording asserted an absence the server no longer has.
   assert.equal(html.includes("with no date limit"), false, "the unbuilt-feature phrasing must not survive");
 });
@@ -1168,7 +1170,7 @@ test("the decision summary updates from the selected records", async () => {
   assert.match(html, /data-hosted-mcp-review[^>]*aria-live="polite"/, "the summary is announced to assistive technology");
   const script = /<script>([\s\S]*)<\/script>/.exec(html);
   assert.ok(script, "picker behavior script must render");
-  assert.match(script[1] ?? "", /reviewScope\.textContent = hasSelection[\s\S]*It will read /, "selection changes rewrite the decision summary");
+  assert.match(script[1] ?? "", /for \(const selected of decision\.sources\)[\s\S]*addRow\(reviewScope/, "the decision populates the review");
 });
 
 test("consent source names resolve from their single connection id and fall back safely", async () => {
@@ -1241,7 +1243,8 @@ test("batch consent renders both source names and keeps unresolved sources neutr
   } as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", "csrf", "_csrf", "PDPP", ui, ["Spotify · Personal listening", null]);
   assert.match(html, /Spotify · Personal listening/);
-  assert.match(html, /Data source 2/);
+  assert.match(html, /data from 2 data sources/i);
+  assert.match(html, /github/i);
 });
 
 test("consent names do not change hidden form fields or the approval review artifact", () => {
@@ -1394,13 +1397,14 @@ test("consent names leave every form, action, method, field name and posted valu
   }
 });
 
-test("ongoing access wording includes expiry as well as owner removal", async () => {
+test("picker describes continuing access and shows the selected expiry separately", async () => {
   const html = await renderPicker();
-  assert.match(html, /until the end date you choose or until you remove access, whichever comes first/);
+  assert.match(html, /Includes new records that match your selection/);
+  assert.match(html, /data-hosted-approval-duration><bdi>Until \d/);
 });
 test("N3 hosted HTML displays the shared held-data disclosure",async()=>{
  const html=await renderPicker();
- for(const sentence of ["until you ask it to delete it", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
+ for(const sentence of ["even after you remove access", "services working on its behalf", "at least once a day", "no maximum delay", "not running", "for good", "derives", "backups", "decline", "not instant physical deletion"]) assert.ok(html.includes(sentence),sentence);
 });
 test("N6 declaration field text wins and language maps fall back without guessing", async()=>{
  const manifest={display_name:"Spotify",source_declaration:{source:{id:SPOTIFY_ID,kind:"connector"}},streams:[{name:"saved_tracks",description:"Tracks",selection:{fields:true},consent_time_field:"when",schema:{properties:{id:{type:"string"},when:{type:"string",format:"date-time",title:"Schema date",description:"Schema time"},name:{type:"string",title:"Schema name",description:"Schema name meaning"}},required:["id"]},display:{fields:{id:{label:"Record key",meaning:"A stable identifier for this record"},when:{label:"Owner date",meaning:"the day assigned in your local time"},name:{label:{en:"Do not guess"},meaning:{en:"Do not guess meaning"}}}}}]};
@@ -1419,7 +1423,7 @@ test("N7 HTML isolates connector and account names",async()=>{
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
- assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read your data<\/h1>/);
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
 });
 
 

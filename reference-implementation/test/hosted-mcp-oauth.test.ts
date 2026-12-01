@@ -3581,7 +3581,7 @@ test("POST /oauth/authorize/mcp-package renders picker error when a selected sou
     assert.equal(resp.status, 400);
     assert.match(resp.headers.get("content-type") || "", /text\/html/);
     const html = await resp.text();
-    assert.match(html, /Hosted MCP test client wants to read your data/);
+    assert.match(html, /Hosted MCP test client<\/bdi> wants to read/);
     assert.match(html, /Choose data from/i);
     assert.match(html, /data-hosted-mcp-picker-error/);
     assert.match(html, /class="hosted-ui-error hosted-ui-picker-error"/);
@@ -3804,7 +3804,7 @@ test("POST /oauth/authorize/mcp-package renders picker error when streams are su
     assert.match(resp.headers.get("content-type") || "", /text\/html/);
     const html = await resp.text();
 
-    assert.match(html, /Hosted MCP test client wants to read your data/);
+    assert.match(html, /Hosted MCP test client<\/bdi> wants to read/);
     assert.match(html, /data-hosted-mcp-picker-error/);
     assert.match(html, /Choose at least one data type to continue/);
     assert.equal(

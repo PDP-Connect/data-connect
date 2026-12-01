@@ -3145,6 +3145,13 @@ export interface ConsentApprovalReview {
   approval_review: ConsentApprovalArtifact;
   approval_review_revision: string;
   batch: boolean;
+  consent_display?: {
+    sourceName: string | null;
+    allStreamsCount?: number | null;
+    fieldCounts?: Readonly<Record<string, number>>;
+    streamLabels: Readonly<Record<string, string | null>>;
+    accounts?: readonly (string | { name: string | null; showAccountId: boolean } | null)[];
+  };
   kind: "consent";
   object: "approval_review";
   request_uri: string;
@@ -3204,6 +3211,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review?: unknown;
     approval_review_revision?: unknown;
     batch?: unknown;
+    consent_display?: ConsentApprovalReview["consent_display"];
     request_uri?: unknown;
   };
   if (
@@ -3224,6 +3232,7 @@ export async function getPendingApprovalReview(approvalId: string): Promise<Appr
     approval_review: body.approval_review as ConsentApprovalArtifact,
     approval_review_revision: body.approval_review_revision,
     batch: body.batch === true,
+    ...(body.consent_display ? { consent_display: body.consent_display } : {}),
     kind: "consent",
     object: "approval_review",
     request_uri: body.request_uri,
