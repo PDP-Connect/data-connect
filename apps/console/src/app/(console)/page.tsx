@@ -90,7 +90,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       "source_page",
       () =>
         loadConnectorSummaryPage(pageState, (opts) =>
-          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false }),
+          ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
     ),
@@ -190,13 +190,15 @@ export default async function DashboardPage({
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 8 });
-    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
-  }, []);
+  const emptyRecent = { entries: [], hasMore: false };
+  const recent = setup ? { value: emptyRecent, issue: null } : await safeRead("recent_records", async () => {
+    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 32 });
+    const entries = await presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
+    return { entries, hasMore: page.has_more };
+  }, emptyRecent);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value.entries} recordsHaveMore={recent.value.hasMore} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }

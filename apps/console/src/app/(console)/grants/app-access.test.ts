@@ -138,7 +138,7 @@ test("connection names and the all-sources phrase come only from a complete inve
   assert.equal(groupGrantAccessByApp([registration()], Date.now(), [], names)[0]?.readsAllSources, false);
 });
 
-test("the app summary and detail count the same connection rows even when labels are identical", () => {
+test("the app counts distinct connections even when the names are identical", () => {
   const registrations = [registration()];
   const first = registrations[0]!;
   first.sources = [
@@ -146,8 +146,8 @@ test("the app summary and detail count the same connection rows even when labels
     { ...first.sources[0]!, source: { ...first.sources[0]!.source, connection_id: "two" } },
   ];
   const app = groupGrantAccessByApp(registrations)[0]!;
-  assert.equal(app.sources.length, app.sourceAccess.filter((source) => source.in_force).length);
-  assert.equal(app.sources.length, 2);
+  assert.deepEqual(app.sources, ["Gmail"]);
+  assert.equal(appSourceCount(app), 2);
 });
 
 test("all-data access has one row per inventory source including service-wide duplicates", () => {
@@ -195,4 +195,18 @@ test("kinds from an expired grant never join the kinds an active grant can read"
   const second = registration("second");
   second.sources[0]!.kinds = ["steam_profile"];
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
+});
+
+test("an app's access names each account once when its permissions overlap", () => {
+  const row = registration();
+  const [base] = row.sources;
+  assert.ok(base);
+  row.sources = [
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: "mail" } },
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: null }, all_accounts: true, connection_ids: ["mail", "other"] },
+  ];
+  const names = new Map([["mail", "USAA - Household"], ["other", "USAA - Savings"], ["unshared", "Contacts"]]);
+  const [app] = groupGrantAccessByApp([row], Date.now(), [], names);
+  assert.deepEqual(app?.sources, ["USAA - Household", "USAA - Savings"]);
+  assert.equal(app?.sourceAccess[0]?.source.connection_id, null, "removing service-wide access keeps its existing scope");
 });

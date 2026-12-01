@@ -49,11 +49,11 @@ test("round-6: a parent's part links retain the exact parent filter, including a
 });
 
 test("round-6: Home fallback admits parts but never accounts or facets", async () => {
-  const {newRecordsForToday} = await import("../components/views/new-records.tsx");
-  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
-  assert.equal(newRecordsForToday([entry("account"), entry("facet")]).length, 0);
-  assert.equal(newRecordsForToday([entry("part")]).length, 1);
-  assert.deepEqual(newRecordsForToday([entry("row"), entry("row", "Sam")]).map(item => item.preview?.title), ["Sam", undefined]);
+  const {recentSourceDays} = await import("../components/views/new-records.tsx");
+  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", emittedAt: "2026-11-28T12:00:00Z", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
+  assert.equal(recentSourceDays([entry("account"), entry("facet")], 0).length, 0);
+  assert.equal(recentSourceDays([entry("part")], 0).length, 1);
+  assert.equal(recentSourceDays([entry("row"), entry("row", "Sam")], 0)[0]?.[1].count, 2);
 });
 
 test("round-6: shared identity marks a title fallback as derived even with body, actor or amount", async () => {

@@ -3,6 +3,7 @@
 
 "use client";
 
+import { sourcesNeedsLabel } from "../lib/source-status-words.ts";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -68,6 +69,10 @@ export function SourcesView({
   const showFilter = listRows.length > 10 || pagingInPlay;
   // Nothing is connected: the disconnected group is the page, so it starts open.
   const onlyDisconnected = listRows.length === 0 && disconnected.length > 0;
+  let emptyMessage = onlyDisconnected ? "No data sources are connected." : "No data sources on this page.";
+  if (query) {
+    emptyMessage = "No data sources match that filter.";
+  }
 
   if (instances.length === 0 && !pagingInPlay) {
     return (
@@ -76,6 +81,9 @@ export function SourcesView({
       </section>
     );
   }
+
+  const needsRows = filteredRows.filter(instance => instance.statusWords.needsYou);
+  const otherRows = filteredRows.filter(instance => !instance.statusWords.needsYou);
 
   return (
     <>
@@ -114,29 +122,39 @@ export function SourcesView({
         ) : null}
 
 
-        {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
-        {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
-        <ul className="rr-s-list">
-          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance, index) => (
-            <SourceRow
-              instance={instance}
-              primary={needsYou && index === 0}
-              interactive={interactive}
-              key={instance.id}
-              reactivateAction={reactivateAction}
-              resumeAction={resumeAction}
-              resumeScheduleAction={resumeScheduleAction}
-              resumeSetupAction={resumeSetupAction}
-              revokeAction={revokeAction}
-              runNowAction={runNowAction}
-            />
-          ))}
-          {!needsYou && filteredRows.length === 0 ? (
-            <li className="rr-s-no-results">
-              {query ? "No data sources match that filter." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
-            </li>
-          ) : null}
-        </ul></RowGroup> : null}</div>)}
+        {[needsRows, otherRows].map((rows) => {
+          const needsYou = rows === needsRows;
+          if (needsYou && rows.length === 0) {
+            return null;
+          }
+          return (
+            <div className={needsYou ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
+              <RowGroup label={needsYou ? sourcesNeedsLabel(pagingInPlay ? null : rows.length) : undefined}>
+                <ul className="rr-s-list">
+                  {rows.map((instance, index) => (
+                    <SourceRow
+                      instance={instance}
+                      primary={needsYou && index === 0}
+                      interactive={interactive}
+                      key={instance.id}
+                      reactivateAction={reactivateAction}
+                      resumeAction={resumeAction}
+                      resumeScheduleAction={resumeScheduleAction}
+                      resumeSetupAction={resumeSetupAction}
+                      revokeAction={revokeAction}
+                      runNowAction={runNowAction}
+                    />
+                  ))}
+                  {!needsYou && filteredRows.length === 0 ? (
+                    <li className="rr-s-no-results">
+                      {emptyMessage}
+                    </li>
+                  ) : null}
+                </ul>
+              </RowGroup>
+            </div>
+          );
+        })}
 
       <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
       <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
