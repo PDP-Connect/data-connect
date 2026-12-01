@@ -22,3 +22,14 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
   const label = streamDisplayLabel(kind,entry);
   return label === kind ? humanizeFieldLabel(kind) : label;
 }
+
+/**
+ * A data source as an app's read names it: the service ("Gmail") when the person has one account for
+ * it, the account's own name only when there are several to tell apart.
+ */
+export function readSourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
+  const known = sources.find(source => source.id === id);
+  const service = known ? canonicalConnectorKey(known.connector) : connector ? canonicalConnectorKey(connector) : null;
+  const accounts = service ? sources.filter(source => canonicalConnectorKey(source.connector) === service).length : 0;
+  return known && accounts <= 1 ? known.serviceName ?? known.name : sourceName(sources, id, connector);
+}

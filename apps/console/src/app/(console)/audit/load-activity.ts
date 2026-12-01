@@ -5,6 +5,7 @@ import { listAppHistory, listAppAccess } from "../lib/ref-client.ts";
 import { groupGrantAccessByApp } from "../grants/app-access.ts";
 import { readPersonOffset } from "../history/server-day.ts";
 import { historyRange } from "../history/day-cut.ts";
+import { activityPageDays } from "./activity-page-days.ts";
 import { loadHistorySources } from "../history/load-sources.ts";
 import { historyPracticeSources, practiceEnabled } from "../history/practice.ts";
 import { practiceAppHistory } from "../history/history-apps.ts";
@@ -24,7 +25,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
   }
   const [registrations,sources,history] = await Promise.all([
     listAppAccess(),loadHistorySources(),
-    listAppHistory({ ...historyRange(offset),days:7,...(params.before?{before:params.before}:{}),...(params.date?{last:params.date}:{}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
+    listAppHistory({ ...historyRange(offset),days:activityPageDays(params),...(params.before?{before:params.before}:{}),...(params.date?{last:params.date}:{}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
   ]);
   const known = new Set(registrations.data.map(row=>row.client_id));
   const apps = groupGrantAccessByApp((history.mode === "days" ? [...registrations.data,...history.identities.filter(row=>!known.has(row.client_id))] : registrations.data).filter(row=>row.client_id!==CONSOLE_OWNER_CLIENT_ID), undefined, [], undefined, { includeOwnerKey: true });

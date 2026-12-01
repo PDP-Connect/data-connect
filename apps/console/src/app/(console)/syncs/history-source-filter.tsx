@@ -41,7 +41,7 @@ export function RecentSyncsFilterPopover({
   path?: string;
   currentValue: string;
   label: string;
-  name: "connector_id" | "status" | "connection_id";
+  name: "connector_id" | "status" | "connection_id" | "app";
   options: readonly RecentSyncsFilterOption[];
   params: Readonly<Record<string, string | undefined>>;
 }) {
