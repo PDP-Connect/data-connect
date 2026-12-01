@@ -7,7 +7,7 @@ import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
+import { appAccessLines, appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
 import { approvedFromWait } from "./connect-status.ts";
@@ -53,17 +53,22 @@ export function ConnectView({
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
-  const grantRow = (app: AppAccess) => (
-    <Row
-      key={app.hrefId}
-      name="What it can read"
-      second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
-      href={`/grants/${encodeURIComponent(app.hrefId)}`}
-    />
-  );
-  const grantRows = approvedApps.map(grantRow);
-  // Grants are listed under the name they carry, as a label of what they are called, not as proof of who they are.
-  const namedGrants = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const accessRow = (app: AppAccess) => {
+    const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
+    return (
+      <Row
+        key={app.hrefId}
+        name={appAccessLines(app).join(" · ") || "Review access"}
+        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        href={`/grants/${encodeURIComponent(app.hrefId)}`}
+      />
+    );
+  };
+  const namedApps = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const assistantOrigin = assistant.url ? URL.parse(assistant.url)?.origin ?? null : null;
+  // A name or a return address alone does not establish who runs the app.
+  const namedAppsVerified = assistantOrigin !== null && namedApps.every((app) =>
+    app.verified && app.clientIds.length > 0 && app.clientIds.every((id) => URL.parse(id)?.origin === assistantOrigin));
   const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
@@ -97,7 +102,14 @@ export function ConnectView({
           </RowGroup>
         ) : null}
         <RowGroup label="Approved from this page">
-          {grantRows}
+          {approvedApps.map((app) => (
+            <Row
+              key={app.hrefId}
+              name="What it can read"
+              second={[appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")}
+              href={`/grants/${encodeURIComponent(app.hrefId)}`}
+            />
+          ))}
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         </RowGroup>
         {pendingRows}
@@ -162,7 +174,11 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
-      {namedGrants.length ? <RowGroup label={`Apps listed as ${assistant.name}`}>{namedGrants.map(grantRow)}</RowGroup> : null}
+      {namedApps.length ? (
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+          {namedApps.map(accessRow)}
+        </RowGroup>
+      ) : null}
     </TaskPage>
   );
 }

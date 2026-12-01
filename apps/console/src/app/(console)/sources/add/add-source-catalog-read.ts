@@ -7,9 +7,10 @@ import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-ico
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
-import { selectCatalogAlias } from "./add-source-list-model.ts";
+import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
@@ -24,6 +25,7 @@ export interface AddSourceCatalogRead {
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
   /** Ids of those accounts, by connector key. Empty when that read failed. */
   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
+  readonly keyStorage?: KeyStorageReadiness;
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
 }
 
@@ -32,7 +34,11 @@ export interface AddSourceCatalogRead {
  * each entry and the accounts the person already has. Shared by the list and
  * the connect page so both judge "can this be connected" from the same facts.
  */
-export async function readAddSourceCatalog({ withAccounts = true }: { withAccounts?: boolean } = {}): Promise<AddSourceCatalogRead> {
+export async function readAddSourceCatalog({
+  withAccounts = true,
+  checkKeyStorage = false,
+  connectorKey,
+}: { checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
   const [manifests, templates, installSnapshot] = await Promise.all([
     listConnectorManifests(),
@@ -47,9 +53,20 @@ export async function readAddSourceCatalog({ withAccounts = true }: { withAccoun
   const lifecycleByConnector = installSnapshot
     ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
     : null;
-  const existing = withAccounts
-    ? await readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
-    : null;
+  const lifecycleFor: AddSourceCatalogRead["lifecycleFor"] = (entry) =>
+    lifecycleByConnector === null
+      ? null
+      : (lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null });
+  const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined;
+  const candidates = connectorKey
+    ? catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === connectorLookupKey(connectorKey))
+    : catalog;
+  const [existing, keyStorage] = await Promise.all([
+    withAccounts
+      ? readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
+      : null,
+    checkKeyStorage ? readKeyStorage(candidates, lifecycleFor, catalogTransientlyUnavailable) : undefined,
+  ]);
   const accountIds = new Map<string, string[]>(
     Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
   );
@@ -61,26 +78,51 @@ export async function readAddSourceCatalog({ withAccounts = true }: { withAccoun
   return {
     catalog,
     packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
-    catalogNotFresh: installSnapshot?.catalogNotFresh ?? null,
-    catalogTransientlyUnavailable: installSnapshot?.catalogUnavailableReason !== undefined,
+    catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
+    catalogTransientlyUnavailable,
     catalogUnavailableReason: installSnapshot?.catalogUnavailableReason,
     existingAccountsUnavailable: withAccounts && (existing === null || existing.truncated),
     existingConnectionCounts: Object.fromEntries(
       [...accountIds].map(([key, ids]) => [key, ids.length])
     ),
     existingConnectionIds: Object.fromEntries(accountIds),
-    lifecycleFor: (entry) =>
-      lifecycleByConnector === null
-        ? null
-        : (lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null }),
+    keyStorage,
+    lifecycleFor,
   };
+}
+
+/** The setup endpoint reports the same server-wide encryption readiness for every key service. */
+async function readKeyStorage(
+  catalog: readonly ConnectorCatalogEntry[],
+  lifecycleFor: AddSourceCatalogRead["lifecycleFor"],
+  catalogTransientlyUnavailable: boolean,
+): Promise<KeyStorageReadiness | undefined> {
+  const sample = catalog.find((entry) =>
+    entry.registrationStatus === "registered" &&
+    isKeySetup(entry) &&
+    canBeAdded(entry, lifecycleFor(entry), catalogTransientlyUnavailable)
+  );
+  if (!sample) return undefined;
+  try {
+    const { deployment_readiness: readiness } = await getStaticSecretSetup(sample.connectorKey);
+    if (readiness.state === "ready") return { state: "ready" };
+    if (readiness.state === "needs_config") {
+      return { settings: readiness.blockers.map((blocker) => blocker.key), state: "needs_config" };
+    }
+  } catch (error) {
+    unstable_rethrow(error);
+  }
+  return { state: "unchecked" };
 }
 
 /** The entry for one service, matching the way the install catalog spells keys. */
 export function findCatalogEntry(
-  read: Pick<AddSourceCatalogRead, "catalog" | "lifecycleFor" | "catalogTransientlyUnavailable" | "existingConnectionIds">,
+  read: Pick<AddSourceCatalogRead, "catalog" | "lifecycleFor" | "catalogTransientlyUnavailable" | "existingConnectionIds" | "keyStorage">,
   connectorKey: string
 ): ConnectorCatalogEntry | null {
   const wanted = connectorLookupKey(connectorKey);
-  return selectCatalogAlias(read.catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === wanted), read);
+  const aliases = read.catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === wanted);
+  const developmentEntry = aliases.find((entry) => entry.connectorKey === connectorKey && entry.publicTier === "development");
+  const publicAliases = aliases.filter((entry) => entry.publicTier !== "development");
+  return developmentEntry ?? selectCatalogAlias(publicAliases.length ? publicAliases : aliases, read);
 }
