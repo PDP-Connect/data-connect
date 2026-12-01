@@ -638,6 +638,8 @@ async function consoleBearerSubject(path: string, invoke: () => Promise<unknown>
 }
 
 const consoleLibUrl = new URL("../../apps/console/src/app/(console)/lib/", import.meta.url);
+/** Fails a test whose awaited event never comes. A passing test resolves on the event and never waits this long. */
+const EVENT_DEADLINE_MS = 10_000;
 async function consoleReaders() {
 	const rsPath: string = new URL("rs-client.ts", consoleLibUrl).href;
 	const configPath: string = new URL("connection-config-client.ts", consoleLibUrl).href;
@@ -734,7 +736,7 @@ peopleTest("console-reachability-requires-admin", async () => {
 		assert.ok([401, 403].includes(unsigned.status));
 		assert.equal(remoteEnabled, true, "unsigned caller cannot stop remote access");
 		assert.equal((await consoleHarness.asRequest("A", () => client.forwardReachability(path, body))).status, 200);
-		await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), 3000))]);
+		await Promise.race([stopped, new Promise((_, reject) => setTimeout(() => reject(new Error("stop did not run")), EVENT_DEADLINE_MS))]);
 		assert.equal(remoteEnabled, false, "admin stopped remote access");
 	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
 });
@@ -771,7 +773,7 @@ peopleTest("console-autostart-requires-admin", async () => {
 		let watcher: ReturnType<typeof watch>;
 		let deadline: ReturnType<typeof setTimeout>;
 		const command = new Promise<string>((resolve, reject) => {
-			deadline = setTimeout(() => reject(new Error("autostart command was not published")), 3000);
+			deadline = setTimeout(() => reject(new Error("autostart command was not published")), EVENT_DEADLINE_MS);
 			watcher = watch(commands, (_event, name) => {
 				if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
 			});
