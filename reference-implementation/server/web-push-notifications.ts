@@ -272,6 +272,13 @@ function normalizeSubscription(input: WebPushSubscriptionInput | null | undefine
   return { endpoint, keys: { auth, p256dh } };
 }
 
+function subscriptionConflict(): WebPushCodedError {
+  const err: WebPushCodedError = new Error("Push subscription cannot be registered.");
+  err.status = 409;
+  err.code = "push_subscription_conflict";
+  return err;
+}
+
 function normalizePlatform(input: WebPushPlatformInput = {}): NormalizedWebPushPlatform {
   return {
     device_label: nonEmptyString(input.device_label) || null,
@@ -504,7 +511,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
       platform: WebPushPlatformInput = {}
     ): PublicWebPushSubscription | null {
       const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
-      exec(referenceQueries.webPushUpsertSubscription, [
+      const result = exec(referenceQueries.webPushUpsertSubscription, [
         record.id,
         record.owner_subject_id,
         record.endpoint,
@@ -516,6 +523,7 @@ export function createSqliteWebPushSubscriptionStore(): WebPushSubscriptionStore
         record.platform,
         record.device_label,
       ]);
+      if (!result.changes) throw subscriptionConflict();
       return publicRecord(getByEndpoint(record.endpoint));
     },
   };
@@ -633,20 +641,20 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
       platform: WebPushPlatformInput = {}
     ): Promise<PublicWebPushSubscription | null> {
       const record = buildSubscriptionRecord(ownerSubjectId, subscription, platform);
-      await postgresQuery(
+      const result = await postgresQuery(
         `INSERT INTO web_push_subscriptions(
            id, owner_subject_id, endpoint, p256dh, auth, created_at, updated_at, revoked_at,
            user_agent, platform, device_label
          ) VALUES($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10)
          ON CONFLICT(endpoint) DO UPDATE SET
-           owner_subject_id = EXCLUDED.owner_subject_id,
            p256dh = EXCLUDED.p256dh,
            auth = EXCLUDED.auth,
            updated_at = EXCLUDED.updated_at,
            revoked_at = NULL,
            user_agent = EXCLUDED.user_agent,
            platform = EXCLUDED.platform,
-           device_label = EXCLUDED.device_label`,
+           device_label = EXCLUDED.device_label
+         WHERE web_push_subscriptions.owner_subject_id = EXCLUDED.owner_subject_id`,
         [
           record.id,
           record.owner_subject_id,
@@ -660,6 +668,7 @@ export function createPostgresWebPushSubscriptionStore(): WebPushSubscriptionSto
           record.device_label,
         ]
       );
+      if (!result.rowCount) throw subscriptionConflict();
       return publicRecord(await getByEndpoint(record.endpoint));
     },
   };

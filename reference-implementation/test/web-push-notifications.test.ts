@@ -1011,6 +1011,10 @@ async function runWebPushSubscriptionStoreConformance(
   assert.equal(visible.last_failure_reason, "temporary upstream error");
   assert.equal(visible.revoked_at, null);
 
+  await assert.rejects(async () => store.upsert("owner_other", sampleSubscription(localEndpoint), { platform: "stolen" }));
+  assert.deepEqual((await store.list("owner_local"))[0], visible);
+  assert.equal((await store.list("owner_other")).length, 1);
+
   await store.markSuccess(localEndpoint);
   [visible] = await store.list("owner_local");
   assert.ok(visible);
