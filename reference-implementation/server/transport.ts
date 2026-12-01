@@ -119,6 +119,7 @@ interface ExpressResponse {
   removeHeader: (name: string) => ExpressResponse;
   send: (payload?: unknown) => ExpressResponse;
   sendStatus: (code: number) => ExpressResponse;
+  sendNotFound: () => ExpressResponse;
   set: (field: string | Record<string, unknown>, value?: unknown) => ExpressResponse;
   setHeader: (name: string, value: unknown) => ExpressResponse;
   status: (code: number) => ExpressResponse;
@@ -576,6 +577,11 @@ function expressShim(request: FastifyRequest, reply: FastifyReply): { req: Fasti
 
   // Express-compatible `res` that proxies onto Fastify's `reply`.
   const res: ExpressResponse = {
+    sendNotFound() {
+      res.headersSent = true;
+      reply.callNotFound();
+      return res;
+    },
     end(payload?: unknown) {
       res.headersSent = true;
       if (payload === undefined) {

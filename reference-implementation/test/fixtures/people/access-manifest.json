@@ -614,21 +614,21 @@
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS GET /owner/people/first-invite": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS GET /owner/people/invites": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS GET /owner/recover": {
@@ -1277,28 +1277,28 @@
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS POST /owner/people/first-invite": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS POST /owner/people/invites": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS POST /owner/people/invites/:inviteId/cancel": {
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS POST /owner/recover": {
