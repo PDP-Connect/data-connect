@@ -225,7 +225,7 @@ test("needs-you goes to the code page or the same-copy details form, not back to
 test("copying stop asks before stopping and preserves copied data in its explanation", async () => {
   const { StopCopyingQuestion } = await import("./stop-copying.tsx");
   const html = renderToStaticMarkup(createElement(StopCopyingQuestion, { name: "Northwind", onKeepGoing() {}, onStop() {} }));
-  assert.match(visibleText(html), /Stop copying Northwind\? What has been copied so far is kept\. You can start again any time\./);
+  assert.match(visibleText(html), /Stop syncing Northwind\? DataConnect keeps the records already copied\./);
   assert.match(html, /role="alertdialog"/);
   assert.match(visibleText(html), /Keep going/);
 });

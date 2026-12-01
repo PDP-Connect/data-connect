@@ -595,7 +595,7 @@ test("needs-you rows contain their source or request details and follow the requ
   // Lead decision (home-pictures 1): the sync-started time follows the status words, in lower case.
   assert.match(data.needs[0]?.syncNote ?? "", /^sync started /);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "The Amazon connection in DataConnect is no longer installed. It must be installed again before Amazon can sync.");
+  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "Install support for Amazon before syncing.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),

@@ -160,7 +160,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
  * says just that and does not invent a cause.
  */
 export function connectorNotInstalledWords(name: string): string {
-  return `The ${name} connection in DataConnect is no longer installed. It must be installed again before ${name} can sync.`;
+  return `Install support for ${name} before syncing.`;
 }
 
 function lifecycleRow(

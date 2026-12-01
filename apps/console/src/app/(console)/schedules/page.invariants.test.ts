@@ -16,8 +16,8 @@ test("schedules keeps the bounded summary read and renders one row per data sour
 
 test("schedule reads keep their failure recovery and hide technical details", async () => {
   const page = await readFile(new URL("page.tsx", import.meta.url), "utf8");
-  assert.match(page, /This could not be loaded\./);
-  assert.match(page, /Try again/);
+  assert.match(page, /Couldn’t load schedules\./);
+  assert.match(page, />Reload</);
   assert.doesNotMatch(page, /<details/);
   assert.match(page, /presentation="plain"/);
 });
