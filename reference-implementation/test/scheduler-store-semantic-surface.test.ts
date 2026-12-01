@@ -817,3 +817,18 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
     await closePostgresStorage();
   }
 });
+
+test("scheduled failure streak ignores manual runs and resets on scheduled success", async () => {
+  await withFreshStore(async (store) => {
+    const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+    const add = (id: string, n: number, status: string, scheduled = 1) => {
+      const at = `2026-11-24T12:00:0${n}.000Z`;
+      insert.run(id, SEMANTIC_CONNECTOR, `${id}-${n}`, status, at, at, scheduled);
+    };
+    add("reset", 1, "failed"); add("reset", 2, "failed"); add("reset", 3, "succeeded"); add("reset", 4, "failed");
+    add("three", 1, "failed"); add("three", 2, "failed"); add("three", 3, "failed");
+    add("manual", 1, "failed"); add("manual", 2, "failed", 0); add("manual", 3, "failed");
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number }>> }).listScheduledFailureStreaks(["reset", "three", "manual"]);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.connectionId, row.failures])), { reset: 1, three: 3, manual: 2 });
+  });
+});

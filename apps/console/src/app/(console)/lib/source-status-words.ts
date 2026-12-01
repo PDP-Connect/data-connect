@@ -392,6 +392,14 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && !cause.known) {
+    const schedule = source.schedule;
+    const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+    const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
+    const needsOwner = !scheduled || (source.scheduled_failure_streak ?? 0) >= 3;
+    const sentence = `${cause.sentence}${scheduled ? " DataConnect will try again at the next check." : ""}`;
+    return { needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true };
+  }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
     return null;
   }

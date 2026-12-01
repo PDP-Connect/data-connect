@@ -954,6 +954,7 @@ export interface ConnectorSummary {
   readonly freshness: Freshness;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1214,6 +1215,7 @@ export interface ConnectorDetail {
   readonly freshness: Freshness;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
   readonly manifest_excerpt: ManifestExcerpt;
   readonly manifest_version: string | null;
   /** See `ConnectorSummary.next_action`. `null` also when `connection_health` is `null`. */
@@ -6309,6 +6311,7 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  readonly scheduledFailureStreaks: ReadonlyMap<string, number> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
    * Which registered connectors the controller can run, read ONCE per
@@ -6656,6 +6659,7 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly scheduledFailureStreak: number | null;
   readonly acquisitionCoverage: Awaited<ReturnType<typeof getAcquisitionCoverageSummary>>;
   readonly activeRun: ActiveRunRecord | null;
   readonly attention: Awaited<ReturnType<typeof getConnectorAttentionProjection>>;
@@ -7194,6 +7198,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     freshness,
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
+    scheduled_failure_streak: input.scheduledFailureStreak,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
     // it is known at parse time, independent of whether the observation
@@ -8012,6 +8017,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId) ?? (deps.scheduledFailureStreaks ? 0 : null),
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
@@ -8258,6 +8264,7 @@ async function loadConnectorSummaryProjectionDeps(
     latestRunHistoryRows,
     latestSuccessfulRunHistoryRows,
     latestSettledRunHistoryRows,
+    scheduledFailureRows,
     scheduleRows,
   ] = await Promise.all([
     listRegisteredConnectorRows(),
@@ -8278,6 +8285,9 @@ async function loadConnectorSummaryProjectionDeps(
     // currently active. Distinct from the unfiltered `latestRunHistoryRows`
     // batch above, which may hold a still-active/pending row.
     readLatestSettledRunHistoryBatch(schedulerStore, runHistoryScopeIds),
+    runHistoryScopeIds && schedulerStore.listScheduledFailureStreaks
+      ? Promise.resolve(schedulerStore.listScheduledFailureStreaks(runHistoryScopeIds)).catch(() => null)
+      : Promise.resolve(null),
     runHistoryScopeIds && typeof controller?.listSchedulesForConnections === "function"
       ? Promise.resolve(controller.listSchedulesForConnections(runHistoryScopeIds)).catch(() => null)
       : Promise.resolve(null),
@@ -8344,6 +8354,7 @@ async function loadConnectorSummaryProjectionDeps(
   ]);
   return {
     activeRunsByInstanceId,
+    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, row.failures])) : null,
     connectorImplementationStates,
     controller,
     evidenceByInstanceId,
@@ -9420,6 +9431,7 @@ export async function getConnectorDetail(
     freshness: summary.freshness,
     last_run: summary.last_run,
     last_successful_run: summary.last_successful_run,
+    scheduled_failure_streak: summary.scheduled_failure_streak ?? null,
     manifest_excerpt: buildManifestExcerpt(manifest),
     manifest_version: summary.manifest_version,
     next_action: summary.next_action,

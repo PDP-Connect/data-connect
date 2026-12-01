@@ -900,3 +900,36 @@ test("an explicit owner retry remains actionable until a future retry is confirm
   assert.equal(scheduled.needsYou, false);
   assert.equal(scheduled.action, null);
 });
+
+function unknownFailure(count: number, scheduled: boolean): RefConnectorSummary {
+  const schedule = scheduled ? { ...automaticSchedule as object, next_due_at: "2026-12-01T14:00:00Z" } as RefConnectorSummary["schedule"] : null;
+  return source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "unclassified_failure"), schedule, scheduled_failure_streak: count } as Partial<RefConnectorSummary>);
+}
+
+test("first unknown scheduled failure offers a quiet retry and promises the next check", () => {
+  const answer = sourceAnswer(unknownFailure(1, true), { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, false);
+  assert.match(answer.sentence.text, /DataConnect will try again at the next check\./);
+  assert.doesNotMatch(answer.sentence.text, /nothing.*(do|need)/i);
+});
+
+test("third consecutive scheduled failure needs the person", () => {
+  const answer = sourceAnswer(unknownFailure(3, true), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+});
+
+test("a success resets the scheduled failure count", () => {
+  assert.equal(sourceAnswer(unknownFailure(1, true), { now: NOW }).needsYou, false);
+});
+
+test("an unknown failure with no scheduled check needs the person immediately", () => {
+  const answer = sourceAnswer(unknownFailure(1, false), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+  assert.doesNotMatch(answer.sentence.text, /next check|nothing.*(do|need)/i);
+});
