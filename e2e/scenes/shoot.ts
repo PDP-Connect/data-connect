@@ -177,6 +177,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{trace:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.traces[as] ?? `missing-${as}`))
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
+    .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
     .replace(/\{date\}/g, () => {
       const now = seeded.sceneNow()
       return personDay(now, -new Date(now).getTimezoneOffset())
@@ -270,6 +271,18 @@ async function capture(
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
             await delay(1500)
           } else {
+            if (scenePage.pickerForm) {
+              const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
+              await page.route(url => url.pathname === "/oauth/authorize/mcp-package", route => {
+                const params = new URL(route.request().url()).searchParams
+                params.set("_csrf", csrf)
+                return route.continue({
+                  method: "POST",
+                  postData: params.toString(),
+                  headers: { ...route.request().headers(), "content-type": "application/x-www-form-urlencoded" },
+                })
+              }, { times: 1 })
+            }
             if (scenePage.holdFirstAction) {
               let held = false
               await page.route(`${stack.baseUrl}${path}`, route => {
@@ -282,6 +295,10 @@ async function capture(
             }
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
+            for (const action of scenePage.actions ?? []) {
+              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              await page.waitForLoadState(waitUntil)
+            }
             status = response?.status() ?? null
             if (scenePage.approveRequest) {
               const { as, readStream } = scenePage.approveRequest

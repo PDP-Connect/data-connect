@@ -39,6 +39,8 @@ export interface AddSourceListInput {
   readonly catalogTransientlyUnavailable: boolean;
   /** Ids of the accounts the person already has, by connector key. */
   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
+  /** Saved display name by connector key, for saved services that are no longer in the catalog. */
+  readonly uncataloguedNames?: Readonly<Record<string, string>>;
   readonly keyStorage?: KeyStorageReadiness;
   /** `null` means the server has no install routes: no package facts exist. */
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
@@ -223,6 +225,22 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
     else rows.push(row);
   }
+  // A saved service that left the catalog has no entry to judge: it keeps its own row, by saved name, with its accounts.
+  for (const [identity, serviceAccounts] of accounts) {
+    if (groups.has(identity)) continue;
+    const [firstId, connectorKey] = serviceAccounts.entries().next().value!;
+    const accountCount = serviceAccounts.size;
+    rows.push({
+      accountCount,
+      action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      block: null,
+      connectorKey,
+      displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey,
+      icon: null,
+      method: null,
+      publicTier: "development",
+    });
+  }
   rows.sort(compareByName);
   blocked.sort(compareByName);
   return {
@@ -240,8 +258,7 @@ export type AddSourceSearchResult =
 
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
-  const matchingRows = (rows: readonly AddSourceRow[]) => filterCatalogForDevelopmentVisibility(rows, developerMode)
-    .filter((row) => row.displayName.toLowerCase().includes(needle))
+  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && row.displayName.toLowerCase().includes(needle)))
     .sort((a, b) => Number(b.displayName.toLowerCase() === needle) - Number(a.displayName.toLowerCase() === needle));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];

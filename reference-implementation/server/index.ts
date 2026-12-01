@@ -166,6 +166,7 @@ import {
   registerDynamicClient,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
+  getRegisteredClient,
   resolveOAuthClient,
   revokeGrant,
   revokeGrantPackage,
@@ -400,6 +401,7 @@ import {
   mountAsAgentConnectToken,
 } from "./routes/as-agent-connect.ts";
 import { mountAsAuthorize } from "./routes/as-authorize.ts";
+import { redirectHost } from "../lib/app-access.ts";
 import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
@@ -6876,6 +6878,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
+    resolveReturnHost: async (clientId: string) => redirectHost((await getRegisteredClient(clientId))?.metadata.redirect_uris),
     // A page render names sources from registered manifests only. The picker's
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.

@@ -25,6 +25,8 @@ export interface AddSourceCatalogRead {
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
   /** Ids of those accounts, by connector key. Empty when that read failed. */
   readonly existingConnectionIds: Readonly<Record<string, readonly string[]>>;
+  /** Saved display name by connector key, for accounts whose service is not in the catalog. */
+  readonly uncataloguedNames?: Readonly<Record<string, string>>;
   readonly keyStorage?: KeyStorageReadiness;
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
 }
@@ -70,10 +72,12 @@ export async function readAddSourceCatalog({
   const accountIds = new Map<string, string[]>(
     Object.entries(existing?.byConnector ?? {}).map(([key, links]) => [key, links.map((link) => link.connectionId)])
   );
+  const uncataloguedNames: Record<string, string> = {};
   for (const source of existing?.uncataloguedSources ?? []) {
     const ids = accountIds.get(source.connectorId) ?? [];
     ids.push(source.connectionId);
     accountIds.set(source.connectorId, ids);
+    uncataloguedNames[source.connectorId] ??= source.displayName;
   }
   return {
     catalog,
@@ -86,6 +90,7 @@ export async function readAddSourceCatalog({
       [...accountIds].map(([key, ids]) => [key, ids.length])
     ),
     existingConnectionIds: Object.fromEntries(accountIds),
+    uncataloguedNames,
     keyStorage,
     lifecycleFor,
   };

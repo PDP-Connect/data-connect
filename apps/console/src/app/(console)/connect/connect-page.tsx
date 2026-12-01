@@ -178,7 +178,7 @@ export function ConnectView({
       </TaskPage>
     );
   }
-  const blocked = !pending.length && assistantNeedsAddress(assistant.id, origin);
+  const blocked = assistantNeedsAddress(assistant.id, origin);
   const steps: SetupStep[] = [];
   if (blocked)
     steps.push({
@@ -204,8 +204,9 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
-        <CopyField value={mcpEndpoint(origin)} label="Server address" />
-        {assistant.id === "claude-code" ? <CopyField value={claudeCodeCommand(origin)} label="Command" /> : null}
+        {assistant.id === "claude-code"
+          ? <CopyField value={claudeCodeCommand(origin)} label="Command" />
+          : <CopyField value={mcpEndpoint(origin)} label="Server address" />}
         {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
         {assistant.help ? <Row name={`${assistant.name} help`} href={assistant.help} external /> : null}
       </>
@@ -231,7 +232,7 @@ export function ConnectView({
   steps.push({
     title: `Choose what ${assistant.name} may read`,
     state: pending.length ? "current" : blocked ? "later" : "waiting",
-    content: blocked ? undefined : requestStatus,
+    content: blocked && !pending.length ? undefined : requestStatus,
   });
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">

@@ -13,6 +13,7 @@
 // not depend on the response shape.
 
 import { isIP } from "node:net";
+import { resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -954,6 +955,7 @@ export interface ConnectorSummary {
   readonly freshness: Freshness;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1214,6 +1216,7 @@ export interface ConnectorDetail {
   readonly freshness: Freshness;
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
+  readonly scheduled_failure_streak?: number | null;
   readonly manifest_excerpt: ManifestExcerpt;
   readonly manifest_version: string | null;
   /** See `ConnectorSummary.next_action`. `null` also when `connection_health` is `null`. */
@@ -6309,6 +6312,7 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
+  readonly scheduledFailureStreaks: ReadonlyMap<string, number> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
    * Which registered connectors the controller can run, read ONCE per
@@ -6656,6 +6660,7 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 }
 
 interface ConnectorSummarySynthesisInput {
+  readonly scheduledFailureStreak: number | null;
   readonly acquisitionCoverage: Awaited<ReturnType<typeof getAcquisitionCoverageSummary>>;
   readonly activeRun: ActiveRunRecord | null;
   readonly attention: Awaited<ReturnType<typeof getConnectorAttentionProjection>>;
@@ -6743,6 +6748,16 @@ interface ConnectorSummarySynthesisInput {
 }
 
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
+export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
+  const { run, fallback } = input;
+  if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
+  const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
+  // "Scheduled" means the row is armed for automatic runs. Whether the next
+  // check is due or overdue does not change that; the scheduler still retries.
+  const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+  return !scheduled || (input.streak ?? 0) >= 3 ? "needs_owner" : "system_issue";
+}
+
 function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): ConnectorSummary {
   const {
     acquisitionCoverage,
@@ -7194,6 +7209,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     freshness,
     last_run: authoritativeLastRun,
     last_successful_run: authoritativeLastSuccessfulRun,
+    scheduled_failure_streak: input.scheduledFailureStreak,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
     // it is known at parse time, independent of whether the observation
@@ -7225,7 +7241,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     source_binding_kind: connectionBindingKind(instance),
     source_kind: instance.sourceKind,
     source_visibility: sourceVisibility,
-    source_work: sourceWorkGroupFromOwnerState(ownerState.resolver),
+    source_work: sourceWorkForUnknownFailure({ run: authoritativeLastRun, schedule: localDeviceBacked ? null : schedule, streak: input.scheduledFailureStreak, nowIso, fallback: sourceWorkGroupFromOwnerState(ownerState.resolver) }),
     status: instance.status,
     stream_count: evidence ? evidence.stream_count : streamRecords.length,
     stream_records: streamRecords,
@@ -8012,6 +8028,7 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
+    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId) ?? (deps.scheduledFailureStreaks ? 0 : null),
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
@@ -8258,6 +8275,7 @@ async function loadConnectorSummaryProjectionDeps(
     latestRunHistoryRows,
     latestSuccessfulRunHistoryRows,
     latestSettledRunHistoryRows,
+    scheduledFailureRows,
     scheduleRows,
   ] = await Promise.all([
     listRegisteredConnectorRows(),
@@ -8278,6 +8296,9 @@ async function loadConnectorSummaryProjectionDeps(
     // currently active. Distinct from the unfiltered `latestRunHistoryRows`
     // batch above, which may hold a still-active/pending row.
     readLatestSettledRunHistoryBatch(schedulerStore, runHistoryScopeIds),
+    runHistoryScopeIds && schedulerStore.listScheduledFailureStreaks
+      ? Promise.resolve(schedulerStore.listScheduledFailureStreaks(runHistoryScopeIds)).catch(() => null)
+      : Promise.resolve(null),
     runHistoryScopeIds && typeof controller?.listSchedulesForConnections === "function"
       ? Promise.resolve(controller.listSchedulesForConnections(runHistoryScopeIds)).catch(() => null)
       : Promise.resolve(null),
@@ -8344,6 +8365,7 @@ async function loadConnectorSummaryProjectionDeps(
   ]);
   return {
     activeRunsByInstanceId,
+    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, row.failures])) : null,
     connectorImplementationStates,
     controller,
     evidenceByInstanceId,
@@ -9420,6 +9442,7 @@ export async function getConnectorDetail(
     freshness: summary.freshness,
     last_run: summary.last_run,
     last_successful_run: summary.last_successful_run,
+    scheduled_failure_streak: summary.scheduled_failure_streak ?? null,
     manifest_excerpt: buildManifestExcerpt(manifest),
     manifest_version: summary.manifest_version,
     next_action: summary.next_action,

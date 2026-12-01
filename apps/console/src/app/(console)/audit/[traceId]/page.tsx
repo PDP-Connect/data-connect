@@ -338,17 +338,6 @@ export default async function TraceDetailPage({
       <details className="mb-6">
         <summary className="cursor-pointer text-sm">Details</summary>
         <div className="pt-4">
-      {/* ─── Breadcrumb ─── */}
-      <nav aria-label="Breadcrumb" className="pdpp-caption mb-6" style={{ color: "var(--color-muted-foreground)" }}>
-        <a href="/audit" style={{ color: "inherit" }}>
-          Activity
-        </a>
-        <span aria-hidden="true" style={{ margin: "0 calc(var(--spacing) * 2)" }}>
-          /
-        </span>
-        <span style={{ color: "var(--color-foreground)" }}>Details</span>
-      </nav>
-
       {/* ─── Identity sheet ─── */}
       <Sheet className="mb-6">
         <SheetHead>

@@ -512,9 +512,11 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From 2026-01-01T00:00:00Z through 2026-07-01T00:00:00Z/);
-      assert.match(html, /Only these: artist-frozen-42/);
-      assert.match(html, /Reviewed artists[\s\S]*Only these: artist-frozen-42/);
+      assert.match(html, /From 1 Jan 2026 through 1 Jul 2026/);
+      assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
+      assert.doesNotMatch(html, /artist-frozen-42/);
+      const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+      assert.match(await technical.text(), /artist-frozen-42/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       if (!deviceCode) throw new Error("staged request URI did not contain a device code");
       mutateStagedRequest(deviceCode, () => {});
@@ -529,21 +531,24 @@ test("final default approval distinguishes two accounts of the same provider and
 });
 
 
-test("default initial and final approval show retention separately from read duration and the device code", async () => {
+test("default initial and final approval show duration and the app’s promise and place the request code in Technical details", async () => {
   const { asUrl, server } = await setup();
   try {
     const requestUri = await stage(asUrl, [selection("Recommendations")]);
     for (const final of [false, true]) {
       if (final) await finalizeJsonReview(asUrl, requestUri);
       const html = (await defaultPage(asUrl, requestUri)).replace(/<\/?bdi>/gu, "");
-      assert.match(html, /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
-      assert.match(html, /App promises to delete its copy after 30 days/);
-      assert.match(html, /Ongoing access/);
-      assert.match(html, /Verification code/);
+      assert.doesNotMatch(html, /Each record also shows its ID/);
+      assert.match(html, /promises to delete its copy after 30 days/);
+      assert.match(html, /Until you remove it/);
+      assert.match(html, /even after you remove access/);
       const deviceCode = parsePendingConsentRequestUri(requestUri);
       const row = getDb().prepare("SELECT user_code FROM pending_consents WHERE device_code = ?").get<{ user_code: string }>(deviceCode);
       assert.ok(row?.user_code);
-      assert.ok(html.includes(row.user_code));
+      assert.ok(!html.includes(row.user_code));
+      const detail = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
+      assert.equal(detail.status, 200);
+      assert.ok((await detail.text()).includes(row.user_code));
     }
   } finally { await closeServer(server); }
 });
