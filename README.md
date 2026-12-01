@@ -36,10 +36,10 @@ Download the latest release from [Releases](../../releases).
 
 ### macOS
 
-Install the DMG whose name ends in `_signed.dmg` when one is available. When
-signing is configured, each Mac architecture has a signed, notarized DMG. If
-you need the unsigned fallback and macOS blocks it, run this command and open
-the app again:
+Install the DMG whose name ends in `_signed.dmg` when one is available. Once
+signing is configured, a successful signing run adds signed, notarized DMGs to
+the release after it is published. If you need the unsigned fallback and macOS
+blocks it, run this command and open the app again:
 
 ```bash
 xattr -cr /Applications/DataConnect.app
@@ -203,9 +203,9 @@ Do not create releases manually with `gh release create` or the GitHub UI. The
 CI workflow checks that `tauri.conf.json` matches the release tag.
 
 Release artifacts are manual installs: macOS DMGs, Linux `.deb` and AppImage
-files, and Windows NSIS installers. When the signing workflow is configured,
-releases include separately named signed and notarized DMGs alongside the
-unsigned macOS DMGs.
+files, and Windows NSIS installers. Once signing is configured, a successful
+signing run adds separately named signed and notarized DMGs to the release
+after it is published, alongside the unsigned macOS DMGs.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
