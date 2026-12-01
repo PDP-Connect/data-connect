@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { parsePendingConsentRequestUri, registerConnector, seedPreRegisteredClients } from "../server/auth.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { createConnectorInstallService } from "../server/connector-install/index.ts";
+import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { buildHostedMcpHeldDataDisclosure } from "../server/routes/as-consent-ui-helpers.ts";
@@ -134,7 +136,14 @@ function sourceManifest() {
 }
 
 async function setup(): Promise<{ asUrl: string; server: TestServerHandle }> {
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
+  // The consent page names a source that is not registered under its declared ID by
+  // asking the signed registry catalog. An empty offline catalog keeps the test off the
+  // network: the real client retries for about a minute per page when it is unreachable.
+  const connectorInstallService = createConnectorInstallService({
+    ...installedConnectorManifestRegistration,
+    catalogLoader: async () => [],
+  });
+  const server = (await startServer({ asPort: 0, connectorInstallService, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServerHandle;
   const asUrl = `http://localhost:${server.asPort}`;
   const manifest = { ...loadSpotifyManifest(), source_declaration: sourceManifest().source_declaration };
   const registered = await fetch(`${asUrl}/connectors`, {

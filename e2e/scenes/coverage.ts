@@ -131,7 +131,7 @@ export const coverage = {
   ConnectorInstallActivationState: {
     // Oura in packages-mixed: installed at the published version, so its row offers no Update.
     active: ["packages-mixed"],
-    update_available: ["packages-mixed", "one-of-each-kind", "updates-ready-same-name"],
+    update_available: ["packages-mixed", "packages-batch", "packages-batch-partial", "one-of-each-kind", "updates-ready-same-name"],
     not_installed: notYet("unverified: add-catalog lists uninstalled connectors, but no page text names the state"),
     not_listed: { none: "Every world publishes every shipped manifest; only a connector registered but absent from the registry reaches it, and the world has no step that unpublishes" },
   } satisfies Record<ConnectorInstallActivationState, Entry>,

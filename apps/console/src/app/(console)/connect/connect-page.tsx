@@ -147,7 +147,12 @@ export function ConnectView({
       </form>
     );
   } else if (!pending.length) {
-    requestStatus = <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>;
+    requestStatus = (
+      <>
+        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+      </>
+    );
   }
   steps.push({
     title: `Choose what ${assistant.name} may read`,

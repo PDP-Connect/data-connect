@@ -405,8 +405,17 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
               without a separate bearer token.
             </p>
             <p className="pdpp-caption mt-3 text-muted-foreground">
-              Assistants use OAuth at <code className="font-mono">/mcp</code> to get a scoped client token.
+              Assistants use the OAuth flow at <code className="font-mono">/mcp</code>.{" "}
+              That flow returns a scoped client token, never the owner bearer.
             </p>
+          </Section>
+          <Section title="Owner credentials">
+            <Link
+              className="mt-2 inline-block text-[13px] text-primary underline-offset-2 hover:underline"
+              href="/deployment/tokens"
+            >
+              Manage owner credentials
+            </Link>
           </Section>
         </details>
         <Section title="Stable local client identity">
@@ -418,14 +427,6 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
           </div>
           <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} />
-        </Section>
-        <Section title="Owner credentials">
-          <Link
-            className="mt-2 inline-block text-[13px] text-primary underline-offset-2 hover:underline"
-            href="/deployment/tokens"
-          >
-            Manage owner credentials
-          </Link>
         </Section>
       </details>
 

@@ -365,6 +365,14 @@ test("archived and unfinished setups do not trigger the duplicate-label notice",
   assert.match(renderSourcesView(live), /sources-duplicate-review/);
 });
 
+test("unfinished setup explains that no records were collected", () => {
+  const [base] = seededViews("mixed").instances;
+  assert.ok(base);
+  const html = renderSourcesView([{ ...base, archived: false, revoked: false, setupFailed: true }]);
+  assert.ok(html.includes("Setup unfinished"));
+  assert.ok(html.includes("No records were collected."));
+});
+
 test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));

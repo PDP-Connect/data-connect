@@ -228,6 +228,51 @@ test("what the model writes before a tool call is in the steps, not in the answe
 	await ui.unmount();
 });
 
+test("sending scrolls without animation for people who asked for reduced motion", async () => {
+	const behaviors: Array<string | undefined> = [];
+	const proto = win.HTMLElement.prototype as unknown as {
+		scrollIntoView?: (options?: ScrollIntoViewOptions) => void;
+	};
+	proto.scrollIntoView = (options) => {
+		behaviors.push(options?.behavior);
+	};
+	const asked: string[] = [];
+	const had = Object.getOwnPropertyDescriptor(win, "matchMedia");
+	const stub = (reduce: boolean) =>
+		Object.defineProperty(win, "matchMedia", {
+			configurable: true,
+			value: (query: string) => {
+				asked.push(query);
+				return {
+					addEventListener: () => {},
+					matches: reduce && query === "(prefers-reduced-motion: reduce)",
+					removeEventListener: () => {},
+				};
+			},
+			writable: true,
+		});
+	try {
+		stub(true);
+		const reduced = await mount([{ text: ["One."] }]);
+		await reduced.type("q");
+		await reduced.click("Send");
+		await reduced.settle();
+		await reduced.unmount();
+		assert.deepEqual(behaviors, ["auto"]);
+		stub(false);
+		const normal = await mount([{ text: ["One."] }]);
+		await normal.type("q");
+		await normal.click("Send");
+		await normal.settle();
+		await normal.unmount();
+		assert.deepEqual(behaviors, ["auto", "smooth"]);
+		assert.ok(asked.includes("(prefers-reduced-motion: reduce)"));
+	} finally {
+		if (had) Object.defineProperty(win, "matchMedia", had);
+		else Reflect.deleteProperty(win, "matchMedia");
+	}
+});
+
 test("sending scrolls the new question to the top of the view, and long words may break", async () => {
 	const scrolled: string[] = [];
 	const proto = win.HTMLElement.prototype as unknown as {
@@ -472,7 +517,7 @@ test("steps that run out show one line, the records found, and Try again sends t
 	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	assert.match(
 		ui.container.querySelector("[data-ask-steps] summary")?.textContent ?? "",
-		/Looked in your records · 12 steps/,
+		/^Stopped after 12 steps$/,
 	);
 	assert.equal(
 		ui.container.querySelectorAll("button[aria-haspopup]").length,
@@ -807,6 +852,8 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	assert.equal(ui.harness.exchanges[0]?.status, "error");
 	const trace = ui.trace();
 	assert.equal(trace?.open, true);
+	assert.equal(trace?.querySelector("summary")?.textContent, "Stopped after 1 step");
+	assert.doesNotMatch(ui.container.textContent ?? "", /Looked in your records/);
 	const step = trace?.querySelector('[data-ask-step="search"]');
 	assert.equal(
 		step?.querySelector("[data-ask-step-outcome]")?.textContent,

@@ -112,6 +112,11 @@ const ADD_ANOTHER: OutcomeLink = {
 	label: "Add another data source",
 };
 
+/** A connection still in setup (a draft) has no schedule yet: the server refuses to read it. */
+export function scheduleReadApplies(status: Pick<ConnectionSetupStatus, "status">): boolean {
+	return status.status === "active";
+}
+
 /** A name that starts a sentence: "this data source" becomes "This data source". */
 function atStart(name: string): string {
 	return name.charAt(0).toUpperCase() + name.slice(1);
@@ -199,6 +204,11 @@ const NEEDS_YOU_STATES = new Set([
 	"awaiting_browser_login",
 	"awaiting_credential",
 ]);
+
+/** The connection is waiting on its browser sign-in, which may take more than one step. */
+export function awaitsBrowserLogin(setupState: string | null | undefined): boolean {
+	return setupState === "awaiting_browser_login";
+}
 
 const COULD_NOT_COPY = "DataConnect could not copy this.";
 
@@ -480,6 +490,14 @@ export function firstSyncOutcome(
 		schedule: scheduleSentence(name, facts.schedule),
 		secondary: { ...ADD_ANOTHER },
 	};
+}
+
+/** The step a first sync is at, said only once it is true: sign-in is step 1 until the person is signed in. */
+export function stepLabelFor(outcome: FirstSyncOutcome): string | undefined {
+	if (outcome.kind !== "running" || !outcome.signIn) {
+		return undefined;
+	}
+	return outcome.signedIn ? "Step 2 of 2: copy your data" : "Step 1 of 2: sign in";
 }
 
 export function headlineFor(outcome: FirstSyncOutcome, name: string): string {

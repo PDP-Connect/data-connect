@@ -4,6 +4,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { buildOwnerConnectorCatalog, type ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import { buildConnectorIconMap, catalogEntryIcon } from "../../lib/connector-icon-map.ts";
+import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
@@ -17,6 +18,7 @@ export interface AddSourceCatalogRead {
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
   readonly catalogNotFresh: { readonly fetchedAt: string | null } | null;
   readonly catalogTransientlyUnavailable: boolean;
+  readonly catalogUnavailableReason?: ConnectorInstallSnapshot["catalogUnavailableReason"];
   readonly existingAccountsUnavailable: boolean;
   /** Number of accounts the person already has, by connector key. Empty when that read failed. */
   readonly existingConnectionCounts: Readonly<Record<string, number>>;
@@ -76,6 +78,7 @@ export async function readAddSourceCatalog({
     catalog,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable,
+    catalogUnavailableReason: installSnapshot?.catalogUnavailableReason,
     existingAccountsUnavailable: withAccounts && (existing === null || existing.truncated),
     existingConnectionCounts: Object.fromEntries(
       [...accountIds].map(([key, ids]) => [key, ids.length])

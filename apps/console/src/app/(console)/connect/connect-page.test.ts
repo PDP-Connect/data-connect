@@ -64,6 +64,9 @@ test("pending requests link to approval; failed reads are distinct from waiting"
   assert.ok(failure.includes('<form action="/connect" method="get">'));
   assert.ok(failure.includes('name="app" value="chatgpt"'));
   assert.ok(failure.includes('>Reload</button>'));
+  assert.ok(!failure.includes("This page updates when"));
+  const waitingPage = render({ origin: "https://data.example", apps: [], appId: "chatgpt" });
+  assert.ok(waitingPage.includes("This page updates when ChatGPT asks."));
 });
 
 const waiting = (over: Record<string, unknown>) => ({
