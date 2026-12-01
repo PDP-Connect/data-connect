@@ -2301,13 +2301,18 @@ export async function listRegisteredConnectorRows(): Promise<readonly ConnectorR
 }
 
 /** Installed connector declarations in the catalog's stable order. */
-export async function listRegisteredConnectorManifests(): Promise<ConnectorManifest[]> {
+export async function listRegisteredConnectorManifests(): Promise<{
+  data: ConnectorManifest[];
+  unreadable_connector_ids: string[];
+}> {
   const rows = await listRegisteredConnectorRows();
   const dataDir = connectorLifecycleDataDir();
-  return rows.flatMap((row) => {
+  const data: ConnectorManifest[] = [];
+  const unreadableConnectorIds: string[] = [];
+  for (const row of rows) {
     // Uninstall retains the declaration in the registration catalog.
     if (isConnectorLifecycleUninstalled(dataDir, row.connector_id)) {
-      return [];
+      continue;
     }
     const { declarationState, manifest } = resolveSummaryManifest(row.manifest);
     if (
@@ -2316,11 +2321,15 @@ export async function listRegisteredConnectorManifests(): Promise<ConnectorManif
       !manifest.connector_id ||
       !Array.isArray(manifest.streams)
     ) {
-      throw new Error(`Could not read registered manifest for ${row.connector_id}`);
+      unreadableConnectorIds.push(row.connector_id);
+      continue;
     }
     // Enrollment can write a catalog placeholder before a connector is installed.
-    return manifest.streams.length ? [manifest] : [];
-  });
+    if (manifest.streams.length > 0) {
+      data.push(manifest);
+    }
+  }
+  return { data, unreadable_connector_ids: unreadableConnectorIds };
 }
 
 // Exported for the run-history backfill stage's legacy connector-wide

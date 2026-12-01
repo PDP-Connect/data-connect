@@ -1390,8 +1390,15 @@ test("only the owner can read the registered connector manifest list", async () 
     }
 
     insert.run("unreadable", "null");
-    const failed = await fetch(url, { headers: { Cookie: cookie } });
-    assert.equal(failed.status, 500);
+    const partial = await fetch(url, { headers: { Cookie: cookie } });
+    assert.equal(partial.status, 200, await partial.clone().text());
+    const list = (await partial.json()) as {
+      data: Array<{ connector_id: string }>;
+      unreadable_connector_ids: string[];
+    };
+    assert.ok(list.data.some((manifest) => manifest.connector_id === "gmail"));
+    assert.equal(list.data.some((manifest) => manifest.connector_id === "unreadable"), false);
+    assert.deepEqual(list.unreadable_connector_ids, ["unreadable"]);
   });
 });
 

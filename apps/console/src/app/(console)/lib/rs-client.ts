@@ -757,19 +757,36 @@ export async function searchRecordsHybrid(
 }
 
 export async function listConnectorManifests(): Promise<ConnectorManifest[]> {
-  const body = (await refFetch("/_ref/connector-manifests")) as { data?: ConnectorManifest[] } | null;
+  return (await readConnectorManifests()).manifests;
+}
+
+export async function readConnectorManifests(): Promise<{
+  manifests: ConnectorManifest[];
+  unreadableConnectorIds: string[];
+}> {
+  const body = (await refFetch("/_ref/connector-manifests")) as {
+    data?: ConnectorManifest[];
+    unreadable_connector_ids?: unknown;
+  } | null;
   if (!Array.isArray(body?.data)) {
     throw new Error("Invalid connector manifest list from the reference server");
   }
 
+  const { unreadable_connector_ids: unreadableConnectorIds = [] } = body;
+  if (!Array.isArray(unreadableConnectorIds) || !unreadableConnectorIds.every((id) => typeof id === "string")) {
+    throw new Error("Invalid unreadable connector IDs from the reference server");
+  }
+
   // Optional icon files supplement the server's declarations in development.
   const iconDir = resolvePackagedConnectorAssetDir();
-  return Promise.all(
+  const manifests = await Promise.all(
     body.data.map(async (manifest) => {
       const mark = await resolveManifestDisplayMark(manifest, iconDir);
       return { ...manifest, icon: mark.icon, resolvedIconSource: mark.source };
     })
   );
+  manifests.sort((a, b) => a.connector_id.localeCompare(b.connector_id));
+  return { manifests, unreadableConnectorIds };
 }
 
 /** Server-owned catalog projection consumed by the live Add Source surface. */
@@ -1131,7 +1148,10 @@ async function resolveStreamDef(
   connectorId: string,
   streamName: string
 ): Promise<{ cursorField: string | null; declaredProps: string[] }> {
-  const manifests = await listConnectorManifests();
+  const { manifests, unreadableConnectorIds } = await readConnectorManifests();
+  if (unreadableConnectorIds.includes(connectorId)) {
+    throw new Error(`Could not read registered manifest for ${connectorId}`);
+  }
   const manifest = findManifestForConnectorId(manifests, connectorId);
   const streamDef = (manifest?.streams ?? []).find((s) => s.name === streamName) as StreamDef | undefined;
   const declaredProps = streamDef?.schema?.properties ? Object.keys(streamDef.schema.properties) : [];
