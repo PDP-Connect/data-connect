@@ -6,6 +6,7 @@ import { optionalServerData } from "../../../lib/server-read.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 
 import { buttonClass } from "../../../components/button.tsx";
+import { FilterPill } from "../../../components/filter-pill.tsx";
 import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import {
@@ -59,7 +60,7 @@ import {
 import { findManifestForConnectorId } from "../../lib/relationships.ts";
 import { ColumnsMenu } from "./columns-menu.tsx";
 import { partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
-import { RecordOrderSelect } from "./record-order-select.tsx";
+import { recordOrderHref } from "./record-order-url.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -261,6 +262,11 @@ export default async function StreamPage({
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
   const hrefState = { columnsParam, exactFilters, order, view: tableView ? "table" as const : undefined };
   const prevHref = trail.length ? hrefFor(streamPath, trail.slice(0, -1), hrefState) : null;
+  const currentSearch = new URLSearchParams(
+    Object.entries(resolvedSearchParams).flatMap(([key, value]): [string, string][] =>
+      typeof value === "string" ? [[key, value]] : (value ?? []).map((item): [string, string] => [key, item])
+    )
+  ).toString();
   const nextHref = page.next_cursor ? hrefFor(streamPath, [...trail, page.next_cursor], hrefState) : null;
   const recordHref = (id: string) => `${streamPath}/${encodeURIComponent(id)}`;
   const pageCount = formatStreamPageCount({
@@ -307,6 +313,7 @@ export default async function StreamPage({
         hasMore={page.has_more}
         latestSourceRun={latestSourceRun}
         pageNumber={trail.length + 1}
+        healthHref={`${streamPath}/health`}
         shown={page.data.length}
         streamCollectionFacts={streamCollectionFacts}
         syncsHref={`/syncs?connection_id=${encodeURIComponent(connectionId)}`}
@@ -317,7 +324,7 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })} intro={
+      <ThingPage title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>
@@ -355,7 +362,14 @@ export default async function StreamPage({
               selectedColumns={columns}
             />
           )}
-          <RecordOrderSelect currentOrder={order ?? "desc"} pathname={streamPath} />
+          <FilterPill
+            label="Sort"
+            options={(["desc", "asc"] as const).map((direction) => ({
+              href: recordOrderHref(streamPath, currentSearch, direction),
+              label: direction === "desc" ? "Newest first" : "Oldest first",
+              selected: (order ?? "desc") === direction,
+            }))}
+          />
         </div>
       </div>
 
@@ -467,6 +481,7 @@ function StreamEvidenceSection({
   filtered,
   filters,
   hasMore,
+  healthHref,
   latestSourceRun,
   pageNumber,
   shown,
@@ -477,6 +492,7 @@ function StreamEvidenceSection({
   filtered: boolean;
   filters: Record<string, string>;
   hasMore: boolean;
+  healthHref: string;
   latestSourceRun: RefConnectorRunSummary | null;
   pageNumber: number;
   shown: number;
@@ -511,6 +527,12 @@ function StreamEvidenceSection({
           detail={filtered ? exactFilterEvidenceLabel(filters) : "Showing every record in this stream."}
           label="Filters"
           value={filtered ? `${Object.keys(filters).length.toLocaleString()} exact` : "none"}
+        />
+        <StreamEvidenceRow
+          detail="A technical check of which details each record carried and which were missing."
+          href={healthHref}
+          label="What arrived"
+          value="Open the check"
         />
         <StreamEvidenceRow
           detail="Scoped to this exact source, not every source of the same connector type."
