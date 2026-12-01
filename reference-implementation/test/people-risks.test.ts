@@ -158,6 +158,17 @@ test("recovery kit export requires an active admin owner bearer", async () => {
 	try {
 		assert.equal((await a.rs(path, { method: "POST" })).status, 200);
 		assert.equal((await b.rs(path, { method: "POST" })).status, 403);
+		const login = await fetch(`${world.asUrl}/owner/login`, { headers: { Accept: "text/html" } });
+		const csrfCookie = login.headers.getSetCookie().find((cookie) => cookie.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+		const csrf = (await login.text()).match(/name="_csrf" value="([^"]+)"/)?.[1];
+		assert.ok(csrfCookie && csrf, "control: sign-in page supplies a CSRF pair");
+		const sessionExport = (session: string, token: string) => fetch(`${world.rsUrl}${path}`, {
+			body: JSON.stringify({ _csrf: token }), method: "POST",
+			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${session}; ${csrfCookie}` },
+		});
+		assert.equal((await sessionExport(A().sessionCookie, csrf)).status, 200, "active admin session can export");
+		assert.equal((await sessionExport(B().sessionCookie, csrf)).status, 403, "non-admin session cannot export");
+		assert.equal((await sessionExport(A().sessionCookie, "invalid")).status, 403, "session export checks CSRF");
 		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
 		assert.equal((await a.rs(path, { method: "POST" })).status, 401);
 	} finally {
