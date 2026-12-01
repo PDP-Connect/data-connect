@@ -82,7 +82,7 @@ const STATUS_FAILED_STATE = /first_sync_failed/;
 const STATUS_ZERO_YIELD_STATE = /first_sync_zero_yield/;
 const STATUS_LAST_ERROR = /last_error/;
 const STATUS_NOT_FOUND = /notFound\(\)/;
-const STATUS_LIVE_POLLER = /<LivePoller enabled=\{status\.pending \|\| status\.running \|\| outcome\.kind === "running" \|\| outcome\.kind === "needs-you"\} \/>/;
+const STATUS_LIVE_POLLER = /<LivePoller enabled=\{outcome\.kind === "running" \|\| outcome\.kind === "needs-you"\} \/>/;
 const STATUS_NO_PASSWORD_INPUT = /type="password"/;
 const STATUS_NO_SECRET_INPUT = /name="secret"/;
 const NO_UNPROVEN_FIRST_SYNC_COPY = /The first sync accepted records/;
@@ -219,7 +219,7 @@ test("durable setup-status page carries a browser-session branch with a launch-p
   const setupHref = sourceBlock(linksSrc, SETUP_HREF_START, SETUP_HREF_END);
   const browserHref = sourceBlock(setupHref, BROWSER_HREF_START, BROWSER_HREF_END);
   assert.match(outcome, /awaiting_browser_login/);
-  assert.match(outcome, /needsYouHeadline/);
+  assert.ok(outcome.includes("words.finishSignIn(name)"));
   assert.match(browserHref, BROWSER_LAUNCH_HREF_PATH);
   assert.match(browserHref, BROWSER_LAUNCH_CONNECTION_ID_PARAM);
   assert.match(browserHref, BROWSER_LAUNCH_DRAFT_PARAM);

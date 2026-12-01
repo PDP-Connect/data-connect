@@ -270,7 +270,7 @@ test("a confirmed stop shows only records storage accepted, and remains distinct
 
 test("stop asks before stopping and works without a service name", async () => {
   const { StopCopyingQuestion } = await import("./stop-copying.tsx");
-  const html = renderToStaticMarkup(createElement(StopCopyingQuestion, { name: "this data source", onKeepGoing: () => undefined, onStop: () => undefined }));
+  const html = renderToStaticMarkup(createElement(StopCopyingQuestion, { intent: "copy", name: "this data source", onKeepGoing: () => undefined, onStop: () => undefined }));
   assert.match(visibleText(html), /Stop copying records\? DataConnect keeps the records already copied\./);
   assert.match(html, /role="alertdialog"/);
   assert.match(visibleText(html), /Keep going/);

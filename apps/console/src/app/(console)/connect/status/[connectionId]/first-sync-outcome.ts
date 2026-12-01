@@ -174,12 +174,13 @@ function describeCause(
   if (!cause.known || (status.setup_kind === "manual_upload" && cause.needsPerson)) {
     return words.unknownGap;
   }
+  const sentence = cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
   if (cause.credentialRejected && status.setup_kind === "static_secret") {
     return status.credential.credential_kind === "username_password"
-      ? `${cause.sentence} Check the username and password.`
-      : `${cause.sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
+      ? `${sentence} Check the username and password.`
+      : `${sentence.replace(KEY_REJECTION_END, "that key.")} Check that all of the key was copied and that it has not expired.`;
   }
-  return cause.sentence.replace(GENERIC_SERVICE_SUBJECT, "The service");
+  return sentence;
 }
 
 function partialResult(status: ConnectionSetupStatus, name: string | null, facts: FirstSyncFacts) {

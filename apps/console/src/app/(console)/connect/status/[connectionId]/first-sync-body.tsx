@@ -114,7 +114,7 @@ export function FirstSyncBody({
           <div className="rr-g-buttons">
             <PrimaryButton connectionId={connectionId} primary={outcome.primary} resumeAction={resumeAction} retryAction={retryAction} />
             {outcome.secondary ? <LinkButton link={outcome.secondary} primary={false} /> : null}
-            {progress?.runId ? <StopCopying name={name} preview={preview} runId={progress.runId} /> : null}
+            {progress?.runId ? <StopCopying intent="copy" name={name} preview={preview} runId={progress.runId} /> : null}
           </div>
           {outcome.technical ? <TechnicalDetailsLink href={outcome.technical.href} /> : null}
         </div>

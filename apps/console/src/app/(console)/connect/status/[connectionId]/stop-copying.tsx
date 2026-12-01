@@ -5,13 +5,16 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cancelRunAction } from "../../../syncs/[runId]/actions.ts";
 import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { WentWrong } from "../../../sources/add/connect-parts.tsx";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { Button, buttonClass } from "../../../components/button.tsx";
 export function StopCopying({
+	intent = "sync",
 	name,
 	runId,
 	preview = false,
 }: {
+	intent?: "copy" | "sync";
 	name: string;
 	runId: string;
 	preview?: boolean;
@@ -19,7 +22,7 @@ export function StopCopying({
 	const router = useRouter();
 	const [confirming, setConfirming] = useState(false);
 	const [pending, startTransition] = useTransition();
-	const [stopFailed, setStopFailed] = useState(false);
+	const [message, setMessage] = useState<string | null>(null);
 	function stop() {
 		if (preview) {
 			setConfirming(false);
@@ -32,7 +35,7 @@ export function StopCopying({
 				result.kind !== "already_terminal" &&
 				result.kind !== "no_active_run"
 			) {
-				setStopFailed(true);
+				setMessage(result.message);
 				return;
 			}
 			setConfirming(false);
@@ -41,9 +44,15 @@ export function StopCopying({
 	}
 	return (
 		<div>
-			{stopFailed ? <p role="alert">Couldn’t stop the sync. Try again.</p> : null}
+			{message ? (
+				<>
+					<p role="alert">Couldn’t stop the sync. Try again.</p>
+					{intent === "sync" ? <WentWrong message={message} /> : null}
+				</>
+			) : null}
 			{confirming ? (
 				<StopCopyingQuestion
+					intent={intent}
 					name={name}
 					onKeepGoing={() => setConfirming(false)}
 					onStop={stop}
@@ -55,24 +64,27 @@ export function StopCopying({
 					onClick={() => setConfirming(true)}
 					type="button"
 				>
-					{words.stopCopying}
+					{intent === "copy" ? words.stopCopying : "Stop"}
 				</button>
 			)}
 		</div>
 	);
 }
 export function StopCopyingQuestion({
+	intent = "sync",
 	name,
 	onKeepGoing,
 	onStop,
 	pending = false,
 }: {
+	intent?: "copy" | "sync";
 	name: string;
 	onKeepGoing: () => void;
 	onStop: () => void;
 	pending?: boolean;
 }) {
-	const title = words.stopQuestion(name.trim() && name !== NO_NAME_FALLBACK ? name : null);
+	const source = name.trim() && name !== NO_NAME_FALLBACK ? name : null;
+	const title = intent === "copy" ? words.stopQuestion(source) : `Stop syncing ${source ?? NO_NAME_FALLBACK}?`;
 	return (
 		<div
 			aria-label={title}
