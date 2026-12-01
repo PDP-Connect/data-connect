@@ -3,7 +3,7 @@
 
 import type { Model, ModelSettings } from "../harness/types.ts";
 import type { DeviceFacts, DeviceReport } from "./device-check.ts";
-import { assessDevice } from "./device-check.ts";
+import { assessDevice, storageShortfall } from "./device-check.ts";
 import type { DeviceProbe } from "./device-client.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { createEngineModel } from "./engine-model.ts";
@@ -61,6 +61,7 @@ export interface EngineModelProvider {
 }
 
 export interface ManagerDeps {
+	cachedWeightBytes: (entry: ModelEntry) => Promise<number>;
 	device: DeviceProbe;
 	/** The size a server reports for a file (0 if unknown); for a model the person adds by address. */
 	fetchSize: (url: string) => Promise<number>;
@@ -69,8 +70,6 @@ export interface ManagerDeps {
 	host: EngineHost;
 	settings: SettingsStore;
 }
-
-const GIB_HEADROOM = 1.05;
 
 /** Plain words for the usual failures of a download. */
 function plainFailure(error: unknown): string {
@@ -94,7 +93,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		.customModels()
 		.map((c) => customModelEntry(c.url, c.sha256, c.sizeBytes));
 	const statuses = new Map<string, ModelStatus>();
-	let deviceInfo: ManagerSnapshot["device"];
+	let deviceFacts: DeviceFacts | undefined;
 	let lastTurn: TurnStats | undefined;
 	let busy: AbortController | undefined;
 	let loaded: string | undefined;
@@ -130,19 +129,25 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			)
 		)
 			return;
-		const present = await host
-			.isDownloaded(entry.engineModel)
-			.catch(() => false);
-		const record = store.verified(entry.id);
-		setStatus(
-			entry.id,
-			present
-				? {
-						kind: "on-device",
-						verified: !!record && record.sha256 === entry.sha256,
-					}
-				: { kind: "absent" },
-		);
+		const previous = statuses.get(entry.id);
+		let status: ModelStatus;
+		try {
+			if (await host.isDownloaded(entry.engineModel)) {
+				const record = store.verified(entry.id);
+				status = {
+					kind: "on-device",
+					verified: !!record && record.sha256 === entry.sha256,
+				};
+			} else {
+				const bytes = await deps.cachedWeightBytes(entry);
+				status = bytes > 0
+					? { kind: "paused", loaded: bytes, total: entry.sizeBytes }
+					: { kind: "absent" };
+			}
+		} catch (error) {
+			status = { kind: "error", message: plainFailure(error) };
+		}
+		if (statuses.get(entry.id) === previous) setStatus(entry.id, status);
 	}
 
 	async function verify(
@@ -192,21 +197,20 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	async function download(id: string) {
 		const entry = entryById(id);
 		if (!entry || busy) return;
-		const free = await deps.freeStorageBytes();
-		if (
-			free !== undefined &&
-			entry.sizeBytes > 0 &&
-			free < entry.sizeBytes * GIB_HEADROOM
-		) {
-			setStatus(id, {
-				kind: "error",
-				message: `This browser has room for ${(free / 1e9).toFixed(1)} GB more on this device and the model needs ${(entry.sizeBytes / 1e9).toFixed(1)} GB. Free some space first.`,
-			});
-			return;
-		}
 		const run = new AbortController();
 		busy = run;
 		try {
+			const free = await deps.freeStorageBytes();
+			if (free !== undefined && entry.sizeBytes > 0) {
+				const cached = await deps.cachedWeightBytes(entry);
+				if (run.signal.aborted) return;
+				const shortfall = storageShortfall(free, entry.sizeBytes - cached);
+				if (shortfall) {
+					setStatus(id, { kind: "error", message: shortfall });
+					return;
+				}
+			}
+			if (run.signal.aborted) return;
 			setStatus(id, { kind: "downloading", loaded: 0, total: entry.sizeBytes });
 			await host.download(entry.engineModel, {
 				onProgress: (p) => {
@@ -222,12 +226,11 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		} catch (error) {
 			if (isAbort(error) || run.signal.aborted) {
 				const s = statusOf(id);
-				setStatus(
-					id,
-					s.kind === "downloading"
-						? { kind: "paused", loaded: s.loaded, total: s.total }
-						: { kind: "on-device", verified: false },
-				);
+				if (s.kind === "downloading") {
+					setStatus(id, { kind: "paused", loaded: s.loaded, total: s.total });
+				} else if (s.kind === "verifying") {
+					setStatus(id, { kind: "on-device", verified: false });
+				}
 			} else {
 				setStatus(id, { kind: "error", message: plainFailure(error) });
 			}
@@ -272,6 +275,19 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		} finally {
 			busy = undefined;
 		}
+	}
+
+	function deviceReport(): ManagerSnapshot["device"] {
+		if (!deviceFacts) return undefined;
+		const selected = entryById(store.selected());
+		const size = selected?.sizeBytes ?? 0;
+		const status = statusOf(store.selected());
+		let remaining = 0;
+		if (status.kind === "absent") remaining = size;
+		if (status.kind === "paused" || status.kind === "downloading") {
+			remaining = Math.max(0, size - status.loaded);
+		}
+		return { facts: deviceFacts, report: assessDevice(deviceFacts, remaining) };
 	}
 
 	const provider: EngineModelProvider = {
@@ -326,7 +342,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		},
 		getSnapshot() {
 			snapshot ??= {
-				device: deviceInfo,
+				device: deviceReport(),
 				entries: entries(),
 				lastTurn,
 				selectedId: store.selected(),
@@ -337,13 +353,9 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		load,
 		async refresh() {
 			const facts = await device.probe();
-			const selected = entryById(store.selected()) ?? MODELS[0];
-			deviceInfo = {
-				facts,
-				report: assessDevice(facts, selected?.sizeBytes ?? 0),
-			};
-			emit();
 			await Promise.all(entries().map(detect));
+			deviceFacts = facts;
+			emit();
 		},
 		async release() {
 			busy?.abort();
@@ -381,13 +393,6 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		select(id) {
 			if (!entryById(id) || busy) return;
 			store.select(id);
-			const entry = entryById(id);
-			if (entry && deviceInfo) {
-				deviceInfo = {
-					facts: deviceInfo.facts,
-					report: assessDevice(deviceInfo.facts, entry.sizeBytes),
-				};
-			}
 			emit();
 		},
 		setSettings(id, patch) {

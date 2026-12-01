@@ -19,6 +19,13 @@ export interface DeviceProbe {
 	probe(): Promise<DeviceFacts>;
 }
 
+export async function freeStorageBytes(): Promise<number | undefined> {
+	const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+	return estimate?.quota === undefined || estimate.usage === undefined
+		? undefined
+		: Math.max(0, estimate.quota - estimate.usage);
+}
+
 async function browserFacts(): Promise<
 	Pick<DeviceFacts, "deviceMemoryGb" | "mobile" | "storageFreeBytes">
 > {
@@ -26,7 +33,7 @@ async function browserFacts(): Promise<
 		deviceMemory?: number;
 		userAgentData?: { mobile?: boolean };
 	};
-	const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+	const free = await freeStorageBytes();
 	return {
 		...(nav.deviceMemory === undefined
 			? {}
@@ -34,9 +41,7 @@ async function browserFacts(): Promise<
 		mobile:
 			nav.userAgentData?.mobile ??
 			/Android|iPhone|iPad|Mobile/i.test(nav.userAgent),
-		...(estimate?.quota === undefined || estimate.usage === undefined
-			? {}
-			: { storageFreeBytes: estimate.quota - estimate.usage }),
+		...(free === undefined ? {} : { storageFreeBytes: free }),
 	};
 }
 

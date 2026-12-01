@@ -52,11 +52,20 @@ export function runsOn(facts: DeviceFacts | undefined): string {
 	}
 }
 
-const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
+/** Budget the remaining download, including 5% working space. */
+export function storageShortfall(
+	free: number | undefined,
+	remaining: number,
+): string | undefined {
+	if (free === undefined || remaining <= 0) return undefined;
+	const missing = Math.ceil(remaining * 1.05) - Math.max(0, free);
+	if (missing <= 0) return undefined;
+	return `This browser estimates the download needs ${Math.ceil(missing / 1e6)} MB more space, including working space.`;
+}
 
 export function assessDevice(
 	facts: DeviceFacts,
-	modelBytes: number,
+	remainingBytes: number,
 ): DeviceReport {
 	const backend = chooseBackend(facts);
 	const report = (verdict: Verdict, reason: string): DeviceReport => ({
@@ -71,15 +80,8 @@ export function assessDevice(
 			"This browser cannot run the model: it has no WebGL 2 with float textures.",
 		);
 	}
-	if (
-		facts.storageFreeBytes !== undefined &&
-		facts.storageFreeBytes < modelBytes * 1.05
-	) {
-		return report(
-			"will-not-run",
-			`The model needs about ${gb(modelBytes)} of storage and this browser allows ${gb(facts.storageFreeBytes)} more.`,
-		);
-	}
+	const shortfall = storageShortfall(facts.storageFreeBytes, remainingBytes);
+	if (shortfall) return report("will-not-run", shortfall);
 	if (backend === "cpu") {
 		return report(
 			"will-not-run",

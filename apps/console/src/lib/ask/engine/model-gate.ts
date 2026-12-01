@@ -41,6 +41,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 	/** Resolves to a reason when the model will not become ready. */
 	function untilOnDevice(signal: AbortSignal): Promise<string | undefined> {
 		return new Promise((resolve) => {
+			const initial = status();
 			let started = false;
 			const finish = (reason?: string) => {
 				off();
@@ -53,7 +54,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 				const s = status();
 				if (s.kind === "downloading" || s.kind === "verifying") started = true;
 				if (s.kind === "on-device" || s.kind === "ready") finish();
-				else if (started && s.kind === "error") finish(s.message);
+				else if (s.kind === "error" && s !== initial) finish(s.message);
 				else if (started && (s.kind === "paused" || s.kind === "absent")) {
 					finish("The download stopped. Send your question again to continue.");
 				}

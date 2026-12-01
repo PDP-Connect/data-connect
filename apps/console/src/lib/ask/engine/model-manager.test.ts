@@ -91,6 +91,7 @@ function rig(withOther = false): Rig {
 	const settings = createSettingsStore(fakeStorage());
 	if (withOther) settings.rememberCustom({ sizeBytes: 0, url: OTHER_URL });
 	r.deps = {
+		cachedWeightBytes: async () => 0,
 		device,
 		fetchSize: async () => 777,
 		freeStorageBytes: async () => r.storageFree,
@@ -162,7 +163,7 @@ test("not enough storage refuses before any download starts", async () => {
 	await m.download(stock.id);
 	const s = m.getSnapshot().statuses[stock.id];
 	assert.equal(s?.kind, "error");
-	assert.match(s?.kind === "error" ? s.message : "", /room for 0\.5 GB/);
+	assert.match(s?.kind === "error" ? s.message : "", /603 MB more space/);
 	assert.equal(
 		r.calls.some((c) => c.startsWith("download")),
 		false,
@@ -309,4 +310,56 @@ test("subscribers hear every change and the snapshot is stable until one", async
 	m.select(stock.id);
 	assert.equal(heard, 1);
 	assert.equal(createSettingsStore(fakeStorage()).selected(), stock.id);
+});
+
+test("a cached model can answer even when the browser reports room for only 1 GB more", async () => {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	const gpu = await r.deps.device.probe();
+	r.deps.device.probe = async () => ({ ...gpu, storageFreeBytes: 1e9 });
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "on-device");
+	assert.equal(m.getSnapshot().device?.report.verdict, "should-run");
+	await m.load();
+	assert.equal(m.getModel().status, "ready");
+});
+
+test("a partial download survives refresh and needs room only for the missing bytes", async () => {
+	const r = rig(true);
+	const remaining = 100_000_000;
+	r.storageFree = remaining * 1.05;
+	const gpu = await r.deps.device.probe();
+	r.deps.device.probe = async () => ({ ...gpu, storageFreeBytes: r.storageFree });
+	r.deps.cachedWeightBytes = async (entry) => entry.id === stock.id ? stock.sizeBytes - remaining : 0;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "paused");
+	assert.equal(m.getSnapshot().device?.report.verdict, "should-run");
+
+	r.storageFree--;
+	await m.download(stock.id);
+	const declined = m.getSnapshot().statuses[stock.id];
+	assert.match(declined?.kind === "error" ? declined.message : "", /1 MB more space/);
+	r.storageFree++;
+	const done = m.download(stock.id);
+	await tick();
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "downloading");
+	r.finishDownload();
+	await done;
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "on-device");
+});
+
+test("cancelling the storage check leaves an absent model absent", async () => {
+	const r = rig();
+	const space = Promise.withResolvers<number>();
+	r.deps.freeStorageBytes = () => space.promise;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	const done = m.download(stock.id);
+	m.cancel();
+	space.resolve(0);
+	await done;
+	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "absent");
+	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
 });
