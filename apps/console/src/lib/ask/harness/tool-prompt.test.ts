@@ -74,13 +74,13 @@ test("first sentence: stops at the sentence end, not at e.g. or a decimal", () =
   assert.ok(firstSentence("x".repeat(500)).length <= 200);
 });
 
-test("short form keeps names, types, required marks and allowed values, and nothing else", () => {
+test("short form keeps types, allowed values and the first sentence for required inputs", () => {
   const short = shortenTool({
     description: "Look things up. Long prose follows that the model need not read.",
     inputSchema: {
       additionalProperties: false,
       properties: {
-        kind: { description: "which kind", enum: ["a", "b"], type: "string" },
+        kind: { description: "Choose the kind. More detail.", enum: ["a", "b"], type: "string" },
         limit: { default: 10, description: "how many", maximum: 100, type: "integer" },
         nested: {
           properties: { deep: { description: "deep one", type: "string" } },
@@ -98,10 +98,10 @@ test("short form keeps names, types, required marks and allowed values, and noth
     description: "Look things up.",
     inputSchema: {
       properties: {
-        kind: { enum: ["a", "b"], type: "string" },
+        kind: { description: "Choose the kind.", enum: ["a", "b"], type: "string" },
         limit: { type: "integer" },
         nested: {
-          properties: { deep: { type: "string" } },
+          properties: { deep: { description: "deep one", type: "string" } },
           required: ["deep"],
           type: "object",
         },
@@ -112,6 +112,17 @@ test("short form keeps names, types, required marks and allowed values, and noth
     },
     name: "lookup",
   });
+});
+
+test("short form shows the permitted operators on a filter keyed by field name", () => {
+  const range = { properties: { gt: { type: "number" } }, type: "object" };
+  const filter = { additionalProperties: range, type: "object" };
+  const { inputSchema } = shortenTool({
+    name: "lookup",
+    description: "Look up records.",
+    inputSchema: { properties: { filter }, type: "object" },
+  });
+  assert.deepEqual(inputSchema.properties, { filter });
 });
 
 test("real server's list: short is far smaller and keeps every tool's name and every parameter", async () => {
@@ -204,7 +215,7 @@ test("the model gets the short list, but a call is still checked against the ful
   const shown = scripted.received[0]?.tools[0];
   assert.equal(shown?.description, "Look up.");
   assert.deepEqual(shown?.inputSchema, {
-    properties: { limit: { type: "integer" } },
+    properties: { limit: { description: "n", type: "integer" } },
     required: ["limit"],
     type: "object",
   });

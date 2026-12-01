@@ -6,8 +6,8 @@ import type { JsonObject, ToolSpec } from "./types.ts";
 /**
  * What the model reads about each tool. "full" is what the server sent.
  * "short" is the tool's name, the first sentence of its description, and its
- * parameters' names, types, required marks and allowed values: far fewer
- * tokens to read, which matters most where the model reads slowly.
+ * parameters' names, types and allowed values. Required inputs keep their
+ * first sentence so the model can tell values of the same type apart.
  */
 export type ToolDescriptionMode = "full" | "short";
 
@@ -35,16 +35,19 @@ export function firstSentence(description: string): string {
     : sentence;
 }
 
-/** A schema with only names, types, required marks and allowed values left, at every depth. */
-function shortenSchema(schema: unknown): unknown {
+/** Keep the input shape, including the value schema of a field-keyed filter. */
+function shortenSchema(schema: unknown, keepDescription = false): unknown {
   if (Array.isArray(schema)) {
-    return schema.map(shortenSchema);
+    return schema.map((child) => shortenSchema(child));
   }
   if (schema === null || typeof schema !== "object") {
     return schema;
   }
   const source = schema as JsonObject;
   const out: JsonObject = {};
+  if (keepDescription && typeof source.description === "string") {
+    out.description = firstSentence(source.description);
+  }
   for (const key of KEPT_WITH_VALUES) {
     if (key in source) {
       out[key] = source[key];
@@ -53,21 +56,30 @@ function shortenSchema(schema: unknown): unknown {
   if (typeof source.$ref === "string") {
     out.$ref = source.$ref;
   }
-  if (Array.isArray(source.required)) {
-    out.required = source.required;
+  const required = Array.isArray(source.required) ? source.required : undefined;
+  if (required) {
+    out.required = required;
+  }
+  if (source.additionalProperties && typeof source.additionalProperties === "object") {
+    out.additionalProperties = shortenSchema(source.additionalProperties);
   }
   if ("items" in source) {
     out.items = shortenSchema(source.items);
   }
   for (const key of SCHEMA_LISTS) {
     if (Array.isArray(source[key])) {
-      out[key] = source[key].map(shortenSchema);
+      out[key] = source[key].map((child) => shortenSchema(child));
     }
   }
   for (const key of SCHEMA_TABLES) {
     const table = source[key];
     if (table && typeof table === "object" && !Array.isArray(table)) {
-      out[key] = Object.fromEntries(Object.entries(table).map(([name, sub]) => [name, shortenSchema(sub)]));
+      out[key] = Object.fromEntries(
+        Object.entries(table).map(([name, sub]) => {
+          const requiredInput = key === "properties" && required?.includes(name) === true;
+          return [name, shortenSchema(sub, requiredInput)];
+        })
+      );
     }
   }
   return out;
