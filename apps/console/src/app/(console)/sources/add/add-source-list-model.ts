@@ -244,13 +244,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
     .filter((row) => row.displayName.toLowerCase().includes(needle))
     .sort((a, b) => Number(b.displayName.toLowerCase() === needle) - Number(a.displayName.toLowerCase() === needle));
   const rows = matchingRows(model.rows);
-  const blocked = needle || developerMode ? matchingRows(model.blocked) : [];
+  const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
   return { blocked, kind: "rows", rows };
 }
 
 export const ADD_SOURCE_COPY = {
   accountsUnavailable: "Couldn't check your existing accounts.",
+  backToSources: { href: "/sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
   empty: "No services are available on this server yet.",
@@ -263,6 +264,7 @@ export const ADD_SOURCE_COPY = {
   serverSettings: { href: "/deployment", label: "Server settings" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
+  unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",
   viewAccounts: "View accounts",
 } as const;
 

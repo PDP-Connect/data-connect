@@ -22,8 +22,9 @@ import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 
-function ServiceRow({ row }: { row: AddSourceRow }) {
+function ServiceRow({ row, canChooseAnother = true }: { row: AddSourceRow; canChooseAnother?: boolean }) {
   const { action, block } = row;
+  const blockLinks = block?.links.filter((link) => canChooseAnother || link.href !== "/sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
@@ -44,10 +45,12 @@ function ServiceRow({ row }: { row: AddSourceRow }) {
           <div className="rr-g-stack">
             <p className="rr-g-second">{block.message}</p>
             {block.settings?.length ? <p className="rr-g-second break-words">{keyStorageSettings(block.settings)}</p> : null}
-            <div className="rr-g-buttons">
-              {block.links.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
-              {block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
-            </div>
+            {blockLinks.length || block.checkAgain ? (
+              <div className="rr-g-buttons">
+                {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+                {block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </Row>
@@ -89,6 +92,8 @@ export function AddSourceList({
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
+  const allServicesBlocked =
+    !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {notFresh ? (
@@ -132,8 +137,14 @@ export function AddSourceList({
             </div>
           ) : null}
           {result.blocked.length ? (
-            <RowGroup label={ADD_SOURCE_COPY.unavailable}>
-              <ul className={LIST_COLUMNS}>{result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}</ul>
+            <RowGroup
+              action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
+              label={ADD_SOURCE_COPY.unavailable}
+              note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
+            >
+              <ul className={LIST_COLUMNS}>
+                {result.blocked.map((row) => <ServiceRow canChooseAnother={!allServicesBlocked} key={row.connectorKey} row={row} />)}
+              </ul>
             </RowGroup>
           ) : null}
         </>

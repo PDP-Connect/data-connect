@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { amazon, chase, installed } from "./add-flow-fixtures.ts";
@@ -10,6 +11,9 @@ import { buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
 Object.assign(globalThis, { React });
+
+const SIGN_IN_SETTINGS_LINK = /href="\/deployment\/provider-apps"[^>]*>Open sign-in settings/;
+const BACK_TO_SOURCES_LINK = /href="\/sources"[^>]*>Back to Data sources/;
 
 const model = buildAddSourceList({
   catalog: [amazon, chase],
@@ -31,4 +35,45 @@ test("service rows show method and existing account count with an explicit add a
   assert.match(html, />2 connected</);
   assert.match(html, /href="\/sources\/add\/chase"[^>]*>Add another account</);
   assert.doesNotMatch(html, />Clear search</);
+});
+
+test("a catalog of blocked services shows their reasons and available actions", () => {
+  const blockedOnly = buildAddSourceList({
+    catalog: [
+      {
+        ...chase,
+        readiness: {
+          action: "configure",
+          browserBound: true,
+          connectorKey: chase.connectorKey,
+          detail: null,
+          reason: "host_requirement_unmet",
+        },
+      },
+      {
+        ...amazon,
+        deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+        disposition: "provider_auth_deployment_blocked",
+        setupModality: "provider_authorization",
+      },
+    ],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(
+      AppRouterContext.Provider,
+      { value: { refresh: () => undefined } as never },
+      React.createElement(AddSourceList, { model: blockedOnly, query: "" })
+    )
+  );
+  assert.equal(html.includes("No services are available"), false);
+  assert.equal(html.includes("Choose another service"), false);
+  assert.ok(html.includes("Unavailable here"));
+  assert.ok(html.includes("open the browser Chase needs"));
+  assert.ok(html.includes("Sign-in for Amazon needs to be set up on this server"));
+  assert.match(html, SIGN_IN_SETTINGS_LINK);
+  assert.match(html, BACK_TO_SOURCES_LINK);
 });
