@@ -405,7 +405,7 @@ export async function updateQueueAttempt(
               next_attempt_at = $2,
               status = $3,
               last_error = $4
-        WHERE queue_id = $5`,
+        WHERE queue_id = $5 AND status = 'pending'`,
       [attemptCount, nextAttemptAt, status, lastError, queueId]
     );
     return;

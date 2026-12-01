@@ -10,7 +10,7 @@ import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
-import { sqlAll } from "../server/stores/people-store.ts";
+import { changePersonAccess, createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { actAs, credentialActor, personActor } from "./helpers/people/actors.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -153,4 +153,36 @@ test("run admission checks the owner after the connection was queued", async () 
     await assert.rejects(admit(B), { code: "person_inactive" });
     assert.equal((await admit(A)).connectorInstanceId, A.scheduleConnectionId);
   });
+});
+
+test("removal during a delivery records the attempt without requeueing it", async () => {
+  const { A, B } = world.people;
+  const person = await createPeopleStore().findBySubject(B.subject);
+  assert.ok(person);
+  await sqlAll("UPDATE client_event_queue SET status = 'pending', next_attempt_at = ? WHERE event_id = ? RETURNING event_id", ["2000-01-01T00:00:00.000Z", B.webhook.queuedEventId]);
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const resumed = new Promise<void>((resolve) => { release = resolve; });
+  const worker = createDeliveryWorker({
+    async transport() {
+      entered();
+      await resumed;
+      return { bodyText: "unavailable", errorMessage: null, latencyMs: 1, statusCode: 503 };
+    },
+  });
+  const tick = worker.tick();
+  await Promise.race([started, tick.then(() => { throw new Error("delivery did not start"); })]);
+  try {
+    assert.equal((await changePersonAccess({ action: "remove", actorSubject: A.subject, targetPersonId: person.personId })).kind, "changed");
+  } finally {
+    release();
+  }
+  await tick;
+  const [row] = await sqlAll<{ status: string; attempts: number }>(
+    "SELECT q.status, COUNT(a.attempt_id) AS attempts FROM client_event_queue q LEFT JOIN client_event_attempts a ON a.queue_id = q.queue_id WHERE q.event_id = ? GROUP BY q.queue_id, q.status",
+    [B.webhook.queuedEventId],
+  );
+  assert.equal(row?.status, "dropped");
+  assert.equal(Number(row?.attempts), 1);
 });

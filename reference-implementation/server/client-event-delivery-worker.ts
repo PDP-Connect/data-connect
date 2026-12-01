@@ -251,7 +251,6 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
       },
       deliveryDeps
     );
-    if (!(await mayDeliver(row))) return outcome;
     const attemptedAt = new Date(nowMs()).toISOString();
 
     if (outcome.kind === "delivered" || outcome.kind === "verified") {
@@ -265,7 +264,7 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, row.attempt_count + 1, attemptedAt, "delivered", null);
-      if (outcome.kind === "verified") {
+      if (outcome.kind === "verified" && await mayDeliver(row)) {
         await executeVerificationOutcome(row.subscription_id, "verified", {
           nowIso: () => attemptedAt,
           store,
@@ -307,10 +306,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
+      if (await mayDeliver(row)) {
+        await executeRecordDeliveryFailure(row.subscription_id, {
+          nowIso: () => attemptedAt,
+          store,
+        });
+      }
     } else {
       await insertAttempt(
         row.queue_id,
@@ -322,10 +323,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
         outcome.bodyText
       );
       await updateQueueAttempt(row.queue_id, outcome.attemptCount, attemptedAt, "final_failure", outcome.error);
-      await executeRecordDeliveryFailure(row.subscription_id, {
-        nowIso: () => attemptedAt,
-        store,
-      });
+      if (await mayDeliver(row)) {
+        await executeRecordDeliveryFailure(row.subscription_id, {
+          nowIso: () => attemptedAt,
+          store,
+        });
+      }
     }
     return outcome;
   }
