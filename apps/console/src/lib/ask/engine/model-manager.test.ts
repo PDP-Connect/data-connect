@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 import type { DeviceProbe } from "./device-client.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { createModelManager, type ManagerDeps } from "./model-manager.ts";
 import { customModelEntry, MODELS } from "./models.ts";
 import { createSettingsStore } from "./settings.ts";
+import { cachedWeightBytes, savedWeightBytes, weightsDiskNames } from "./storage-names.ts";
 
 const [stock] = MODELS as [(typeof MODELS)[number]];
 const OTHER_URL = "https://models.test/o/m/resolve/main/Other-Q4.gguf";
@@ -96,6 +97,7 @@ function rig(withOther = false): Rig {
 		fetchSize: async () => 777,
 		freeStorageBytes: async () => r.storageFree,
 		host,
+		savedWeightBytes: async () => 0,
 		settings,
 	};
 	return r;
@@ -331,7 +333,9 @@ test("a partial download survives refresh and needs room only for the missing by
 	r.storageFree = remaining * 1.05;
 	const gpu = await r.deps.device.probe();
 	r.deps.device.probe = async () => ({ ...gpu, storageFreeBytes: r.storageFree });
-	r.deps.cachedWeightBytes = async (entry) => entry.id === stock.id ? stock.sizeBytes - remaining : 0;
+	const cached = async (entry: typeof stock) => entry.id === stock.id ? stock.sizeBytes - remaining : 0;
+	r.deps.cachedWeightBytes = cached;
+	r.deps.savedWeightBytes = cached;
 	const m = createModelManager(r.deps);
 	await m.refresh();
 	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "paused");
@@ -361,5 +365,109 @@ test("cancelling the storage check leaves an absent model absent", async () => {
 	space.resolve(0);
 	await done;
 	assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "absent");
+	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
+});
+
+const [weightsName] = weightsDiskNames(stock);
+
+function useSavedWeights(t: TestContext, files: Record<string, File>) {
+	const storage = Object.getOwnPropertyDescriptor(navigator, "storage");
+	Object.defineProperty(navigator, "storage", {
+		configurable: true,
+		value: {
+			getDirectory: async () => ({
+				getDirectoryHandle: async () => ({
+					getFileHandle: async (name: string) => {
+						const file = files[name];
+						if (!file) throw new DOMException("Missing", "NotFoundError");
+						return { getFile: async () => file };
+					},
+				}),
+			}),
+		},
+	});
+	t.after(() => {
+		if (storage) Object.defineProperty(navigator, "storage", storage);
+		else Reflect.deleteProperty(navigator, "storage");
+	});
+}
+
+test("a saved partial stays paused on refresh and can resume under a tight quota", async (t) => {
+	const r = rig();
+	const remaining = 100_000_000;
+	const offset = stock.sizeBytes - remaining;
+	r.storageFree = Math.ceil(remaining * 1.05);
+	const weights = new File([], weightsName);
+	Object.defineProperty(weights, "size", { value: offset });
+	const version = '"current-model"';
+	useSavedWeights(t, {
+		[weightsName]: weights,
+		[`${weightsName}.etag`]: new File([version], "etag"),
+	});
+	const range = t.mock.method(globalThis, "fetch", async (_url: URL | string, _options: RequestInit) =>
+		new Response(null, {
+			headers: {
+				"Content-Range": `bytes ${offset}-${stock.sizeBytes - 1}/${stock.sizeBytes}`,
+				ETag: version,
+			},
+			status: 206,
+		}),
+	);
+	r.deps.cachedWeightBytes = (entry, _hash, signal) =>
+		cachedWeightBytes(entry, () => assert.fail("a partial file must not be hashed"), signal);
+	r.deps.savedWeightBytes = savedWeightBytes;
+	const m = createModelManager(r.deps);
+	await m.refresh();
+	assert.deepEqual(m.getSnapshot().statuses[stock.id], {
+		kind: "paused",
+		loaded: offset,
+		total: stock.sizeBytes,
+	});
+	const done = m.download(stock.id);
+	await tick();
+	try {
+		assert.equal(m.getSnapshot().statuses[stock.id]?.kind, "downloading");
+		assert.equal(range.mock.callCount(), 1);
+		const [call] = range.mock.calls;
+		assert.ok(call);
+		const [url, options] = call.arguments;
+		assert.equal(url, `https://huggingface.co/${stock.engineModel}/resolve/main/${stock.weightsFile}`);
+		assert.deepEqual(options?.headers, { "If-Range": version, Range: `bytes=${offset}-` });
+	} finally {
+		m.cancel();
+		await done;
+	}
+});
+
+test("checking saved weights reports hash progress and stops when cancelled", async (t) => {
+	const r = rig();
+	r.storageFree = 1;
+	useSavedWeights(t, {
+		[weightsName]: new File(["weights"], weightsName),
+		[`${weightsName}.done`]: new File([], "done"),
+	});
+	const started = Promise.withResolvers<void>();
+	const hash = Promise.withResolvers<typeof r.hashResult>();
+	let hashSignal: AbortSignal | undefined;
+	r.deps.device.hashFile = (_names, progress, signal) => {
+		hashSignal = signal;
+		signal.addEventListener("abort", () => hash.reject(signal.reason), { once: true });
+		progress(4);
+		started.resolve();
+		return hash.promise;
+	};
+	r.deps.cachedWeightBytes = cachedWeightBytes;
+	r.deps.savedWeightBytes = savedWeightBytes;
+	const m = createModelManager(r.deps);
+	const done = m.download(stock.id);
+	await started.promise;
+	const status = m.getSnapshot().statuses[stock.id];
+	m.cancel();
+	const aborted = hashSignal?.aborted;
+	hash.resolve(r.hashResult);
+	await done;
+	assert.deepEqual({ status: status?.kind, loaded: status && "loaded" in status ? status.loaded : undefined, aborted }, {
+		status: "verifying", loaded: 4, aborted: true,
+	});
 	assert.equal(r.calls.some((call) => call.startsWith("download")), false);
 });

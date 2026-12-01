@@ -284,6 +284,8 @@ function StatusBlock({
 		case "downloading":
 		case "verifying":
 		case "loading": {
+			const saved = status.kind === "verifying" && status.saved;
+			const checkedDownload = status.kind === "verifying" && !saved;
 			const pct =
 				status.kind === "loading"
 					? Math.round(status.progress * 100)
@@ -292,19 +294,21 @@ function StatusBlock({
 				status.kind === "downloading"
 					? "Downloading"
 					: status.kind === "verifying"
-						? "Checking the file"
+						? saved
+							? "Checking the saved model"
+							: "Checking the file"
 						: "Loading into memory";
 			return (
 				<div className="space-y-2">
 					<p>
-						{status.kind === "verifying" ? label : `${label}: ${pct}%`}
+						{checkedDownload ? label : `${label}: ${pct}%`}
 						{status.kind === "downloading"
 							? ` (${gb(status.loaded)} of ${gb(size)})`
 							: ""}
 					</p>
 					<ProgressBar
 						label={label}
-						percent={status.kind === "verifying" ? 100 : pct}
+						percent={checkedDownload ? 100 : pct}
 					/>
 					<button
 						className={buttonClass}

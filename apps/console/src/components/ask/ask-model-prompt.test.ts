@@ -49,3 +49,10 @@ test("checking the download shows a full bar and no counter that starts over", (
 	assert.doesNotMatch(html, /17 MB/);
 	assert.match(html, /aria-valuenow="100"/);
 });
+
+test("checking a saved model shows hash progress and offers Cancel", () => {
+	const html = render({ kind: "verifying", loaded: 1, saved: true, total: 4 });
+	assert.match(html, /Checking the saved model/);
+	assert.match(html, /aria-valuenow="25"/);
+	assert.match(html, /Cancel/);
+});

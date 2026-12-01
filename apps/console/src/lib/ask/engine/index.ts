@@ -5,7 +5,7 @@ import { createDeviceProbe, freeStorageBytes } from "./device-client.ts";
 import { createWebgllmHost } from "./engine-host.ts";
 import type { EngineModelProvider } from "./model-manager.ts";
 import { createModelManager } from "./model-manager.ts";
-import { cachedWeightBytes } from "./storage-names.ts";
+import { cachedWeightBytes, savedWeightBytes } from "./storage-names.ts";
 import { createSettingsStore } from "./settings.ts";
 
 export type {
@@ -36,12 +36,12 @@ async function headSize(url: string): Promise<number> {
 export function createEngineModelProvider(): EngineModelProvider {
 	const device = createDeviceProbe();
 	return createModelManager({
-		cachedWeightBytes: (entry) => cachedWeightBytes(entry, (name) =>
-			device.hashFile([name], () => {}, new AbortController().signal)),
+		cachedWeightBytes,
 		device,
 		fetchSize: headSize,
 		freeStorageBytes,
 		host: createWebgllmHost(),
+		savedWeightBytes,
 		settings: createSettingsStore(localStorage),
 	});
 }

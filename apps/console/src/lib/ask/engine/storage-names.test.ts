@@ -50,6 +50,41 @@ test("a partial with a stale or unusable version is not credited", async () => {
 	});
 });
 
+test("a partial gets no credit when the range starts elsewhere or the source changed", async (t) => {
+	const version = '"current"';
+	const partial = { ...entry, sizeBytes: 20 };
+	const files = { [name]: file("prefix"), [`${name}.etag`]: file(version) };
+	const wrongRanges = [
+		{ status: 200, range: "bytes 6-19/20", etag: version },
+		{ status: 206, range: "bytes 5-19/20", etag: version },
+		{ status: 206, range: "bytes 6-20/21", etag: version },
+		{ status: 206, range: "bytes 6-19/20", etag: '"different"' },
+	];
+	for (const { status, range, etag } of wrongRanges) {
+		await t.test(`${status} ${range} ${etag}`, async (subtest) => {
+			subtest.mock.method(globalThis, "fetch", async () =>
+				new Response(null, { headers: { "Content-Range": range, ETag: etag }, status }),
+			);
+			await withFiles(files, async () => {
+				assert.equal(await cachedWeightBytes(partial, hash), 0);
+			});
+		});
+	}
+});
+
+test("a stale finished candidate does not hide a matching one", async () => {
+	const [, alternate] = weightsDiskNames(entry);
+	assert.ok(alternate);
+	await withFiles({
+		[name]: file("old"),
+		[`${name}.done`]: file(""),
+		[alternate]: file(bytes),
+		[`${alternate}.done`]: file(""),
+	}, async () => {
+		assert.equal(await cachedWeightBytes(entry, hash), bytes.length);
+	});
+});
+
 test("a read error is reported", async () => {
 	await withFiles({ [name]: new Error("read failed") }, async () => {
 		await assert.rejects(cachedWeightBytes(entry, hash), /read failed/);
