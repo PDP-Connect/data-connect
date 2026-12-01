@@ -185,4 +185,16 @@ test("removal during a delivery records the attempt without requeueing it", asyn
   );
   assert.equal(row?.status, "dropped");
   assert.equal(Number(row?.attempts), 1);
+  const page = await fetch(new URL("/owner/people", world.asUrl), {
+    headers: { Accept: "text/html", Cookie: A.sessionCookie },
+  });
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /webhook sends recorded at or after removal/iu);
+  const [attempt] = await sqlAll<{ attempted_at: string }>(
+    "SELECT a.attempted_at FROM client_event_attempts a JOIN client_event_queue q ON q.queue_id = a.queue_id WHERE q.event_id = ?",
+    [B.webhook.queuedEventId],
+  );
+  assert.ok(attempt);
+  assert.ok(html.includes(attempt.attempted_at));
 });

@@ -83,7 +83,11 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
 
   const html = await request(path, A.sessionCookie, undefined, "text/html");
   assert.equal(html.status, 200);
-  assert.match(await html.text(), /Make admin/u);
+  const page = await html.text();
+  assert.match(page, /Make admin/u);
+  assert.match(page, /queued events are dropped/iu);
+  assert.match(page, /already under way may still be sent/iu);
+  assert.doesNotMatch(page, /nothing more (?:is|will be) sent|no longer sent/iu);
 });
 
 test("a person cannot promote themself and simultaneous demotions leave one active admin", async () => {
