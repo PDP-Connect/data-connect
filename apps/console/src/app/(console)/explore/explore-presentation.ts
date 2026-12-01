@@ -76,7 +76,8 @@ export function exploreCountLine(args: {
 }
 
 /** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */
-export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
+export function isMixedFeedRow(entry: {feedRole?: string | undefined; sensitive?: boolean | undefined; stream?: string | undefined}, selectedStreams: readonly string[] = []) {
+  if (entry.sensitive && !(entry.stream && selectedStreams.includes(entry.stream))) return false;
   return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
 export function exploreRecordSecond(entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined}) {

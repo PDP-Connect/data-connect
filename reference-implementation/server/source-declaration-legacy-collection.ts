@@ -92,6 +92,13 @@ function sourceStreamFromLegacy(stream: JsonObject): SourceDeclarationStream {
       commonStream[key] = cloneJson(stream[key]);
     }
   }
+  // Core source declarations accept only labels here. Connector presentation
+  // policy stays on the legacy manifest, which remains authoritative for it.
+  if (isObject(commonStream.display)) {
+    commonStream.display = Object.fromEntries(
+      Object.entries(commonStream.display).filter(([key]) => key === "label" || key === "detail")
+    );
+  }
   if (commonStream.semantics === "append") {
     commonStream.semantics = "append_only";
   }

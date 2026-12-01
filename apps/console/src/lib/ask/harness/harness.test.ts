@@ -264,12 +264,99 @@ test("a model that keeps calling tools stops at 12 steps with a clear message", 
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
-	assert.equal(received.length, 12);
+	assert.equal(received.length, 13);
 	assert.match(
 		exchange.message ?? "",
 		/I ran out of steps before I could answer/,
 	);
 	assert.equal(exchange.details.limits.maxSteps, 12);
+});
+
+test("at the step cap the model gets one last turn with no tools and the person gets its answer", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 12
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: { text: ["From what I found, ", "your wife is Ana."] },
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "answered");
+	assert.equal(exchange.message, undefined);
+	assert.equal(received.length, 13);
+	assert.deepEqual(received[12]?.toolNames, []);
+	const last = received[12]?.messages.at(-1);
+	assert.equal(last?.role, "user");
+	assert.match(last?.content ?? "", /could not find/);
+	assert.equal(exchange.details.steps, 12);
+	assert.ok(
+		exchange.parts.some(
+			(p) => p.type === "text" && p.text === "From what I found, your wife is Ana.",
+		),
+	);
+	// The instruction is not kept: the next question starts from tool results and the answer.
+	await ask(harness, "next");
+	const next = received.at(-1)?.messages ?? [];
+	assert.ok(!next.some((m) => m.role === "user" && /could not find/.test(m.content)));
+	assert.ok(next.some((m) => m.role === "assistant" && m.content.includes("your wife is Ana")));
+});
+
+test("if the last turn also writes nothing, the person still gets the step-cap message", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 3
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: { text: [] },
+		fake.fetch,
+		{ limits: { maxSteps: 3 } },
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.equal(received.length, 4);
+});
+
+test("a failed or invalid final turn leaves no partial answer or unrun call in the result", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
+	for (const final of [
+		{ text: ["unsupported"], error: "model failed" },
+		{ text: ["unsupported"], calls: [{ name: "lookup", arguments: { q: "unrun" } }] },
+	]) {
+		const { harness } = harnessFor((_input, index) => index === 0
+			? { calls: [{ name: "lookup", arguments: { q: "found" } }] }
+			: final, fake.fetch, { limits: { maxSteps: 1 } });
+		const exchange = await ask(harness, "q");
+		assert.equal(exchange.status, "step-cap");
+		assert.ok(!JSON.stringify(exchange.parts).includes("unsupported"));
+		assert.ok(!JSON.stringify(exchange.parts).includes("unrun"));
+		assert.match(buildReport(exchange), /Diagnostic: Final answer/);
+	}
+});
+
+test("a synchronous failure starting the final turn reaches the step-cap fallback", async () => {
+	const fake = createFakeMcp({ tools: [lookupTool("lookup", { readOnlyHint: true })] });
+	const scripted = createScriptedModel([{ calls: [{ name: "lookup", arguments: { q: "found" } }] }]);
+	const { harness } = harnessFor([], fake.fetch, {
+		limits: { maxSteps: 1 },
+		model: {
+			name: "throws",
+			generate(input) {
+				if (input.tools.length === 0) throw new Error("provider failed to start");
+				return scripted.model.generate(input);
+			},
+		},
+	});
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.status, "step-cap");
+	assert.match(
+		buildReport(exchange),
+		/provider_error\): The model provider failed while generating an answer\./,
+	);
 });
 
 test("an invalid call counts against the step cap", async () => {
@@ -283,7 +370,7 @@ test("an invalid call counts against the step cap", async () => {
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "step-cap");
-	assert.equal(received.length, 3);
+	assert.equal(received.length, 4);
 	assert.equal(fake.callsTo("lookup").length, 0);
 	assert.equal(exchange.details.timeToFirstTokenMs, null);
 });
@@ -683,23 +770,63 @@ test("a server error keeps its technical text in the step and copies only its co
 	assert.doesNotMatch(report, /PRIVATE_BODY_SENTINEL|query_records call/);
 });
 
-test("a model error ends the run with its message and keeps what was shown", async () => {
+test("Copy report uses our provider diagnostic and never includes the provider error text", async () => {
+	const providerError = "PROVIDER-SECRET-7f3c9a";
 	const fake = createFakeMcp({ tools: [] });
 	const { harness } = harnessFor(
-		[{ error: "out of memory", text: ["So far"] }],
+		[{ error: providerError, text: ["So far"] }],
 		fake.fetch,
 	);
 	const exchange = await ask(harness, "q");
 	assert.equal(exchange.status, "error");
-	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
-	assert.equal(exchange.failureCode, "unknown");
-	assert.equal(exchange.detail, "out of memory");
-	assert.match(buildReport(exchange), /Detail: unknown/);
-	assert.doesNotMatch(buildReport(exchange), /out of memory/);
+	const report = buildReport(exchange);
+	assert.doesNotMatch(report, new RegExp(providerError));
+	assert.equal(exchange.message, "The model provider failed while generating an answer.");
 	assert.equal(
 		exchange.parts[0]?.type === "text" ? exchange.parts[0].text : "",
 		"So far",
 	);
+	assert.match(report, /Result: error - The model provider failed while generating an answer\./);
+	assert.match(report, /Detail: provider_error/);
+});
+
+test("a local model diagnostic is coded and appears only in the report Detail", async () => {
+	const diagnostic = "LOCAL-DIAGNOSTIC-SENTINEL";
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor(
+		[{ error: diagnostic, errorSource: "diagnostic" }],
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	const report = buildReport(exchange);
+	assert.equal(exchange.failureCode, "model_error");
+	assert.equal(exchange.message, "Couldn't read your records: something went wrong.");
+	assert.equal(exchange.detail, diagnostic);
+	assert.match(report, new RegExp(`Detail: model_error: ${diagnostic}`));
+	assert.equal(report.split(diagnostic).length - 1, 1);
+	assert.doesNotMatch(exchange.message ?? "", new RegExp(diagnostic));
+});
+
+test("a recovered tool failure does not hide the final model diagnostic", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const { harness } = harnessFor([
+		{ calls: [{ arguments: {}, name: "unknown" }] },
+		{ error: "FINAL-DIAGNOSTIC", errorSource: "diagnostic" },
+	], fake.fetch);
+	const report = buildReport(await ask(harness, "q"));
+	assert.match(report, /Detail: unknown/);
+	assert.match(report, /Detail: model_error: FINAL-DIAGNOSTIC/);
+});
+
+test("a model memory limit before the step cap gives a clear recovery instruction", async () => {
+	const fake = createFakeMcp({ tools: [] });
+	const model = { name: "memory", async *generate() {
+		yield { type: "error" as const, source: "provider" as const, message: "secret provider prose", code: "context-length-exceeded" as const };
+	} };
+	const { harness } = harnessFor([], fake.fetch, { model });
+	const exchange = await ask(harness, "q");
+	assert.equal(exchange.message, "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+	assert.doesNotMatch(buildReport(exchange), /secret provider prose/);
 });
 
 test("one question at a time", async () => {
@@ -823,6 +950,35 @@ test("readTool: reset() discards a result that arrives late; the caller's abort 
 test("the instructions say to write dates in words and never print internal ids", () => {
 	assert.match(DEFAULT_SYSTEM_PROMPT, /dates the way a person says them/);
 	assert.match(DEFAULT_SYSTEM_PROMPT, /Never write record ids/);
+});
+
+test("the instructions say the records are the person's own and a question about their life is answered by looking", () => {
+	assert.match(DEFAULT_SYSTEM_PROMPT, /person's own records/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /answered by looking in their records first/);
+	assert.match(DEFAULT_SYSTEM_PROMPT, /do not infer or disclose unneeded third-party information/i);
+});
+
+test("at the step limit, a last turn that fails for lack of model memory shows the step-limit message, not a crash", async () => {
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness, received } = harnessFor(
+		(_input, index) =>
+			index < 12
+				? { calls: [{ arguments: { q: "again" }, name: "lookup" }] }
+				: {
+						error:
+							"This session is too long for the model: 33027 tokens, and it can read 32768 at most.",
+					},
+		fake.fetch,
+	);
+	const exchange = await ask(harness, "q");
+	assert.equal(received.length, 13);
+	assert.equal(exchange.status, "step-cap");
+	assert.match(
+		exchange.message ?? "",
+		/I ran out of steps before I could answer/,
+	);
 });
 
 test("a latest question reaches the model with the instruction to list records sorted by their date, never to word-search", async () => {
