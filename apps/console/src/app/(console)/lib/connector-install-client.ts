@@ -9,6 +9,7 @@
  * connector instance source binding.
  */
 
+import { cookies } from "next/headers";
 import {
   ConnectorInstallContractError,
   type ConnectorInstallCatalogEntry,
@@ -31,6 +32,8 @@ import {
   isTransientConnectorInstallCatalogError,
 } from "./connector-install-transient.ts";
 import {
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getOwnerToken,
   getRsInternalUrl,
   ReferenceServerUnreachableError,
@@ -40,14 +43,22 @@ import { verifyDashboardSession } from "./verify-session.ts";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  const token = await getOwnerToken();
+  const mutation = init.method === "POST";
+  const token = mutation ? null : await getOwnerToken();
+  const session = mutation ? await getOwnerSessionCookieHeader() : null;
+  let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
+  if (session && !csrf) {
+    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
+    csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
+  }
   let response: Response;
   try {
     response = await fetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
       ...init,
       headers: {
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(session && csrf ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}`, "x-pdpp-csrf": csrf } : {}),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
         ...init.headers,
       },

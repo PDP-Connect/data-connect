@@ -2270,6 +2270,7 @@ test("owner connector-install routes register both guards and reject missing ins
   };
   const tokenGuard = () => undefined;
   const ownerGuard = () => undefined;
+  const adminGuard = () => undefined;
   mountOwnerConnectorInstall(app as never, {
     readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
@@ -2277,6 +2278,7 @@ test("owner connector-install routes register both guards and reject missing ins
       status = statusCode;
       body = { code, message, param };
     },
+    requireAdmin: adminGuard,
     requireOwner: ownerGuard,
     requireToken: tokenGuard,
     service: {
@@ -2290,9 +2292,14 @@ test("owner connector-install routes register both guards and reject missing ins
   });
   assert.equal(registrations.size, 11, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
-    assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
-    assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
-    assert.equal(handlers[1], ownerGuard, `${route} requires owner authorization`);
+    if (route.startsWith("POST ")) {
+      assert.equal(handlers.length, 2, `${route} registers an admin guard and handler`);
+      assert.equal(handlers[0], adminGuard, `${route} requires an admin session`);
+    } else {
+      assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
+      assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
+      assert.equal(handlers[1], ownerGuard, `${route} requires owner authorization`);
+    }
   }
   let status = 200;
   let body: unknown;
@@ -2333,6 +2340,7 @@ test("owner uninstall route calls the service and returns the completed action",
     readinessResolver: unusedReadinessResolver,
     handleError: (_res, error) => assert.fail(String(error)),
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2388,6 +2396,7 @@ test("owner update route reports an implementation change only after the update 
       changes += 1;
     },
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2440,6 +2449,7 @@ test("owner uninstall route returns the source count refusal", async () => {
       seenError = error;
     },
     pdppError: (_res, status, code) => assert.fail(`${status} ${code}`),
+    requireAdmin: () => undefined,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {
@@ -2488,6 +2498,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     readinessResolver: unusedReadinessResolver,
     handleError: () => assert.fail("unexpected error"),
     pdppError: () => assert.fail("unexpected error"),
+    requireAdmin: () => undefined,
     requireOwner: () => undefined,
     requireToken: () => undefined,
     service: {

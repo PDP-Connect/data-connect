@@ -3,6 +3,7 @@
 
 /**
  * Several people on one install: the places where the wrong person succeeds.
+ * The shared world calls initPostgresStorage when a Postgres test URL is set.
  *
  * Person A is the configured owner. Person B is a second person with a real
  * session. Every test asserts what the product SHOULD do when B acts on A's
@@ -418,13 +419,22 @@ async function withInstalledGmail(fn: () => Promise<void>) {
 	}
 }
 
+async function uninstallAsAdmin(connectorKey: string) {
+	const page = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: A().sessionCookie } });
+	const csrfCookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie);
+	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
+	return actAs(world, personActor(world, "A")).rs("/v1/owner/connector-install/uninstall", {
+		method: "POST", headers: { Cookie: `${A().sessionCookie}; ${csrfCookie}`, "x-pdpp-csrf": csrf }, body: { connector_key: connectorKey },
+	});
+}
+
 peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
 	await withInstalledGmail(async () => {
 		const run = "review-8-private-run";
 		await sqlAll("INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING run_id", ["review-8-instance", A().connectorId, run, "trace-review-8", "scenario-review-8", "2026-01-01T00:00:00Z"]);
 		try {
-			const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
-			const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+			const response = await uninstallAsAdmin(A().connectorId);
 			assert.equal(response.status, 409, `control: uninstall is refused while a run is active: ${response.text}`);
 			assert.ok(!response.text.includes(run), "uninstall disclosed another person's active run");
 		} finally {
@@ -435,8 +445,7 @@ peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
 
 peopleTest("review-8-uninstall-does-not-disclose-source-count", async () => {
 	await withInstalledGmail(async () => {
-		const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
-		const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+		const response = await uninstallAsAdmin(A().connectorId);
 		assert.equal(response.status, 409, `control: uninstall is refused while sources exist: ${response.text}`);
 		assert.doesNotMatch(response.text, /\b\d+ sources? still use/, "uninstall disclosed the number of sources");
 	});
@@ -703,7 +712,23 @@ peopleTest("console-credential-reveal-requires-admin", async () => {
 });
 peopleTest("console-connector-install-requires-admin", async () => {
 	const client = await import(new URL("connector-install-client.ts", consoleLibUrl).href) as { uninstallConnector: (key: string) => Promise<void> };
-	await assertInstallAdminOnly("/v1/owner/connector-install/uninstall", () => client.uninstallConnector("fixture"));
+	const store = createConnectorInstallStore();
+	const connectorId = "admin-auth-fixture";
+	await store.activate({ activatedAt: "2026-01-01T00:00:00.000Z", bindings: {}, configDigest: "test", connectorId,
+		digest: "test", entrypointPath: "test", entrypointSha256: "test", manifest: { connector_id: connectorId },
+		manifestPath: "test", manifestSha256: "test", provenancePath: "test", provenanceSha256: "test",
+		registry: "ghcr.io", repository: "test", root: "test", tier: null, version: null });
+	try {
+		consoleHarness.ownerToken.clearOwnerToken();
+		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+		await assert.rejects(() => consoleHarness.asRequest("B", () => client.uninstallConnector(connectorId)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+		assert.ok(await store.getActive(connectorId), "non-admin did not uninstall");
+		const unsigned = await fetch(`${world.rsUrl}/v1/owner/connector-install/uninstall`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ connector_key: connectorId }) });
+		assert.ok([401, 403].includes(unsigned.status));
+		assert.ok(await store.getActive(connectorId), "unsigned caller did not uninstall");
+		await consoleHarness.asRequest("A", () => client.uninstallConnector(connectorId));
+		assert.equal(await store.getActive(connectorId), null, "admin uninstalled the connector");
+	} finally { consoleHarness.ownerToken.clearOwnerToken(); await store.deactivate(connectorId); }
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<unknown> };

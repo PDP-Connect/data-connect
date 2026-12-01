@@ -113,6 +113,7 @@ export function mountOwnerConnectorInstall(
   app: App,
   options: {
     readonly service: ConnectorInstallService;
+    readonly requireAdmin: MiddlewareHandler;
     readonly requireOwner: MiddlewareHandler;
     readonly requireToken: MiddlewareHandler;
     readonly handleError: (res: unknown, error: unknown) => void;
@@ -308,11 +309,11 @@ export function mountOwnerConnectorInstall(
   app.get("/v1/owner/connector-install/readiness", ...guarded, readinessHandler);
   app.get("/v1/owner/connector-install/status", ...guarded, statusHandler);
   app.get("/v1/owner/connector-install/local-sources", ...guarded, localSourcesHandler);
-  app.post("/v1/owner/connector-install/install", ...guarded, installHandler);
-  app.post("/v1/owner/connector-install/update", ...guarded, updateHandler);
-  app.post("/v1/owner/connector-install/uninstall", ...guarded, uninstallHandler);
-  app.post("/v1/owner/connector-install/local-sources/add", ...guarded, localAddHandler);
-  app.post("/v1/owner/connector-install/local-sources/reload", ...guarded, localReloadHandler);
-  app.post("/v1/owner/connector-install/local-sources/remove", ...guarded, localRemoveHandler);
-  app.post("/v1/owner/connector-install/local-sources/select", ...guarded, localSelectHandler);
+  app.post("/v1/owner/connector-install/install", options.requireAdmin, installHandler);
+  app.post("/v1/owner/connector-install/update", options.requireAdmin, updateHandler);
+  app.post("/v1/owner/connector-install/uninstall", options.requireAdmin, uninstallHandler);
+  app.post("/v1/owner/connector-install/local-sources/add", options.requireAdmin, localAddHandler);
+  app.post("/v1/owner/connector-install/local-sources/reload", options.requireAdmin, localReloadHandler);
+  app.post("/v1/owner/connector-install/local-sources/remove", options.requireAdmin, localRemoveHandler);
+  app.post("/v1/owner/connector-install/local-sources/select", options.requireAdmin, localSelectHandler);
 }

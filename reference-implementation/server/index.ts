@@ -8171,6 +8171,24 @@ function buildRsApp(opts: ServerOpts = {}) {
   // OCI artifact mutation is intentionally separate from connector-instance
   // setup. The service records executable artifact identity under PDPP_DATA_DIR
   // and registers only a verified installed manifest.
+  const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
+    const auth = opts.recoveryOwnerAuth;
+    if (!auth) return pdppError(res, 401, "no_credential", "Sign in as an admin.");
+    const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+      { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
+      { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+    );
+    // The console forwards the CSRF token in a header for these internal requests.
+    if (req.headers?.["x-pdpp-csrf"]) {
+      req.body = { ...(req.body && typeof req.body === "object" ? req.body : {}), _csrf: req.headers["x-pdpp-csrf"] };
+    }
+    auth.requireCookieMutationCsrf(
+      req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+      res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+      () => { void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
+    );
+  };
+
   mountOwnerConnectorInstall(app, {
     handleError,
     // Installing or removing an implementation flips the summaries'
@@ -8178,6 +8196,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     onImplementationChanged: invalidateConnectorSummariesCache,
     pdppError,
     readinessResolver: ownerConnectorReadinessResolver,
+    requireAdmin: requireInstallAdmin,
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -8290,21 +8309,6 @@ function buildRsApp(opts: ServerOpts = {}) {
   // Owner-authenticated HTTP route for revealing the owner's own login
   // password, so it can be typed into a second device's login page. See
   // routes/owner-credential-reveal.ts for the full rationale.
-  const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
-    const auth = opts.recoveryOwnerAuth;
-    if (!auth) return pdppError(res, 401, "no_credential", "Sign in as an admin.");
-    const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
-      { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
-      { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
-    );
-    // GET has no request body; the console forwards its CSRF token in a header.
-    if (req.method === "GET") req.body = { _csrf: req.headers?.["x-pdpp-csrf"] };
-    auth.requireCookieMutationCsrf(
-      req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
-      res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
-      () => { void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
-    );
-  };
   mountOwnerCredentialReveal(app, {
     handleError,
     // Offered only on a one-person install: with several people there is no

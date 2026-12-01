@@ -194,11 +194,7 @@
 			"status": "green_guard"
 		},
 		"console-connector-install-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
-			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin change installed connectors.",
-			"slice": "S3",
-			"status": "known_red"
+			"file": "people-risks.test.ts", "reason": "Only an admin session can uninstall a connector.", "slice": "S3", "status": "green_guard"
 		},
 		"console-reachability-requires-admin": {
 			"failsWith": "non-admin reached the install-wide operation",
