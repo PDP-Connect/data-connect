@@ -25,7 +25,7 @@ const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
 const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
 const FIRST_RUN_LOGOS = /data\.offeredSources\.map/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
-const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: "filled" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
+const NEED_ACTION_LINK = /className=\{`\$\{buttonClass\(\{ tone: first \? "filled" : "outlined" \}\)\}[^`]*`\}\s*href=\{need\.actionHref\}\s*>\s*\{need\.actionLabel\}/;
 const NEEDS_BOX_STRONG_LINE = /home-needs-heading[\s\S]*rounded-md border border-border-strong/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
