@@ -23,7 +23,8 @@ import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { getReferencePublicOrigin } from "./lib/owner-token.ts";
-import { listHiddenTodayKinds } from "./lib/show-on-today.ts";
+import { readTodayKindChoices } from "./lib/show-on-today.ts";
+import { todayHomeInputs, type TodayKindChoices } from "./lib/today-choices.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -196,10 +197,11 @@ export default async function DashboardPage({
     const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
     return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
   }, []);
-  const todayChoices = setup ? { issue: null, value: [] } : await safeRead("today_choices", () => listHiddenTodayKinds(), []);
+  const todayChoices: TodayKindChoices = setup ? { hidden: [], state: "ready" } : await readTodayKindChoices();
+  const today = todayHomeInputs(todayChoices);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null || todayChoices.issue !== null} hiddenTodayKinds={todayChoices.value} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} hiddenTodayKinds={today.hiddenTodayKinds} todayChoicesUnavailable={today.todayChoicesUnavailable} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }

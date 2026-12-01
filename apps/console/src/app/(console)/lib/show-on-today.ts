@@ -5,10 +5,9 @@ import { rethrowControlFlow } from "./control-flow.ts"
 import { getOwnerToken, getRsInternalUrl } from "./owner-token.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
-export interface HiddenTodayKind { connectionId: string; stream: string }
+import type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
 
-/** Either the owner's hidden kinds, or a named statement that they could not be read. */
-export type TodayKindChoices = { state: "ready"; hidden: HiddenTodayKind[] } | { state: "unavailable" };
+export type { HiddenTodayKind, TodayKindChoices } from "./today-choices.ts"
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   await verifyDashboardSession()
