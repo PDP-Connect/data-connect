@@ -33,7 +33,7 @@
   /* Lead decision (list-pictures 2): one set of column tracks for the header and
      every row. Name takes the free space; status, records, schedule, action and
      menu are fixed so a row with a button does not shift its cells. */
-  --rr-s-tracks: minmax(0, 1fr) minmax(240px, 1.2fr) 90px 120px 120px 40px;
+  --rr-s-tracks: minmax(0, 1fr) minmax(240px, 1.2fr) 90px 120px 120px var(--scale-40);
   container: rr-s-list / inline-size;
   display: grid;
   gap: var(--scale-20);
@@ -41,30 +41,9 @@
   min-width: 0;
 }
 
-.rr-s-filter {
-  display: grid;
-  gap: var(--scale-6);
-}
-
-.rr-s-filter__input {
-  width: 100%;
-  max-width: 420px;
-  padding: var(--scale-6) var(--scale-10);
-  color: var(--foreground);
-  background: var(--background);
-  border: var(--scale-1) solid var(--control-border);
-  border-radius: var(--radius-control);
-}
-
-.rr-s-filter__input:focus-visible,
 .rr-s-menu-trigger:focus-visible,
 .rr-s-menu__item:focus-visible,
 .rr-s-row__link:focus-visible {
-}
-
-.rr-s-filter__note {
-  margin: 0;
-  font-size: var(--text-small);
 }
 
 .rr-s-columns,
@@ -122,7 +101,7 @@
 .rr-s-row__link:hover .rr-s-row__name {
   text-decoration: underline;
   text-decoration-color: var(--foreground-faint);
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 }
 
@@ -135,7 +114,7 @@
 
 .rr-s-row__logo {
   display: grid;
-  flex: 0 0 36px;
+  flex: 0 0 var(--scale-36);
   place-items: center;
   width: var(--scale-36);
   height: var(--scale-36);
@@ -192,7 +171,7 @@
 
 .rr-s-row__status-when::before {
   position: absolute;
-  left: 6px;
+  left: var(--scale-6);
   content: "·";
 }
 
@@ -254,8 +233,8 @@
   background: transparent;
   border: var(--scale-1) solid transparent;
   border-radius: var(--radius-control);
-  font-size: var(--text-heading);
-  line-height: var(--text-heading--line-height);
+  font-size: var(--scale-20);
+  line-height: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -273,7 +252,7 @@
 .rr-s-menu {
   display: grid;
   min-width: 220px;
-  max-width: min(320px, calc(100vw - 24px));
+  max-width: min(320px, calc(100vw - var(--scale-24)));
   padding: 5px;
   color: var(--foreground);
   background: var(--popover);
@@ -344,7 +323,7 @@
 .rr-s-notice__link {
   color: var(--primary);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 
 .rr-s-confirm {
@@ -432,7 +411,7 @@
 .rr-s-updates-ready a {
   color: var(--primary);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: var(--scale-3);
 }
 
 .rr-s-updates-ready__action {
@@ -479,7 +458,7 @@
   }
 
   .rr-s-row {
-    grid-template-columns: minmax(0, 1fr) 40px;
+    grid-template-columns: minmax(0, 1fr) var(--scale-40);
     align-items: start;
   }
 
@@ -513,7 +492,7 @@
 
 /* The list uses the same row as Home; optional actions sit at its foot. */
 .rr-s-shared-row { position: relative; padding-right: var(--scale-40); list-style: none; border-bottom: var(--scale-1) solid var(--border); }
-.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: 12px; right: 0; margin: 0; }
+.rr-s-shared-row > .rr-s-menu-trigger { position: absolute; top: var(--scale-12); right: 0; margin: 0; }
 .rr-s-shared-row .rr-s-row__status { display: inline; margin: 0; }
 .rr-s-shared-row .rr-s-row__status-parts { display: inline; }
 .rr-s-shared-row .rr-s-row__action, .rr-s-shared-row .rr-s-row__action-form { display: inline-flex; margin: 0 var(--scale-8) var(--scale-8) 0; }

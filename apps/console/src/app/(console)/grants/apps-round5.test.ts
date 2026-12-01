@@ -8,7 +8,8 @@ const read = (rel: string) => readFile(new URL(rel, import.meta.url), "utf8");
 
 test("the Apps page shows one Connect an app button when the header already has one", async () => {
   const groups = await read("./apps-groups.tsx");
-  assert.doesNotMatch(groups, /Connect an app/);
+  // A sentence may link to it ("Connect an app to let one read it."); it draws no second button.
+  assert.doesNotMatch(groups, /buttonClass|Connect an app<\/Button>/);
 });
 
 test("the app page puts the warning before Remove access, and says 'not read yet' once", async () => {

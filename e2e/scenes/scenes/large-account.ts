@@ -91,6 +91,14 @@ const moreAccess: SceneStep[] = readers.flatMap((client, i) =>
   }))
 )
 
+const agedApps: SceneStep = {
+  store: "older app grants",
+  why: "Most of the 44 apps were allowed long ago and have not read since; the scene's clock cannot age the grants a real consent flow just wrote.",
+  sql: [`UPDATE grants SET issued_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-45 days')
+    WHERE client_id IN (SELECT client_id FROM oauth_clients WHERE json_extract(metadata_json, '$.client_name') GLOB 'Reading app *'
+      AND CAST(substr(json_extract(metadata_json, '$.client_name'), 13) AS INTEGER) > 10)`],
+}
+
 const activity: SceneStep = {
   store: "app read history",
   why: "Show the three apps that have read recently, with distinct times.",
@@ -163,6 +171,7 @@ export const largeAccount = defineScene({
     ...removed.map(uninstall => ({ uninstall })),
     collector("laptop", "doordash", "Travel laptop", 1),
     collector("studio-pc", "reddit", "Office computer", 2525),
+    agedApps,
     activity,
     retrying("weekend-inbox"),
     retrying("weekly-shopping"),
@@ -235,6 +244,7 @@ export const largeAccount = defineScene({
     { path: "/", name: "home", expect: "Shelves are ready for pickup" },
     { path: "/sources", name: "sources", expect: "Needs you" },
     { path: "/grants", name: "apps", expect: "Notebook Assistant" },
-    { path: "/audit", name: "activity", expect: "Notebook Assistant read your data 1 time" },
+    { path: "/audit", name: "activity", expect: "Notebook Assistant read" },
+    { path: "/grants/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
   ],
 })

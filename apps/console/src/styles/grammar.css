@@ -885,3 +885,24 @@ button.rr-g-chip:focus-visible {
 .rr-source-recovery :is(button, a.pdpp-btn) { min-height: var(--button-large); }
 
 .rr-g-record-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The filter box over a long list (FilterBox in components/filter-box.tsx): one field, one optional note. */
+.rr-s-filter {
+  display: grid;
+  gap: var(--gap-tight);
+}
+
+.rr-s-filter__input {
+  width: 100%;
+  max-width: var(--filter-width);
+  padding: var(--gap-tight) var(--gap-check);
+  color: var(--foreground);
+  background: var(--background);
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--radius-control);
+}
+
+.rr-s-filter__note {
+  margin: 0;
+  font-size: var(--text-second);
+}
