@@ -154,9 +154,10 @@ export function ConnectView({
   if (approvedApp || outcome?.state === "approved") {
     const questions = questionsForKinds(heldKinds);
     // A fresh load after approval has no wait list, so the outcome's client selects the app.
+    // An approved outcome that names no client lists no app, never one approved earlier.
     const outcomeApps = outcomeClientId
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
-      : approvedApps;
+      : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
     const approvedName = outcome?.state === "approved" ? outcome.name || "This app" : approvedApp?.name || "This app";
     return (
