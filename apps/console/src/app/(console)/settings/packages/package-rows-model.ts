@@ -43,7 +43,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       displayName: entry.displayName,
       icon: entry.icon,
       updateTo: model.action?.kind === "update" ? (model.action.version || model.targetVersion || "latest") : null,
-      upToDate: catalogIsFresh && lifecycle.catalog?.digest === lifecycle.installed.digest,
+      upToDate: catalogIsFresh && model.targetVersion !== null && model.activationState === "active",
       version: model.installedVersion,
     });
   }

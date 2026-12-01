@@ -93,4 +93,13 @@ test("package rows explain uninstalling and identify a package confirmed to be c
   const stale = buildPackageRows({ ...packageInput, catalogNotFresh: { fetchedAt: null } });
   const unknown = renderToStaticMarkup(createElement(PackageTable, { rows: stale }));
   assert.ok(!unknown.includes("Up to date"));
+
+  const noLatest = buildPackageRows({
+    ...packageInput,
+    lifecycleFor: (entry) => {
+      const lifecycle = packageInput.lifecycleFor(entry);
+      return { ...lifecycle, catalog: lifecycle.catalog ? { ...lifecycle.catalog, latest: false } : null };
+    },
+  });
+  assert.ok(noLatest.every((row) => !row.upToDate));
 });
