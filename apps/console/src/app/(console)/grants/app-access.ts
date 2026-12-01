@@ -292,6 +292,11 @@ export function groupGrantAccessByApp(
         }
       }
       app.sourceAccess = rows;
+      if (app.state === "reading" && !rows.some((row) => row.in_force)) {
+        // Every in-force source was dropped by the inventory (removed): no current read remains.
+        app.state = "stopped";
+        app.status = "Removed";
+      }
     }
     for (const row of app.sourceAccess) {
       row.name = sourceLabel(row);
@@ -304,7 +309,7 @@ export function groupGrantAccessByApp(
         .sort()
         .at(-1) || null;
     app.expiresAt =
-      current.length && current.every((row) => row.expires_at)
+      app.state === "reading" && current.every((row) => row.expires_at)
         ? current
             .map((row) => row.expires_at as string)
             .sort()

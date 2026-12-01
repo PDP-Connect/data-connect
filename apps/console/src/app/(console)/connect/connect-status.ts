@@ -16,12 +16,15 @@ export interface ConnectStatus {
 
 export type ConnectSource = Pick<RefConnectorSummary, "connection_id" | "connector_id" | "stream_records">;
 
-/** Every waiting request and every reading app. The assistant chosen on the page picks instructions only. */
-export function connectionApps(status: ConnectStatus, sourceNames: Record<string, string> = {}): AppAccess[] {
+/**
+ * Every waiting request and every reading app. The assistant chosen on the page picks instructions only.
+ * `sourceNames` is undefined only when the source inventory was not loaded; a loaded empty inventory is `{}`.
+ */
+export function connectionApps(status: ConnectStatus, sourceNames?: Record<string, string>): AppAccess[] {
   if (!selectedAssistant(status.appId)) {
     return [];
   }
-  const inventory = Object.keys(sourceNames).length ? new Map(Object.entries(sourceNames)) : undefined;
+  const inventory = sourceNames ? new Map(Object.entries(sourceNames)) : undefined;
   return groupGrantAccessByApp(status.access, Date.now(), status.approvals, inventory)
     .map((app) => (app.pendingId ? {
       ...app,

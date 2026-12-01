@@ -17,7 +17,8 @@ export interface ConnectModel {
   heldSources: ConnectSource[];
   origin: string;
   readFailed: boolean;
-  sourceNames: Record<string, string>;
+  /** Undefined when the source inventory was not loaded; `{}` when it loaded and is empty. */
+  sourceNames?: Record<string, string>;
   /** Client ids of requests this page has seen waiting. */
   waited: string[];
 }
@@ -30,7 +31,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
   } else {
     origin = await getReferencePublicOrigin();
   }
-  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], sourceNames: {}, heldSources: [], waited: [] };
+  const empty: ConnectModel = { origin, apps: [], readFailed: false, heldKinds: [], heldSources: [], waited: [] };
   const assistant = selectedAssistant(appId);
   if (!assistant) {
     return empty;
