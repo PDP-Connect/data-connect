@@ -56,7 +56,7 @@ test("practice draws the real full-screen dialog, controls and panel without a b
         assert.match(panel?.querySelector("h1")?.textContent ?? "", /Sign in to Northwind/);
         assert.equal(dialog.querySelectorAll("h1").length, 1);
         if (state === "browser-code") assert.ok(panel?.querySelector('input[autocomplete="one-time-code"]'));
-        if (state === "browser-step") assert.match(panel?.textContent ?? "", /Done/);
+        if (state === "browser-step") assert.match(panel?.textContent ?? "", /I.ve signed in/);
         if (state === "browser-code-rejected") assert.match(panel?.querySelector('[role="alert"]')?.textContent ?? "", /did not accept that code/);
       }
     }
@@ -191,7 +191,7 @@ test("the sign-in helper moves from More, and folds to one row that keeps Done",
   assert.equal(zone()?.getAttribute("data-collapsed"), "true");
   assert.equal(zone()?.getAttribute("data-position"), "top", "position is kept while folded");
   const buttons = Array.from(zone()?.querySelectorAll("button") ?? []);
-  assert.ok(buttons.some(node => node.textContent?.trim() === "Done"), "Done stays visible when folded");
+  assert.ok(buttons.some(node => node.textContent?.trim() === "I've signed in"), "The button stays visible when folded");
   assert.ok(zone()?.textContent?.includes("Step 1 of 2"), "the step line stays visible when folded");
   await click(byLabel("More"), "More");
   await click(byLabel("Move the sign-in card to the bottom"), "move to bottom");

@@ -21,9 +21,9 @@ import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
 
-function ServiceRow({ row, canChooseAnother = true }: { row: AddSourceRow; canChooseAnother?: boolean }) {
+function ServiceRow({ row }: { row: AddSourceRow }) {
   const { action, block } = row;
-  const blockLinks = block?.links.filter((link) => canChooseAnother || link.href !== "/sources/add") ?? [];
+  const blockLinks = block?.links.filter((link) => link.href !== "/sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
@@ -146,7 +146,7 @@ export function AddSourceList({
           {!result.rows.length && !result.blocked.length && !notFresh && !model.catalogTransientlyUnavailable ? (
             <div className="rr-g-stack">
               <EmptyRows note={ADD_SOURCE_COPY.empty} />
-              <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="outlined" />
+              <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
           {result.blocked.length ? (
@@ -156,7 +156,7 @@ export function AddSourceList({
               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
             >
               <ul className={LIST_COLUMNS}>
-                {result.blocked.map((row) => <ServiceRow canChooseAnother={!allServicesBlocked} key={row.connectorKey} row={row} />)}
+                {result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
               </ul>
             </RowGroup>
           ) : null}

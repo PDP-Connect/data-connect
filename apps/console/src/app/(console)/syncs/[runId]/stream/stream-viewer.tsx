@@ -6161,7 +6161,7 @@ function StreamInteractionDock({
     submitInteraction();
   }
 
-  let submitLabel = "Done";
+  let submitLabel = "I've signed in";
   if (interactionKind === "otp") {
     submitLabel = "Continue";
   }

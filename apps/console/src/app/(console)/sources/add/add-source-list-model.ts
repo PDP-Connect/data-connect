@@ -305,7 +305,7 @@ export const ADD_SOURCE_COPY = {
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a service",
-  serverSettings: { href: "/deployment", label: "Open server settings" },
+  dataSourceUpdates: { href: "/settings/packages", label: "Open data source updates" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
   unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",

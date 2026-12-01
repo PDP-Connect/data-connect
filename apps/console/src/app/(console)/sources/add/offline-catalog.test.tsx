@@ -87,7 +87,7 @@ test("empty, unmatched, stale and failed service reads each have their own next 
   const noMatch = render(<AddSourceList model={model} query="unlisted" />);
   const stale = render(<AddSourceList model={model} notFresh={{ fetchedAt: null }} query="" />);
   const failed = render(<AddSourceLoadFailed />);
-  assert.match(empty, /No services are installed on this server yet\..*Open server settings/);
+  assert.match(empty, /No services are installed on this server yet\..*Open data source updates/);
   assert.match(empty, /Couldn&#x27;t check your existing accounts\./);
   assert.match(noMatch, /No services match .*unlisted.*Clear search/);
   assert.match(stale, /Showing the last available list\..*Check again/);
