@@ -1,29 +1,35 @@
-import { readServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { LivePoller } from "../../../components/live-poller.tsx";
 import { existingSourcesForConnector } from "../../../components/existing-sources-by-connector.ts";
+import { LivePoller } from "../../../components/live-poller.tsx";
+import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import {
   getConnectionSetupStatus,
   getConnectorSchedule,
-  getRunTimeline,
   getRunStatus,
+  getRunTimeline,
+  listConnectorSummaries,
   RefNotFoundError,
+  RefRequestError,
 } from "../../../lib/ref-client.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { getCurrentRunAssistance, hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
+import { extractKnownGapsFromEventData } from "../../../lib/run-gaps.ts";
+import { isTotalRecordsAuthoritative } from "../../../lib/total-records-label.ts";
+import { readServerData } from "../../../lib/server-read.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
+import { runConnectorNowAction } from "../../../sources/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
-import { getCollectedKinds, getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
-import { extractKnownGapsFromEventData, extractTerminalKnownGaps } from "../../../lib/run-gaps.ts";
-import { hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
+import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
+import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
+import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
+import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, unavailableResult } from "./first-sync-outcome.ts";
 import { setupStatusName } from "./setup-status-name.ts";
-import { type FirstSyncFacts, firstSyncOutcome } from "./first-sync-outcome.ts";
-
-import { flowPreview, flowPreviewState, previewStatus, previewFacts } from "../../flow-preview.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -31,30 +37,74 @@ function firstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** The terminal event's connector error as the list row's run summary carries it: code, message, retryable. */
+/** The terminal event's connector error as the list row's run summary carries it. */
 function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEvent>): unknown {
   const data = event?.data;
-  if (!data || typeof data.connector_error_code !== "string") return undefined;
-  return { code: data.connector_error_code, message: data.connector_error_message ?? null, retryable: data.connector_error_retryable ?? null };
+  if (typeof data?.connector_error_code !== "string") {
+    return undefined;
+  }
+  return { code: data.connector_error_code, message: data.connector_error_message ?? null };
 }
 
-async function readFacts(
-  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>,
-  streams: FirstSyncFacts["streams"]
-): Promise<FirstSyncFacts & { readUnavailable: boolean }> {
+function readResult<T>(read: Promise<T>) {
+  return readServerData(read).catch((err: unknown) => {
+    if (err instanceof RefRequestError && err.status >= 500) {
+      return { available: false } as const;
+    }
+    throw err;
+  });
+}
+
+async function hasRetainedRecords(connectionId: string): Promise<boolean> {
+  const read = await readResult(listConnectorSummaries({ connectionRouteId: connectionId, profile: "retained_count_summary" }));
+  const row = read.available ? read.data.data.find((record) => record.connection_id === connectionId) : undefined;
+  return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
+}
+
+async function readFacts(status: Awaited<ReturnType<typeof getConnectionSetupStatus>>): Promise<FirstSyncFacts> {
   const runId = status.run?.run_id;
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
-    readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readServerData(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
-    readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
+    readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
+    readResult(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
-  const schedule = scheduleRead.available ? scheduleRead.data : undefined;
   const runStatus = runStatusRead.available ? runStatusRead.data : null;
-  const kinds = timeline ? getCollectedKinds(getCollectionTerminalEvent(timeline.events)) : null;
-  return { readUnavailable: !timelineRead.available || !scheduleRead.available || !runStatusRead.available, streams, kinds, schedule, gaps: runStatus ? extractKnownGapsFromEventData(runStatus).gaps : timeline ? extractTerminalKnownGaps(timeline.events).gaps : [], failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason, connectorError: timeline ? terminalConnectorError(getCollectionTerminalEvent(timeline.events)) : undefined, runStatus: runStatus?.status, signedIn: timeline ? hasResolvedBrowserSurfaceAssistance(timeline.events) : false };
+  const events = timeline?.events ?? [];
+  const terminal = getCollectionTerminalEvent(events);
+  const assistance = terminal || runStatus?.completed_at ? null : getCurrentRunAssistance(events);
+  let pendingSignIn: FirstSyncFacts["pendingSignIn"];
+  if (assistance?.kind === "credentials") {
+    pendingSignIn = "credentials";
+  } else if (assistance && assistance.ownerAction !== "none") {
+    pendingSignIn = "browser";
+  } else if (timeline && !timeline.truncated && !timeline.next_cursor) {
+    pendingSignIn = null;
+  }
+  const { gaps, summary } = extractKnownGapsFromEventData(runStatus?.known_gaps === undefined ? terminal?.data : runStatus);
+  // A cancelled or timed-out request does not confirm that the person signed in.
+  const signInEvents = events.filter((event) =>
+    event.event_type !== "run.assistance_cancelled" &&
+    event.event_type !== "run.assistance_timed_out" &&
+    event.event_type !== "run.assistance_escalated" &&
+    (event.event_type !== "run.interaction_completed" || event.status === "success")
+  );
+  return {
+    kinds: getCopiedKinds(events, terminal),
+    schedule: scheduleRead.available ? scheduleRead.data : undefined,
+    gaps,
+    gapsTruncated: summary?.truncated === true,
+    failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
+    connectorError: terminalConnectorError(terminal) ?? runStatus?.failure?.connector_error_message,
+    runStatus: runStatus?.status,
+    signedIn: hasResolvedBrowserSurfaceAssistance(signInEvents),
+    pendingSignIn,
+    recordOutcomes: runStatus?.record_outcomes,
+    copyingStarted: events.some((event) => event.event_type === "run.batch_ingested"),
+    resultUnavailable: !(timelineRead.available && runStatusRead.available),
+  };
 }
 
 export default async function ConnectionSetupStatusPage({
@@ -69,30 +119,80 @@ export default async function ConnectionSetupStatusPage({
   const query = await searchParams;
   const runId = firstValue(query.run_id);
   const preview = flowPreviewState("status", { _preview: firstValue(query._preview), _state: firstValue(query._state) });
-  if (preview) return <RecordroomShellWithPalette><FirstSyncBody connectionId={flowPreview.connectionId} connectorId={flowPreview.connector.connectorId} name={flowPreview.connector.displayName} outcome={firstSyncOutcome(previewStatus(preview), flowPreview.connector.displayName, previewFacts(preview))} preview resumeAction={resumeConnectionAction} /></RecordroomShellWithPalette>;
+  if (preview) {
+    return (
+      <RecordroomShellWithPalette>
+        <FirstSyncBody
+          connectionId={flowPreview.connectionId}
+          connectorId={flowPreview.connector.connectorId}
+          name={flowPreview.connector.displayName}
+          outcome={firstSyncOutcome(previewStatus(preview), flowPreview.connector.displayName, previewFacts(preview))}
+          preview
+          resumeAction={resumeConnectionAction}
+        />
+      </RecordroomShellWithPalette>
+    );
+  }
 
-  const status = await getConnectionSetupStatus(connectionId, runId ?? null).catch((err) => {
+  const statusRead = await readResult(getConnectionSetupStatus(connectionId, runId ?? null)).catch((err) => {
     if (err instanceof RefNotFoundError) {
       notFound();
     }
     throw err;
   });
+  if (!statusRead.available) {
+    const open = await hasRetainedRecords(connectionId)
+      ? { href: sourceRecordsHref({ connection_id: connectionId }), label: words.openRecords }
+      : undefined;
+    return (
+      <RecordroomShellWithPalette>
+        <FirstSyncBody
+          connectionId={connectionId}
+          name={NO_NAME_FALLBACK}
+          outcome={unavailableResult(resultHref(connectionId, runId), open)}
+          resumeAction={resumeConnectionAction}
+        />
+      </RecordroomShellWithPalette>
+    );
+  }
 
-  const manifest = findManifestForConnectorId(await listConnectorManifests(), status.connector_id);
-  const name = await setupStatusName(status, manifest?.display_name, existingSourcesForConnector);
-  const facts = await readFacts(status, manifest?.streams as FirstSyncFacts["streams"]);
-  const outcome = firstSyncOutcome(status, name, facts);
+  const status = statusRead.data;
+  const [manifestRead, facts] = await Promise.all([readResult(listConnectorManifests()), readFacts(status)]);
+  const manifest = manifestRead.available ? findManifestForConnectorId(manifestRead.data, status.connector_id) : undefined;
+  const shouldCheckRetained = !(facts.kinds || status.running) &&
+    (facts.resultUnavailable || ["active", "paused", "revoked"].includes(status.status));
+  const [nameRead, retained] = await Promise.all([
+    readResult(setupStatusName(status, manifest?.display_name, existingSourcesForConnector)),
+    shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
+  ]);
+  const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
+  const outcome = firstSyncOutcome(status, name, {
+    ...facts,
+    hasRetainedRecords: retained,
+    streams: manifest?.streams as FirstSyncFacts["streams"],
+  }, runId);
+  const { connection_id: accountId, connector_id: connectorId } = status;
+  async function retryAction() {
+    "use server";
+    const result = await runConnectorNowAction(connectorId, accountId);
+    if (result.ok || result.reason === "already_running") {
+      redirect(resultHref(accountId, result.run_id));
+    }
+    redirect(resultHref(accountId, runId, { retryFailed: true }));
+  }
+
   return (
     <RecordroomShellWithPalette>
-      {facts.readUnavailable ? <p role="alert">Couldn’t load all sync details. Reload to try again.</p> : null}
-      <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
+      <LivePoller enabled={outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
-        connectionId={status.connection_id}
-        connectorId={status.connector_id}
+        connectionId={accountId}
+        connectorId={connectorId}
         icon={manifest?.icon}
         name={name}
         outcome={outcome}
         resumeAction={resumeConnectionAction}
+        retryAction={retryAction}
+        retryFailed={firstValue(query.retry) === "failed"}
       />
     </RecordroomShellWithPalette>
   );

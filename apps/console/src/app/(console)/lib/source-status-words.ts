@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause } from "./sync-cause.ts";
@@ -495,3 +496,60 @@ export function sourceStateSentence(source: RefConnectorSummary, options: Source
   const answer = sourceAnswer(enriched, options);
   return answer.sentence;
 }
+
+/** Copy for the verdict and next action after adding a data source. */
+export const firstSyncWords = {
+  ready: (name: string | null) => name ? `${name} records are ready` : "Records are ready",
+  partial: (name: string | null) => name ? `Some ${name} records are ready.` : "Some records are ready.",
+  copying: (name: string | null) => name ? `Copying ${name} records.` : "Copying records.",
+  queued: (name: string | null) => name ? `Getting ready to copy ${name} records.` : "Getting ready to copy records.",
+  leave: "You can leave this page. DataConnect will keep copying.",
+  signedIn: "You’re signed in.",
+  finishSignIn: (name: string | null) => name ? `Finish signing in to ${name}` : "Finish signing in",
+  enterDetails: (name: string | null) => name ? `Enter your ${name} sign-in details` : "Enter your sign-in details",
+  empty: (name: string | null) => name ? `No records found in ${name}.` : "No records found.",
+  checkAccount: "Check that you signed in to the account you meant to add.",
+  unverified: "DataConnect couldn’t verify what was copied.",
+  unavailable: "Couldn’t load the sync result.",
+  signInFailed: (name: string | null) => name ? `Couldn’t sign in to ${name}.` : "Couldn’t sign in.",
+  browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",
+  copyFailed: (name: string | null) => name ? `Couldn’t copy ${name} records.` : "Couldn’t copy records.",
+  setupFailed: (name: string | null) => name ? `Setup for ${name} didn’t finish.` : "Setup didn’t finish.",
+  stopped: (name: string | null) => name ? `You stopped copying ${name}.` : "You stopped copying records.",
+  paused: (name: string | null) => name ? `${name} is paused.` : "Syncing is paused.",
+  disconnected: (name: string | null) => name ? `${name} was disconnected.` : "This data source was disconnected.",
+  serviceUnavailable: (name: string | null) => name ? `${name} didn’t respond.` : "The service didn’t respond.",
+  tryOnSchedule: (name: string | null) => name ? `DataConnect will try again when it next checks ${name}.` : "DataConnect will try again at the next scheduled sync.",
+  openRecords: "Open records",
+  viewSource: "View data source",
+  checkAgain: "Check again",
+  checkResult: "Check result",
+  retrySync: "Retry sync",
+  retryFailed: "Couldn’t start the sync. Try again.",
+  startAgain: "Start again",
+  addAnother: "Add another data source",
+  dataSources: "Go to Data sources",
+  copied: "Copied",
+  missing: "Still missing",
+  unknownType: "Some records",
+  countMissing: (count: number) => `DataConnect couldn’t copy ${recordCountLabel(count)}.`,
+  countRejected: (count: number) => `DataConnect couldn’t save ${recordCountLabel(count)}.`,
+  unknownGap: "DataConnect couldn’t copy these records.",
+  unknownGaps: "Some records may be missing. DataConnect couldn’t tell which ones.",
+  continueSignIn: "Continue sign-in",
+  enterSignInDetails: "Enter sign-in details",
+  signInAgain: "Sign in again",
+  enterKeyAgain: "Enter key again",
+  importComplete: "Import complete.",
+  importAgain: "Import another file",
+  importUpdate: "To update this data, import a newer export.",
+  resume: "Resume sync",
+  setUpAgain: "Set up again",
+  stopCopying: "Stop copying",
+  stoppedSetup: "You stopped setup.",
+  stopQuestion: (name: string | null) => name ? `Stop copying ${name}?` : "Stop copying records?",
+  copyingProgress: "Copying",
+  queuedProgress: "Getting ready",
+  browserBusy: "DataConnect was busy with another sign-in.",
+  retryFirstSync: "Retry first sync",
+} as const;

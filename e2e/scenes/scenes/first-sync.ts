@@ -44,30 +44,57 @@ export const manifestWithoutDisplay = defineScene({
 })
 
 export const firstSyncScenes = [
-  firstSync("first-sync-worked", "Steam: first sync worked", [steam("a", steamRun(3))], "is connected.", 1),
+  firstSync("first-sync-worked", "Steam: first sync worked", [steam("a", steamRun(3))], "Steam records are ready", 1),
   firstSync(
     "first-sync-partial-after-security-check",
     "Venmo: first sync partly failed after a security check",
     [venmo("a", venmoPartial)],
-    "Not copied.",
+    "Some Venmo records are ready.",
     2
   ),
-  firstSync("first-sync-empty", "Steam: first sync found nothing", [steam("a", { messages: [done(0)] })], "nothing came back", 3),
+  firstSync("first-sync-empty", "Steam: the first sync verified an empty account", [
+    steam("a", { messages: [done(0)] }),
+    {
+      store: "Verified collection facts",
+      why: "The scripted Steam run sends no coverage counts. Use a completed checkpoint and zero considered records to exercise the real server's verified-empty projection.",
+      sql: [`UPDATE run_history SET facts_json = json_set(facts_json, '$.collection_facts.streams', json('[{"stream":"profile","collected":0,"considered":0,"covered":0,"checkpoint":"committed","pending_detail_gaps":0,"skipped":null}]')) WHERE connector_instance_id = '{conn:a}' AND run_id = '{run:a}'`],
+    },
+  ], "No records found in Steam.", 3),
+  firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "DataConnect couldn’t verify what was copied.", 3),
+  defineScene({
+    id: "first-sync-result-read-failed",
+    journey: "first-sync",
+    pages: [{ expect: "Couldn’t load the sync result.", failRead: "^/_ref/runs/[^/]+$", path: "/connect/status/{conn:a}" }],
+    steps: [steam("a", steamRun(3))],
+    title: "Steam: the sync result read failed after records were copied",
+  }),
+  firstSync("first-sync-queued", "Steam: waiting for the first sync to start", [
+    steam("a", { messages: [done(0)] }),
+    {
+      store: "Credential saved before the run starts",
+      why: "The credential route usually admits the run before returning. Removing the finished zero-record run recreates the brief wait after saving a key.",
+      sql: ["DELETE FROM run_history WHERE connector_instance_id = '{conn:a}' AND run_id = '{run:a}'"],
+    },
+  ], "Getting ready to copy Steam records.", 4),
   firstSync("first-sync-running", "Steam: first sync still copying", [steam("a", { messages: [steamProfile, hold] })], "Copying", 4),
   firstSync(
     "first-sync-needs-you",
     "Venmo: sign-in details not saved yet",
     [{ as: "a", draft: "venmo" }],
-    "needs you to finish signing in",
+    "Finish signing in to Venmo",
     5
   ),
   firstSync(
     "first-sync-failed",
     "Steam: first sync failed",
     [steam("a", { messages: [failedDone("auth_failed", "Steam rejected the key")] })],
-    "didn't connect",
+    "Couldn’t sign in to Steam.",
     6
   ),
+  firstSync("first-sync-stopped", "Steam: the owner stopped copying", [
+    steam("a", { messages: [steamProfile, hold] }),
+    { cancelRun: "a" },
+  ], "You stopped copying Steam.", 7),
   firstSync("first-sync-paused", "Steam: paused after the first sync", [steam("a", steamRun(2)), { on: "a", owner: "pause" }], "is paused", 7),
   firstSync("first-sync-revoked", "Steam: disconnected after the first sync", [steam("a", steamRun(2)), { on: "a", owner: "revoke" }], "was disconnected", 8),
   // The owner's K4 state: records were staged, then the connector failed with its own code, so the

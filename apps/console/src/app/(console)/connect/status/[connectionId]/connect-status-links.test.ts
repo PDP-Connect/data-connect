@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
+import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 
 const STATIC_SECRET_HREF_WITH_QUERY = /^\/connect\/static-secret\/apple%20contacts\?/;
 
@@ -60,4 +60,18 @@ for (const connectorId of ["gmail", "steam", "jellyfin", "apple_contacts"]) {
 test("sourceDetailHref and sourceRecordsHref still carry the connection identity", () => {
   assert.equal(sourceDetailHref(status()), "/sources/steam?connection_id=cin_1f446755642eec0161a7c55f");
   assert.equal(sourceRecordsHref(status()), "/explore?connection=cin_1f446755642eec0161a7c55f");
+});
+
+
+test("browser repair keeps the active account, draft continuation launches that draft, and fresh setup drops the old account", () => {
+  assert.equal(setupHref(status({ setup_kind: "browser_session", status: "active" }), { repair: true }), "/connect/browser-session/steam?connectionId=cin_1f446755642eec0161a7c55f");
+  assert.equal(setupHref(status({ setup_kind: "browser_session" }), { repair: true }), "/connect/browser-session/steam/launch?connection_id=cin_1f446755642eec0161a7c55f&draft=1");
+  for (const setup_kind of ["browser_session", "manual_upload", "static_secret"]) {
+    assert.equal(setupHref(status({ setup_kind, status: "revoked" })), "/sources/add/steam");
+  }
+});
+
+test("checking the result keeps the selected account and run", () => {
+  assert.equal(resultHref("account/2", "run & 3"), "/connect/status/account%2F2?run_id=run+%26+3");
+  assert.equal(resultHref("account/2", "run & 3", { retryFailed: true }), "/connect/status/account%2F2?run_id=run+%26+3&retry=failed");
 });

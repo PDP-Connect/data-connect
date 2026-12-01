@@ -470,6 +470,12 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       )
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
+    else if ("cancelRun" in step) {
+      const runId = runs[step.cancelRun]
+      if (!runId) throw new SceneError("scene", "No run to stop", "Start a run before stopping it")
+      must(await call(request, "POST", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/cancel`, {}), "Stopping the run", "")
+      runStatus[step.cancelRun] = await drive(keys[step.cancelRun], runId, { messages: [] })
+    }
     else if ("catalog" in step) {
       if (worldSeams) await installCatalog(step.catalog)
       else await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))

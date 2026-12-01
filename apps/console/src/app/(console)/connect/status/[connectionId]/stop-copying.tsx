@@ -4,7 +4,8 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { cancelRunAction } from "../../../syncs/[runId]/actions.ts";
-import { WentWrong } from "../../../sources/add/connect-parts.tsx";
+import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { Button, buttonClass } from "../../../components/button.tsx";
 export function StopCopying({
 	name,
@@ -18,7 +19,7 @@ export function StopCopying({
 	const router = useRouter();
 	const [confirming, setConfirming] = useState(false);
 	const [pending, startTransition] = useTransition();
-	const [message, setMessage] = useState<string | null>(null);
+	const [stopFailed, setStopFailed] = useState(false);
 	function stop() {
 		if (preview) {
 			setConfirming(false);
@@ -31,7 +32,7 @@ export function StopCopying({
 				result.kind !== "already_terminal" &&
 				result.kind !== "no_active_run"
 			) {
-				setMessage(result.message);
+				setStopFailed(true);
 				return;
 			}
 			setConfirming(false);
@@ -40,12 +41,7 @@ export function StopCopying({
 	}
 	return (
 		<div>
-			{message ? (
-				<>
-					<p role="alert">Couldn’t stop the sync. Try again.</p>
-					<WentWrong message={message} />
-				</>
-			) : null}
+			{stopFailed ? <p role="alert">Couldn’t stop the sync. Try again.</p> : null}
 			{confirming ? (
 				<StopCopyingQuestion
 					name={name}
@@ -59,7 +55,7 @@ export function StopCopying({
 					onClick={() => setConfirming(true)}
 					type="button"
 				>
-					Stop
+					{words.stopCopying}
 				</button>
 			)}
 		</div>
@@ -76,15 +72,14 @@ export function StopCopyingQuestion({
 	onStop: () => void;
 	pending?: boolean;
 }) {
+	const title = words.stopQuestion(name.trim() && name !== NO_NAME_FALLBACK ? name : null);
 	return (
 		<div
-			aria-label={`Stop syncing ${name}?`}
+			aria-label={title}
 			className="grid gap-3 rounded-md border border-border p-4"
 			role="alertdialog"
 		>
-			<p>
-				Stop syncing {name}? DataConnect keeps the records already copied.
-			</p>
+			<p>{title} DataConnect keeps the records already copied.</p>
 			<div className="flex gap-2">
 				<Button tone="danger"
 					disabled={pending}

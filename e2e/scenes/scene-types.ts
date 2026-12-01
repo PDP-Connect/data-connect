@@ -72,6 +72,8 @@ export type SceneStep =
   | { readonly dial: string }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
+  /** Stop an ongoing run through the owner route. */
+  | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /**
@@ -128,6 +130,8 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Fail this reference-server read with HTTP 503 while photographing the page. */
+  readonly failRead?: string
   readonly name?: string
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
