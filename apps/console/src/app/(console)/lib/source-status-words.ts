@@ -179,6 +179,10 @@ function lifecycleRow(
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: "Disconnected. Your records stay.", slot: null }, problem: false };
   if (isConnectorNotInstalled(source)) {
     const state = source.connector_implementation?.state;
+    if (state === "restoring") {
+      const text = `Restoring the ${name} connection…`;
+      return { row: 4, words: text, tone: "faint", action: null, sentence: { text, slot: null }, problem: false };
+    }
     let text = connectorReinstallWords(name);
     if (state === "not_published") {
       text = `${name} can't sync in this version of DataConnect yet. Your records are kept.`;

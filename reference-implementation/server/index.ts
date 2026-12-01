@@ -8805,6 +8805,9 @@ export async function startServer(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    ...(connectorInstallService.isConnectorRestorePending
+      ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
+      : {}),
     ...(connectorInstallService.peekVerifiedCatalog
       ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
       : {}),
@@ -9658,7 +9661,9 @@ export async function startServer(
               const { connectorId, digest, error } = result;
               logger.warn({ connectorId, digest, err: error }, "catalog connector install deferred until a later start");
             }
-          }, stop.signal);
+          }, stop.signal, () => {
+            if (!stop.signal.aborted && isCurrentStorageGeneration(generation)) invalidateConnectorSummariesCache();
+          });
         } catch (error) {
           if (!stop.signal.aborted) {
             logger.warn({ err: error }, "could not reconcile catalog connector installs on startup");

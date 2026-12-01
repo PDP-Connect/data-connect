@@ -20,7 +20,8 @@ import type { RefConnectorImplementation } from "./ref-client.ts";
 export const CONNECTOR_NOT_INSTALLED_CODE = "connector_not_installed";
 
 /**
- * True only when the reference positively says the connector is missing.
+ * True when the reference confirms there is no runnable install, including
+ * while an automatic restore is pending.
  * Older servers, local-device connections, and failed implementation lookups
  * can leave this fact unknown.
  */
@@ -28,7 +29,7 @@ export function isConnectorNotInstalled(
   summary: { readonly connector_implementation?: RefConnectorImplementation | null } | null | undefined
 ): boolean {
   const state = summary?.connector_implementation?.state;
-  return state === "not_installed" || state === "not_published" || state === "catalog_unavailable";
+  return state === "restoring" || state === "not_installed" || state === "not_published" || state === "catalog_unavailable";
 }
 
 /**
