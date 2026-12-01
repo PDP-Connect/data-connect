@@ -108,7 +108,7 @@ export function activityDayGroups({rows,changes,apps,sources,offset,params={},de
     heading: dayLabel(day,offset),
     rows: items.filter(item=>item.day===day).map((item): ListRowData => {
       if ("row" in item && item.row) {
-        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"}`, href: appDayHref(item.row,demo,params.connection_id), time: historyTime(item.row.last_at,offset) };
+        return { id: item.key, title: `${appTitle(item.row.app)} ${readSourcesPhrase(item.row,sources) ? `read ${readSourcesPhrase(item.row,sources)}` : "searched across your data sources"} · ${item.row.reads.toLocaleString("en-US")} time${item.row.reads===1?"":"s"}`, href: appDayHref(item.row,demo,params.connection_id), time: historyTime(item.row.last_at,offset) };
       }
       if ("refusal" in item && item.refusal) {
         return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${item.refusal.permission_refusals.toLocaleString("en-US")} time${item.refusal.permission_refusals===1?"":"s"}`, href: appDayHref(item.refusal,demo,params.connection_id), time: historyTime(item.at,offset) };
@@ -122,9 +122,13 @@ export function activityDayGroups({rows,changes,apps,sources,offset,params={},de
 export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
   return <RowGroups groups={activityDayGroups(props)} />;
 }
-/** The apps the Activity filter offers: those that can read now and those that read in the period. */
-export function appFilterOptions(apps: AppAccess[], rows: NamedAppDay[]) {
-  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || rows.some(row=>row.app===app && row.reads>0)).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
+/**
+ * The apps the Activity filter offers: those that can read now and every app that once could. The
+ * first page holds one day, so offering only the apps on it would hide an app that read earlier in
+ * the week; an app that never could read has nothing to filter for.
+ */
+export function appFilterOptions(apps: AppAccess[]) {
+  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
 export function ActivityView({ rows, changes, apps, sources, offset, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
@@ -134,7 +138,7 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
   const hasConnectedApp = apps.some((app) =>
     app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id) && !isOwnerKey(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
-    {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/audit" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps,rows)} params={params} /><RecentSyncsFilterPopover path="/audit" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
+    {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<input name="app" type="hidden" value={params.app ?? ""} /><input name="connection_id" type="hidden" value={params.connection_id ?? ""} /><RecentSyncsFilterPopover path="/audit" currentValue={params.app ?? ""} label="App" name="app" options={appFilterOptions(apps)} params={params} /><RecentSyncsFilterPopover path="/audit" currentValue={params.connection_id ?? ""} label="Data source" name="connection_id" options={[{value:"",label:"All data sources"},...sources.map(source => ({value:source.id,label:source.name}))]} params={params} /><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/audit", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
     {hasItems || params.app || params.connection_id || params.only_access ? null : (
       <RowGroup>

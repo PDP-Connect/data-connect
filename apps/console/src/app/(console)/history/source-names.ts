@@ -25,11 +25,15 @@ export function historyKindName(sources: HistorySource[], id: string | null, kin
 
 /**
  * A data source as an app's read names it: the service ("Gmail") when the person has one account for
- * it, the account's own name only when there are several to tell apart.
+ * it; with several, the service and a short account label ("Gmail (work-inbox)") to tell them apart.
  */
 export function readSourceName(sources: HistorySource[], id: string | null, connector?: string | null): string {
   const known = sources.find(source => source.id === id);
   const service = known ? canonicalConnectorKey(known.connector) : connector ? canonicalConnectorKey(connector) : null;
   const accounts = service ? sources.filter(source => canonicalConnectorKey(source.connector) === service).length : 0;
-  return known && accounts <= 1 ? known.serviceName ?? known.name : sourceName(sources, id, connector);
+  if (!known || accounts <= 1) { return known ? known.serviceName ?? known.name : sourceName(sources, id, connector); }
+  const serviceName = known.serviceName ?? known.name;
+  const parts = known.name.split(" - ");
+  const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
+  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
 }
