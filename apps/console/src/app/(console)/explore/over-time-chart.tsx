@@ -182,7 +182,10 @@ export function OverTimeChart({ series, since, until, descriptorKind, onSelectRa
       : `${bucketLabel(loB, granularity)} – ${bucketLabel(hiB, granularity)}`;
   }, [drag, buckets, granularity]);
 
-  if (buckets.filter((bucket) => bucket.count > 0).length < 2) {
+  const enoughBuckets = granularity === "day"
+    ? rawBuckets.filter((bucket) => bucket.count > 0).length >= 7
+    : buckets.filter((bucket) => bucket.count > 0).length >= 2;
+  if (!enoughBuckets) {
     return null;
   }
 
