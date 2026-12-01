@@ -17,6 +17,7 @@ import {
   createSqliteSourceWebhookEventStore,
   type SourceWebhookEventStore,
 } from "../server/stores/source-webhook-event-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CLAIM = {
   bodyHash: "hash_1",
@@ -121,9 +122,9 @@ test("SQLite source-webhook generic claim and receipt admission share one atomic
 });
 
 test("Postgres SourceWebhookEventStore claims each source event once when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {
@@ -136,9 +137,9 @@ test("Postgres SourceWebhookEventStore claims each source event once when PDPP_T
 });
 
 test("Postgres source-webhook generic claim and receipt admission share one atomic identity", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

@@ -37,6 +37,7 @@ import {
   createSqliteConnectorDetailGapStore,
 } from "../server/stores/connector-detail-gap-store.ts";
 import Database from "./helpers/sqlite-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type GapStore = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 
@@ -101,7 +102,7 @@ const sqliteBackend: Backend = {
   },
 };
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL as string;
+const POSTGRES_URL = configuredPostgresTestUrl as string;
 
 const postgresBackend: Backend = {
   name: "postgres",

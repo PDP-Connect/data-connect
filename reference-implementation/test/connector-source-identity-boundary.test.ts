@@ -48,6 +48,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { COLLECTION_PROFILE_URI, snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const PUBLISHER = "https://publishers.example/accepted";
 const DOC_ONE = "https://docs.example/manifests/one.json";
@@ -1368,9 +1369,9 @@ for (const entry of SCENARIOS) {
   });
 
   test(`PostgreSQL: ${entry.name} (skipped: PDPP_TEST_POSTGRES_URL unset)`, {
-    skip: !process.env.PDPP_TEST_POSTGRES_URL,
+    skip: !configuredPostgresTestUrl,
   }, async () => {
-    const url = process.env.PDPP_TEST_POSTGRES_URL;
+    const url = configuredPostgresTestUrl;
     assert.ok(url);
     await withTemporaryPostgresDatabase(
       {
