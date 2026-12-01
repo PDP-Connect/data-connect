@@ -34,6 +34,24 @@ export function chooseBackend(facts: DeviceFacts): Backend {
 	return SOFTWARE.test(facts.webglRenderer ?? "") ? "cpu" : "webgl2-gpu";
 }
 
+/** What the page's own check read about the graphics the model runs on, in words for the Details line. "unknown" until the check has run. */
+export function runsOn(facts: DeviceFacts | undefined): string {
+	if (!facts) return "unknown";
+	switch (chooseBackend(facts)) {
+		case "none":
+			return "no graphics available";
+		case "cpu":
+			return "software rendering (no graphics card)";
+		case "webgpu": {
+			const a = facts.webgpuAdapter;
+			const name = a?.description || a?.architecture || a?.vendor;
+			return `WebGPU · ${name || "name hidden by the browser"}`;
+		}
+		default:
+			return `WebGL 2 · ${facts.webglRenderer || "name hidden by the browser"}`;
+	}
+}
+
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 
 export function assessDevice(

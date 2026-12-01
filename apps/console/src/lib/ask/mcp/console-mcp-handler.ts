@@ -39,14 +39,34 @@ export interface ConsoleMcpDeps {
   isAllowedHost: (host: string) => boolean;
   /** Resource server base for the tools' own reads. */
   rsUrl: string;
+  /** Told once per request how it went. The line holds no arguments, results or person data. */
+  log?: (line: RequestLogLine) => void;
   serverVersion?: string;
 }
 
-function json(status: number, error: { code: string; message: string }): Response {
+/** One request, for the server's log: what ran and how it went, nothing the person asked or got back. */
+export interface RequestLogLine {
+  durationMs: number;
+  /** Why it failed: the refusal's code, or the class of what was thrown. Absent when it worked. */
+  errorClass?: string;
+  /** The MCP method, only when it is one the endpoint allows. */
+  method?: string;
+  status: number;
+  /** The tool called, only when it is one of the read tools. */
+  tool?: string;
+}
+
+type Trace = Pick<RequestLogLine, "errorClass" | "method" | "tool">;
+
+function json(status: number, error: { code: string; message: string }, trace?: Trace): Response {
+  if (trace) {
+    trace.errorClass = error.code;
+  }
   return Response.json({ error }, { headers: { "cache-control": "no-store" }, status });
 }
 
-function refusal(id: unknown, message: string): Response {
+function refusal(id: unknown, message: string, trace: Trace): Response {
+  trace.errorClass = "not_allowed";
   return Response.json(
     { error: { code: -32601, message }, id: id ?? null, jsonrpc: "2.0" },
     { headers: { "cache-control": "no-store" }, status: 403 }
@@ -91,18 +111,50 @@ function notAllowed(message: unknown): { id: unknown; reason: string } | null {
   return null;
 }
 
+/** The method and read tool of a request that passed the allowlists; nothing from its arguments. */
+function whatRan(message: unknown): Pick<Trace, "method" | "tool"> {
+  const { method, params } = message as { method?: string; params?: { name?: string } };
+  return {
+    ...(method === undefined ? {} : { method }),
+    ...(method === "tools/call" && params?.name !== undefined ? { tool: params.name } : {}),
+  };
+}
+
 export async function handleConsoleMcp(request: Request, deps: ConsoleMcpDeps): Promise<Response> {
+  const began = performance.now();
+  const trace: Trace = {};
+  let status = 500;
+  try {
+    const response = await respond(request, deps, trace);
+    status = response.status;
+    return response;
+  } catch (error) {
+    trace.errorClass = error instanceof Error ? error.name : "unknown";
+    throw error;
+  } finally {
+    const errorClass = trace.errorClass ?? (status >= 400 ? `http_${status}` : undefined);
+    deps.log?.({
+      durationMs: Math.round(performance.now() - began),
+      status,
+      ...(errorClass === undefined ? {} : { errorClass }),
+      ...(trace.method === undefined ? {} : { method: trace.method }),
+      ...(trace.tool === undefined ? {} : { tool: trace.tool }),
+    });
+  }
+}
+
+async function respond(request: Request, deps: ConsoleMcpDeps, trace: Trace): Promise<Response> {
   if (!deps.isAllowedHost(request.headers.get("host") ?? "")) {
-    return json(403, { code: "host_not_allowed", message: "Host not allowed." });
+    return json(403, { code: "host_not_allowed", message: "Host not allowed." }, trace);
   }
   if (request.method !== "POST") {
     return Response.json({ error: { code: "method_not_allowed", message: "Use POST." } }, { status: 405 });
   }
   if (!sameOrigin(request) || request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
-    return json(403, { code: "invalid_origin", message: "This endpoint is for the DataConnect console only." });
+    return json(403, { code: "invalid_origin", message: "This endpoint is for the DataConnect console only." }, trace);
   }
   if (!(await deps.hasOwnerSession(request))) {
-    return json(401, { code: "authentication_error", message: "Sign in to DataConnect to use Chat." });
+    return json(401, { code: "authentication_error", message: "Sign in to DataConnect to use Chat." }, trace);
   }
 
   const text = await request.text();
@@ -110,21 +162,22 @@ export async function handleConsoleMcp(request: Request, deps: ConsoleMcpDeps): 
   try {
     parsed = JSON.parse(text);
   } catch {
-    return json(400, { code: "invalid_request", message: "Body must be JSON." });
+    return json(400, { code: "invalid_request", message: "Body must be JSON." }, trace);
   }
   for (const message of Array.isArray(parsed) ? parsed : [parsed]) {
     const blocked = notAllowed(message);
     if (blocked) {
-      return refusal(blocked.id, blocked.reason);
+      return refusal(blocked.id, blocked.reason, trace);
     }
   }
+  Object.assign(trace, whatRan(Array.isArray(parsed) ? parsed[0] : parsed));
 
   const providerUrl = new URL(request.url).origin;
   let token: string;
   try {
     token = await deps.getOwnerToken();
   } catch {
-    return json(503, { code: "unavailable", message: "Your DataConnect didn't answer. Try again." });
+    return json(503, { code: "unavailable", message: "Your DataConnect didn't answer. Try again." }, trace);
   }
   // Loaded on demand: the package's entries are ESM-only.
   const { RsClient } = await import("@pdpp/mcp-server");

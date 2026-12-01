@@ -1693,3 +1693,12 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
   assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
 });
+
+test("the catalog retains a template whose settings could not be checked", () => {
+  const template = ownerTemplate({ disposition: "setup_unchecked", nextStepKind: "unchecked", supportState: "unchecked", ownerActionable: false });
+  const unchecked = { ...template, setup_plan: { ...template.setup_plan, deployment_readiness: { blockers: [], guidance: null, state: "unchecked" as const, reason: "settings_read_failed" as const } } };
+  const entry = buildOwnerConnectorCatalog([], [unchecked])[0];
+  assert.ok(entry);
+  assert.equal(entry.deploymentReadiness.state, "unchecked");
+  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+});
