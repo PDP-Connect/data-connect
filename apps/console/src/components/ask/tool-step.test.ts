@@ -82,6 +82,31 @@ test("the running line counts seconds from the start of the step, starts over wi
 	assert.equal(active, 0);
 });
 
+test("a run that did not finish says how far it got and never claims a finished look", async () => {
+	const React = await import("react");
+	(globalThis as { React?: unknown }).React = React;
+	const { createRoot } = await import("react-dom/client");
+	const { StepsView } = await import("./tool-step.tsx");
+	const container = dom.window.document.createElement("div");
+	const root = createRoot(container);
+	const show = (props: Record<string, unknown>, parts: unknown[]) =>
+		React.act(async () => {
+			root.render(
+				React.createElement(StepsView, { parts: parts as never, running: false, ...props }),
+			);
+		});
+	await show({ unfinished: true }, [step("a")]);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 1 step$/);
+	await show({ unfinished: true }, [step("a"), step("b")]);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 2 steps$/);
+	await show({ planned: 5, unfinished: true }, [step("a"), step("b")]);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 2 of 5 steps$/);
+	assert.doesNotMatch(container.textContent ?? "", /Looked in your records/);
+	await show({}, [step("a"), step("b")]);
+	assert.match(container.querySelector("summary")?.textContent ?? "", /^Looked in your records · 2 steps/);
+	await React.act(async () => root.unmount());
+});
+
 test("the line before the first step says what is happening and for how long: opening the model with its real percent, then thinking", async () => {
 	const React = await import("react");
 	(globalThis as { React?: unknown }).React = React;
