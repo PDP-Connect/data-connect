@@ -39,3 +39,33 @@ test("outcome route enforces its owner middleware and uses one not-found respons
   await handler({ params: { approvalId: "unknown" } }, missing);
   assert.deepEqual(missing, { status: 404, body: { code: "not_found", message: "Request not found" } });
 });
+
+test("HTTP outcome requires an owner session and exposes only the outcome", async () => {
+  const { startServer } = await import("../server/index.ts");
+  const server = await startServer({ asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true, ownerAuthPassword: "test-owner-password" });
+  const base = `http://localhost:${server.asPort}`;
+  try {
+    getDb().prepare("INSERT INTO pending_consents(device_code,user_code,params_json,status,created_at,expires_at,approval_id) VALUES(?,?,?,?,?,?,?)")
+      .run("http-device", "http-user", "{}", "approved", "2026-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z", "http-request");
+    const anonymous = await fetch(`${base}/_ref/approvals/http-request/outcome`, { headers: { Accept: "application/json" }, redirect: "manual" });
+    assert.equal(anonymous.status, 401);
+    const form = await fetch(`${base}/owner/login`);
+    const csrfCookie = form.headers.getSetCookie().find((c) => c.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+    const csrf = (await form.text()).match(/name="_csrf" value="([^"]+)"/)?.[1];
+    assert.ok(csrfCookie && csrf);
+    const login = await fetch(`${base}/owner/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: csrfCookie }, body: new URLSearchParams({ _csrf: csrf, password: "test-owner-password", return_to: "/" }) });
+    const cookie = login.headers.getSetCookie().find((c) => c.startsWith("pdpp_owner_session="))?.split(";")[0];
+    assert.ok(cookie);
+    const read = (id: string) => fetch(`${base}/_ref/approvals/${id}/outcome`, { headers: { Cookie: cookie } });
+    const known = await read("http-request");
+    assert.equal(known.status, 200);
+    assert.deepEqual(await known.json(), { state: "approved", name: null, address: null });
+    const missing = await read("unknown");
+    assert.equal(missing.status, 404);
+    assert.equal((await missing.json() as { error: { code: string } }).error.code, "not_found");
+  } finally {
+    server.asServer.closeAllConnections(); server.rsServer.closeAllConnections();
+    await Promise.all([new Promise<void>((resolve) => server.asServer.close(() => resolve())), new Promise<void>((resolve) => server.rsServer.close(() => resolve()))]);
+    closeDb();
+  }
+});
