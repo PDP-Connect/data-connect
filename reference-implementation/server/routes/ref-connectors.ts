@@ -533,6 +533,24 @@ export function mountRefConnectorsList(app: AppLike, ctx: MountRefConnectorsCont
   );
 }
 
+export function mountRefConnectorManifests(
+  app: AppLike,
+  ctx: Pick<MountRefConnectorsContext, "handleError" | "requireOwnerSession"> & {
+    listRegisteredConnectorManifests: () => Promise<{
+      data: readonly Record<string, unknown>[];
+      unreadable_connector_ids: readonly string[];
+    }>;
+  }
+): void {
+  app.get("/_ref/connector-manifests", ctx.requireOwnerSession, async (_req: RouteRequest, res: RouteResponse) => {
+    try {
+      res.json({ object: "list", ...(await ctx.listRegisteredConnectorManifests()) });
+    } catch (err) {
+      ctx.handleError(res, err);
+    }
+  });
+}
+
 /** Owner-only fleet verdict; the console consumes this server composition. */
 export function mountRefFleetHealth(app: AppLike, ctx: MountRefConnectorsContext): void {
   app.get(
