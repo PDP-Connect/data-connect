@@ -305,7 +305,7 @@ const publicRsRoutes: Record<string, string> = {
   "RS POST /_ref/source-webhooks/:sourceId": "webhooks authenticate with a signature, not a bearer",
 };
 
-test("person session cannot reach protected resource server routes (lane 1 tripwire)", async (t) => {
+test("person session cannot reach protected resource server routes without their required proof", async (t) => {
   assert.ok(Object.keys(publicRsRoutes).every((key) => serverKeys.includes(key)), "public route allowlist must match the manifest");
   await freshWorld(async (world) => {
     const person = actAs(world, personActor(world, "A"));
@@ -321,7 +321,12 @@ test("person session cannot reach protected resource server routes (lane 1 tripw
         const [, method, template] = key.split(" ") as [string, string, string];
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
         const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
-        assertResourceServerTripwire(await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method }));
+        const reply = await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method });
+        if (key === "RS POST /v1/owner/recovery-kit/export") {
+          assert.equal(reply.status, 403, "recovery export requires CSRF proof for a session");
+        } else {
+          assertResourceServerTripwire(reply);
+        }
       });
     }
   });
@@ -341,7 +346,10 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     // biome-ignore lint/performance/noAwaitInLoops: The backend and storage modules are process-wide; independent worlds must run sequentially.
     await t.test(key, async (routeTest) => {
       if (key.startsWith("RS ")) {
-        rows.push({ family: routeFamily(key), key, reason: publicRsRoutes[key] ?? RS_REASON, result: "not-reachable" });
+        const reason = key === "RS POST /v1/owner/recovery-kit/export"
+          ? "recovery export accepts an active admin session with CSRF proof or an admin bearer; covered by the focused recovery test"
+          : publicRsRoutes[key] ?? RS_REASON;
+        rows.push({ family: routeFamily(key), key, reason, result: "not-reachable" });
       } else {
         let ownRecordCount: number | null | undefined;
         const beforeSecondPersonData = datasetControl(key, (count) => {

@@ -2247,10 +2247,9 @@
 		"RS POST /v1/owner/recovery-kit/export": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Exports key material of the whole install, not of one person: the credential key and the SQLite database key come from process settings (owner-recovery-kit.ts:42-52, resolveCredentialEncryptionKey in stores/credential-encryption.ts:64). A person who exported it would hold the key to everyone's data. Needs the admin check in S3. Decision: no per-person keys in v1, so this stays admin-only.",
-			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "known_red",
-			"slice": "S3",
+			"note": "The export checks the active person's admin flag for a bearer or a session; session requests also need CSRF proof. The guard calls the authority resolver directly and still needs a marked middleware for the read-authority inventory.",
+			"result": "refused",
+			"status": 403,
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/remote-access/config": {
