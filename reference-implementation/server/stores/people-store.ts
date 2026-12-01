@@ -382,9 +382,7 @@ export async function redeemPeopleInvite(input: {
 	if (!INVITE_TOKEN_PATTERN.test(input.token)) return { kind: "invalid" };
 	const personId = newPersonId();
 	const subjectId = `person_${randomBytes(16).toString("base64url")}`;
-	const now = nowSeconds();
-	const claim = `DELETE FROM people_invites WHERE ${LIVE_INVITE} RETURNING name`;
-	const claimParams = [hashInviteToken(input.token), now];
+	const tokenHash = hashInviteToken(input.token);
 	const insert = `${INSERT_PERSON} RETURNING ${PERSON_COLUMNS}`;
 	const values = (invitedName: string) =>
 		personValues(personId, {
@@ -393,19 +391,33 @@ export async function redeemPeopleInvite(input: {
 			signInName: input.signInName,
 			subjectId,
 			verifier: input.verifier,
-		}, now, input.recoveryCodeHash);
+		}, nowSeconds(), input.recoveryCodeHash);
 
 	try {
 		// Claim and insert commit together. If the chosen sign-in name is taken,
 		// the insert rolls back the claim and the same invite can be retried.
 		const row = isPostgresStorageBackend()
 			? await withPostgresTransaction(async (client) => {
-				const claimed = (await client.query<{ name: string }>(forPostgres(claim), claimParams)).rows[0];
+				// Evaluate the clock on the locked row. A DELETE predicate on
+				// the target row can run before a wait for its row lock.
+				const claimed = (await client.query<{ name: string }>(
+					`WITH locked AS MATERIALIZED (
+						SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
+					)
+					DELETE FROM people_invites AS invite USING locked
+					WHERE invite.invite_id = locked.invite_id
+						AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+					RETURNING invite.name`,
+					[tokenHash],
+				)).rows[0];
 				if (!claimed) return undefined;
 				return (await client.query<PersonRow>(forPostgres(insert), values(claimed.name))).rows[0];
 			})
 			: getDb().transaction(() => {
-				const claimed = getDb().prepare(claim).get<{ name: string }>(...claimParams);
+				// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
+				const claimed = getDb().prepare(
+					"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
+				).get<{ name: string }>(tokenHash);
 				if (!claimed) return undefined;
 				return getDb().prepare(insert).get<PersonRow>(...values(claimed.name));
 			}).immediate();
