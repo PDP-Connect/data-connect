@@ -11,7 +11,7 @@ import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appSourceName, deriveAppReadingView, formatAppLastRead } from "../app-access.ts";
 import { personDate } from "../../history/day-cut.ts";
-import { RecentReading } from "./recent-reading.tsx";
+import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 
@@ -24,6 +24,7 @@ export function AppPage({
   demo?: string;
   recent?: Parameters<typeof RecentReading>[0];
 }) {
+  const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
   const removal = useAppRemoval(
@@ -105,6 +106,9 @@ export function AppPage({
         <RowGroup label={reading ? "What it can read" : "What it could read"}>
           {visibleRows.map((source) => {
             const key = JSON.stringify(source.source);
+            const connectionId = source.source.connection_id;
+            const retired = recent?.sources.find((candidate) => candidate.id === connectionId)?.setupFailed === true;
+            const sourceHref = retired ? undefined : connectionId ? `/sources/${encodeURIComponent(connectionId)}` : "/sources";
             const name = source.name || appSourceName(source.source) || "Data source";
             const kinds = appAccessKinds(source);
             const canRead = reading;
@@ -122,11 +126,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={
-                  <Link href={source.source.connection_id ? `/sources/${encodeURIComponent(source.source.connection_id)}` : "/sources"}>
-                    {source.accountNames?.join(", ") || name}
-                  </Link>
-                }
+                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
                 second={lines.join(" · ")}
               >
                 {question(
@@ -140,10 +140,10 @@ export function AppPage({
               </Row>
             );
           })}
-          {recent && !recent.rows.length ? <p className="rr-g-second">{!app.lastRead ? (app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.") : "No recent reading to show."}</p> : null}
+          {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {recent?.rows.length ? <RecentReading {...recent} app={app} demo={demo} /> : null}
+      {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
         <RowGroup>
           <p className="rr-g-second">{app.name} will no longer be able to read your data. It keeps anything it already read.</p>

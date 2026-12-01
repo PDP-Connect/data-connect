@@ -603,6 +603,8 @@ export interface RefCollectionReportEntry {
     | "scheduled_window"
     | "source_reported_as_of"
     | null;
+  /** Current durable retry state for older items, when measured. */
+  detail_gap_retry?: "pending" | "exhausted";
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -668,7 +670,7 @@ export interface RefCoverageHorizon {
 
 export interface RefConnectorImplementation {
   connector_id: string;
-  state: "built_in" | "installed" | "local_source" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
+  state: "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
 /** See {@link RefConnectorSummary.coverage_as_of}. */
@@ -3762,6 +3764,9 @@ export async function listSyncHistory(input: import("pdpp-reference-implementati
 }
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
   return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+export async function listRecentAppRecords(input: import("pdpp-reference-implementation/app-history").AppReadScope): Promise<import("pdpp-reference-implementation/app-history").RecentAppRecords> {
+  return await refFetch(`/_ref/app-history/records?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").RecentAppRecords;
 }
 function historyQuery(input: object): string {
   const params = new URLSearchParams();

@@ -13,7 +13,9 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, { named
   listConnectorSummaries: async () => ({ data: [], has_more: false }),
   getCumulativeClientAccess: async () => { if (failure) throw failure; return null; },
 } });
-mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, { namedExports: { listConnectorManifests: async () => [] } });
+let manifestFailure = false;
+let unreadableConnectorIds: string[] = [];
+mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, { namedExports: { readConnectorManifests: async () => { if (manifestFailure) throw Error("manifest outage"); return { manifests: [], unreadableConnectorIds }; }, listConnectorManifests: async () => { if (manifestFailure) throw Error("manifest outage"); return []; } } });
 mock.module(new URL("./revoke-action.ts", import.meta.url).href, { namedExports: { revokePackageAction: async () => {} } });
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 test("linked package access stays visibly unavailable rather than absent after an outage", async () => {
@@ -26,4 +28,21 @@ test("linked package access stays visibly unavailable rather than absent after a
   assert.doesNotMatch(renderToStaticMarkup(await Page(props)), /Could not load linked package access/);
   failure = Error("unexpected");
   await assert.rejects(Page(props), /unexpected/);
+});
+
+test("package access remains usable when connector details cannot be read", async () => {
+  manifestFailure = true;
+  failure = null;
+  const { default: Page } = await import("./page.tsx");
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg" }), searchParams: Promise.resolve({}) }));
+  assert.match(html, /pkg/);
+  assert.match(html, /Connector details could not be loaded\./);
+});
+
+test("package access reports unreadable individual connector details", async () => {
+  manifestFailure = false;
+  unreadableConnectorIds = ["connector"];
+  const { default: Page } = await import("./page.tsx");
+  const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg" }), searchParams: Promise.resolve({}) }));
+  assert.match(html, /Connector details could not be loaded\./);
 });

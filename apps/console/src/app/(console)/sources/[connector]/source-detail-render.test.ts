@@ -537,6 +537,24 @@ test("a connector that must be installed again gives no schedule promise", async
   assert.doesNotMatch(html, /checks Steam|Next check/);
 });
 
+test("the source page waits for automatic restore", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(19);
+  const source = {
+    ...model.source,
+    connector_implementation: { connector_id: model.connectorId, state: "restoring" as const },
+  };
+  const html = renderToStaticMarkup(createElement(ConnectorPageView, {
+    model: { ...model, source, connectorNotInstalled: true },
+    now: NOW.toISOString(),
+    updateDemo: null,
+  }));
+  const document = new JSDOM(html).window.document;
+  assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /Restoring the .+ connection…/);
+  assert.match(document.querySelector('[data-testid="source-schedule-summary"]')?.textContent ?? "", /while DataConnect restores this connection/);
+  assert.doesNotMatch(document.body.textContent ?? "", /needs to be installed again|Reinstall|Sync now|Next check/);
+});
+
 test("Schedule copy explains why the connector cannot be installed", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);

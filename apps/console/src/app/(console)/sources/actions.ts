@@ -35,8 +35,9 @@ export type RunNowResult =
   | { ok: false; reason: "connector_not_installed" | "connector_install_invalid"; connector_id: string; message: string }
   | { ok: false; reason: "error"; phase: RunStartFailurePhase; reached_server: boolean; message: string };
 
-interface RunConnectorNowOptions {
+export interface RunConnectorNowOptions {
   force?: boolean;
+  retryOlderItems?: boolean;
 }
 
 const ALREADY_ACTIVE_RE = /already.*active/i;
@@ -58,7 +59,11 @@ export async function runConnectorNowAction(
   try {
     const runOptions = { force: options.force === true };
     const body = (await (connectionId
-      ? runConnectionNow(connectionId, { ...runOptions, runAdmission: "setup" })
+      ? runConnectionNow(connectionId, {
+          ...runOptions,
+          ...(options.retryOlderItems === true ? { retryOlderItems: true } : {}),
+          runAdmission: "setup",
+        })
       : runConnectorNow(connectorId, runOptions))) as {
       run_id?: string;
       trace_id?: string;

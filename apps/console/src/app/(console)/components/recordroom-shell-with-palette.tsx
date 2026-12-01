@@ -31,14 +31,15 @@ interface RecordroomShellWithPaletteProps {
   build?: string;
   children: ReactNode;
   host?: string;
+  showLiveStatus?: boolean;
 }
 
-export function RecordroomShellWithPalette({ build, children }: RecordroomShellWithPaletteProps) {
+export function RecordroomShellWithPalette({ build, children, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
   const extraNavItems = useAskNavItems();
   return (
     <RecordroomShell {...(extraNavItems ? { extraNavItems } : {})} build={build} onJump={toggle}>
-      <LiveStatusStrip />
+      {showLiveStatus ? <LiveStatusStrip /> : null}
       {children}
     </RecordroomShell>
   );

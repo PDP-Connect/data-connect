@@ -30,7 +30,6 @@ function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">)
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        resumeSetupAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
         updatesReady: updates,

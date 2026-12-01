@@ -642,3 +642,30 @@ test("every loopback spelling of the host counts as this computer, and look-alik
     assert.equal(isLoopbackHost(host), false, String(host));
   }
 });
+
+test("grant access merges exact registry aliases and preserves unrelated identities", () => {
+  const ids = [
+    "mail",
+    "https://registry.pdpp.dev/connectors/mail",
+    "https://registry.pdpp.org/connectors/mail",
+    "https://registry.pdpp.dev/connectors/mail/v2",
+    "https://registry.pdpp.dev/connectors/mail/",
+  ];
+  const [app] = projectAppAccess(ids.map((id, index) => ({
+    grant_id: String(index),
+    client_id: "app",
+    status: index === 4 ? "revoked" : "active",
+    issued_at: ISSUED,
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id }, streams: [{ name: index === 4 ? "threads" : "messages" }] },
+    storage_binding_json: index === 0 ? { connector_id: id } : null,
+    trust_signal_json: null,
+    metadata_json: null,
+  })), [], [], [], NOW);
+
+  assert.deepEqual(app?.sources.map((row) => row.source.id).sort(), [ids[3], ids[2], ids[0]]);
+  const mail = app?.sources.find((row) => row.source.id === "mail");
+  assert.deepEqual(mail?.grant_ids, ["0", "1", "4"]);
+  assert.deepEqual(mail?.active_grant_ids, ["0", "1"]);
+  assert.deepEqual(mail?.kinds, ["messages"]);
+});

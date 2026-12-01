@@ -74,10 +74,17 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		});
 	}
 
-	async function ensureReady(
-		signal: AbortSignal,
-	): Promise<{ message: string; source: "diagnostic" | "provider" } | undefined> {
-		if (!provider.getSnapshot().device) await provider.refresh();
+	type NotReady = { message: string; source: "diagnostic" | "provider" };
+	const stopped: NotReady = { message: "Stopped.", source: "diagnostic" };
+
+	async function ensureReady(signal: AbortSignal): Promise<NotReady | undefined> {
+		const initial = provider.getSnapshot();
+		if (!(initial.device && initial.statuses[initial.selectedId])) {
+			await provider.refresh();
+		}
+		if (signal.aborted) {
+			return stopped;
+		}
 		const report = provider.getSnapshot().device?.report;
 		if (report?.verdict === "will-not-run") {
 			return {
@@ -85,8 +92,8 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 				source: "diagnostic",
 			};
 		}
-		const kind = status().kind;
-		if (kind !== "on-device" && kind !== "ready") {
+		const before = status();
+		if (before.kind !== "on-device" && before.kind !== "ready" && before.kind !== "loading") {
 			setWaiting(true);
 			try {
 				const reason = await untilOnDevice(signal);
@@ -95,11 +102,33 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 				setWaiting(false);
 			}
 		}
-		await provider.load();
+		if (signal.aborted) {
+			return stopped;
+		}
+		const { selectedId } = provider.getSnapshot();
+		if (status().kind === "ready") {
+			return;
+		}
+		signal.addEventListener("abort", provider.cancel, { once: true });
+		try {
+			await provider.load();
+		} finally {
+			signal.removeEventListener("abort", provider.cancel);
+		}
+		if (signal.aborted) {
+			return stopped;
+		}
+		if (provider.getSnapshot().selectedId !== selectedId) {
+			return { message: "The selected model changed. Send your question again.", source: "diagnostic" };
+		}
 		const current = status();
-			if (current.kind === "error") {
-				return { message: current.message, source: "provider" };
-			}
+		if (current.kind === "error") return { message: current.message, source: "provider" };
+		if (current.kind === "absent") {
+			return { message: "A saved model file is missing. Send your question again to download it.", source: "diagnostic" };
+		}
+		if (current.kind === "on-device" && current.loadError) {
+			return { message: current.loadError, source: "provider" };
+		}
 		return provider.getModel().status === "ready"
 			? undefined
 			: {

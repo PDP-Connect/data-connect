@@ -315,6 +315,57 @@ test("subscribers hear every change and the snapshot is stable until one", async
 	assert.equal(createSettingsStore(fakeStorage()).selected(), stock.id);
 });
 
+test("release during a load discards late progress and completion", async () => {
+	const r = rig();
+	r.present.add(stock.engineModel);
+	r.deps.settings.markVerified(stock.id, r.hashResult);
+	let finish!: () => void;
+	r.deps.host.load = (_, { onProgress }) =>
+		new Promise<void>((resolve) => {
+			finish = () => {
+				onProgress(1);
+				resolve();
+			};
+		});
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	const first = manager.load();
+	const joined = manager.load();
+	assert.equal(first, joined);
+	await tick();
+	await manager.release();
+	finish();
+	await joined;
+	assert.deepEqual(manager.getSnapshot().statuses[stock.id], { kind: "on-device", verified: true });
+	assert.equal(manager.getModel().status, "none");
+});
+
+test("switching back to an unloaded model reads it from disk again", async () => {
+	const r = rig(true);
+	r.present.add(stock.engineModel);
+	r.present.add(other.engineModel);
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	await manager.load();
+	manager.select(other.id);
+	await manager.load();
+	manager.select(stock.id);
+	assert.equal(manager.getModel().status, "none");
+	await manager.load();
+	assert.deepEqual(
+		r.calls.filter((c) => c.startsWith("load")),
+		[`load ${stock.engineModel}`, `load ${other.engineModel}`, `load ${stock.engineModel}`]
+	);
+});
+
+test("a failed storage read reports the error instead of offering a download", async () => {
+	const r = rig();
+	r.deps.host.isDownloaded = () => Promise.reject(new Error("Storage unavailable"));
+	const manager = createModelManager(r.deps);
+	await manager.refresh();
+	assert.deepEqual(manager.getSnapshot().statuses[stock.id], { kind: "error", message: "Storage unavailable" });
+});
+
 test("a cached model can answer even when the browser reports room for only 1 GB more", async () => {
 	const r = rig();
 	r.present.add(stock.engineModel);
