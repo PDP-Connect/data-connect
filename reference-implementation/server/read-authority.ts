@@ -117,6 +117,13 @@ export type ReadRefusalCode =
 	| "server_pages_need_session"
 	| "not_admin";
 
+/** Words for a refused install-wide change: no sign-in is told to sign in; only a signed-in non-admin is told it needs an admin. */
+export function installAdminRefusalMessage(code: ReadRefusalCode, message: string): string {
+	if (code === "no_credential") return "Sign in to change this.";
+	if (code === "not_admin") return "Only an admin can change this.";
+	return message;
+}
+
 export interface ReadRefusal {
 	readonly code: ReadRefusalCode;
 	readonly message: string;

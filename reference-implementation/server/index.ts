@@ -281,7 +281,7 @@ import {
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, installAdminRefusalMessage, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -8179,7 +8179,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   // and registers only a verified installed manifest.
   const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
     const auth = opts.recoveryOwnerAuth;
-    if (!auth) return pdppError(res, 401, "no_credential", "Only an admin can change this.");
+    if (!auth) return pdppError(res, 401, "no_credential", installAdminRefusalMessage("no_credential", ""));
     const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
       { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
       {
@@ -8188,7 +8188,7 @@ function buildRsApp(opts: ServerOpts = {}) {
           response,
           refusal.status,
           refusal.code,
-          refusal.code === "not_admin" ? "Only an admin can change this." : refusal.message,
+          installAdminRefusalMessage(refusal.code, refusal.message),
         ),
       },
     );
