@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ToolStep } from "../harness/exchange.ts";
+import type { Exchange, ToolStep } from "../harness/exchange.ts";
+import { buildReport } from "../harness/report.ts";
 import { resultWords, stepWords } from "./step-words.ts";
 
 const step = (over: Partial<ToolStep>): ToolStep => ({
@@ -58,4 +59,28 @@ test("a failed call uses the closed failure wording and never exposes the error 
 		),
 		"Couldn't read your records: the server had a problem.",
 	);
+});
+
+test("Copy report carries the not-run wording without calling the step successful", () => {
+	const exchange: Exchange = {
+		details: {
+			completionTokens: 0,
+			limits: { maxResultChars: 100, maxSteps: 2, requestTimeoutMs: 1000 },
+			modelName: "test",
+			promptSteps: [],
+			promptTokens: 0,
+			steps: 1,
+			timeToFirstTokenMs: null,
+			toolCalls: 2,
+			totalMs: 100,
+		},
+		id: "run",
+		marked: false,
+		parts: [{ ...step({ status: "not-run" }), type: "tool" }],
+		question: "q",
+		status: "error",
+	};
+	const report = buildReport(exchange);
+	assert.match(report, /Not run: the question ended before this step\./);
+	assert.doesNotMatch(report, /ok, n\/a, 0 of 0 characters shown/);
 });

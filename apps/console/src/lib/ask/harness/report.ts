@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type Exchange, promptTokensWords } from "./exchange.ts";
-import { stepWords } from "../records/step-words.ts";
+import { resultWords, stepWords } from "../records/step-words.ts";
 
 function failureLabel(code: string, status?: number): string {
 	return `Detail: ${code}${status === undefined ? "" : `, HTTP ${status}`}`;
@@ -14,6 +14,9 @@ function stepStatus(
 ): string {
 	if (part.status === "running") {
 		return "  still running";
+	}
+	if (part.status === "not-run") {
+		return `  ${resultWords(part)}`;
 	}
 	if (part.isError) {
 		return `  ${failureLabel(part.failureCode ?? "unknown", part.failureStatus)}`;
