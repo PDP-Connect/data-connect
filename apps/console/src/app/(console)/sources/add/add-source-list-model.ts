@@ -163,7 +163,7 @@ function matches(name: string, needle: string): boolean {
   return name.toLowerCase().includes(needle);
 }
 
-export function searchAddSourceList(model: AddSourceListModel, query: string): AddSourceSearchResult {
+export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   if (!needle) {
     return { kind: "rows", rows: model.rows };
@@ -172,7 +172,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string): A
   if (rows.length > 0) {
     return { kind: "rows", rows };
   }
-  const blocked = model.notAddable.find((name) => matches(name, needle));
+  const blocked = developerMode ? model.notAddable.find((name) => matches(name, needle)) : undefined;
   if (blocked) {
     return { kind: "cannot-add", name: blocked };
   }

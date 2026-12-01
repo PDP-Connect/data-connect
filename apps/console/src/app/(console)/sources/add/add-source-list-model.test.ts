@@ -156,13 +156,33 @@ test("every row links to its own connect page, with no install step in the link"
 });
 
 // Design "Page 1": the two empty-search sentences.
-test("search answers a service that cannot be added, and a query that matches nothing", () => {
+test("normal search hides services that cannot be added", () => {
   const model = build();
-  assert.deepEqual(searchAddSourceList(model, "whoo"), { kind: "cannot-add", name: "WHOOP" });
+  assert.deepEqual(searchAddSourceList(model, "whoo"), { kind: "no-match", query: "whoo" });
   assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
   const hit = searchAddSourceList(model, "ama");
   assert.equal(hit.kind, "rows");
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
+});
+
+test("Developer mode can search for services that cannot be added", () => {
+  assert.deepEqual(searchAddSourceList(build(), "whoo", true), { kind: "cannot-add", name: "WHOOP" });
+});
+
+test("a saved account for a service that cannot be added remains searchable and links to its data source", () => {
+  const result = searchAddSourceList(build({ whoop: ["cin_w"] }), "whoo");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.href, "/sources/whoop?connection_id=cin_w");
+  }
+});
+
+test("an addable match remains searchable for a normal owner", () => {
+  const result = searchAddSourceList(build(), "ama");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
+  }
 });
 
 test("fixtures cover each kind of service the design names", () => {
