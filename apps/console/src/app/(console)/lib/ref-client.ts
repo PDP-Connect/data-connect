@@ -2317,6 +2317,7 @@ export interface DeploymentDiagnostics {
         last_reason?: string | null;
         last_reason_at?: string | null;
         parked_groups?: number;
+        source_failures?: readonly { connector_id: string; name: string; reason: string | null }[];
       } | null;
       backfill_progress: {
         active_jobs: number;
