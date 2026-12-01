@@ -195,7 +195,7 @@ test("first-sync retry actions use one label for both unverified first-sync rows
   assert.equal(rowSix?.label, "Try again");
 });
 test("row 6 words an unverified empty first sync", () => assertRow(6, "No Example source records were confirmed.", "attention", { kind: "retry_first_sync", label: "Try again", filled: true }));
-test("row 7 words a verified empty first sync", () => assertRow(7, "No records found in Example source", "plain", { kind: "review_result", label: "Review result", filled: false }));
+test("row 7 words a verified empty first sync", () => assertRow(7, "DataConnect checked Example source and found no records. If you expected some, check that this is the account you meant", "plain", { kind: "review_result", label: "Review result", filled: false }));
 test("row 8 words a required owner action", () => assertRow(8, "Needs you to sign in again", "attention", { kind: "server_cta", label: "Review this source", filled: true }));
 test("a lifecycle-paused source stays out of needs-you when an owner action is stored", () => {
   const result = sourceStatusWords(source({
