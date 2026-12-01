@@ -275,12 +275,17 @@ export function ownerHeaders(urls: LegacyUrls): Record<string, string> {
 	return { Authorization: `Bearer ${urls.ownerToken}` };
 }
 
+function installAdminHeaders(urls: LegacyUrls): Record<string, string> {
+	assert.ok(urls.installAdminHeaders, "connector install uses an admin session");
+	return { ...urls.installAdminHeaders };
+}
+
 /** add + select a developer-local source under the stored key `slack`. */
 export async function addAndSelectSlackSource(
 	urls: LegacyUrls,
 	sourceRoot: string,
 ): Promise<Row> {
-	const owner = { ...ownerHeaders(urls), "Content-Type": "application/json" };
+	const owner = { ...installAdminHeaders(urls), "Content-Type": "application/json" };
 	const added = await fetchJson(
 		`${urls.rsUrl}/v1/owner/connector-install/local-sources/add`,
 		{
@@ -314,7 +319,7 @@ export interface RunOutcome {
 export async function runSlackSync(urls: LegacyUrls): Promise<RunOutcome> {
 	const started = await fetchJson(
 		`${urls.asUrl}/_ref/connections/${SLACK_INSTANCE}/run`,
-		{ method: "POST" },
+		{ headers: installAdminHeaders(urls), method: "POST" },
 	);
 	assert.equal(started.status, 202, JSON.stringify(started.body));
 	const runId = started.body.run_id as string;
@@ -322,6 +327,7 @@ export async function runSlackSync(urls: LegacyUrls): Promise<RunOutcome> {
 	while (Date.now() < deadline) {
 		const timeline = await fetchJson(
 			`${urls.asUrl}/_ref/runs/${encodeURIComponent(runId)}/timeline`,
+			{ headers: installAdminHeaders(urls) },
 		);
 		if (timeline.body?.terminal_status) {
 			return { runId, timeline: timeline.body as Row };
@@ -382,6 +388,7 @@ export async function mintClientGrant(
 	fields: readonly string[],
 ): Promise<{ grant: Row; token: string }> {
 	const clientId = "concert_recommendation_app";
+	const sessionHeaders = installAdminHeaders(urls);
 	const initiated = await fetchJson(`${urls.asUrl}/oauth/par`, {
 		body: JSON.stringify({
 			authorization_details: [
@@ -398,7 +405,7 @@ export async function mintClientGrant(
 			],
 			client_id: clientId,
 		}),
-		headers: { "Content-Type": "application/json" },
+		headers: { ...sessionHeaders, "Content-Type": "application/json" },
 		method: "POST",
 	});
 	assert.equal(initiated.status, 201, JSON.stringify(initiated.body));
@@ -407,7 +414,11 @@ export async function mintClientGrant(
 			request_uri: initiated.body.request_uri,
 			subject_id: "owner_local",
 		}),
-		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		headers: {
+			...sessionHeaders,
+			Accept: "application/json",
+			"Content-Type": "application/json",
+		},
 		method: "POST",
 	});
 	assert.equal(review.status, 200, JSON.stringify(review.body));
@@ -416,7 +427,11 @@ export async function mintClientGrant(
 			approval_review_revision: review.body.approval_review_revision,
 			request_uri: initiated.body.request_uri,
 		}),
-		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		headers: {
+			...sessionHeaders,
+			Accept: "application/json",
+			"Content-Type": "application/json",
+		},
 		method: "POST",
 	});
 	assert.equal(approved.status, 200, JSON.stringify(approved.body));
