@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
+import { HOME_RECORD_SAMPLE } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { readPersonOffset } from "./history/server-day.ts";
 // Copyright The PDP-Connect Contributors
@@ -190,15 +191,13 @@ export default async function DashboardPage({
     activeToken: data.activeTokenCount > 0,
     known: !data.dataSourceError && !data.appError && !data.summaryError,
   });
-  const emptyRecent = { entries: [], hasMore: false };
-  const recent = setup ? { value: emptyRecent, issue: null } : await safeRead("recent_records", async () => {
-    const page = await liveDashboardDataSource.listExploreTimeline({ limit: 32 });
-    const entries = await presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
-    return { entries, hasMore: page.has_more };
-  }, emptyRecent);
+  const recent = setup ? { value: [], issue: null } : await safeRead("recent_records", async () => {
+    const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
+    return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
+  }, []);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value.entries} recordsHaveMore={recent.value.hasMore} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }

@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { appPlaceLine, pendingClientLine } from "./app-access-words.ts";
 
-const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*Date\.now\(\),\s*\[\],\s*sourceNames\)/;
+const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*now,\s*\[\],\s*sourceNames\)/;
 
 test("Connect's technical app list uses the same data-source names as Apps", async () => {
   const connect = await readFile(new URL("../connect/technical/page.tsx", import.meta.url), "utf8");

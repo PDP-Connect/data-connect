@@ -21,7 +21,7 @@ import { extractKnownGapsFromEventData, extractTerminalKnownGaps } from "../../.
 import { hasResolvedBrowserSurfaceAssistance } from "../../../lib/run-assistance.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { setupStatusName } from "./setup-status-name.ts";
-import { type FirstSyncFacts, firstSyncOutcome } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, scheduleReadApplies } from "./first-sync-outcome.ts";
 
 import { flowPreview, flowPreviewState, previewStatus, previewFacts } from "../../flow-preview.ts";
 
@@ -47,7 +47,11 @@ async function readFacts(
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readServerData(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    readServerData(
+      scheduleReadApplies(status)
+        ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
+        : Promise.resolve(undefined)
+    ),
     readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
@@ -84,7 +88,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, name, facts);
   return (
     <RecordroomShellWithPalette>
-      {facts.readUnavailable ? <p role="alert">Some sync details could not be loaded. Reload this page to try again.</p> : null}
+      {facts.readUnavailable ? <p role="alert">Couldn’t load all sync details. Reload to try again.</p> : null}
       <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
         connectionId={status.connection_id}

@@ -1,79 +1,86 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatRelative, humanRecordTitle } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { Fragment, type ReactNode } from "react";
 import { isMixedFeedRow } from "../../explore/explore-presentation.ts";
-import { dayLabel, personDay } from "../../history/day-cut.ts";
-import { ConnectorMark } from "../connector-mark.tsx";
-import { EmptyRows, Row, RowGroup } from "../row.tsx";
-import { homeNewRecords } from "./home-copy.ts";
+import { clockLabel, dayLabel, personDay } from "../../history/day-cut.ts";
+import { RecordRow } from "../record-row.tsx";
+import { EmptyRows, RowGroup } from "../row.tsx";
+import { homeMoreRecords } from "./home-copy.ts";
 
-export function recentSourceDays(entries: ExplorerFeedEntry[], offset: number) {
-  const rows = entries.filter(entry => isMixedFeedRow(entry));
-  const visible = rows.length ? rows : entries.filter(entry => entry.feedRole === "part");
-  const groups = new Map<string, { day: string; latest: ExplorerFeedEntry; count: number }>();
-  for (const entry of visible) {
-    const at = Date.parse(entry.emittedAt);
-    if (!Number.isFinite(at)) {
-      continue;
-    }
-    const day = personDay(at, offset);
-    const key = JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
-    const group = groups.get(key);
-    if (group) {
-      group.count += 1;
-      if (at > Date.parse(group.latest.emittedAt)) {
-        group.latest = entry;
-      }
-    } else {
-      groups.set(key, { day, latest: entry, count: 1 });
-    }
-  }
-  return [...groups.entries()].sort(([, left], [, right]) =>
-    Date.parse(right.latest.emittedAt) - Date.parse(left.latest.emittedAt)
-  ).slice(0, 5);
+export const HOME_RECORD_SAMPLE = 32;
+const TOTAL_ROW_LIMIT = 6;
+const SOURCE_DAY_ROW_LIMIT = 2;
+
+function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
+  return JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
 }
 
-/** The timeline page is a sample in record-date order, so a clipped read gives lower bounds on ingestion-day counts. */
-export function NewRecords({ entries, failed, hasMore = false, now, timezoneOffset }: {
+export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
+  const sample = entries.slice(0, HOME_RECORD_SAMPLE)
+    .filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)))
+    .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
+  const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
+  const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
+
+  for (const entry of sample) {
+    const day = personDay(entry.displayAt, offset);
+    const key = sourceDayKey(entry, day);
+    let group = groups.get(key);
+    if (!group) {
+      group = { total: 0, shown: 0, lastShown: null };
+      groups.set(key, group);
+    }
+    group.total += 1;
+    if (visible.length < TOTAL_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
+      group.shown += 1;
+      group.lastShown = entry;
+      visible.push({ day, entry, key });
+    }
+  }
+
+  // The response is ordered by record time. A page-level has_more flag cannot
+  // say which source or day is missing a record. One extra eligible row can.
+  const next = entries[HOME_RECORD_SAMPLE];
+  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
+    ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
+
+  return visible.map(({ day, entry, key }) => {
+    const group = groups.get(key);
+    const lastForSourceDay = group?.lastShown === entry;
+    const unshown = lastForSourceDay ? group.total - group.shown : 0;
+    const knownExtra = lastForSourceDay && key === incompleteKey;
+    return { day, entry, more: unshown || Number(knownExtra), partial: unshown > 0 && knownExtra };
+  });
+}
+
+export function NewRecords({ entries, failed, now, timezoneOffset }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
-  hasMore?: boolean;
   now: number;
   timezoneOffset: number;
 }) {
   const offset = -timezoneOffset;
-  const visible = recentSourceDays(entries, offset);
+  const rows = homeRecordRows(entries, offset);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
-  } else if (visible.length === 0) {
+  } else if (rows.length === 0) {
     content = <EmptyRows note="Your newest records will appear here." />;
   } else {
-    content = visible.map(([key, { day, latest, count }], index) => {
-      const name = latest.connectionDisplayName ?? "Data source";
-      const connection = encodeURIComponent(latest.connectionId ?? latest.connectorId);
-      const single = count === 1 && !hasMore;
-      const title = single ? humanRecordTitle(latest.preview?.title) : undefined;
-      const href = single
-        ? `/sources/${connection}/${encodeURIComponent(latest.stream)}/${encodeURIComponent(latest.recordId)}`
-        : `/explore?connection=${connection}`;
-      return (
-        <Fragment key={key}>
-          {day === visible[index - 1]?.[1].day ? null : (
-            <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
-          )}
-          <Row
-            href={href}
-            mark={<ConnectorMark connectorId={latest.connectorId} name={name} />}
-            name={name}
-            second={title ?? homeNewRecords(count, hasMore)}
-            time={formatRelative(new Date(latest.emittedAt), now)}
-          />
-        </Fragment>
-      );
-    });
+    content = rows.map(({ day, entry, more, partial }, index) => (
+      <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>
+        {day === rows[index - 1]?.day ? null : (
+          <p className="rr-g-record-day">{dayLabel(day, offset, now)}</p>
+        )}
+        <RecordRow entry={entry} now={now} clockTime={clockLabel(entry.displayAt, offset)} detail={entry.preview?.author} />
+        {more ? (
+          <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
+            <span className="rr-g-second">{homeMoreRecords(more, entry.connectionDisplayName ?? "this data source", partial)}</span>
+          </a>
+        ) : null}
+      </Fragment>
+    ));
   }
   return (
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>

@@ -84,3 +84,20 @@ test("the empty Activity links to the Connect page that exists", () => {
   assert.match(html, /href="\/connect"[^>]*>(?:<[^>]+>)*\+ Connect an app/);
   assert.doesNotMatch(html, /connect-ai/);
 });
+
+test("empty Activity offers to connect an app only when no external app can read", () => {
+  const [base] = buildAppPractice("one").apps;
+  assert.ok(base);
+  const ownSync = { ...base, clientIds: ["dataconnect-connector-runtime"] };
+  const props = { rows: [], changes: [], sources: [], offset: 0 };
+  const note = "No app has read your data yet. When an app reads, it shows here.";
+  const link = 'href="/connect"';
+  for (const apps of [[], [ownSync], [{ ...base, state: "stopped" as const }], [{ ...base, state: "waiting" as const }]]) {
+    const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps }));
+    assert.ok(html.includes(note));
+    assert.ok(html.includes(link));
+  }
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps: [base] }));
+  assert.ok(html.includes(note));
+  assert.ok(!html.includes(link));
+});

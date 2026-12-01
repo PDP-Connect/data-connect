@@ -21,11 +21,13 @@ export function accessEnd(value: string | null, now = Date.now(), offset = -new 
 export function AppAccessList({
   apps,
   demo,
+  now,
   stopped = false,
   query = "",
 }: {
   apps: readonly AppAccess[];
   demo?: string;
+  now: number;
   stopped?: boolean;
   query?: string;
 }) {
@@ -41,9 +43,9 @@ export function AppAccessList({
           label="app"
           name={app.name}
           second={stopped
-            ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt)}` : ""}`
+            ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
             : app.verified ? sourcePhrase([...new Set(app.sources)]) : <StateMark tone="attention">Not verified</StateMark>}
-          time={!stopped && app.lastRead ? `Read ${formatAppLastRead(app.lastRead)}` : undefined}
+          time={!stopped && app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : undefined}
         />
       ))}
       {stopped && filtered.length > 5 && !showAll ? (

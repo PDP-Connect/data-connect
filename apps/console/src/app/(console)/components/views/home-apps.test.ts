@@ -15,10 +15,7 @@ const ALL_APPS_RE = /All 8 apps/;
 const HAS_NOT_READ_ANYTHING_YET_RE = /Has not read anything yet/;
 const EIGHT_APPS_CAN_READ_YOUR_DATA_RE = /Apps that can read your data/;
 
-Object.assign(globalThis, { React });
-// First-answer brief Part C: name the group and show the sources an app can read.
-test("Home shows three app names and reading times, then links to the remaining apps", () => {
-  const hrefs = {
+const HREFS = {
     addSource: "/sources/add",
     connect: "/connect",
     deployment: "/deployment",
@@ -28,7 +25,12 @@ test("Home shows three app names and reading times, then links to the remaining 
     source: (id: string) => `/sources/${id}`,
     sources: "/sources",
   };
-  const data = buildHomeViewModel(buildDemoInputs("calm", hrefs));
+const AGE_ON_OWN_LINE = />Library and Photos<\/p>\s*<p[^>]*>oldest: 100 days ago<\/p>/;
+
+Object.assign(globalThis, { React });
+// First-answer brief Part C: name the group and show the sources an app can read.
+test("Home shows three app names and reading times, then links to the remaining apps", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
   data.apps = Array.from({ length: 8 }, (_, index) => ({
     id: `app-${index}`,
     clientId: `app-${index}`,
@@ -48,4 +50,16 @@ test("Home shows three app names and reading times, then links to the remaining 
   assert.ok(html.includes("9 data sources · read 2 hours ago"));
   // First-answer brief C: adjacent shared groups own the gap between records and sources.
   assert.match(html, /rr-g-group[\s\S]*New in your data[\s\S]*rr-g-group[\s\S]*Data sources/);
+});
+
+test("a grouped action row puts the oldest age below its source names", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.needsVisible = true;
+  data.needs = [{
+    actionHref: "/sources", actionLabel: "Review", detail: "Library and Photos", groupSize: 2,
+    href: "/sources", iconId: "library", id: "group:install", kind: "group",
+    name: "2 data sources need installing again.", syncNote: "oldest: 100 days ago",
+  }];
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.match(html, AGE_ON_OWN_LINE);
 });

@@ -9,7 +9,7 @@ import { gettingReadyCopy } from "./connect-copy.ts";
 import { installConnectorAction } from "./connector-install-actions.ts";
 import { type GettingReadyOutcome, getServiceReady } from "./getting-ready.ts";
 import { serviceReadinessAction } from "./service-ready-actions.ts";
-import { WentWrong } from "./connect-parts.tsx";
+import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { Button } from "../../components/button.tsx";
 
 export type GettingReadyView =
@@ -30,12 +30,12 @@ export function GettingReadyBody({
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
         <p className="text-foreground">{gettingReadyCopy.failed(name)}</p>
+        <p className="text-muted-foreground">{connectErrorWords(view.detail)}</p>
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
             {gettingReadyCopy.retry}
           </Button>
         </div>
-        <WentWrong message={view.detail} />
       </div>
     );
   }

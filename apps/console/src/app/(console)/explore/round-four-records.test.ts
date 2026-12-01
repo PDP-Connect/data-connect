@@ -9,7 +9,7 @@ import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-a
 import type { DashboardDataSource } from "@pdpp/operator-ui/lib/data-source";
 import { exploreRecordRow } from "./explore-presentation.ts";
 import { RecordRow } from "../components/record-row.tsx";
-import { recentSourceDays } from "../components/views/new-records.tsx";
+import { homeRecordRows } from "../components/views/new-records.tsx";
 Object.assign(globalThis, { React });
 const root = new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/", import.meta.url);
 const manifests = ["github", "chase", "steam"].map(key => JSON.parse(readFileSync(new URL(`${key}/manifest.json`, root), "utf8")));
@@ -31,10 +31,11 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
   // Chase declares neither currency nor a monetary presentation type; never guess dollars from the field name.
   assert.equal(entries[2]!.preview?.amountHasCurrency, false);
   assert.deepEqual(entries.map(entry => entry.hasNameOrAmountRole), [true, false, true, true, true, false]);
-  assert.equal(recentSourceDays(entries, 0).length, 3);
+  // This shipped Steam profile is undeclared and keeps Explore’s existing default row role.
+  assert.deepEqual(homeRecordRows(entries, 0).map(row => row.entry.stream), ["user", "balances", "owned_games", "profile"]);
   const [, entry] = entries;
   assert.ok(entry);
-  assert.equal(recentSourceDays([entry], 0)[0]?.[1].latest, entry);
+  assert.equal(homeRecordRows([entry], 0).length, 0);
   const html = renderToStaticMarkup(React.createElement(RecordRow, {entry: entries[0]!, now: Date.parse("2026-11-28T12:00:00Z"), underDayHeading: true}));
   assert.doesNotMatch(html, /days ago|no name|User ·/);
   assert.match(html, />User</);

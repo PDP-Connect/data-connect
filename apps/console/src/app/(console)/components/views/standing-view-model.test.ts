@@ -407,7 +407,7 @@ test("Home source labels use shared names and preserve all sources", () => {
 test("a damaged request still counts as a need and links to its page, which can dismiss it", () => {
   const damaged: PendingApproval = { approval_id: "a_damaged", batch: false, client_id: null, created_at: SUCCESS, damaged: true, grant_preview: { source: null, streams: [] }, kind: "consent", object: "approval" };
   const home = buildHomeViewModel(base({ approvals: [damaged, approval("a1", "Atlas Mortgage", SUCCESS)] }));
-  assert.equal(home.title, "2 things need you");
+  assert.equal(home.title, "2 requests need you");
   const row = home.needs.find((need) => need.id === "approval:a_damaged");
   assert.ok(row, "the damaged request is a Needs you row");
   assert.equal(row.href, row.actionHref);
@@ -422,7 +422,9 @@ test("the title answers first run, one or many needs, sync, current data, and a 
 
   // DIRECTION.md, Home § Needs you: the title count is the number of visible rows.
   const oneNeed = buildHomeViewModel(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] }));
-  assert.equal(oneNeed.title, "1 thing needs you");
+  assert.equal(oneNeed.title, "1 request needs you");
+  const oneSource = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Library")] } }));
+  assert.equal(oneSource.title, "1 data source needs you");
   // DIRECTION.md, Home § Needs you: multiple visible rows use a plural count.
   const multipleNeeds = buildHomeViewModel(
     base({
@@ -434,7 +436,7 @@ test("the title answers first run, one or many needs, sync, current data, and a 
       },
     }),
   );
-  assert.equal(multipleNeeds.title, "2 things need you");
+  assert.equal(multipleNeeds.title, "1 data source and 1 request need you");
 
   // DIRECTION.md, Home: one active sync names its data source.
   assert.equal(
@@ -592,12 +594,12 @@ test("needs-you rows contain their source or request details and follow the requ
     data.needs.map((need) => need.name),
     ["2 data sources are waiting for you to finish a step.", "Atlas Mortgage", "Northstar HR", "Amazon"],
   );
-  assert.equal(data.title, "6 things need you");
+  assert.equal(data.title, "4 data sources and 2 requests need you");
   assert.equal(data.moreSourceNeeds, "1 more data source needs you");
   assert.equal(data.needs[0]?.detail, "Calendar and Browser");
   assert.equal(data.needs[0]?.syncNote, null);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "The Amazon connection in DataConnect is no longer installed. It must be installed again before Amazon can sync.");
+  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),
@@ -690,10 +692,15 @@ test("the needs-you box holds exactly the rows whose status says needs you", () 
 test("a needs-you row shows age only after seven days", () => {
   const synced = statusSource(4, "Amazon", { connection_health: health({ last_success_at: "2026-10-01T12:00:00Z" }) });
   const neverSynced = statusSource(9, "Notion", { connection_health: health({ last_success_at: null }) });
+  const weekOld = statusSource(4, "Library", { connection_health: health({
+    last_success_at: new Date(NOW.getTime() - 7 * 86_400_000).toISOString(),
+  }) });
+  const weekly = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [weekOld] } }));
+  assert.equal(weekly.needs[0]?.syncNote, null);
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [synced, neverSynced] } }));
 
   // Lead decision (home-pictures 2): "last synced" appears only when the data source has a successful sync.
-  assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("oldest: "));
+  assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("last synced "));
   assert.equal(data.needs.find((need) => need.name === "Notion")?.syncNote, null);
   // Lead decision (home-pictures 1): the status words stay on the second line, capital first.
   assert.equal(data.needs.find((need) => need.name === "Notion")?.status?.words, "Setup in progress");
@@ -1056,7 +1063,7 @@ test("no data sources but an app: the top says so with the one filled button", (
     base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)], grants: [grant("g1", "Atlas")] }),
   );
   // DIRECTION.md, Home: a thing that needs the person keeps the title and its own filled button.
-  assert.equal(withRequest.title, "1 thing needs you");
+  assert.equal(withRequest.title, "1 request needs you");
   assert.equal(withRequest.noSources, false);
 });
 
@@ -1242,7 +1249,7 @@ test("Home and Data sources agree about stopped sources and explicit retry evide
     toSourcesView(sources, { now: NOW }).filter(row => row.statusWords.needsYou).map(row => row.displayName),
     ["Unconfirmed retry", "Stopped without a next step"],
   );
-  assert.equal(data.title, "2 things need you");
+  assert.equal(data.title, "2 data sources need you");
   assert.equal(data.dataSources.find(row => row.name === "Retry in progress")?.status.row, 12);
 });
 
@@ -1252,7 +1259,7 @@ test("Home groups multiple sources with the same action and links to Data source
   })];
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
   assert.equal(data.needs.length, 1);
-  assert.equal(data.title, "2 things need you");
+  assert.equal(data.title, "2 data sources need you");
   assert.equal(data.needs[0]?.name, "2 data sources need installing again.");
   assert.equal(data.needs[0]?.actionHref, HREFS.sources);
   assert.equal(data.needs[0]?.detail, "Old books and Ava’s messages");

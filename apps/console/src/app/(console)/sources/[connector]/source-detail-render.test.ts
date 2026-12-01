@@ -344,7 +344,7 @@ test("state-specific sections, counts and sentences do not contradict each other
   const unknown = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(unknown.querySelector("header")?.textContent ?? "", /records/);
   const install = (await renderDemo("status-4")).window.document.body.textContent ?? "";
-  assert.equal(install.split("The Claude Code connection in DataConnect is no longer installed. It must be installed again before Claude Code can sync.").length, 2);
+  assert.equal(install.split("Claude Code needs to be installed again before it can sync.").length, 2);
   assert.equal([...((await renderDemo("status-10")).window.document.querySelectorAll("a, button"))].filter((node) => /Resume/.test(node.textContent ?? "")).length, 1);
 });
 
@@ -521,7 +521,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sign in again","Install again","Resume schedule","See what to do on that computer","View this device"]);
+    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","See what to do on that computer","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);

@@ -28,11 +28,11 @@ export type RunNowResult =
   | { ok: true; run_id: string; trace_id: string }
   | { ok: false; reason: "already_running"; run_id?: string; message: string }
   /**
-   * The reference has no implementation to run this connector
-   * (`connector_not_installed`). `connector_id` is the bare key the owner
-   * install route accepts, so the UI can offer "Install <name>" in place.
+   * The reference needs a working catalog install to run this connector.
+   * `connector_id` is the bare key the owner
+   * install route accepts, so the UI can offer to reinstall it in place.
    */
-  | { ok: false; reason: "connector_not_installed"; connector_id: string; message: string }
+  | { ok: false; reason: "connector_not_installed" | "connector_install_invalid"; connector_id: string; message: string }
   | { ok: false; reason: "error"; phase: RunStartFailurePhase; reached_server: boolean; message: string };
 
 export interface RunConnectorNowOptions {
@@ -102,6 +102,16 @@ export async function runConnectorNowAction(
       };
     }
     const message = err instanceof Error ? err.message : String(err);
+    // A developer-local source can produce the same code. Reinstalling a
+    // catalog release only repairs the managed install.
+    if (rejection.code === "connector_install_invalid" && message.startsWith("Active connector install is invalid for ")) {
+      return {
+        connector_id: rejection.connectorId ?? connectorId,
+        message: "DataConnect couldn't verify the installed files.",
+        ok: false,
+        reason: "connector_install_invalid",
+      };
+    }
     // The controller's 409 surfaces as a thrown Error with message like
     // "Connector already has an active run: run_123…".
     if (ALREADY_ACTIVE_RE.test(message) || RUN_ALREADY_ACTIVE_RE.test(message)) {

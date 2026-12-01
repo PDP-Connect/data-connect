@@ -193,10 +193,16 @@ test("PAR and pending approval consent preserve the AS response and owner sessio
     })
   })
 
-  for (const query of ["request_uri=urn%3Apdpp%3Arequest%3Atest", "approval_id=approval-test"]) {
+  const destinations = [
+    "https://console.example/consent?request_uri=urn%3Apdpp%3Arequest%3Atest",
+    "https://console.example/consent?approval_id=approval-test",
+    "http://127.0.0.1:3001/consent?approval_id=approval-test",
+  ]
+  for (const destination of destinations) {
+    const url = new URL(destination)
     const response = await proxy(
-      new NextRequest(`http://console.test/consent?${query}`, {
-        headers: { cookie: "pdpp_owner_session=test", accept: "text/html" },
+      new NextRequest(url, {
+        headers: { cookie: "pdpp_owner_session=test", accept: "text/html", host: url.host },
       })
     )
     assert.equal(response.status, 302)
@@ -206,12 +212,12 @@ test("PAR and pending approval consent preserve the AS response and owner sessio
     const upstream = requests.at(-1)
     assert.ok(upstream)
     assert.equal(new URL(upstream.url).pathname, "/consent")
-    assert.equal(new URL(upstream.url).search, `?${query}`)
+    assert.equal(new URL(upstream.url).search, url.search)
     assert.equal(upstream.headers.get("cookie"), "pdpp_owner_session=test")
-    assert.equal(upstream.headers.get("x-forwarded-host"), "console.test")
-    assert.equal(upstream.headers.get("x-forwarded-proto"), "http")
+    assert.equal(upstream.headers.get("x-forwarded-host"), url.host)
+    assert.equal(upstream.headers.get("x-forwarded-proto"), url.protocol.slice(0, -1))
   }
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, destinations.length)
 })
 
 test("challenge consent and incomplete requests stay with the console page", async (t) => {

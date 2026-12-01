@@ -1,0 +1,138 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import * as React from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import AuditError from "./audit/error.tsx";
+import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
+import DeploymentError from "./deployment/error.tsx";
+import DeviceExportersError from "./device-exporters/error.tsx";
+import EventSubscriptionsError from "./event-subscriptions/error.tsx";
+import SchedulesError from "./schedules/error.tsx";
+import SourcesError from "./sources/error.tsx";
+import SyncsError from "./syncs/error.tsx";
+
+const pages = [
+  ["Data sources", SourcesError],
+  ["Server checks", DeploymentError],
+  ["Schedules", SchedulesError],
+  ["Sync history", SyncsError],
+  ["Activity", AuditError],
+  ["Collectors on your devices", DeviceExportersError],
+  ["Webhooks", EventSubscriptionsError],
+] as const;
+
+for (const [page, Boundary] of pages) {
+  test(`${page} reports a persistent failure and lets the owner retry`, async (t) => {
+    const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+    Object.assign(globalThis, { React, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+
+    const container = window.document.getElementById("root");
+    assert.ok(container);
+    const root = createRoot(container);
+    t.after(async () => {
+      await act(() => root.unmount());
+      window.close();
+      for (const name of ["React", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
+        Reflect.deleteProperty(globalThis, name);
+      }
+    });
+
+    let catches = 0;
+    const reset = t.mock.fn(() => {
+      // Next remounts the fallback when its reset encounters another error.
+      catches += 1;
+      root.render(createElement(Boundary, { error: new Error("Read failed"), key: catches, reset }));
+    });
+
+    if (page === "Data sources") {
+      const rejection = Object.assign(new Error("Invalid request"), { status: 400 });
+      await act(() => {
+        root.render(createElement(Boundary, { error: rejection, reset }));
+      });
+      assert.ok(container.querySelector('[role="alert"]'));
+      assert.equal(container.querySelector('[aria-busy="true"]'), null);
+      await act(() => t.mock.timers.tick(300));
+      assert.equal(reset.mock.callCount(), 0, "a deterministic request rejection skips quiet retry");
+    }
+
+    await act(() => {
+      root.render(createElement(Boundary, { error: new Error("Read failed"), key: catches, reset }));
+    });
+    for (const delay of [300, 600, 1200, 2400, 4800]) {
+      assert.ok(container.querySelector('[aria-busy="true"]'), "quiet retries show loading placeholders");
+      assert.equal(container.querySelector("h1"), null);
+      await act(() => t.mock.timers.tick(delay));
+    }
+
+    assert.equal(container.querySelector("h1")?.textContent, `${page} couldn't be loaded.`);
+    assert.equal(container.querySelector('[aria-busy="true"]'), null);
+    assert.equal(reset.mock.callCount(), 4);
+    await act(() => t.mock.timers.tick(30_000));
+    assert.equal(reset.mock.callCount(), 4, "the failure view stays put");
+
+    if (page === "Data sources") {
+      assert.equal(container.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
+    }
+    const button = container.querySelector("button");
+    assert.equal(button?.textContent, "Try again");
+    assert.ok(button);
+    await act(() => button.click());
+    assert.equal(reset.mock.callCount(), 5);
+    assert.ok(container.querySelector('[aria-busy="true"]'), "manual retry starts a fresh recovery window");
+    await act(() => t.mock.timers.tick(300));
+    assert.equal(reset.mock.callCount(), 6);
+  });
+}
+
+test("a read failure after a minute of recovery gets the full quiet retry window", async (t) => {
+  const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  Object.assign(globalThis, { React, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  t.mock.method(console, "error", () => undefined);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+
+  const container = window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    for (const name of ["React", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
+      Reflect.deleteProperty(globalThis, name);
+    }
+  });
+
+  const Boundary = createReadErrorBoundary("Test page", { loading: "Loading" });
+  let failures = 0;
+  const renderFailure = () => {
+    failures += 1;
+    root.render(createElement(Boundary, { error: new Error("Read failed"), key: failures, reset }));
+  };
+  const reset = t.mock.fn(renderFailure);
+  const delays = [300, 600, 1200, 2400, 4800];
+
+  await act(renderFailure);
+  for (const delay of delays) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each retry schedules the next timer.
+    await act(() => t.mock.timers.tick(delay));
+  }
+  assert.equal(failures, 5);
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+
+  await act(() => root.render("Read recovered"));
+  t.mock.timers.tick(61_000);
+  await act(renderFailure);
+  for (const delay of delays) {
+    assert.equal(container.textContent, "Loading");
+    // biome-ignore lint/performance/noAwaitInLoops: Each retry schedules the next timer.
+    await act(() => t.mock.timers.tick(delay));
+  }
+  assert.equal(failures, 10);
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+});

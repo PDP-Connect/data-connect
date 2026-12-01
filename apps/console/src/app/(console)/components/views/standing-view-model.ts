@@ -18,7 +18,7 @@ import type {
 import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeOldestLine, type HomeNeedKind } from "./home-copy.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, type HomeNeedKind } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -276,9 +276,8 @@ function needKind({ actionSurface, source, status }: PreparedSource): HomeNeedKi
   return "stopped";
 }
 
-function oldestNote(at: string | null, now: Date): string | null {
-  const when = relativeWhen(at, now);
-  return at && when && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? homeOldestLine(when) : null;
+function whenOlderThanAWeek(at: string | null, now: Date): string | null {
+  return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
 }
 
 function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, href: string): HomeNeedRow[] {
@@ -289,9 +288,9 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   if (!first) {
     return [];
   }
-  const syncNote = oldestNote(ageAt(first), now);
   const iconId = first.source.connector_id;
   if (others.length) {
+    const when = whenOlderThanAWeek(ageAt(first), now);
     const names = [first, ...others.slice(0, 2)].map(({ name }) => name);
     if (others.length > 2) {
       names.push(homeMoreNames(others.length - 2));
@@ -299,13 +298,16 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
     return [{
       actionHref: href, actionLabel: HOME_REVIEW, detail: joinHuman(names), groupSize: sources.length,
       href, iconId, id: `group:${kind}`, kind: "group", name: homeNeedGroupLine(kind, sources.length,
-        sources.every(({ source }) => source.last_run?.status === "failed")), syncNote,
+        sources.every(({ source }) => source.last_run?.status === "failed")),
+      syncNote: when ? homeOldestLine(when) : null,
     }];
   }
+  const when = whenOlderThanAWeek(lastSuccessfulSync(first.source), now);
   return [{
     actionHref: first.href, actionLabel: first.status.action?.label ?? HOME_REVIEW, detail: null,
     href: first.href, iconId, id: first.id, kind: kind === "waiting" ? "waiting_sync" : "source",
-    name: first.name, source: first.source, status: first.status, syncNote,
+    name: first.name, source: first.source, status: first.status,
+    syncNote: when ? homeLastSyncedLine(when) : null,
   }];
 }
 
@@ -363,7 +365,6 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const remainingNeeds = needsInOrder.slice(HOME_NEEDS_LIMIT);
   const remainingSources = remainingNeeds.reduce((sum, row) =>
     sum + (row.kind === "approval" ? 0 : row.groupSize ?? 1), 0);
-  const needCount = needingSources.length + approvals.length;
 
   const sortedDataSources = activeSources
     .filter((source) => !source.status.needsYou)
@@ -421,8 +422,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     title = ADD_SOURCE_INTRO;
   } else if (!sourceReadComplete || needsReadIncomplete) {
     title = "Data sources";
-  } else if (needCount > 0) {
-    title = needCount === 1 ? "1 thing needs you" : `${needCount} things need you`;
+  } else if (needingSources.length || approvals.length) {
+    title = homeNeedsTitle(needingSources.length, approvals.length);
   } else if (syncingSources.length > 0) {
     title = syncingSources.length === 1
       ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`

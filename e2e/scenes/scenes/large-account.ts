@@ -82,7 +82,7 @@ const additionalScopes = [
   ["amazon", "orders"], ["chase", "accounts"], ["doordash", "orders"], ["github", "user"],
   ["gmail", "messages"], ["slack", "workspace"],
   ["apple_contacts", "contacts"], ["groupme", "groups"], ["heb", "orders"], ["jellyfin", "libraries"], ["notion", "pages"],
-  ["oura", "sleep"], ["readwise", "books"], ["reddit", "submitted"], ["steam", "owned_games"], ["usaa", "accounts"],
+  ["oura", "sleep"], ["spotify", "saved_tracks"], ["readwise", "books"], ["reddit", "submitted"], ["steam", "owned_games"], ["usaa", "accounts"],
   ["venmo", "profile"], ["ynab", "budgets"],
 ] as const
 const moreAccess: SceneStep[] = readers.flatMap((client, i) =>
@@ -131,7 +131,7 @@ export const largeAccount = defineScene({
     source("fresh-food", "heb", `HEB - ${email("fresh-food")}`),
     source("notes", "notion", "Notion - Cedar Studio"),
     source("sleep", "oura", "Oura"),
-    source("second-sleep", "oura", "Oura - Weekend"),
+    source("music", "spotify", "Spotify - Weekend"),
     source("shared-notes", "notion", "Notion - Shared notes"),
     source("budget", "ynab", "YNAB"),
     source("travel-budget", "ynab", "YNAB - Travel budget"),
@@ -168,11 +168,47 @@ export const largeAccount = defineScene({
     retrying("weekly-shopping"),
     { clock: "-52m" },
     { run: "long-inbox", via: "owner", script: { messages: [
-      ...Array.from({ length: 4 }, (_, i) => `cedar-thread-${i}`).flatMap(id => [
-        record("messages", `${id}-message`, { id: `${id}-message`, thread_id: id, received_at: new Date(Date.now() - 3_120_000).toISOString() }),
-        record("threads", id, { id, message_count: 1 }),
-      ]),
-      done(8),
+      ...[
+        ["Shelves are ready for pickup", "Cedar Workshop"],
+        ["Winter reading list", "Fern Street Library"],
+        ["Studio invoice for November", "Paper Lantern Studio"],
+        ["Your Saturday ferry tickets", "Harbor Ferry"],
+      ].map(([subject, from_name], index) => {
+        const id = `cedar-recent-mail-${index}`
+        return record("messages", id, { id, thread_id: `thread-${id}`, subject, from_name,
+          received_at: new Date(Date.now() - (52 + index) * 60_000).toISOString() })
+      }),
+      done(4),
+    ] } },
+    { run: "fresh-food", via: "owner", script: { messages: [
+      record("orders", "cedar-recent-order", {
+        id: "cedar-recent-order", order_date: new Date().toISOString().slice(0, 10),
+        fulfillment_location: "Cedar Market pickup", status: "Picked up", total_cents: 6842,
+      }),
+      done(1),
+    ] } },
+    { run: "backup-bank", via: "owner", script: { messages: [
+      record("transactions", "cedar-recent-payment", {
+        id: "cedar-recent-payment", account_id: "household-checking", fitid: "cedar-payment-fitid",
+        date: new Date().toISOString().slice(0, 10), amount: -3750, currency: "USD", type: "PAYMENT",
+        name: "Willow Studio deposit", account_name: "Household checking",
+      }),
+      done(1),
+    ] } },
+    { run: "music", via: "owner", script: { messages: [
+      record("saved_tracks", "cedar-recent-song", {
+        id: "cedar-recent-song", identity_unresolved: false, name: "Rain on Alder Street",
+        artist_names: ["Juniper Letters"], album_name: "Low Clouds",
+        added_at: new Date(Date.now() - 57 * 60_000).toISOString(),
+      }),
+      done(1),
+    ] } },
+    { run: "games", via: "owner", script: { messages: [
+      record("owned_games", "cedar-recent-game", {
+        id: "cedar-recent-game", appid: 71024, name: "Maple Signal", steamid: "76561190000000001",
+        playtime_forever: 73, rtime_last_played: Math.floor(Date.now() / 1000) - 60 * 60,
+      }),
+      done(1),
     ] } },
     { clock: "+52m" },
     { store: "past arrival times", why: "The scripted connector runs in a child process on the wall clock. Give its records the times of their scene syncs.", sql: [
@@ -180,9 +216,9 @@ export const largeAccount = defineScene({
         (SELECT started_at FROM run_history
          WHERE run_history.connector_instance_id = records.connector_instance_id AND status = 'succeeded'
          ORDER BY started_at LIMIT 1), emitted_at)
-       WHERE record_key NOT LIKE 'cedar-thread-%'`,
+       WHERE record_key NOT LIKE 'cedar-recent-%'`,
       `UPDATE records SET emitted_at = (SELECT started_at FROM run_history WHERE run_id = '{run:long-inbox}')
-       WHERE record_key LIKE 'cedar-thread-%'`,
+       WHERE record_key LIKE 'cedar-recent-%'`,
     ] },
     { store: "retained totals", why: "Exercise real-size counts without inserting hundreds of thousands of records.", sql: [
       `UPDATE connector_summary_evidence SET total_records = 92 + (rowid * 1499) % 48000,
@@ -196,7 +232,7 @@ export const largeAccount = defineScene({
     { run: "games", via: "owner", script: { messages: [hold] } },
   ],
   pages: [
-    { path: "/", name: "home", expect: "34 data sources" },
+    { path: "/", name: "home", expect: "Shelves are ready for pickup" },
     { path: "/sources", name: "sources", expect: "Needs you" },
     { path: "/grants", name: "apps", expect: "Notebook Assistant" },
     { path: "/audit", name: "activity", expect: "Notebook Assistant read your data 1 time" },

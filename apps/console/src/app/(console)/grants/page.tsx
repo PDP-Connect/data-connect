@@ -7,6 +7,7 @@ import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { StateMark } from "../components/state-mark.tsx";
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
+import { madeDate } from "../deployment/tokens/token-model.ts";
 import { UNKNOWN_APP_NAME } from "./app-access.ts";
 import { AppsGroups } from "./apps-groups.tsx";
 import { denyPendingGroupAction } from "./deny-pending-group-action.ts";
@@ -34,6 +35,7 @@ export default async function AppsPage({
   const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
   const keysIncomplete = keyPage === null || keyPage.has_more === true;
+  const now = Date.now();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   return (
     <RecordroomShellWithPalette>
@@ -51,15 +53,28 @@ export default async function AppsPage({
           <p role="alert">The request could not be updated. Review the request and try again.</p>
         ) : null}
         {keysIncomplete ? <p role="alert"><StateMark tone="attention">Couldn’t check all full-access apps. Reload this page to try again.</StateMark></p> : null}
-        {keys.length ? <RowGroup label="Full access">{keys.map(client => <Row href="/deployment/tokens" key={client.client_id} name={client.client_name?.trim() || "Unnamed app"} second="Can read everything" />)}</RowGroup> : null}
+        {keys.length ? (
+          <RowGroup label="Full access">
+            {keys.map((client) => (
+              <Row
+                href="/deployment/tokens"
+                key={client.client_id}
+                name={client.client_name?.trim() || "Unnamed app"}
+                second={`Can read everything · ${madeDate(client.created_at)}`}
+              />
+            ))}
+          </RowGroup>
+        ) : null}
         {empty ? (
           <RowGroup label="No app can read your data yet.">
             <p>Ask an app about your data.</p>
           </RowGroup>
-        ) : apps.length || approvals.length ? (
+        ) : null}
+        {!empty && (apps.length > 0 || approvals.length > 0) ? (
           <AppsGroups
             apps={apps}
             demo={demo}
+            now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {
               const approval = requests[0]!;
               const app = apps.find((item) => item.clientIds.includes(approval.client_id || ""));

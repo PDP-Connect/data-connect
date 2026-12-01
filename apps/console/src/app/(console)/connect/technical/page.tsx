@@ -261,6 +261,7 @@ function SelectedIdentityCommands({
 
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
+  const now = Date.now();
   let origin: string;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
@@ -382,6 +383,9 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         <summary className="min-h-11 cursor-pointer text-[15px] font-medium text-foreground">
           Other apps
         </summary>
+        <p className="pdpp-caption text-muted-foreground">
+          Use owner credentials for your own trusted tools. To connect an assistant, use the server address above and sign in when prompted.
+        </p>
         <ul className="divide-y divide-border/70 border-border/70 border-y">
           {otherEntries.map((entry) => (
             <CopyRow key={entry.title} {...entry} />
@@ -400,7 +404,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
         </div>
         <details className="mt-4 border-t border-border pt-3">
           <summary className="min-h-11 cursor-pointer text-[13px] font-medium text-muted-foreground">
-            Details
+            Technical details
           </summary>
           <Section title="Connection details">
             <p className="pdpp-caption text-muted-foreground">
@@ -409,25 +413,11 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
               without a separate bearer token.
             </p>
             <p className="pdpp-caption mt-3 text-muted-foreground">
-              Owner credentials stay out of ordinary MCP setup. Assistants use the scoped OAuth flow at{" "}
-              <code className="font-mono">/mcp</code>. That flow returns a scoped client token, never the owner bearer.
-              Trusted local access for the owner uses a separate flow.
+              Assistants use the OAuth flow at <code className="font-mono">/mcp</code>.{" "}
+              That flow returns a scoped client token, never the owner bearer.
             </p>
-          </Section>
-          <Section title="Stable local client identity">
-            <p className="pdpp-caption mb-3 text-muted-foreground">
-              Create one only when a local app needs a fixed identity. The return address must match the app's callback.
-            </p>
-            <div className="grid gap-4">
-              <ClientIdentityForm />
-              <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
-            </div>
-            <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} />
           </Section>
           <Section title="Owner credentials">
-            <p className="pdpp-caption text-muted-foreground">
-              Owner credentials are for your own trusted tools. Assistants use the address above.
-            </p>
             <Link
               className="mt-2 inline-block text-[13px] text-primary underline-offset-2 hover:underline"
               href="/deployment/tokens"
@@ -436,10 +426,20 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             </Link>
           </Section>
         </details>
+        <Section title="Stable local client identity">
+          <p className="pdpp-caption mb-3 text-muted-foreground">
+            Create one only when a local app needs a fixed identity. The return address must match the app's callback.
+          </p>
+          <div className="grid gap-4">
+            <ClientIdentityForm />
+            <ClientIdentityList identities={identities} selectedId={selected?.document_id ?? null} />
+          </div>
+          <SelectedIdentityCommands mcpUrl={targets.mcpUrl} selected={selected} targets={targets} />
+        </Section>
       </details>
 
       <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations, Date.now(), [], sourceNames)} />
+        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} now={now} />
       </Section>
       </TechnicalPage>
     </RecordroomShellWithPalette>

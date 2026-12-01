@@ -74,7 +74,7 @@ test("getting ready: a service already on this computer skips the install call",
   assert.equal(installs, 0);
 });
 
-// Design "Getting ready: Failed": the server's message is kept for "What went wrong".
+// Design "Getting ready: Failed": the server's message is translated into user-facing words.
 test("getting ready: a failed install ends as failed and keeps the server's message", async () => {
   const outcome = await getServiceReady(
     deps({ check: async () => ({ state: "waiting" }), install: async () => ({ message: "registry unreachable", ok: false }) })
@@ -120,7 +120,7 @@ test("getting ready: waiting view says the name once and 'This can take a minute
   assert.deepEqual(bannedCopyProblems(html), []);
 });
 
-test("getting ready: failed view has the sentence, 'Try again', and authored words for the cause only under 'What went wrong'", async () => {
+test("getting ready: failed view shows the cause before the retry button", async () => {
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(
     createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { detail: "registry unreachable", kind: "failed" } })
@@ -128,7 +128,8 @@ test("getting ready: failed view has the sentence, 'Try again', and authored wor
   const text = visibleText(html).replace(/\s+/g, " ");
   assert.match(text, /Amazon couldn't be set up\. Check that this computer is online, then try again\./);
   assert.match(html, />Try again</);
-  assert.match(html, /<summary[^>]*>\s*What went wrong\s*<\/summary>\s*<p[^>]*>DataConnect could not reach the service\.<\/p>/);
+  assert.match(html, /DataConnect could not reach the service\.<\/p>[\s\S]*<button/);
+  assert.ok(!html.includes("<details"));
   assert.doesNotMatch(html, /registry unreachable/);
   assert.deepEqual(bannedCopyProblems(html), []);
 });

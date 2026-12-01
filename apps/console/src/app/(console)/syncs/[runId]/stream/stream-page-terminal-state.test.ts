@@ -226,3 +226,8 @@ test("resolved browser work offers Continue and never asks for tab close", () =>
   assert.doesNotMatch(streamViewerSource, /close this tab/i);
   assert.doesNotMatch(streamViewerSource, WINDOW_CLOSE_RE);
 });
+
+test("Done on a sign-in step keeps the viewer on the stream while the connection still awaits its sign-in", () => {
+  assert.match(pageSource, /await signInIsStillOpen\([\s\S]{0,200}<PreparingBrowserSurface/);
+  assert.match(pageSource, /awaitsBrowserLogin\(\(await getConnectionSetupStatus/);
+});
