@@ -132,7 +132,7 @@ describe("legacy connector release downloads", () => {
       fetchImpl: async (url, options) => {
         const requestedUrl = String(url)
         requests.push({ url: requestedUrl, redirect: options?.redirect })
-        if (requestedUrl === releaseUrl) {
+        if (requestedUrl.startsWith(releaseUrl)) {
           releases += 1
           return new Response(null, {
             status: 302,
@@ -157,13 +157,60 @@ describe("legacy connector release downloads", () => {
     expect(response.status).toBe(200)
     expect(releases).toBe(2)
     expect(assets).toBe(2)
-    expect(requests.filter(request => request.url === releaseUrl)).toHaveLength(2)
+    expect(
+      requests.filter(request => request.url.startsWith(releaseUrl))
+    ).toHaveLength(2)
     expect(requests.map(request => request.redirect)).toEqual([
       "manual",
       "manual",
       "manual",
       "manual",
     ])
+  })
+
+  it("bypasses a cached GitHub redirect whose signed link already expired", async () => {
+    // github.com caches the release-download redirect at its edge; a cached
+    // 302 can outlive the 5-minute signed link it points to (observed 229 s
+    // old on 12-01). Re-requesting the identical URL returns the same stale
+    // link, so the retry must ask for a fresh redirect.
+    const releaseUrl = lock.connectors.find(connector =>
+      connector.artifactUrl?.includes(
+        "/releases/download/connectors-48440fead534/claude-export-playwright-2.0.1.tgz"
+      )
+    ).artifactUrl
+    const releaseRequests = []
+    const fetchWithRetry = createRetryingReleaseFetch({
+      fetchImpl: async url => {
+        const requestedUrl = String(url)
+        if (requestedUrl.startsWith(releaseUrl)) {
+          releaseRequests.push(requestedUrl)
+          const cached = requestedUrl === releaseUrl
+          return new Response(null, {
+            status: 302,
+            headers: {
+              location: `https://release-assets.githubusercontent.com/${cached ? "stale" : "fresh"}`,
+            },
+          })
+        }
+        const fresh = requestedUrl.endsWith("/fresh")
+        return {
+          ok: fresh,
+          status: fresh ? 200 : 618,
+          statusText: fresh ? "OK" : "jwt:expired",
+          url: requestedUrl,
+          body: null,
+        }
+      },
+      onRetry: () => {},
+    })
+
+    const response = await fetchWithRetry(releaseUrl)
+
+    expect(response.status).toBe(200)
+    expect(releaseRequests[0]).toBe(releaseUrl)
+    expect(releaseRequests).toHaveLength(2)
+    expect(new URL(releaseRequests[1]).pathname).toBe(new URL(releaseUrl).pathname)
+    expect(releaseRequests[1]).not.toBe(releaseUrl)
   })
 
   it("stops after three asset failures and preserves the status", async () => {

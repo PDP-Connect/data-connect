@@ -19,6 +19,7 @@ import {
 	type FirstSyncOutcome,
 	headlineFor,
 	type OutcomeLink,
+	stepLabelFor,
 } from "./first-sync-outcome.ts";
 
 function LinkButton({
@@ -238,7 +239,7 @@ export function FirstSyncBody({
 				}}
 				name={name}
 				title={headlineFor(outcome, name)}
-                step={outcome.kind === "running" && outcome.signIn ? "Step 2 of 2: copy your data" : undefined}
+				step={stepLabelFor(outcome)}
 			>
 				<div className="rr-g-stack">
 					<Body
