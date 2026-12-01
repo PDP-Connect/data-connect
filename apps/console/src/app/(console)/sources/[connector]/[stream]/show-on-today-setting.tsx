@@ -13,12 +13,15 @@ export function ShowOnTodaySetting({ connectionId, stream, initialShow }: {
 }) {
   const [show, setShow] = useState(initialShow)
   const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
   async function toggle() {
     if (saving) return
     const next = !show
     setSaving(true)
+    setFailed(false)
     const result = await saveTodayKindVisibility(connectionId, stream, next)
     if (result.ok) setShow(next)
+    else setFailed(true)
     setSaving(false)
   }
   return (
@@ -38,6 +41,7 @@ export function ShowOnTodaySetting({ connectionId, stream, initialShow }: {
         </button>
       </div>
       <p className="pdpp-caption mt-1 text-muted-foreground">Apps can still read it if you allow them.</p>
+      {failed ? <p className="pdpp-caption mt-1 text-destructive" role="status">Could not save this choice. Try again.</p> : null}
     </div>
   )
 }

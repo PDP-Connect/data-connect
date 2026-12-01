@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { homeRecordRows } from "../components/views/new-records.tsx";
+import { homeRecordRows, NewRecords } from "../components/views/new-records.tsx";
 
 test("Today uses each record's resolved date", async () => {
   const streams = [
@@ -27,4 +29,11 @@ test("Today hides only opted-out connection and kind pairs, and shows them again
   assert.equal(homeRecordRows(entries, 0, []).length, 2);
   assert.equal(homeRecordRows(entries, 0, hidden).length, 1);
   assert.equal(homeRecordRows([], 0, hidden).length, 0);
+});
+
+test("Today keeps the two empty lines for no records and records that are all hidden", () => {
+  const entry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" } as never;
+  const render = (entries: never[], hiddenKinds: { connectionId: string; stream: string }[]) => renderToStaticMarkup(createElement(NewRecords, { entries, failed: false, hiddenKinds, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0 }));
+  assert.match(render([], []), /Your newest records will appear here\./);
+  assert.match(render([entry], [{ connectionId: "one", stream: "messages" }]), /Nothing new to show today\./);
 });
