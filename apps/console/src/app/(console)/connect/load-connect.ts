@@ -22,7 +22,7 @@ export interface ConnectModel {
   waited: string[];
 }
 
-export async function loadConnect(demo?: string, appId?: string): Promise<ConnectModel> {
+export async function loadConnect(demo?: string, appId?: string, requestId?: string): Promise<ConnectModel> {
   const practice = process.env.NODE_ENV !== "production" && Boolean(demo);
   let origin: string;
   if (practice) {
@@ -41,7 +41,7 @@ export async function loadConnect(demo?: string, appId?: string): Promise<Connec
   }
   try {
     const [status, names, sources] = await Promise.all([
-      loadAppsForConnect(assistant.id),
+      loadAppsForConnect(assistant.id, requestId),
       loadSourceNames(),
       liveDashboardDataSource.listConnectorSummaries({ limit: 12, includeFleetHealth: false }),
     ]);

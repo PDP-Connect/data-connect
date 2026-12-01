@@ -13,7 +13,7 @@ export async function GET(request: Request): Promise<Response> {
   }
   try {
     // The ref-client reads verify the current owner's session on every request.
-    return Response.json(await loadAppsForConnect(appId), { headers: { "cache-control": "no-store" } });
+    return Response.json(await loadAppsForConnect(appId, new URL(request.url).searchParams.get("request")), { headers: { "cache-control": "no-store" } });
   } catch (error) {
     rethrowControlFlow(error);
     return Response.json(

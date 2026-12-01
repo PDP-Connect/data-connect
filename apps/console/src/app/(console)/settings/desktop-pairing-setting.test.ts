@@ -62,14 +62,14 @@ test("a live code shows the address, code, Server ID and link, three copy button
     createElement(DesktopPairingDisplay, { ...LIVE, remainingSeconds: 582 })
   )
   assert.match(html, new RegExp(CODE))
-  assert.ok(html.includes(`value="${ORIGIN}"`))
+  // CopyField shows each value as selectable text in a <code>, not an input value.
+  assert.ok(html.includes(`>${ORIGIN}</code>`))
   assert.ok(html.includes(FINGERPRINT))
   assert.match(html, /Server ID/)
   // RAISE-RULES.md 4: the raw server ID stays inside the folded Details section.
   assert.doesNotMatch(html, /<details>/)
   assert.match(html, /Expires in 9:42/)
-  assert.match(html, /readOnly|readonly/)
-  assert.ok(html.includes(`value="${LINK.replaceAll("&", "&amp;")}"`))
+  assert.ok(html.includes(`>${LINK.replaceAll("&", "&amp;")}</code>`))
   assert.equal(html.match(/>Copy</g)?.length, 3)
   for (const label of ["server address", "pairing code", "pairing link"]) {
     assert.match(html, new RegExp(`aria-label="Copy ${label}"`))
