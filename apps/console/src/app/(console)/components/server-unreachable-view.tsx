@@ -6,8 +6,10 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CopyReportButton } from "@/components/copy-report-button.tsx";
+import { Button } from "./button.tsx";
 import { unreachableDesktopBody, unreachableReport, unreachableTitle, type UnreachableState } from "./server-unreachable-copy.ts";
 import { stateAfterLaunchChange, UNREACHABLE_MARKER_KEY } from "./server-unreachable-state.ts";
+import { restartDataConnect } from "../settings/failure-recovery.ts";
 
 function subscribeToStorage(onChange: () => void): () => void {
   window.addEventListener("storage", onChange);
@@ -26,11 +28,15 @@ function readUnreachableState(desktop: boolean, launchId: string): UnreachableSt
 export function ServerUnreachableView({
   desktop,
   launchId,
+  restartViaNavigation,
+  onRestart = () => restartDataConnect(launchId),
   url,
   appVersion = "unknown",
 }: {
   desktop: boolean;
   launchId: string;
+  restartViaNavigation: boolean;
+  onRestart?: () => void;
   url: string;
   appVersion?: string;
 }) {
@@ -64,6 +70,11 @@ export function ServerUnreachableView({
           </>
         )}
       </p>
+      {desktop && state === "first" && restartViaNavigation ? (
+        <Button className="mt-3" onClick={onRestart} tone="filled" type="button">
+          Restart DataConnect
+        </Button>
+      ) : null}
       {!desktop ? (
         <ul className="pdpp-caption mt-3 grid gap-1 text-muted-foreground">
           <li>Confirm the PDPP service is running in your deployment (Docker, Railway, Fly, or your VPS).</li>

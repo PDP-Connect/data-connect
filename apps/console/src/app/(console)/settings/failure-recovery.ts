@@ -22,11 +22,24 @@ const BUTTONS: Readonly<Record<ButtonKind, RecoveryButton>> = {
   "turn-off-and-on": { kind: "turn-off-and-on", label: "Turn off and on" },
   review: { kind: "review", label: "Review" },
   "fix-permissions": { kind: "fix-permissions", label: "Fix permissions" },
-  // The desktop shell has no restart command the console can call, and the server
-  // names no shorter data folder, so these two rows copy the details for support.
+  // The host handles restart requests through its console navigation policy.
   "copy-diagnostics": { kind: "copy-diagnostics", label: "Copy diagnostics" },
   "turn-off": { kind: "turn-off", label: "Turn off" },
 };
+
+export const DESKTOP_RESTART_PATH = "/__desktop/restart";
+
+export function restartDataConnect(
+  launchId: string,
+  navigate: (url: string) => void = (url) => window.location.assign(url),
+): void {
+  try {
+    window.localStorage.setItem("pdpp-server-unreachable-launch-v1", launchId);
+  } catch {
+    // The host restart still works when browser storage is restricted.
+  }
+  navigate(new URL(DESKTOP_RESTART_PATH, window.location.origin).toString());
+}
 
 type Row = { status: FailureStatus; buttons: readonly ButtonKind[] };
 const retry: Row = { status: "off", buttons: ["try-again"] };

@@ -16,9 +16,11 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
     launch: process.env.PDPP_DESKTOP_LAUNCH_ID,
     as: process.env.PDPP_AS_URL,
     rs: process.env.PDPP_RS_URL,
+    restart: process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION,
   };
   process.env.PDPP_MANAGED_DESKTOP_HOST = desktop ? "1" : "0";
   process.env.PDPP_DESKTOP_LAUNCH_ID = "launch-test";
+  process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION = "1";
   process.env.PDPP_AS_URL = "http://as.internal";
   process.env.PDPP_RS_URL = "http://rs.internal";
   try {
@@ -29,6 +31,7 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
     const html = renderToStaticMarkup(createElement(ServerUnreachableView, {
       desktop: isManagedDesktopHost(null),
       launchId: process.env.PDPP_DESKTOP_LAUNCH_ID ?? "",
+      restartViaNavigation: process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1",
       url: process.env.PDPP_RS_URL ?? "",
       appVersion: "0.7.63-test",
     }));
@@ -39,6 +42,7 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
       PDPP_DESKTOP_LAUNCH_ID: env.launch,
       PDPP_AS_URL: env.as,
       PDPP_RS_URL: env.rs,
+      PDPP_DESKTOP_RESTART_VIA_NAVIGATION: env.restart,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -46,7 +50,15 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
   }
 }
 
-async function mount(options: { desktop: boolean; launchId: string; marker?: string | null; onCopy?: (text: string) => void; url?: string }) {
+async function mount(options: {
+  desktop: boolean;
+  launchId: string;
+  marker?: string | null;
+  restartViaNavigation?: boolean;
+  onRestart?: () => void;
+  onCopy?: (text: string) => void;
+  url?: string;
+}) {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
   if (options.onCopy) {
     Object.defineProperties(dom.window.navigator, {
@@ -70,6 +82,8 @@ async function mount(options: { desktop: boolean; launchId: string; marker?: str
   await act(async () => root.render(createElement(ServerUnreachableView, {
     desktop: options.desktop,
     launchId: options.launchId,
+    restartViaNavigation: options.restartViaNavigation ?? false,
+    onRestart: options.onRestart,
     url: options.url ?? "",
     appVersion: "0.7.63-test",
   })));
@@ -81,9 +95,28 @@ test("desktop unreachable copy is plain and never shows deployment advice or a s
   assert.match(text(), /DataConnect needs to restart/);
   assert.match(text(), /Part of the app stopped running in the background\. Quit DataConnect and open it again\./);
   assert.doesNotMatch(text(), /http:\/\/rs\.internal|deployment|Docker|logs|Reference server/);
-  assert.equal(dom.window.document.querySelector("button"), null, "there is no restart bridge");
+  assert.equal(dom.window.document.querySelector("button"), null, "older shells have no restart action");
   assert.equal(dom.window.localStorage.getItem(MARKER_KEY), "launch-a");
   await act(async () => root.unmount());
+});
+
+test("desktop restart button marks the launch and navigates through the host", async () => {
+  const { DESKTOP_RESTART_PATH, restartDataConnect } = await import("../settings/failure-recovery.ts");
+  const navigated: string[] = [];
+  const { dom, root, text } = await mount({
+    desktop: true,
+    launchId: "launch-a",
+    restartViaNavigation: true,
+    onRestart: () => restartDataConnect("launch-a", (url) => navigated.push(url)),
+  });
+  const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "Restart DataConnect");
+  assert.ok(button);
+  await act(async () => button.click());
+  assert.equal(dom.window.localStorage.getItem(MARKER_KEY), "launch-a");
+  assert.deepEqual(navigated, [`http://localhost${DESKTOP_RESTART_PATH}`]);
+  assert.match(text(), /DataConnect needs to restart/);
+  await act(async () => root.unmount());
+  dom.window.close();
 });
 
 test("the unreachable view follows the existing desktop host signal", async () => {
