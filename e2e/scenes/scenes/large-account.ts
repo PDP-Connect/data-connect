@@ -236,5 +236,6 @@ export const largeAccount = defineScene({
     { path: "/sources", name: "sources", expect: "Needs you" },
     { path: "/grants", name: "apps", expect: "Notebook Assistant" },
     { path: "/audit", name: "activity", expect: "Notebook Assistant read your data 1 time" },
+    { path: "/explore", name: "explore", expect: "Explore" },
   ],
 })
