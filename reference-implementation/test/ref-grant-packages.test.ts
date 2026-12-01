@@ -674,6 +674,11 @@ test("package revoke still revokes an invalid stored child grant", async () => {
     const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
     const [child] = (detail.body as GrantPackageDetail).children;
     assert.ok(child);
+    const beforeAccess = await getGrantPackageAccess(packageId);
+    assert.ok(beforeAccess && Array.isArray(beforeAccess.members));
+    const token = beforeAccess.members.find((member) => member.grant_id === child.grant_id)?.token;
+    assert.equal(typeof token, "string");
+    assert.equal((await introspect(token)).active, true);
     getDb()
       .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
       .run('{"not":"a valid persisted grant"}', child.grant_id);
@@ -687,6 +692,13 @@ test("package revoke still revokes an invalid stored child grant", async () => {
     assert.equal(result.status, "revoked");
     assert.ok(result.revoked_child_grants.includes(child.grant_id));
     assert.deepEqual(result.not_revoked_child_grants, []);
+    assert.equal((await introspect(token)).active, false);
+    const tokens = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(child.grant_id);
+    assert.ok(tokens && tokens.total > 0);
+    assert.equal(tokens.revoked, tokens.total);
+    assert.equal(await getGrantPackageAccess(packageId), null);
   } finally {
     await closeServer(server);
   }
