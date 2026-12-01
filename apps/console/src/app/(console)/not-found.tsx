@@ -16,7 +16,7 @@ export default function ConsoleNotFound() {
   return (
     <RecordroomShellWithPalette>
       <div className="flex max-w-xl flex-col items-start gap-4 py-16">
-        <h1 className="pdpp-heading text-foreground">This page does not exist.</h1>
+        <h1 className="pdpp-heading text-foreground">Page not found</h1>
         <Link className={buttonClass({ tone: "outlined" })} href="/">
           Go to Home
         </Link>

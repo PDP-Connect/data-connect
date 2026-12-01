@@ -33,7 +33,7 @@ import { ListLoadingSkeleton } from "./components/route-loading.tsx";
  * So this boundary retries quietly (same skeleton, no failure copy, capped
  * backoff) for a BOUNDED number of attempts — enough to absorb the ordinary
  * transient race — and only after that repeatedly fails does it fall back to
- * the "This page could not be loaded." / Try again / Sign in again panel.
+ * the "This page could not be loaded." / Try again / Go to Home panel.
  * That is strictly no worse than the boundary's prior behavior (which showed
  * that panel immediately, every time) and materially better for the common
  * case: a lone stream hiccup anywhere in the dashboard no longer flashes
@@ -55,7 +55,15 @@ const MAX_QUIET_ATTEMPTS = 5;
  */
 const retryCounter = createRetryCounter();
 
-export default function DashboardError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function DashboardError({
+  error,
+  reset,
+  retry,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+  retry: () => void;
+}) {
   const [gaveUp, setGaveUp] = useState(() => retryCounter.attempts >= MAX_QUIET_ATTEMPTS);
 
   useEffect(() => {
@@ -108,19 +116,19 @@ export default function DashboardError({ error, reset }: { error: Error & { dige
             onClick={() => {
               retryCounter.attempts = 0;
               setGaveUp(false);
-              reset();
+              retry();
             }}
             type="button"
           >
             Try again
           </button>
-          <a className={buttonClass({ tone: "outlined" })} href="/owner/login?return_to=%2F">
-            Sign in again
+          <a className={buttonClass({ tone: "outlined" })} href="/">
+            Go to Home
           </a>
         </div>
         {details ? (
           <details className="mt-2 w-full">
-            <summary className="pdpp-caption cursor-pointer text-muted-foreground">Details</summary>
+            <summary className="pdpp-caption cursor-pointer text-muted-foreground">Technical details</summary>
             <pre className="mt-2 max-w-full overflow-x-auto whitespace-pre-wrap font-mono text-muted-foreground text-xs">
               {details}
             </pre>

@@ -31,7 +31,7 @@ test("activity uses the requested sentence and keeps technical row facts folded"
   const src = await readFile(PAGE, "utf8");
   // DIRECTION.md §What the look is for: few words, with technical detail folded away.
   assert.ok(src.includes("What apps read and when."));
-  assert.ok(src.includes('<summary className="cursor-pointer">Details</summary>'));
+  assert.ok(src.includes('<summary className="cursor-pointer">Technical event data</summary>'));
 });
 
 test("the Activity entry names disclosed source, kind and count when present", async () => {

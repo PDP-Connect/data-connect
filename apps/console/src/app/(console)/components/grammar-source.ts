@@ -30,7 +30,7 @@ export function pages(): string[] {
 }
 
 /** The shapes themselves and the shell: they draw the grammar, so they are not page content. */
-const NOT_PAGE_CONTENT = /components\/(page-kinds|row|steps|record-row|state-mark|copy-field|recordroom-shell-with-palette|shell|live-provider|dashboard-palette-provider|command-palette|technical-details-link)\.tsx$/;
+const NOT_PAGE_CONTENT = /components\/(page-kinds|row|steps|record-row|state-mark|copy-field|recordroom-shell-with-palette|shell|server-unreachable|live-provider|dashboard-palette-provider|command-palette|technical-details-link)\.tsx$/;
 
 function resolveImport(from: string, spec: string): string | null {
   let base: string;
