@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { BlobScanLimits } from "./blob-scan-limits.ts";
+
 /**
  * Request-scoped budget for the blob reference scan in `GET /v1/blobs/:id`.
  *
@@ -13,21 +15,6 @@
  * Running out of budget is not absence. It surfaces as a retryable error; only a fully exhausted
  * traversal may report the blob as not found.
  */
-
-export interface BlobScanLimits {
-  readonly deadlineMs: number;
-  readonly maxCandidates: number;
-  readonly maxPages: number;
-  /** Monotonic millisecond clock; replaceable so tests can advance time without sleeping. */
-  readonly now: () => number;
-}
-
-export const DEFAULT_BLOB_SCAN_LIMITS: BlobScanLimits = {
-  deadlineMs: 5000,
-  maxCandidates: 4096,
-  maxPages: 16,
-  now: () => performance.now(),
-};
 
 export interface BlobScanCursor {
   readonly record_key: string;
@@ -44,11 +31,6 @@ export class BlobScanClosedError extends Error {
 
 function scanIncomplete(): Error & { code: string } {
   return Object.assign(new Error("Blob validation did not finish"), { code: "blob_validation_unavailable" });
-}
-
-export function blobScanLimitsFrom(opts: Readonly<Record<string, unknown>>): BlobScanLimits {
-  const override = opts.blobReadBudget as Partial<BlobScanLimits> | undefined;
-  return { ...DEFAULT_BLOB_SCAN_LIMITS, ...override };
 }
 
 export function createBlobScanBudget(limits: BlobScanLimits, signal: AbortSignal) {

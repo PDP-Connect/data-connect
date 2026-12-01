@@ -93,7 +93,8 @@ import {
   withPublicBlobFetchUrls,
   type PairwiseReadMap,
 } from "../pairwise-rs-identity.ts";
-import { BlobScanClosedError, blobScanLimitsFrom, createBlobScanBudget } from "../blob-scan-budget.ts";
+import { BlobScanClosedError, createBlobScanBudget } from "../blob-scan-budget.ts";
+import { blobScanLimitsFrom } from "../blob-scan-limits.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {

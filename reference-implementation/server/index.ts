@@ -614,7 +614,7 @@ import {
   createPostgresAcquisitionBatchStore,
   createSqliteAcquisitionBatchStore,
 } from "./stores/acquisition-batch-store.ts";
-import type { BlobScanLimits } from "./blob-scan-budget.ts";
+import type { BlobScanLimits } from "./blob-scan-limits.ts";
 import { createBlobStore } from "./stores/blob-store.ts";
 import {
   type BrowserSurfaceLeaseStore,
