@@ -861,6 +861,7 @@ interface ServerOpts {
   agentDiscoveryOrigin?: string | null;
   connectorInstallService?: ReturnType<typeof createConnectorInstallService>;
   appConfigStore?: ReturnType<typeof createAppConfigStore>;
+  autostartStore?: ReturnType<typeof createAutostartStore>;
   asIssuer?: string | null;
   asPort?: number;
   asPublicUrl?: string | null;
@@ -8248,10 +8249,11 @@ function buildRsApp(opts: ServerOpts = {}) {
   // spawn_autostart_watcher polls and answers. See routes/owner-autostart.ts.
   mountOwnerAutostart(app, {
     handleError,
+    requireAdmin: requireInstallAdmin,
     pdppError,
     requireOwner,
     requireToken,
-    store: createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
+    store: opts.autostartStore ?? createAutostartStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), () =>
       resolveOwnerLive(opts).bump("desktop.autostart")
     ),
   } as unknown as Parameters<typeof mountOwnerAutostart>[1]);
@@ -9279,6 +9281,7 @@ export async function startServer(opts: ServerOpts = {}) {
     recoveryOwnerAuth: recoveryAuthBridge.current,
     connectorInstallService,
     appConfigStore: opts.appConfigStore,
+    autostartStore: opts.autostartStore,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,
     asPort,

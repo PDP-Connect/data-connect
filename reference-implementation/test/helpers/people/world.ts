@@ -544,6 +544,7 @@ async function seedPerson(
 }
 
 export interface PeopleWorldOptions {
+	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
 	readonly credentialCaptureTest?: boolean;
@@ -667,6 +668,7 @@ export async function startPeopleWorld(
 		rsPort: 0,
 		reachability: options.reachability,
 		appConfigStore: options.appConfigStore,
+		autostartStore: options.autostartStore,
 		startClientEventDeliveryWorker: false,
 		...(options.credentialCaptureTest ? {
 			staticSecretCredentialProber: () => Promise.resolve({ ok: true as const, skipped: true as const }),

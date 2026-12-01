@@ -7,9 +7,7 @@
 //   POST /v1/owner/autostart    -> request a change, wait for the desktop
 //                                  app to apply it, return the result
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the same guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`).
+// Reads require an owner bearer; changes require an admin session and CSRF proof.
 //
 // Why this route exists at all: same injection gap as `owner-remote-access.ts`
 // and `owner-app-config.ts` -- Tauri never injects `invoke()` into the
@@ -42,6 +40,7 @@ interface AppLike {
 export interface MountOwnerAutostartContext {
   handleError: (res: unknown, err: unknown) => void
   pdppError: (res: RouteResponse, status: number, code: string, message: string, param?: string | null) => void
+  requireAdmin: MiddlewareHandler
   requireOwner: MiddlewareHandler
   requireToken: MiddlewareHandler
   store: AutostartStore
@@ -70,7 +69,7 @@ export function mountOwnerAutostart(app: AppLike, ctx: MountOwnerAutostartContex
 
   app.post(
     "/v1/owner/autostart",
-    ...guarded,
+    ctx.requireAdmin,
     async (req: RouteRequest, res: RouteResponse) => {
       const body = req.body as Partial<{ enabled: unknown }> | undefined
       if (!body || typeof body.enabled !== "boolean") {

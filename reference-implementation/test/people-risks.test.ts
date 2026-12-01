@@ -26,6 +26,7 @@ import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
+import { createAutostartStore, isCommandFileName } from "../server/autostart-store.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { getGrantPackageAccess, introspect, registerConnector } from "../server/auth.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
@@ -52,6 +53,7 @@ import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorl
 
 let world: PeopleWorld;
 let consoleHarness: ConsoleHarness;
+let autostartDir: string;
 let startMinimized = false;
 const appConfigStore = {
 	loadEnvelope: async () => ({ config: { startMinimized }, revision: "test-1" }),
@@ -72,7 +74,9 @@ const reachabilityService = {
 };
 
 before(async () => {
+	autostartDir = await mkdtemp(join(tmpdir(), "people-autostart-"));
 	world = await startPeopleWorld({
+		autostartStore: createAutostartStore(autostartDir, () => {}, { pollIntervalMs: 10, timeoutMs: 3000 }),
 		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
 		appConfigStore: appConfigStore as never,
 	});
@@ -81,6 +85,7 @@ before(async () => {
 
 after(async () => {
 	await world.close();
+	await rm(autostartDir, { recursive: true, force: true });
 });
 
 const A = () => world.people.A;
@@ -788,7 +793,36 @@ peopleTest("console-app-config-requires-admin", async () => {
 });
 peopleTest("console-autostart-requires-admin", async () => {
 	const client = await import(new URL("autostart-client.ts", consoleLibUrl).href) as { setAutostart: (enabled: boolean) => Promise<unknown> };
-	await assertInstallAdminOnly("/v1/owner/autostart", () => client.setAutostart(true));
+	const commands = join(autostartDir, "autostart-commands");
+	const results = join(autostartDir, "autostart-results");
+	await mkdir(commands, { recursive: true });
+	await mkdir(results, { recursive: true });
+	consoleHarness.ownerToken.clearOwnerToken();
+	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+	try {
+		await assert.rejects(() => consoleHarness.asRequest("B", () => client.setAutostart(true)), (error: unknown) => typeof error === "object" && error !== null && "status" in error && error.status === 403);
+		assert.deepEqual(await readdir(commands), [], "non-admin did not request autostart");
+		const unsigned = await fetch(`${world.rsUrl}/v1/owner/autostart`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
+		assert.ok([401, 403].includes(unsigned.status));
+		assert.deepEqual(await readdir(commands), [], "unsigned caller did not request autostart");
+		let watcher: ReturnType<typeof watch>;
+		let deadline: ReturnType<typeof setTimeout>;
+		const command = new Promise<string>((resolve, reject) => {
+			deadline = setTimeout(() => reject(new Error("autostart command was not published")), 3000);
+			watcher = watch(commands, (_event, name) => {
+				if (name && isCommandFileName(String(name))) { watcher.close(); resolve(String(name)); }
+			});
+			watcher.on("error", reject);
+		});
+		try {
+			const changed = consoleHarness.asRequest("A", () => client.setAutostart(true));
+			const name = await Promise.race([command, changed.then(() => { throw new Error("autostart returned before publishing"); })]);
+			const body = JSON.parse(await readFile(join(commands, name), "utf8")) as { commandId: string; desiredEnabled: boolean };
+			assert.equal(body.desiredEnabled, true);
+			await writeFile(join(results, name), JSON.stringify({ commandId: body.commandId, kind: "set_autostart_enabled", desiredEnabled: true, status: "succeeded", enabled: true, error: null }));
+			assert.deepEqual(await changed, { enabled: true, error: null, pending: false });
+		} finally { clearTimeout(deadline!); watcher!.close(); }
+	} finally { consoleHarness.ownerToken.clearOwnerToken(); }
 });
 
 // P2. Consent resolves the configured install owner, not the person signed in.

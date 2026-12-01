@@ -6,9 +6,7 @@
 //   GET  /v1/owner/app-config    -> current AppConfig plus revision
 //   POST /v1/owner/app-config    -> If-Match field patch, or 409 conflict
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the same guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`, `owner-connector-install.ts`). No new auth scheme.
+// Reads require an owner bearer; changes require an admin session and CSRF proof.
 //
 // Why this route exists at all: Tauri never injects its `invoke()` bridge
 // into the console's `http://127.0.0.1:{port}` window (Tauri Discussion
