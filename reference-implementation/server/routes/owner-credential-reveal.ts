@@ -6,14 +6,8 @@
 //
 //   GET /v1/owner/credential/reveal   -> { data: { password: string } }
 //
-// Auth: owner bearer (`pdpp_token_kind: "owner"`), the SAME guard every other
-// `/v1/owner/*` route uses (`requireToken` + `requireOwner`; see
-// `owner-remote-access.ts`, `owner-recovery-key.ts`). No new auth scheme, and
-// no new secret-exposure surface: a bearer that already passes this guard
-// already has full owner control (every other `/v1/owner/*` mutation), so
-// this route does not let a stolen session do anything it could not already
-// do -- it just answers a question ("what is the owner password") that a
-// stolen session's holder does not need answered.
+// Auth: an active admin acting from their own session, with CSRF proof.
+// The route is available only on a one-person desktop install.
 //
 // Why this route exists at all: the desktop app mints the owner password
 // itself (32 random bytes, `src-tauri/src/owner_credential.rs`) and logs the
@@ -77,8 +71,7 @@ export interface MountOwnerCredentialRevealContext {
    * memory for login comparison.
    */
   readOwnerPassword: () => string | null
-  requireOwner: MiddlewareHandler
-  requireToken: MiddlewareHandler
+  requireAdmin: MiddlewareHandler
 }
 
 const OWNER_AUTH_DISABLED_MESSAGE = "Owner auth is not enabled on this deployment; there is no password to reveal."
@@ -98,7 +91,7 @@ export function hasLocalOwnerCredentialRevealProof(req: RouteRequest, proof: str
 }
 
 export function mountOwnerCredentialReveal(app: AppLike, ctx: MountOwnerCredentialRevealContext): void {
-  const guarded = [ctx.requireToken, ctx.requireOwner] as const
+  const guarded = [ctx.requireAdmin] as const
 
   app.get("/v1/owner/credential/reveal", ...guarded, async (req: RouteRequest, res: RouteResponse) => {
     try {

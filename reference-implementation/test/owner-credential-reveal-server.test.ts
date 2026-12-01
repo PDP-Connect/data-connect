@@ -13,7 +13,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { issueOwnerToken as mintOwnerToken } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { localOwnerCredentialRevealProofHeader } from "../server/routes/owner-credential-reveal.ts";
@@ -155,99 +154,41 @@ async function issueOwnerToken(
   return tok.access_token as string;
 }
 
-test("GET /v1/owner/credential/reveal returns the process's configured owner password to an owner bearer", async () => {
-  await withEnvironment(
-    {
-      PDPP_MANAGED_DESKTOP_HOST: "1",
-      PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: "test-local-proof",
-      PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated",
-    },
-    async () => {
-      await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ asUrl, rsUrl }) => {
-        const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT_ID, TEST_OWNER_PASSWORD);
-        const { body, status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
-          headers: {
-            Authorization: `Bearer ${ownerToken}`,
-            ...localOwnerCredentialRevealProofHeader("test-local-proof"),
-          },
-        });
-        assert.equal(status, 200);
-        assert.deepEqual(body, { data: { password: TEST_OWNER_PASSWORD }, object: "owner_credential_reveal" });
-      });
-    }
-  );
-});
+async function revealHeaders(asUrl: string, session: string): Promise<Record<string, string>> {
+  const page = await fetch(`${asUrl}/owner/login`, { headers: { Cookie: session } });
+  const cookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+  assert.ok(cookie);
+  return { Cookie: `${session}; ${cookie}`, "x-pdpp-csrf": cookie.slice("pdpp_owner_csrf=".length), ...localOwnerCredentialRevealProofHeader("test-local-proof") };
+}
 
-test("GET /v1/owner/credential/reveal rejects a request with no bearer token", async () => {
-  await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ rsUrl }) => {
-    const { status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`);
-    assert.equal(status, 401);
-  });
-});
-
-test("GET /v1/owner/credential/reveal rejects a client-kind bearer (not owner-kind)", async () => {
-  await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ rsUrl }) => {
-    const { status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
-      headers: { Authorization: "Bearer not-a-real-token" },
+test("only the sole owner's session can reveal the desktop credential", async () => {
+  await withEnvironment({ PDPP_MANAGED_DESKTOP_HOST: "1", PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: "test-local-proof", PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated" }, async () => {
+    await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ asUrl, rsUrl }) => {
+      const path = `${rsUrl}/v1/owner/credential/reveal`;
+      const owner = await ownerSessionCookie(asUrl, TEST_OWNER_PASSWORD);
+      const ownerHeaders = await revealHeaders(asUrl, owner);
+      const alone = await fetchJson(path, { headers: ownerHeaders });
+      assert.equal(alone.status, 200);
+      assert.deepEqual(alone.body, { data: { password: TEST_OWNER_PASSWORD }, object: "owner_credential_reveal" });
+      const bearer = await issueOwnerToken(asUrl, OWNER_SUBJECT_ID, TEST_OWNER_PASSWORD);
+      const bearerOnly = await fetchJson(path, { headers: { Authorization: `Bearer ${bearer}`, ...localOwnerCredentialRevealProofHeader("test-local-proof") } });
+      assert.ok([401, 403].includes(bearerOnly.status));
+      assert.ok(!JSON.stringify(bearerOnly.body).includes(TEST_OWNER_PASSWORD));
+      const unsigned = await fetchJson(path);
+      assert.ok([401, 403].includes(unsigned.status));
+      assert.ok(!JSON.stringify(unsigned.body).includes(TEST_OWNER_PASSWORD));
+      const withoutCsrf = await fetchJson(path, { headers: { Cookie: owner, ...localOwnerCredentialRevealProofHeader("test-local-proof") } });
+      assert.equal(withoutCsrf.status, 403);
+      assert.ok(!JSON.stringify(withoutCsrf.body).includes(TEST_OWNER_PASSWORD));
+      await createPeopleStore().createPerson({ isAdmin: false, name: "B", signInName: "bea", subjectId: "owner_b_reveal", verifier: await createOwnerPasswordVerifier("bea has her own password") });
+      const login = await fetch(`${asUrl}/owner/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ signInName: "bea", password: "bea has her own password" }) });
+      const b = login.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_session="))?.split(";")[0];
+      assert.ok(b);
+      for (const headers of [ownerHeaders, await revealHeaders(asUrl, b)]) {
+        const result = await fetchJson(path, { headers });
+        assert.ok([403, 404].includes(result.status));
+        assert.ok(!JSON.stringify(result.body).includes(TEST_OWNER_PASSWORD));
+      }
     });
-    assert.ok(status === 401 || status === 403, `expected 401/403 for an invalid bearer, got ${status}`);
   });
-});
-
-test("GET /v1/owner/credential/reveal returns unavailable on a server deployment without owner auth", async () => {
-  await withServer({ ownerAuthPassword: "" }, async ({ asUrl, rsUrl }) => {
-    const ownerToken = await issueOwnerToken(asUrl);
-    const { body, status } = await fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
-      headers: { Authorization: `Bearer ${ownerToken}` },
-    });
-    assert.equal(status, 404);
-    assert.equal((body as { error: { code: string } }).error.code, "owner_credential_reveal_unavailable");
-  });
-});
-
-test("GET /v1/owner/credential/reveal is refused for everyone once a second person exists", async () => {
-  await withEnvironment(
-    {
-      PDPP_MANAGED_DESKTOP_HOST: "1",
-      PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: "test-local-proof",
-      PDPP_OWNER_PASSWORD_SOURCE: "desktop_generated",
-    },
-    async () => {
-      await withServer({ ownerAuthPassword: TEST_OWNER_PASSWORD }, async ({ asUrl, rsUrl }) => {
-        const reveal = (token: string) =>
-          fetchJson(`${rsUrl}/v1/owner/credential/reveal`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              ...localOwnerCredentialRevealProofHeader("test-local-proof"),
-            },
-          });
-        const ownerToken = await issueOwnerToken(asUrl, OWNER_SUBJECT_ID, TEST_OWNER_PASSWORD);
-        // One person: unchanged.
-        const alone = await reveal(ownerToken);
-        assert.equal(alone.status, 200);
-        assert.deepEqual(alone.body, { data: { password: TEST_OWNER_PASSWORD }, object: "owner_credential_reveal" });
-
-        // A second person joins (below the product: no invite feature yet).
-        await createPeopleStore().createPerson({
-          isAdmin: false,
-          name: "B",
-          signInName: "bea",
-          subjectId: "owner_b_reveal",
-          verifier: await createOwnerPasswordVerifier("bea has her own password"),
-        });
-        const bToken = await mintOwnerToken("owner_b_reveal", { clientId: OWNER_CLIENT_ID });
-
-        for (const [who, token] of [
-          ["the owner", ownerToken],
-          ["B", bToken],
-        ] as const) {
-          const refused = await reveal(token);
-          assert.equal(refused.status, 404, `${who} is refused`);
-          assert.equal((refused.body as { error: { code: string } }).error.code, "owner_credential_reveal_unavailable");
-          const text = JSON.stringify(refused.body);
-          assert.ok(!text.includes(TEST_OWNER_PASSWORD), `${who} learns no password from the refusal`);
-        }
-      });
-    }
-  );
 });

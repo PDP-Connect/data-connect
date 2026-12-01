@@ -188,11 +188,10 @@
 			"status": "known_red"
 		},
 		"console-credential-reveal-requires-admin": {
-			"failsWith": "non-admin reached the install-wide operation",
 			"file": "people-risks.test.ts",
-			"reason": "The cached admin bearer lets a non-admin reveal the installer credential.",
+			"reason": "The console forwards the caller's session and several-person installs do not reveal the credential.",
 			"slice": "S3",
-			"status": "known_red"
+			"status": "green_guard"
 		},
 		"console-connector-install-requires-admin": {
 			"failsWith": "non-admin reached the install-wide operation",

@@ -681,7 +681,25 @@ async function assertInstallAdminOnly(path: string, invoke: () => Promise<unknow
 
 peopleTest("console-credential-reveal-requires-admin", async () => {
 	const client = await import(new URL("owner-credential-client.ts", consoleLibUrl).href) as { revealOwnerCredential: () => Promise<string> };
-	await assertInstallAdminOnly("/v1/owner/credential/reveal", () => client.revealOwnerCredential());
+	const originalFetch = globalThis.fetch;
+	let forwardedCookie = "";
+	let authorization: string | null = null;
+	globalThis.fetch = async (input, init) => {
+		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+		if (url.origin === world.rsUrl && url.pathname === "/v1/owner/credential/reveal") {
+			const headers = new Headers(init?.headers);
+			forwardedCookie = headers.get("cookie") ?? "";
+			authorization = headers.get("authorization");
+		}
+		return originalFetch(input, init);
+	};
+	try {
+		for (const person of ["A", "B"] as const) {
+			await assert.rejects(() => consoleHarness.asRequest(person, () => client.revealOwnerCredential()));
+			assert.ok(forwardedCookie.includes(world.people[person].sessionCookie), `${person}'s session is forwarded`);
+			assert.equal(authorization, null, "no shared bearer is forwarded");
+		}
+	} finally { globalThis.fetch = originalFetch; }
 });
 peopleTest("console-connector-install-requires-admin", async () => {
 	const client = await import(new URL("connector-install-client.ts", consoleLibUrl).href) as { uninstallConnector: (key: string) => Promise<void> };

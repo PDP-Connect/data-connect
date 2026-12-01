@@ -8290,6 +8290,21 @@ function buildRsApp(opts: ServerOpts = {}) {
   // Owner-authenticated HTTP route for revealing the owner's own login
   // password, so it can be typed into a second device's login page. See
   // routes/owner-credential-reveal.ts for the full rationale.
+  const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
+    const auth = opts.recoveryOwnerAuth;
+    if (!auth) return pdppError(res, 401, "no_credential", "Sign in as an admin.");
+    const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
+      { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
+      { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+    );
+    // GET has no request body; the console forwards its CSRF token in a header.
+    if (req.method === "GET") req.body = { _csrf: req.headers?.["x-pdpp-csrf"] };
+    auth.requireCookieMutationCsrf(
+      req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+      res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+      () => { void Promise.resolve(check(req as ReadAuthorityRequest, res, next)).catch((err) => handleError(res, err as ApiError)); },
+    );
+  };
   mountOwnerCredentialReveal(app, {
     handleError,
     // Offered only on a one-person install: with several people there is no
@@ -8299,8 +8314,7 @@ function buildRsApp(opts: ServerOpts = {}) {
       hasLocalOwnerCredentialRevealProof(req, ownerCredentialRevealProof) &&
       (await createPeopleStore().count()) <= 1,
     readOwnerPassword,
-    requireOwner,
-    requireToken,
+    requireAdmin: requireInstallAdmin,
   } as unknown as Parameters<typeof mountOwnerCredentialReveal>[1]);
 
   // GET /v1/owner/control is the bearer-authed owner-agent control entrypoint:
