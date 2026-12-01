@@ -27,6 +27,7 @@ import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type StartedServer = Awaited<ReturnType<typeof startServer>>;
 type StoppableServer = StartedServer["asServer"] | StartedServer["rsServer"];
@@ -35,7 +36,7 @@ interface ErrorEnvelope {
   error: { code: string; type: string; message: string };
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // The server's advertised current protocol version. Kept in lockstep with the
 // `CURRENT_VERSION` constant in the RS version-negotiation middleware.

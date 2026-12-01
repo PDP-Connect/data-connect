@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { navTrail } from "../../components/navigation-trail.ts";
-import { buttonClass } from "../../components/button.tsx";
 import { connectErrorWords } from "../../lib/connect-error-words.ts";
 import { IcInput, type ConnectorIconLike } from "@pdpp/brand-react";
 import { TaskPage } from "../../components/page-kinds.tsx";
 import Link from "next/link";
 import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
+import { SourceSetupLink } from "./source-setup-link.tsx";
+import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { accountCopy, cannotAddCopy, cannotAddWhy, connectHeading, sentenceName, gettingReadyCopy, isNewService, newServiceNote } from "./connect-copy.ts";
+import { accountCopy, addSourceBlockCopy, type AddSourceBlock, connectHeading, sentenceName, gettingReadyCopy, keyStorageSettings, isNewService, newServiceNote } from "./connect-copy.ts";
 
 export interface ExistingAccount {
   readonly connectionId: string;
@@ -132,38 +133,27 @@ export function AccountNameField({
   );
 }
 
-/** "<Name> can't be added here yet." with a title, the reason in plain words, and what to do instead. */
+/** Keep the service heading and put its next step beside the reason. */
 export function CannotBeAddedHere({
+  block,
   connectorKey,
   icon,
-  instead,
   name,
-  reason,
 }: {
+  block?: AddSourceBlock;
   connectorKey?: string;
   icon?: ConnectorIconLike | null | undefined;
-  instead?: string | null;
   name: string;
-  reason?: string | null;
 }) {
-  const why = reason ? { instead: instead ?? cannotAddWhy(name, null).instead, reason } : cannotAddWhy(name, null);
-  // "Could not tell" is its own verdict: it does not also say "can't be added", and it offers a retry.
-  const undecided = reason ? reason === cannotAddWhy(name, "inspection_unavailable").reason : cannotAddWhy(name, null).undecided;
+  const why = block ?? addSourceBlockCopy(name, "unchecked");
   return (
     <ConnectTask connectorKey={connectorKey ?? name} icon={icon} name={sentenceName(name)} title={sentenceName(name)}>
       <div className="rr-g-stack" data-testid="cannot-be-added-here">
-        {undecided ? null : <p className="text-foreground">{cannotAddCopy.heading(sentenceName(name))}</p>}
-        {why.reason ? <p className={undecided ? "text-foreground" : "pdpp-caption text-muted-foreground"}>{why.reason}</p> : null}
-        <p className="pdpp-caption text-muted-foreground">{why.instead}</p>
+        <p className="text-foreground">{why.message}</p>
+        {why.settings?.length ? <p className="rr-g-second break-words">{keyStorageSettings(why.settings)}</p> : null}
         <div className="rr-g-buttons">
-          {undecided && connectorKey ? (
-            <Link className={buttonClass({ tone: "filled" })} href={`/sources/add/${encodeURIComponent(connectorKey)}`}>
-              {gettingReadyCopy.retry}
-            </Link>
-          ) : null}
-          <Link className={buttonClass({ tone: undecided && connectorKey ? "outlined" : "filled" })} href="/sources/add">
-            {cannotAddCopy.back}
-          </Link>
+          {why.links.map((link, index) => <SourceSetupLink key={link.href} link={link} tone={index === 0 ? "filled" : "outlined"} />)}
+          {why.checkAgain ? <RetrySourceSetup /> : null}
         </div>
       </div>
     </ConnectTask>

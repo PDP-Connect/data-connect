@@ -61,6 +61,7 @@ import {
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
+  classifyGrantDeadline,
   derivePackageLifecycle,
   hasLivePackageMember,
   deriveGrantLifecycle,
@@ -11202,6 +11203,14 @@ function hasRefreshAuthorizationBinding(row: RefreshTokenRow): boolean {
   return isNonEmptyString(row.package_id) !== isNonEmptyString(row.grant_id);
 }
 
+class RefreshGrantExpiredError extends Error {
+  readonly code = "invalid_grant";
+
+  constructor() {
+    super("Refresh token grant has expired");
+  }
+}
+
 function refreshGrantUnavailable(message: string): AuthError {
   return buildOAuthRefreshTokenError("invalid_grant", message);
 }
@@ -11269,10 +11278,14 @@ function requireRefreshGrantRow(
   candidate: GrantIssuanceRow | null | undefined,
   refreshRow: RefreshTokenRow
 ): GrantIssuanceRow {
-  if (
-    !refreshAuthorizationRowMatches(candidate, refreshRow) ||
-    !isGrantLive(candidate.status, candidate.grant_expires_at, Date.now())
-  ) {
+  if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
+    throw refreshGrantUnavailable("Refresh token grant is no longer active");
+  }
+  const lifecycle = deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now());
+  if (lifecycle === "expired") {
+    throw new RefreshGrantExpiredError();
+  }
+  if (lifecycle !== "active") {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
   return candidate;
@@ -11604,7 +11617,7 @@ async function rotatePostgresOAuthRefreshToken({
     try {
       accessToken = await issuePostgresOAuthRefreshAccessToken(client, row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       await client.query(
@@ -11688,7 +11701,7 @@ function rotateSqliteOAuthRefreshToken({
     try {
       accessToken = issueSqliteOAuthRefreshAccessToken(row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       exec(referenceQueries.authOauthRefreshTokensRevokeFamily, [rotatedAt, row.family_id]);
@@ -11822,11 +11835,12 @@ interface BoundConsentExchangeRow extends ConsentExchangeRow {
 // A persisted token expiry is TEXT on both backends. Anything that is not a
 // parseable timestamp, including "", fails closed instead of comparing as NaN.
 function tokenExpiryIsActive(expiresAt: string | null): boolean {
+  // One end-time rule for grants and tokens: valid strictly before expires_at.
+  // An unreadable or empty value is not active.
   if (expiresAt === null) {
     return true;
   }
-  const expiresAtMs = Date.parse(expiresAt);
-  return Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+  return expiresAt !== "" && classifyGrantDeadline(expiresAt, Date.now()) === "active";
 }
 
 function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: DbRow): DbRow | null {
@@ -11850,12 +11864,19 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   }
 }
 
-function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+/**
+ * `grants.expires_at` is TEXT on both backends, so the pg codec and SQLite both
+ * hand back a string (or null). Any other type is a schema drift: refuse to
+ * guess. Reading it as "" would mean "no end date" and keep the grant live.
+ */
+export function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
   const status = typeof grantRow.status === "string" ? grantRow.status : "";
-  const expiresAt =
-    typeof grantRow.grant_expires_at === "string" || grantRow.grant_expires_at === null
-      ? grantRow.grant_expires_at
-      : "";
+  const expiresAt = grantRow.grant_expires_at;
+  if (typeof expiresAt !== "string" && expiresAt !== null && expiresAt !== undefined) {
+    throw new TypeError(
+      `grants.expires_at must be text or null, got ${expiresAt instanceof Date ? "Date" : typeof expiresAt}`
+    );
+  }
   return isGrantLive(status, expiresAt, Date.now());
 }
 

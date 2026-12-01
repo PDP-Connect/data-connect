@@ -196,7 +196,7 @@ export function createWorldRegistry(worldDir: string, codeRoot: string, program:
         const failure = catalogFailure(dial)
         if (failure) throw failure
         const registry = readRegistry(worldDir)
-        return { entries: catalogEntries(registry, manifests), generatedAt: registry.generatedAt }
+        return { entries: dial === "empty" ? [] : catalogEntries(registry, manifests), generatedAt: registry.generatedAt }
       }),
     fetchCatalogManifest: (entry: { connector_key: string; digest: string; version?: string }) =>
       answer("latest-manifest", { connector: entry.connector_key, version: entry.version }, dial => {

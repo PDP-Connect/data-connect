@@ -39,6 +39,16 @@ import {
 } from "./owner-token.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
 
+export class ConnectorDownloadError extends ResourceServerHttpError {}
+
+function isRegistryUnavailable(body: string): boolean {
+  try {
+    return (JSON.parse(body) as { error?: { code?: string } } | null)?.error?.code === "registry_unreachable";
+  } catch {
+    return false;
+  }
+}
+
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
   const token = await getOwnerToken();
@@ -61,11 +71,11 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
   }
   if (!response.ok) {
     const body = await response.text();
-    throw new ResourceServerHttpError(
-      path,
-      response.status,
-      describeErrorText(body, `connector install request failed (${response.status})`)
-    );
+    const message = describeErrorText(body, `connector install request failed (${response.status})`);
+    if (path === "/v1/owner/connector-install/install" && response.status === 503 && isRegistryUnavailable(body)) {
+      throw new ConnectorDownloadError(path, response.status, message);
+    }
+    throw new ResourceServerHttpError(path, response.status, message);
   }
   return response.json();
 }

@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
+import { deriveDedicatedPostgresDbNameForFile } from "../../scripts/dedicated-postgres-db-name.ts";
 import { currentTestFileIsPostgresTemplateEligible } from "../../scripts/postgres-template-eligibility.ts";
 import { assertPostgresTestTemplateUsable } from "../../scripts/postgres-test-template.ts";
-import { provisionTestDatabase } from "../../server/postgres-test-database-guard.ts";
+import { assertTestDatabaseMarker, isDedicatedPostgresTestDatabaseName, provisionTestDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -54,7 +56,7 @@ async function waitForDatabaseConnectionsToClose(
 export async function withTemporaryPostgresDatabase(
   {
     connectionString,
-    databaseName,
+    databaseName: requestedName,
     closeConnections,
     templateName = currentTestFileIsPostgresTemplateEligible() ? process.env.PDPP_TEST_POSTGRES_TEMPLATE : null,
     templateIdentity = templateName && templateName === process.env.PDPP_TEST_POSTGRES_TEMPLATE
@@ -62,6 +64,7 @@ export async function withTemporaryPostgresDatabase(
       : undefined,
   }: {
     connectionString: string;
+    /** An exact dedicated name or a fixture label mapped to one. */
     databaseName: string;
     closeConnections?: () => Promise<void>;
     /**
@@ -97,6 +100,14 @@ export async function withTemporaryPostgresDatabase(
   },
   callback: (databaseUrl: string) => Promise<unknown>
 ): Promise<unknown> {
+  await assertTestDatabaseMarker(connectionString);
+  // Older callers pass fixture labels. Keep their collision behavior while using
+  // a bounded scratch name for labels outside the dedicated database grammar.
+  let databaseName = requestedName;
+  if (!isDedicatedPostgresTestDatabaseName(databaseName)) {
+    const digest = createHash("sha256").update(requestedName).digest("hex");
+    databaseName = deriveDedicatedPostgresDbNameForFile(`temp_${digest.slice(0, 24)}`, digest.slice(24, 32), 0);
+  }
   const admin = new Pool({ connectionString: adminUrl(connectionString) });
   const database = quotedIdentifier(databaseName);
   let created = false;
@@ -114,7 +125,7 @@ export async function withTemporaryPostgresDatabase(
       // would hide a broken template behind a normal-looking (slow) pass.
       await assertPostgresTestTemplateUsable(connectionString, templateName, { expectedIdentity: templateIdentity });
     }
-    await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    // A name collision must leave the existing database intact.
     // Identifier is safe: quotedIdentifier() already escaped databaseName;
     // templateName here is always either undefined/null or a value this
     // same process received from run-tests.ts's own runnerId-derived name

@@ -495,6 +495,15 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
+    else if ("enableDeveloperMode" in step) {
+      const page = await context.newPage()
+      try {
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        await page.getByRole("checkbox", { name: /Experimental data sources/ }).check()
+      } finally {
+        await page.close()
+      }
+    }
     else if ("skipSetup" in step) {
       const page = await context.newPage()
       try {
