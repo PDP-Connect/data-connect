@@ -15,6 +15,8 @@ import { RecentReading, recentReadingEmptyLine } from "./recent-reading.tsx";
 import { useAppRemoval } from "./use-app-removal.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
 
+export const LAST_SOURCE_REMOVED = "The data sources this app could read were removed.";
+
 export function AppPage({
   app,
   demo,
@@ -37,7 +39,7 @@ export function AppPage({
         : null,
     demo === "app-remove-failed"
   );
-  const { reading, visibleRows, showRemoveAll, justRemoved } = deriveAppReadingView(app, removal.removed);
+  const { reading, visibleRows, showRemoveAll, justRemoved, lastSourceRemoved } = deriveAppReadingView(app, removal.removed);
   const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
     removal.question === key ? (
       <div aria-label={title} className="rr-g-stack" role="alertdialog">
@@ -94,13 +96,15 @@ export function AppPage({
     );
   return (
     <ThingPage
-      state={<>{state}{app.verified ? null : <StateMark tone="attention">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</StateMark>}</>}
+      state={<>{state}{app.verified ? null : <span className="rr-g-second">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</span>}</>}
       technical={`/grants/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
       title={app.name}
       trail={navTrail("/grants", { label: app.name })}
     >
       {app.state !== "waiting" && !reading ? (
-        <p className="rr-g-second">To let it read again, connect it again from {app.name}.</p>
+        <p className="rr-g-second">
+          {lastSourceRemoved ? `${LAST_SOURCE_REMOVED} ` : ""}To let it read again, connect it again from {app.name}.
+        </p>
       ) : null}
       {app.state === "waiting" ? null : (
         <RowGroup label={reading ? "What it can read" : "What it could read"}>
@@ -146,7 +150,7 @@ export function AppPage({
       {recent && hasRecentReading ? <RecentReading {...recent} app={app} demo={demo} /> : null}
       {showRemoveAll ? (
         <RowGroup label="Remove">
-          <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} second={removal.question === "all" ? undefined : `${app.name} will no longer be able to read your data. It keeps anything it already read.`} tone="danger">
+          <Row expanded={removal.question === "all"} label="action" name="Remove access" onClick={() => removal.setQuestion("all")} tone="danger">
             {question(
               "all",
               `Remove ${app.name}'s access?`,

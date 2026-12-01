@@ -41,30 +41,9 @@
   min-width: 0;
 }
 
-.rr-s-filter {
-  display: grid;
-  gap: 6px;
-}
-
-.rr-s-filter__input {
-  width: 100%;
-  max-width: 420px;
-  padding: 6px 10px;
-  color: var(--foreground);
-  background: var(--background);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-control);
-}
-
-.rr-s-filter__input:focus-visible,
 .rr-s-menu-trigger:focus-visible,
 .rr-s-menu__item:focus-visible,
 .rr-s-row__link:focus-visible {
-}
-
-.rr-s-filter__note {
-  margin: 0;
-  font-size: 13px;
 }
 
 .rr-s-columns,

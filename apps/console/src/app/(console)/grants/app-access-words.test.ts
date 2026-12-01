@@ -20,8 +20,8 @@ test("the place line carries the not-verified mark the same way on the list and 
 });
 
 test("the list says what the app's page says, not 'all your data sources'", async () => {
-  const list = await readFile(new URL("./app-access-list.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(list, /all your data sources/);
+  const list = await readFile(new URL("./app-rows.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(list, /all your data sources/i);
   // round-5.md: the list carries sources only; kinds belong on the app page.
   assert.match(list, /app.sources/);
   assert.match(list, /Not verified/);
