@@ -822,3 +822,50 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
     }
   }
 });
+
+
+test("the staged batch summary updates mixed durations and retention after excluding a source", async () => {
+  const { createRequire } = await import("node:module");
+  interface ElementLike {
+    checked: boolean;
+    hidden: boolean;
+    textContent: string;
+    dispatchEvent(event: unknown): void;
+  }
+  type TestWindow = {
+    document: { querySelector(selector: string): ElementLike | null; querySelectorAll(selector: string): ElementLike[] };
+    Event: new (type: string, options: { bubbles: boolean }) => unknown;
+    close(): void;
+  };
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+    JSDOM: new (html: string, options: { runScripts: string }) => { window: TestWindow };
+  };
+  const pending: PendingGrant = {
+    batch: true,
+    cards: [
+      { index: 0, access_mode: "single_use", resolvedStreams: [{ name: "saved_tracks" }], source: REVIEW.source },
+      { index: 1, access_mode: "continuous", resolvedStreams: [{ name: "playlists" }], source: REVIEW.source, retention: { max_duration: "P30D", on_expiry: "delete" } },
+    ],
+    request: { client: { client_display: { name: "Listening Tools" } } },
+  };
+  const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
+  const { window } = new JSDOM(renderPendingGrantConsentHtml(pending, "request-uri", null, "csrf", "DataConnect", consentUi, ["Personal", "Work"]), { runScripts: "dangerously" });
+  try {
+    const kept = Array.from(window.document.querySelectorAll('[data-approval-source-fact="0"]'));
+    const removed = Array.from(window.document.querySelectorAll('[data-approval-source-fact="1"]'));
+    assert.ok(kept.some(fact => fact.textContent.includes("Once.")));
+    assert.ok(removed.some(fact => fact.textContent.includes("Until you remove it.")));
+    assert.ok(removed.some(fact => fact.textContent.includes("promises to delete")));
+    assert.ok(removed.every(fact => !fact.hidden));
+
+    const control = window.document.querySelector('[name="approved_source_indexes"][value="1"]');
+    assert.ok(control);
+    control.checked = false;
+    control.dispatchEvent(new window.Event("change", { bubbles: true }));
+    assert.ok(kept.every(fact => !fact.hidden));
+    assert.ok(removed.every(fact => fact.hidden));
+    assert.equal(window.document.querySelector('[data-approval-source="1"]')?.hidden, true);
+  } finally {
+    window.close();
+  }
+});

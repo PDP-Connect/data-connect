@@ -2454,6 +2454,9 @@ function buildBatchConsentSummaryScript(): string {
         }
       }
       group.hidden = !included || sourceCount === 0;
+      for (const fact of document.querySelectorAll("[data-approval-source-fact]")) {
+        if (fact.dataset.approvalSourceFact === index) fact.hidden = group.hidden;
+      }
       const breadth = group.querySelector("[data-approval-breadth]");
       if (breadth) breadth.hidden = sourceCount !== group.querySelectorAll("[data-approval-type]").length;
       if (!group.hidden) count += sourceCount;
@@ -2479,12 +2482,42 @@ function batchSummarySources(cards: PendingConsentCard[], sourceNames?: ConsentS
   }));
 }
 
-function batchDuration(cards: PendingConsentCard[], expiresAt: string | null, names: readonly string[]): string {
+function renderBatchDuration(
+  cards: PendingConsentCard[],
+  expiresAt: string | null,
+  sources: ConsentSummarySource[],
+  ui: ConsentUiRenderer,
+  live = false,
+): string {
   const durations = cards.map(card => approvalDuration(card.access_mode, expiresAt));
-  const unique = [...new Set(durations)];
-  return unique.length === 1
-    ? unique[0] ?? ""
-    : durations.map((duration, index) => `${names[index]}: ${duration}`).join(" ");
+  if (new Set(durations).size <= 1) {
+    return renderApprovalDuration(durations[0] ?? approvalDurationWords.unknown, ui);
+  }
+  const facts = durations.map((duration, index) => {
+    const card = cards[index];
+    const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
+    return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml(duration)}</p>`;
+  }).join("");
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2>${facts}</section>`;
+}
+
+function renderBatchCopies(
+  app: string,
+  cards: PendingConsentCard[],
+  sources: ConsentSummarySource[],
+  ui: ConsentUiRenderer,
+  live = false,
+): string {
+  const statements = cards.map(card => approvalRetention(app, card.retention));
+  if (new Set(statements).size <= 1) {
+    return renderApprovalCopies(app, ui, statements);
+  }
+  return renderApprovalCopies(app, ui) + statements.map((statement, index) => {
+    if (!statement) return "";
+    const card = cards[index];
+    const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
+    return `<p class="pdpp-body"${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · <bdi>${ui.escapeHtml(statement)}</bdi></p>`;
+  }).join("");
 }
 
 function buildFinalBatchReviewForm(
@@ -2576,9 +2609,9 @@ function renderReviewedBatchConsentHtml(
     renderSingleConsentIdentity(clientDisplay, ui, [...new Set(cards.map(card => card.purpose_description).filter(Boolean))].map(purpose => `<p>It says it will: <bdi>${ui.escapeHtml(purpose)}</bdi></p>`).join(""), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
     renderConsentCode(pending, clientDisplay.displayName, ui),
     renderConsentKinds(sources, ui),
-    renderApprovalDuration(batchDuration(cards, review.expires_at, sources.map(source => source.name)), ui),
+    renderBatchDuration(cards, review.expires_at, sources, ui),
     renderFinalHeldDataDisclosure(clientDisplay.displayName, ui),
-    renderConsentActionPair(actions, renderReviewedConfirmation(), renderApprovalCopies(clientDisplay.displayName, ui, cards.map(card => approvalRetention(clientDisplay.displayName, card.retention)))),
+    renderConsentActionPair(actions, renderReviewedConfirmation(), renderBatchCopies(clientDisplay.displayName, cards, sources, ui)),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
       children: ui.renderKeyValueList([
@@ -2684,8 +2717,8 @@ function renderBatchConsentHtml(
 
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
-  const duration = renderApprovalDuration(batchDuration(cards, null, sources.map(source => source.name)), ui);
-  const copies = renderApprovalCopies(clientDisplay.displayName, ui, cards.map(card => approvalRetention(clientDisplay.displayName, card.retention)));
+  const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
+  const copies = renderBatchCopies(clientDisplay.displayName, cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
@@ -2732,7 +2765,7 @@ function renderBatchConsentHtml(
     copies,
     actions,
     sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${duration}${copies}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
+      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
       : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
