@@ -15,7 +15,7 @@ const ok = steam("a", steamRun(2))
 export const sourceRowScenes = [
   sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
   sourceRow("row-4-not-installed", "Steam: its program is not installed any more", [ok, { uninstall: "a" }], "Reinstall"),
-  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "is connected, but nothing came back", "Steam"),
+  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "No records found in Steam", "Steam"),
   sourceRow(
     "row-8-waiting-for-code",
     "Venmo: first sync waits for a security code",
@@ -24,7 +24,7 @@ export const sourceRowScenes = [
     "Venmo",
     [{ expect: "Venmo", name: "sync", path: "/syncs/{run:a}" }]
   ),
-  sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup in progress", "Venmo"),
+  sourceRow("row-9-setup-in-progress", "Venmo: setup started, sign-in not saved", [{ as: "a", draft: "venmo" }], "Setup unfinished", "Venmo"),
   sourceRow("row-10-paused", "Steam: paused", [ok, { on: "a", owner: "pause" }], "Paused"),
   sourceRow("row-11-syncing", "Steam: a sync is running now", [ok, { run: "a", script: { messages: [steamProfile, hold] }, via: "owner" }], "Syncing now", "Steam"),
   sourceRow(

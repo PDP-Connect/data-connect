@@ -87,7 +87,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L12 sync/reprocess", /runConnectorNowAction[\s\S]*Reprocess all exports/],
     ["L13 add export", /Add another export/],
     ["L14 details", /Open this data source/],
-    ["L15 revoke", /Confirm revoke/],
+    ["L15 revoke", /Remove the connection only/],
     ["L16 reactivate", /Reactivate resumes collection/],
     ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
@@ -109,7 +109,7 @@ test("status actions use their existing handlers and the remaining actions use a
   const [view, page, model] = await Promise.all([sourceFile("sources-view.tsx"), sourceFile("page.tsx"), sourceFile("sources-view-model.ts")]);
   assert.match(view, /const action = instance\.statusWords\.action/);
   // round-4.md: the first needed action is filled; the rest stay outlined.
-  assert.match(view, /const variant = primary \? "default" : "ghost";/);
+  assert.match(view, /const tone = primary \? "filled" : "outlined";/);
   assert.match(view, /action\.kind === "resume" && instance\.connectionId[\s\S]*action=\{resumeAction\}/);
   assert.match(view, /primaryVerdictAction\?\.kind === "reattach_schedule"[\s\S]*action=\{resumeScheduleAction\}/);
   assert.match(page, /resumeAction=\{resumeConnectionAction\}/);
@@ -257,7 +257,7 @@ test("Connect apps stays a read-access page that points setup to Sources", async
 });
 
 
-test("setup group shows evidenced attempts once per source and hides retired-looking attempts", () => {
+test("every unfinished setup shows as a row with Continue", () => {
   const sample = (["mixed", "healthy", "attention"] as const).flatMap(buildSourcesDemoSummaries).find((source) => source.connection_id === statusSampleConnectionId(9));
   assert.ok(sample);
   const empty = { ...sample, connection_id: "retired-attempt", total_records: 0, total_records_state: "known_zero" as const, stream_records: [], connection_health: { ...sample.connection_health, conditions: [] } };
@@ -267,16 +267,13 @@ test("setup group shows evidenced attempts once per source and hides retired-loo
   const action = async () => {};
   const run = async () => ({ ok: true as const, run_id: "run", trace_id: "trace" });
   const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, revokeAction: action, runNowAction: run })));
+  // An unfinished setup always shows as a row under "Setup unfinished" with "Continue", with or without evidence of sign-in or records.
   const retired = render([empty]);
-  assert.doesNotMatch(retired, /Setup unfinished|retired-attempt/);
+  assert.match(retired, /Setup unfinished/);
+  assert.match(retired, /data-source-row="retired-attempt"/);
+  assert.match(retired, />Continue</);
+  assert.doesNotMatch(retired, /No data sources yet/);
   const mixed = render([empty, withRecords, another]);
-  assert.match(mixed, /Setup unfinished/);
-  assert.doesNotMatch(mixed, /retired-attempt/);
-  assert.match(mixed, /data-source-row="same-kind"/);
-  assert.doesNotMatch(mixed, /data-source-row="with-records"/);
-  const condition = { type: "CredentialsValid", status: "true", current: true, expires_at: null, id: "sign-in", message: "", observed_at: null, origin: "test", reason: "", remediation: null, sensitivity: "owner", severity: "info" } as const;
-  const signedIn = { ...empty, connection_id: "signed-in", connection_health: { ...empty.connection_health, conditions: [condition] } };
-  assert.match(render([signedIn]), /Setup unfinished/);
-  const expired = { ...signedIn, connection_health: { ...signedIn.connection_health, conditions: [{ ...condition, expires_at: "2000-01-01T00:00:00Z" }] } };
-  assert.doesNotMatch(render([expired]), /Setup unfinished|signed-in/);
+  assert.match(mixed, /Setup unfinished · 3/);
+  for (const id of ["retired-attempt", "with-records", "same-kind"]) assert.match(mixed, new RegExp(`data-source-row="${id}"`));
 });

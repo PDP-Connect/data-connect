@@ -1,4 +1,5 @@
-import { setupAttemptVisibility } from "../lib/setup-attempt-visibility.ts";
+import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import type { NeedKind } from "../lib/need-groups.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -34,6 +35,7 @@ import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
 import {
   deriveSourceDisplayNameFallback,
   formatConnectorNameForDisplay,
+  isSetupInProgressSource,
   isFallbackConnectionLabel,
   streamDisplayLabel,
 } from "@pdpp/display";
@@ -205,7 +207,16 @@ export interface SourceInstanceView {
   revoked: boolean;
   /** The server classified this connection as a retired setup attempt. */
   setupFailed: boolean;
-  setupAttemptVisibility: "ordinary" | "hide" | "show";
+  /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
+  setupUnfinished: boolean;
+  /** What the person must do, for grouping the "Needs you" lines the way Home does. */
+  needKind: NeedKind;
+  /** The last run ended in failure, so "stopped" is known and not guessed. */
+  lastRunFailed: boolean;
+  /** The service name, the row title. */
+  rowTitle: string;
+  /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
+  rowLabel: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -354,7 +365,7 @@ export type SourceRowMenuItem =
   | { kind: "sync"; label: "Sync now" }
   | { kind: "add_export"; href: string; label: "Add another export" }
   | { kind: "reprocess"; label: "Reprocess all exports" }
-  | { kind: "revoke"; label: "Revoke" }
+  | { kind: "revoke"; label: "Remove the connection only" }
   | { kind: "reactivate"; label: "Reactivate" }
   | { kind: "open"; href: string; label: "Open this data source" };
 
@@ -378,7 +389,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     items.push({ kind: "reprocess", label: "Reprocess all exports" });
   }
   if (interactive && instance.connectionId && !instance.revoked && !instance.setupFailed) {
-    items.push({ kind: "revoke", label: "Revoke" });
+    items.push({ kind: "revoke", label: "Remove the connection only" });
   }
   if (interactive && instance.connectionId && instance.revoked && !instance.setupFailed) {
     items.push({ kind: "reactivate", label: "Reactivate" });
@@ -593,6 +604,25 @@ function normalizeLabelForContainment(value: string): string {
  */
 const GENERIC_KIND_WORDS: ReadonlySet<string> = new Set(["app", "cli", "desktop", "inc", "web"]);
 
+/**
+ * The service name is the row title; the person's own label or account follows it quietly.
+ * A leading "Service - " or "Service · " is dropped and inner " - " joins read as " · ", so a
+ * name never carries two hyphen joins.
+ */
+export function splitRowName(displayName: string, serviceName: string): { rowTitle: string; rowLabel: string | null } {
+  let rest = displayName.trim();
+  const lower = rest.toLocaleLowerCase();
+  const service = serviceName.trim();
+  if (service && lower.startsWith(service.toLocaleLowerCase())) {
+    rest = rest.slice(service.length).replace(/^\s*[-·–—:]\s*/, "");
+  }
+  rest = rest.replace(/\s+[-–—]\s+/g, " · ").trim();
+  if (!rest || rest.toLocaleLowerCase() === service.toLocaleLowerCase()) {
+    return { rowTitle: service || displayName, rowLabel: null };
+  }
+  return { rowTitle: service || displayName, rowLabel: rest };
+}
+
 export function listKindForDisplayName(displayName: string, kind: string): string | null {
   const display = normalizeLabelForContainment(displayName);
   const kindLabel = normalizeLabelForContainment(kind);
@@ -797,7 +827,10 @@ export function toSourceInstanceView(
     revoked,
     fusedStatus,
     setupFailed,
-    setupAttemptVisibility: setupAttemptVisibility(summary),
+    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed,
+    needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
+    lastRunFailed: summary.last_run?.status === "failed",
+    ...splitRowName(displayName, kind),
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
