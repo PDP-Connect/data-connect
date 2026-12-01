@@ -53,7 +53,7 @@
 			"failsWith": "B reused A's cached query embedding",
 			"file": "people-risks.test.ts",
 			"reason": "Semantic query vectors are cached by backend and text without the reader or data owner, so another person reuses the same embedding.",
-			"slice": "S2",
+			"slice": "S2 lane 4",
 			"status": "known_red"
 		},
 		"review-9-unbound-source-webhook-does-not-choose-configured-owner": {
