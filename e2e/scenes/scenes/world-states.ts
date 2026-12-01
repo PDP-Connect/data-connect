@@ -7,10 +7,51 @@
  * invented; each page's `expect` is what the page says today, faults included (FOUND.md).
  */
 
-import { defineScene, done, record } from "../scene-types.ts"
+import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
+const twoUpdates = (ouraVersion: string): SceneStep[] => [
+  { catalog: [
+    { available: "0.1.26", connector: "steam", installed: "0.1.25" },
+    { available: ouraVersion, connector: "oura", installed: "0.1.29" },
+  ] },
+  steam("a", steamRun(2)),
+  steam("b", steamRun(2), undefined, "76561190000000002"),
+  { as: "o", connect: "oura", first: "auto" },
+]
+
 export const worldStateScenes = [
+  defineScene({
+    id: "packages-batch",
+    journey: "data-source-updates",
+    pages: [{ expect: "Update all", name: "packages", path: "/settings/packages" }],
+    steps: twoUpdates("0.1.30"),
+    title: "Two services have updates and one serves two accounts",
+  }),
+  defineScene({
+    id: "packages-batch-partial",
+    journey: "data-source-updates",
+    dials: { catalogue: "one-install-fails" },
+    pages: [{ expect: "Updated Steam.", name: "packages", path: "/settings/packages", press: "Update all" }],
+    steps: twoUpdates("0.1.30-offline"),
+    title: "Steam updated and Oura can retry",
+  }),
+  defineScene({
+    id: "packages-install-verification",
+    journey: "data-source-updates",
+    pages: [{
+      expect: "DataConnect couldn't verify the installed files for Steam.",
+      name: "source",
+      path: "/sources/{conn:a}",
+      press: "Sync now for Steam",
+    }],
+    steps: [
+      { catalog: [{ available: "0.1.25", connector: "steam", installed: "0.1.25" }] },
+      steam("a", steamRun(2)),
+      { damageInstalledFiles: { connector: "steam", version: "0.1.25" } },
+    ],
+    title: "Steam needs reinstalling after its installed file changes",
+  }),
   defineScene({
     id: "packages-mixed",
     journey: "data-source-updates",
@@ -26,7 +67,7 @@ export const worldStateScenes = [
     dials: { catalogue: "down" },
     id: "packages-catalogue-down",
     journey: "data-source-updates",
-    pages: [{ expect: "Update", name: "packages", path: "/settings/packages" }],
+    pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/packages" }],
     steps: [{ catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] }, steam("a", steamRun(2))],
     title: "Data source updates: the registry cannot be reached; the kept list still offers Update",
   }),
