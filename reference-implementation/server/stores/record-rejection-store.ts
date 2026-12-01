@@ -588,6 +588,7 @@ export function insertOrReplaySqliteRecordRejectionInTransaction(
   db: SqliteRecordRejectionTransactionHandle,
   input: InsertOrReplayRecordRejectionInput
 ): RecordRejectionReceipt {
+  assertSqliteConnectionOwnerMayWrite(db, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   assertSqliteWritable(db, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
@@ -659,7 +660,6 @@ export function insertOrReplayHostedSqliteRecordRejection(
   hooks: HostedRecordRejectionCoordinatorHooks = {}
 ): RecordRejectionReceipt {
   const receipt = writeTransaction(() => {
-    assertSqliteConnectionOwnerMayWrite(getDb(), input.connectorInstanceId);
     const inserted = insertOrReplaySqliteRecordRejectionInTransaction(getDb(), input);
     const hookResult = hooks.afterInsertOrReplayBeforeCommit?.(inserted);
     if (hookResult && typeof (hookResult as Promise<void>).then === "function") {
@@ -887,6 +887,7 @@ export async function insertOrReplayPostgresRecordRejectionWithClient(
   client: PoolClient,
   input: InsertOrReplayRecordRejectionInput
 ): Promise<RecordRejectionReceipt> {
+  await assertPostgresConnectionOwnerMayWrite(client, input.connectorInstanceId);
   assertInput(input);
   const prepared = prepareRecordRejectionInsert(input);
   await assertPostgresWritable(client, input.ownerSubjectId, input.connectorInstanceId, input.connectorId, input.runId);
@@ -982,7 +983,6 @@ export function insertOrReplayHostedPostgresRecordRejection(
 ): Promise<RecordRejectionReceipt> {
   return withPostgresTransaction(
     async (client) => {
-      await assertPostgresConnectionOwnerMayWrite(client, input.connectorInstanceId);
       const receipt = await insertOrReplayPostgresRecordRejectionWithClient(client, input);
       await hooks.afterInsertOrReplayBeforeCommit?.(receipt);
       return receipt;
