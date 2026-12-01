@@ -4659,6 +4659,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   function getOwnerSubjectId(req: ReqLike): string {
     const subjectId = (req.ownerSession as { sub?: string } | null | undefined)?.sub || req.tokenInfo?.subject_id;
+    if (!subjectId && !ownerAuth.enabled) {
+      // Owner auth off (local development or an explicit override that
+      // requireOwnerSession already allowed): the install's configured owner acts.
+      return ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+    }
     if (!subjectId) {
       throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
     }

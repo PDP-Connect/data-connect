@@ -12,6 +12,7 @@
 			"fn resolveOwnerManifestFromScope | ownerSubjectId : ( ownerScope . owner_subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID @ namespace = await resolveOwnerConnectorInstanceNamespace ( { allowDefaultAccount :": 1,
 			"fn getVisibleStreamFreshness | ownerSubjectId = ownerSubjectIdForBindings ( tokenInfo )": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
+			"fn buildAsApp > fn getOwnerSubjectId | return ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
 			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , handleError": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
