@@ -4,13 +4,13 @@ This run starts the DataConnect `pdpp-mcp-server` executable with a disposable c
 
 ## Build and run
 
-The results below use the PDPP suite at commit `ae30b27bf2cef2a786b7d02106e4a6fd4dba6232`, which gives each client case an isolated fixture and credential. [PDPP suite revision](https://github.com/PDP-Connect/pdpp/tree/ae30b27bf2cef2a786b7d02106e4a6fd4dba6232/packages/conformance-suite)
+The results below use the PDPP suite at commit `addb37ab1dd8ee3b158140652e5f6ba97437fc3b`, which gives each client case an isolated fixture and credential. [PDPP suite revision](https://github.com/PDP-Connect/pdpp/tree/addb37ab1dd8ee3b158140652e5f6ba97437fc3b/packages/conformance-suite)
 
 From a PDPP checkout, fetch the suite revision and create a separate worktree:
 
 ```sh
 git fetch https://github.com/PDP-Connect/pdpp.git pull/459/head
-git worktree add --detach ../pdpp-client-suite ae30b27bf2cef2a786b7d02106e4a6fd4dba6232
+git worktree add --detach ../pdpp-client-suite addb37ab1dd8ee3b158140652e5f6ba97437fc3b
 cd ../pdpp-client-suite
 pnpm install --frozen-lockfile
 ```
@@ -40,9 +40,9 @@ The suite exits with `1` when a requirement fails and `2` when executable eviden
 
 Use DataConnect commit `59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113`, the target pinned by the PDPP suite's reference deployment. Build the three packages in an isolated checkout of that commit using the same commands above. Set `PDPP_DATACONNECT_CHECKOUT` to its absolute path when running the suite and keep `--target` pointing to this newer checkout's adapter file.
 
-The pinned implementation and the client built at `98d4ffe2dc80a574c15b2b3ad37cc12dfebed39f` each passed 5 cases, failed 2 and skipped 108. The adapter identifies the deployment by hashing the target revision, Node version, dependency lock, package manifests and built JavaScript and JSON for the MCP server, CLI and read-core. A separate digest identifies the adapter and its fixture source. [Historical client results](pdpp-core-evidence/client-59a3fb48.json) · [Current client results](pdpp-core-evidence/client-98d4ffe2.json)
+The pinned implementation and the client built at `ae7496e3274770e8cce33a60b246fabe8c676473` each passed 5 cases, failed 3, skipped 112 and reported one unsupported. The adapter identifies the deployment by hashing the target revision, Node version, dependency lock, package manifests and built JavaScript and JSON for the MCP server, CLI and read-core. A separate digest identifies the adapter and its fixture source. [Historical client results](pdpp-core-evidence/client-59a3fb48.json) · [Current client results](pdpp-core-evidence/client-ae7496e3.json)
 
-The two failures concern version negotiation. The outgoing request omits `PDPP-Version` and `query_records` reports success when the response omits it. To inspect all four version responses through the same executable, including the matching control, use:
+All three failures concern version negotiation. The outgoing request omits `PDPP-Version`. The client delivers records when the response omits confirmation or names a different version identifier. To inspect all four version responses through the same executable, including the matching control, use:
 
 ```sh
 PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch -- node --import tsx \
