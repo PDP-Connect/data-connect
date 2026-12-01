@@ -99,21 +99,42 @@ function isGithubReleaseArtifactUrl(value) {
   }
 }
 
-function releaseResponseHost(url, response) {
-  if (!response.url) return null
-  const requestedHost = new URL(url instanceof Request ? url.url : String(url))
-    .hostname
-  if (requestedHost !== "github.com") return null
-  let responseHost
+const RELEASE_REDIRECT_LIMIT = 5
+const RELEASE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+function assertTrustedReleaseUrl(value) {
+  let url
   try {
-    responseHost = new URL(response.url).hostname
+    url = new URL(value instanceof Request ? value.url : String(value))
   } catch {
-    throw new Error(`Refusing invalid release asset URL "${response.url}"`)
+    throw new Error(`Refusing invalid release asset URL "${value}"`)
   }
-  if (responseHost !== "github.com" && responseHost !== RELEASE_ASSET_HOST) {
-    throw new Error(`Refusing untrusted release asset host "${responseHost}"`)
+  if (url.protocol !== "https:")
+    throw new Error(`Refusing non-HTTPS release asset URL "${url}"`)
+  if (url.hostname !== "github.com" && url.hostname !== RELEASE_ASSET_HOST) {
+    throw new Error(`Refusing untrusted release asset host "${url.hostname}"`)
   }
-  return responseHost
+  return url
+}
+
+async function fetchGithubReleaseArtifact(fetchImpl, url, options) {
+  let current = url instanceof Request ? url.url : String(url)
+  for (let hop = 0; hop <= RELEASE_REDIRECT_LIMIT; hop += 1) {
+    assertTrustedReleaseUrl(current)
+    const request =
+      url instanceof Request && current === url.url ? url : current
+    const response = await fetchImpl(request, { ...options, redirect: "manual" })
+    if (response.url && response.url !== current)
+      assertTrustedReleaseUrl(response.url)
+    if (!RELEASE_REDIRECT_STATUSES.has(response.status)) return response
+    if (hop === RELEASE_REDIRECT_LIMIT) {
+      throw new Error(`Too many redirects for release asset "${url}"`)
+    }
+    const location = response.headers.get("location")
+    if (!location) return response
+    current = new URL(location, current).toString()
+  }
+  throw new Error("Unreachable release redirect state")
 }
 
 export function createRetryingReleaseFetch({
@@ -122,16 +143,17 @@ export function createRetryingReleaseFetch({
     console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
 } = {}) {
   return async (url, options) => {
-    if (!isLegacyReleaseArtifactUrl(url)) {
-      const response = await fetchImpl(url, options)
-      if (isGithubReleaseArtifactUrl(url)) releaseResponseHost(url, response)
-      return response
-    }
+    const fetchRelease = isGithubReleaseArtifactUrl(url)
+      ? () => fetchGithubReleaseArtifact(fetchImpl, url, options)
+      : () => fetchImpl(url, options)
+    if (!isLegacyReleaseArtifactUrl(url)) return fetchRelease()
 
     const requestedUrl = url instanceof Request ? url.url : String(url)
     for (let attempt = 1; attempt <= RELEASE_FETCH_ATTEMPTS; attempt += 1) {
-      const response = await fetchImpl(url, options)
-      const finalHost = releaseResponseHost(url, response)
+      const response = await fetchRelease()
+      const finalHost = response.url
+        ? new URL(response.url).hostname
+        : null
       const redirectedToReleaseAsset = finalHost === RELEASE_ASSET_HOST
       if (
         response.ok ||

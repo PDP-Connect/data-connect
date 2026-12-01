@@ -203,6 +203,40 @@ describe("legacy connector release downloads", () => {
     expect(releases).toBe(1)
   })
 
+  it("refuses an untrusted intermediate redirect before requesting it", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const requests = []
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        requests.push({ url: String(url), redirect: options?.redirect })
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://attacker.invalid/archive" },
+        })
+      },
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(/untrusted release asset host/)
+    expect(requests).toEqual([{ url: releaseUrl, redirect: "manual" }])
+  })
+
+  it("refuses an HTTP redirect before requesting it", async () => {
+    const releaseUrl = legacyArtifacts[0].artifactUrl
+    const requests = []
+    const redirected = createRetryingReleaseFetch({
+      fetchImpl: async (url, options) => {
+        requests.push(String(url))
+        return new Response(null, {
+          status: 302,
+          headers: { location: "http://release-assets.githubusercontent.com/archive" },
+        })
+      },
+    })
+
+    await expect(redirected(releaseUrl)).rejects.toThrow(/HTTPS/)
+    expect(requests).toEqual([releaseUrl])
+  })
+
   it("refuses a release redirect to a host outside GitHub's release asset host", async () => {
     const releaseUrl = legacyArtifacts[0].artifactUrl
     const redirected = createRetryingReleaseFetch({
@@ -461,6 +495,86 @@ describe("signed release archive cache", () => {
       expect(
         readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
       ).toContain("verified")
+    }))
+
+  it("downloads again when only the cached signature file is corrupt", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedBundle = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".sigstore.json")
+      )
+      const cachedBundlePath = join(cacheRoot, cachedBundle)
+      writeFileSync(cachedBundlePath, JSON.stringify({ bundle: "corrupt" }))
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockImplementation(async (bundle, bytes) => {
+        if (bundle.bundle !== "fixture")
+          throw new Error("fixture signature bundle is corrupt")
+        if (!bytes.equals(fixture.artifact))
+          throw new Error("fixture signature mismatch")
+      })
+
+      const restoredRoot = join(root, "restored")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: restoredRoot,
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(fixture.sigstoreVerifier).toHaveBeenCalledTimes(3)
+      const cachedArchive = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".tgz")
+      )
+      expect(existsSync(join(cacheRoot, cachedArchive))).toBe(true)
+      expect(readFileSync(cachedBundlePath, "utf8")).toContain("fixture")
+      expect(
+        readFileSync(join(restoredRoot, "fixture/fixture-tarball.js"), "utf8")
+      ).toContain("verified")
+    }))
+
+  it("does not publish when a fresh pair also fails verification", async () =>
+    temporary(async root => {
+      const fixture = releaseCacheFixture(root)
+      const cacheRoot = join(root, "archive-cache")
+      await installConnectorsAtomically({
+        lock: fixture.lock,
+        installRoot: join(root, "initial"),
+        releaseArchiveCacheRoot: cacheRoot,
+        fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+        sigstoreVerifier: fixture.sigstoreVerifier,
+      })
+      const cachedBundle = readdirSync(cacheRoot, { recursive: true }).find(
+        path => String(path).endsWith(".sigstore.json")
+      )
+      writeFileSync(join(cacheRoot, cachedBundle), "corrupt signature bundle")
+      fixture.fetchImpl.mockClear()
+      fixture.sigstoreVerifier.mockRejectedValue(
+        new Error("fixture signature verification failed")
+      )
+      const restoredRoot = join(root, "restored")
+
+      await expect(
+        installConnectorsAtomically({
+          lock: fixture.lock,
+          installRoot: restoredRoot,
+          releaseArchiveCacheRoot: cacheRoot,
+          fetchImpl: createRetryingReleaseFetch({ fetchImpl: fixture.fetchImpl }),
+          sigstoreVerifier: fixture.sigstoreVerifier,
+        })
+      ).rejects.toThrow(/fixture signature verification failed/)
+
+      expect(fixture.fetchImpl).toHaveBeenCalledTimes(2)
+      expect(existsSync(restoredRoot)).toBe(false)
     }))
 
   it("downloads again when a cached archive fails signature verification", async () =>
