@@ -8,8 +8,9 @@
  */
 
 import { X } from "lucide-react";
+import type { ReactNode } from "react";
 
-export function ChosenFilter({ count, onClear, words }: { count?: string | null; onClear: () => void; words: string }) {
+export function ChosenFilter({ count, onClear, words }: { count?: ReactNode; onClear: () => void; words: string }) {
   return (
     <div className="rr-g-chosen">
       <span className="rr-g-chip rr-g-chosen__chip">

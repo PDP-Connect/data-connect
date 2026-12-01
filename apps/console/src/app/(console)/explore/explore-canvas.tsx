@@ -70,6 +70,8 @@ import {
   useEffect,
   useMemo,
   useRef,
+  Suspense,
+  use,
   useState,
   useTransition,
 } from "react";
@@ -359,7 +361,8 @@ interface ExploreCanvasProps {
    */
   explorePath: string;
   /** How many records the one chosen kind of the one chosen source holds, when the page could read it. */
-  kindTotal?: number | null;
+  /** The chosen kind's record total, read apart from the feed; it may arrive late or be null. */
+  kindTotal?: Promise<number | null> | null;
   /** Minutes east of UTC: the viewer's day cut, the same value Home reads from the day cookie. */
   dayOffset?: number;
   /** Display sort order (newest|oldest) read from the URL by the page. */
@@ -1071,17 +1074,27 @@ function LoadMoreSkeleton({ label }: { label: string }) {
 
 // What the page is narrowed to, in words, as one chip with the control that undoes it; the exact
 // count sits beside it when one is known. Nothing is drawn (no empty band) when there is neither.
-function ExploreScopeLine({
+/** The kind's record total once it has arrived; nothing while it is on its way or when there is none. */
+function KindTotalCount({ total }: { total: Promise<number | null> }) {
+  const count = use(total);
+  return count === null ? null : <>{`${count.toLocaleString()} ${count === 1 ? "record" : "records"}`}</>;
+}
+
+export function ExploreScopeLine({
   countLine,
+  kindTotal = null,
   onClear,
   scopeWords,
 }: {
   countLine: string | null;
+  /** Shown beside the chosen words when there is no exact count; it never holds the rows back. */
+  kindTotal?: Promise<number | null> | null;
   onClear: () => void;
   scopeWords: string | null;
 }) {
   if (scopeWords) {
-    return <ChosenFilter count={countLine} onClear={onClear} words={scopeWords} />;
+    const count = countLine ?? (kindTotal ? <Suspense fallback={null}><KindTotalCount total={kindTotal} /></Suspense> : null);
+    return <ChosenFilter count={count} onClear={onClear} words={scopeWords} />;
   }
   return countLine ? <p className="rr-g-second">{countLine}</p> : null;
 }
@@ -3298,8 +3311,6 @@ export function ExploreCanvas({
   // backs `exactTotal` (filtered_exact / exact whole-window) is structurally
   // unreachable for the local-slice case.
   const exactCountIsCurrent = exactTotal !== null && !unsupportedFullStreamState;
-  // The chosen kind's own total (read by the page for one kind of one source) names how many there are.
-  const kindTotalLine = kindTotal !== null && data.query.trim() === "" ? `${kindTotal.toLocaleString()} ${kindTotal === 1 ? "record" : "records"}` : null;
   const serverExactFilters = useMemo(
     () => committedParsed.fields.filter((field) => serverFilterableFields.has(field.key.toLowerCase())),
     [committedParsed.fields, serverFilterableFields]
@@ -3478,7 +3489,8 @@ export function ExploreCanvas({
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <ExploreScopeLine
-            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : kindTotalLine}
+            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
+            kindTotal={data.query.trim() === "" ? kindTotal : null}
             onClear={clearScope}
             scopeWords={exploreScopeWords({
               connections: data.connections,

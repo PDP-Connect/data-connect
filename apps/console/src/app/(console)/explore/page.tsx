@@ -36,6 +36,7 @@
  * second surface ever needs them.
  */
 
+import { readKindTotal } from "./explore-kind-total.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { readPersonOffset } from "../history/server-day.ts";
@@ -152,23 +153,22 @@ export default async function RecordsExplorerPage({
     const onlyConnection = data.selectedConnectionIds.length === 1 ? data.connections.find((c) => c.connectionId === data.selectedConnectionIds[0]) : undefined;
     const onlyStream = data.selectedStreams.length === 1 ? data.selectedStreams[0] : undefined;
     const narrowed = Boolean(data.query.trim() || data.since || data.until || data.excludeConnectionIds.length || data.excludeStreams.length);
-    // The same two reads the kind's own page makes: the connection's summary, then the stream's metadata.
-    const kindConnection =
+    // The same two reads the kind's own page makes. They run apart from the feed and are not awaited:
+    // the count may arrive late or not at all, the rows never wait for it.
+    const kindTotal =
       onlyConnection && onlyStream && !narrowed
-        ? await optionalServerData(resolveConnectionForRecordsRoute(onlyConnection.connectionId))
+        ? readKindTotal({
+            metadata: (connection) =>
+              optionalServerData(
+                getStreamMetadata(connection.connector_id, onlyStream, {
+                  connectionId: connection.connection_id,
+                  connectorInstanceId: connectorInstanceIdForConnection(connection),
+                })
+              ),
+            resolve: () => optionalServerData(resolveConnectionForRecordsRoute(onlyConnection.connectionId)),
+            summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
+          })
         : null;
-    const kindMetadata =
-      kindConnection && onlyStream
-        ? await optionalServerData(
-            getStreamMetadata(kindConnection.connector_id, onlyStream, {
-              connectionId: kindConnection.connection_id,
-              connectorInstanceId: connectorInstanceIdForConnection(kindConnection),
-            })
-          )
-        : null;
-    const summaryTotal = kindConnection?.stream_records?.find((row) => row.stream === onlyStream)?.record_count;
-    const kindCount = typeof kindMetadata?.record_count === "number" ? kindMetadata.record_count : summaryTotal;
-    const kindTotal = typeof kindCount === "number" && Number.isFinite(kindCount) ? Math.max(0, Math.floor(kindCount)) : null;
     const dayOffset = await readPersonOffset();
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
