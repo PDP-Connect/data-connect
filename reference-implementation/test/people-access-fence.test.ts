@@ -118,7 +118,7 @@ test("a removal after admission but before dispatch drops the delivery", async (
     get randomJitterFactor() {
       // This getter runs after the tick's check and before processOne's check.
       removed ??= sqlAll("UPDATE people SET removed_at = 1 WHERE subject_id = ? RETURNING subject_id", [B.subject]);
-      return undefined;
+      return () => 1;
     },
     async transport() {
       sent = true;
