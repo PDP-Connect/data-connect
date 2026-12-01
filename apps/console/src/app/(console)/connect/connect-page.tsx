@@ -1,14 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
-import { AppReadRecordRows, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
+import { appAccessLines, waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
 import { approvedFromWait } from "./connect-status.ts";
@@ -59,19 +59,22 @@ export function ConnectView({
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
-  const grantRow = (
-    app: AppAccess,
-    second = [appPlaceLine(app), app.sources.join(", ")].filter(Boolean).join(" · ")
-  ) => (
-    <Row
-      key={app.hrefId}
-      name="What it can read"
-      second={second}
-      href={`/grants/${encodeURIComponent(app.hrefId)}`}
-    />
-  );
-  // Grants are listed under the name they carry, as a label of what they are called, not as proof of who they are.
-  const namedGrants = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const accessRow = (app: AppAccess) => {
+    const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
+    return (
+      <Row
+        key={app.hrefId}
+        name={appAccessLines(app).join(" · ") || "Review access"}
+        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        href={`/grants/${encodeURIComponent(app.hrefId)}`}
+      />
+    );
+  };
+  const namedApps = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
+  const assistantOrigin = assistant.url ? URL.parse(assistant.url)?.origin ?? null : null;
+  // A name or a return address alone does not establish who runs the app.
+  const namedAppsVerified = assistantOrigin !== null && namedApps.every((app) =>
+    app.verified && app.clientIds.length > 0 && app.clientIds.every((id) => URL.parse(id)?.origin === assistantOrigin));
   const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
@@ -94,7 +97,8 @@ export function ConnectView({
     const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
     const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
     const title = `${approvedApp.name} just read your data`;
-    if (!latestRead.records.length) {
+    const recordsFailed = latestRead.recordsFailed || latestReadFailed;
+    if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine} />;
     }
     const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
@@ -105,12 +109,15 @@ export function ConnectView({
         intro={countLine}
         submit={<Link className={primaryActionClass} href="/">Done</Link>}
       >
-        <div>
-          <RowGroup>
-            <AppReadRecordRows records={records} now={latestRead.now} />
-          </RowGroup>
-          {more > 0 ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
-        </div>
+        {records.length ? (
+          <div>
+            <RowGroup>
+              <AppReadRecordRows records={records} now={latestRead.now} />
+            </RowGroup>
+            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+          </div>
+        ) : null}
+        {recordsFailed ? <AppReadRecordsUnavailable /> : null}
         <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
       </TaskPage>
     );
@@ -138,7 +145,14 @@ export function ConnectView({
             const summary = remaining > 0
               ? `${names.join(", ")} and ${remaining} more data sources`
               : names.join(" and ");
-            return grantRow(app, summary);
+            return (
+              <Row
+                key={app.hrefId}
+                name="What it can read"
+                second={summary}
+                href={`/grants/${encodeURIComponent(app.hrefId)}`}
+              />
+            );
           })}
         </RowGroup>
         {pendingRows}
@@ -203,7 +217,11 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
-      {namedGrants.length ? <RowGroup label={`Apps listed as ${assistant.name}`}>{namedGrants.map((app) => grantRow(app))}</RowGroup> : null}
+      {namedApps.length ? (
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+          {namedApps.map(accessRow)}
+        </RowGroup>
+      ) : null}
     </TaskPage>
   );
 }

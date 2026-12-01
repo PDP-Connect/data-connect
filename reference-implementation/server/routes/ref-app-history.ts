@@ -17,13 +17,21 @@ export function mountRefAppHistory(app: HistoryRouteApp, ctx: HistoryRouteContex
   });
   app.get("/_ref/app-history/records", ctx.requireOwnerSession, async (req: HistoryRequest, res: HistoryResponse) => {
     try {
-      const { grant_ids, client_ids } = req.query ?? {};
-      const ids = grant_ids ?? client_ids;
-      if (typeof ids !== "string" || Boolean(grant_ids) === Boolean(client_ids)) {
+      const query = req.query ?? {};
+      const keys = Object.keys(query);
+      const [key] = keys;
+      if (keys.length !== 1 || (key !== "grant_ids" && key !== "client_ids")) {
         throw new HistoryInputError("A grant or app is required");
       }
-      const values = ids.split(",").filter(Boolean);
-      const scope = grant_ids ? { grant_ids: values } : { client_ids: values };
+      const ids = query[key];
+      if (typeof ids !== "string") {
+        throw new HistoryInputError("Expected comma-separated IDs");
+      }
+      const values = ids.split(",");
+      if (values.some(id => !id.trim())) {
+        throw new HistoryInputError("Expected comma-separated IDs");
+      }
+      const scope = key === "grant_ids" ? { grant_ids: values } : { client_ids: values };
       return res.json(await readRecentAppRecords(ctx.ownerSubjectId(req), scope));
     } catch (error) {
       if (error instanceof HistoryInputError) {

@@ -15,10 +15,10 @@ export async function loadRecentReading(app: AppAccess, demo?: string, readingHi
     const rows = history.mode === "days" ? history.data.filter(row=>readingHistory ? app.clientIds.includes(row.client_id) : true).map(row=>({...row,client_id: app.clientIds[0] ?? row.client_id})) : [];
     return { rows: groupAppHistory(rows,[app]).slice(0,5), sources: historyPracticeSources(), offset };
   }
-  const [history, sources, records] = await Promise.all([
+  const [history, sources, resolved] = await Promise.all([
     readingHistory ?? listAppHistory({ ...historyRange(offset), client_ids: app.clientIds }),
     loadHistorySources(),
-    app.state !== "waiting" && app.clientIds.length ? loadRecentAppRecords({ client_ids: app.clientIds }) : [],
+    app.state !== "waiting" && app.clientIds.length ? loadRecentAppRecords({ client_ids: app.clientIds }) : undefined,
   ]);
-  return { rows: history.mode === "days" ? groupAppHistory(history.data,[app]).filter(row=>row.reads > 0).slice(0,5) : [], sources, offset, records, now: Date.now() };
+  return { rows: history.mode === "days" ? groupAppHistory(history.data,[app]).filter(row=>row.reads > 0).slice(0,5) : [], sources, offset, ...resolved, now: Date.now() };
 }

@@ -38,13 +38,14 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const TARGET_CONNECTOR_A = "identity-set-explain-target-a";
 const TARGET_CONNECTOR_B = "identity-set-explain-target-b";
 const OTHER_CONNECTOR_ID = "identity-set-explain-other";
 const OWNER_FLEET_COUNT = 1000;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const SQLITE_IDENTITY_PAGE_INDEX = /USING INDEX idx_connector_instances_owner_identity_page/;
 // `SCAN json_each VIRTUAL TABLE` is expected and harmless: SQLite always
 // materializes the small in-memory JSON array itself as a virtual-table scan

@@ -4,10 +4,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { buildAsApp } from "../server/index.ts";
+import { createOwnerSessionController } from "../server/owner-session.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { mountRefAppHistory } from "../server/routes/ref-app-history.ts";
 import type { HistoryHandler } from "../server/routes/ref-sync-history.ts";
+import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 test("app history uses the owner gate and rejects invalid UTC distances before reading", async () => {
   const gate = () => undefined;
   let handlers: unknown[] = [];
@@ -23,8 +28,9 @@ test("app history uses the owner gate and rejects invalid UTC distances before r
 });
 
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
+type HistoryRequest = (subject: string, query: Record<string, string>) => Promise<unknown>;
 
-async function checkRecentReads(write: Write) {
+async function checkRecentReads(write: Write, request: HistoryRequest) {
   await write("INSERT INTO connectors(connector_id, manifest) VALUES ('notes', '{}')", []);
   const connection = `INSERT INTO connector_instances
     (connector_instance_id, owner_subject_id, connector_id, display_name, source_kind, source_binding_key, created_at, updated_at)
@@ -52,47 +58,68 @@ async function checkRecentReads(write: Write) {
     event(4, "owner-one", "new-grant", []),
   ]);
 
-  const gate = () => undefined;
-  let handlers: unknown[] = [];
-  mountRefAppHistory({ get: (path, ...args) => { if (path.endsWith("/records")) { handlers = args; } } }, {
-    requireOwnerSession: gate,
-    ownerSubjectId: () => "owner-one",
-    pdppError: (_res, status) => assert.fail(`Unexpected status ${status}`),
-    handleError: (_res, error) => { throw error; },
-  });
-  assert.equal(handlers[0], gate);
-  const request = async (query: Record<string, string>) => {
-    let response: unknown;
-    await (handlers[1] as HistoryHandler)({ query }, { json: value => { response = value; } });
-    return response;
-  };
   const latest = { count: 1, source_names: ["Field journal"], records_sample: [second] };
-  assert.deepEqual(await request({ client_ids: "app" }), { latest, records_sample: [second, first] });
-  assert.deepEqual(await request({ grant_ids: "new-grant" }), { latest, records_sample: [second] });
-  assert.deepEqual(await request({ grant_ids: "foreign-grant" }), { latest: null, records_sample: [] });
+  assert.deepEqual(await request("owner-one", { client_ids: "app" }), { latest, records_sample: [second, first] });
+  assert.deepEqual(await request("owner-one", { grant_ids: "new-grant" }), { latest, records_sample: [second] });
+  assert.deepEqual(await request("owner-one", { grant_ids: "foreign-grant" }), { latest: null, records_sample: [] });
+  const otherOwnersHistory = {
+    latest: { count: 1, source_names: ["Private notebook"], records_sample: [foreign] },
+    records_sample: [foreign],
+  };
+  assert.deepEqual(await request("owner-two", { client_ids: "app" }), otherOwnersHistory);
+  await event(5, "owner-one", "new-grant", [first]);
+  assert.deepEqual(await request("owner-two", { client_ids: "app" }), otherOwnersHistory);
+  assert.deepEqual(await request("owner-two", { grant_ids: "new-grant" }), { latest: null, records_sample: [] });
 }
 
-test("SQLite recent app reads are owner scoped, deduplicated, and newer reads win", async () => {
+test("SQLite recent app reads use the signed-in subject and ignore another owner's new reads", async () => {
   initDb();
+  const password = "history-fixture-password";
+  const app = buildAsApp({ ownerAuthPassword: password, ownerAuthSubjectId: "owner-one", ...TEST_INTROSPECTION_SERVER_OPTS });
   try {
-    await checkRecentReads((sql, values) => Promise.resolve(getDb().prepare(sql).run(...values)));
+    await app.fastify.ready();
+    const cookies = new Map(await Promise.all(["owner-one", "owner-two"].map(async subjectId => {
+      const controller = createOwnerSessionController({ password, subjectId, sessionStore: getOwnerSessionStore() });
+      const cookie = await controller.issueSessionCookieHeader();
+      assert.ok(cookie);
+      return [subjectId, cookie.split(";")[0]!] as const;
+    })));
+    await checkRecentReads((sql, values) => Promise.resolve(getDb().prepare(sql).run(...values)), async (subject, query) => {
+      const response = await app.fastify.inject({
+        url: `/_ref/app-history/records?${new URLSearchParams(query)}`,
+        headers: { cookie: cookies.get(subject)! },
+      });
+      assert.equal(response.statusCode, 200);
+      return response.json();
+    });
   } finally {
+    await app.fastify.close();
     closeDb();
   }
 });
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
-
-test("Postgres recent app reads match the owner-scoped SQLite response", { skip: !postgresUrl }, async () => {
-  if (!postgresUrl) {
+test("Postgres recent app reads match the owner-scoped SQLite response", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  if (!configuredPostgresTestUrl) {
     assert.fail("The PostgreSQL test needs a private database");
   }
   await withTemporaryPostgresDatabase({
-    connectionString: postgresUrl,
+    connectionString: configuredPostgresTestUrl,
     databaseName: `dc_app_records_test_${randomUUID().replaceAll("-", "")}`,
     closeConnections: closePostgresStorage,
   }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
+    let route: HistoryHandler | undefined;
+    let signedInSubject = "";
+    mountRefAppHistory({ get: (path, _gate, handler) => {
+      if (path.endsWith("/records")) route = handler as HistoryHandler;
+    } }, {
+      requireOwnerSession: () => undefined,
+      ownerSubjectId: () => signedInSubject,
+      pdppError: (_res, status) => assert.fail(`Unexpected status ${status}`),
+      handleError: (_res, error) => { throw error; },
+    });
+    const handleHistoryRecords = route;
+    assert.ok(handleHistoryRecords);
     await checkRecentReads((sql, values) => {
       let index = 0;
       const statement = sql.replaceAll("?", () => {
@@ -100,6 +127,11 @@ test("Postgres recent app reads match the owner-scoped SQLite response", { skip:
         return `$${index}`;
       });
       return postgresQuery(statement, values);
+    }, async (subject, query) => {
+      signedInSubject = subject;
+      let response: unknown;
+      await handleHistoryRecords({ query }, { json: value => { response = value; } });
+      return response;
     });
   });
 });

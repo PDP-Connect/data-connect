@@ -47,11 +47,12 @@ import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { buildSearchPlanForGrant, parseSearchParams } from "../server/search.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // startServer is imported from checkJs:false JS; TS's structural inference
 // for app.listen()'s return widens asServer/rsServer to a type missing
@@ -1152,6 +1153,7 @@ test("cross_stream:false advertisement requires streams[] in the request", async
 
 test("app read stores a bounded reference sample, omits search text and advances only the app-read revision", async () => {
   const ownerLive = createLiveRevisions();
+  ownerLive.register("app-reads");
   await withHarness({ ownerLive }, async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     await ingest(rsUrl, ownerToken, REDDITISH_MANIFEST_A.connector_id, "posts", Array.from({ length: 15 }, (_, index) => ({
@@ -1181,10 +1183,12 @@ test("app read stores a bounded reference sample, omits search text and advances
       connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
     })));
     assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
-    assert.notEqual((await ownerLive.snapshot())["app-reads"], before);
+    const afterSample = (await ownerLive.snapshot())["app-reads"];
+    assert.notEqual(afterSample, before);
     const empty = await search(approved.token, "q=unmatched");
     assert.deepEqual(empty.body?.data, []);
     assert.equal("records_sample" in JSON.parse(event().data_json), false);
+    assert.equal((await ownerLive.snapshot())["app-reads"], afterSample, "a stored read without records does not advance the topic");
   });
 });
 

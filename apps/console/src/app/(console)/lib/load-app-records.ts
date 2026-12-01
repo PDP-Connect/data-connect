@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AppReadScope } from "pdpp-reference-implementation/app-history";
+import { rethrowControlFlow } from "./control-flow.ts";
 import { liveDashboardDataSource } from "./data-source.ts";
 import { ResourceServerHttpError } from "./owner-token.ts";
 import { listRecentAppRecords } from "./ref-client.ts";
@@ -28,11 +29,11 @@ export async function loadLatestAppRead(scope: AppReadScope) {
     return null;
   }
   const { count, source_names, records_sample } = latest;
-  const records = await resolveReadRecords(records_sample, reader);
-  return { count, sourceNames: source_names, records, now: Date.now() };
+  const resolved = await resolveReadRecords(records_sample, reader, rethrowControlFlow);
+  return { count, sourceNames: source_names, ...resolved, now: Date.now() };
 }
 
 export async function loadRecentAppRecords(scope: AppReadScope) {
   const { records_sample } = await listRecentAppRecords(scope);
-  return await resolveReadRecords(records_sample, reader);
+  return await resolveReadRecords(records_sample, reader, rethrowControlFlow);
 }

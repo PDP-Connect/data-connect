@@ -58,9 +58,10 @@ import {
   type TeardownState,
 } from "./fixtures/crash/teardown-fixture.ts";
 import { spawnCrashChild } from "./helpers/crash-harness.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CHILD = join(import.meta.dirname, "fixtures/crash/teardown-child.ts");
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const PREFIX = "connector-teardown:";
 
 interface ChildSpec {

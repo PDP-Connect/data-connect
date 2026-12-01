@@ -13,22 +13,29 @@ type RecordReader = Pick<DashboardDataSource, "listConnectorManifests"> & {
   getRecord: (...args: Parameters<typeof getRecord>) => Promise<StreamRecord | null>;
 };
 
-export async function resolveReadRecords(references: readonly ReadRecordReference[], reader: RecordReader) {
-  if (references.length === 0) {
-    return [];
-  }
+export async function resolveReadRecords(
+  references: readonly ReadRecordReference[],
+  reader: RecordReader,
+  rethrowControlFlow: (error: unknown) => void
+) {
+  let recordsFailed = false;
+  const lookupFailed = (error: unknown) => {
+    rethrowControlFlow(error);
+    recordsFailed = true;
+  };
   const connectionIds = [...new Set(references.map(reference => reference.connection_id))];
   const sources = await Promise.all(connectionIds.map(async connectionId => {
-    const result = await reader.listConnectorSummaries({ connectionRouteId: connectionId, profile: "identity_inventory" });
-    return result.data.find(source => source.connection_id === connectionId);
+    const result = await reader.listConnectorSummaries({ connectionRouteId: connectionId, profile: "identity_inventory" }).catch(lookupFailed);
+    return result?.data.find(source => source.connection_id === connectionId);
   }));
-  const byId = new Map(sources.flatMap(source => source ? [[source.connection_id, source] as const] : []));
+  const availableSources = sources.filter(source => source !== undefined);
+  const byId = new Map(availableSources.map(source => [source.connection_id, source]));
   const records = await Promise.all(references.map(async reference => {
     const source = byId.get(reference.connection_id);
     if (!source) {
       return null;
     }
-    const record = await reader.getRecord(source.connector_id, reference.stream, reference.record_id, { connectionId: source.connection_id });
+    const record = await reader.getRecord(source.connector_id, reference.stream, reference.record_id, { connectionId: source.connection_id }).catch(lookupFailed);
     if (!record) {
       return null;
     }
@@ -44,12 +51,12 @@ export async function resolveReadRecords(references: readonly ReadRecordReferenc
   }));
   const resolved = records.filter(record => record !== null);
   if (!resolved.length) {
-    return [];
+    return { records: [], recordsFailed };
   }
   const entries = await presentTimelineRecords(
     resolved,
-    sources.filter(source => source !== undefined),
+    availableSources,
     reader
-  );
-  return entries.filter(entry => isMixedFeedRow(entry));
+  ).catch(lookupFailed);
+  return { records: entries?.filter(entry => isMixedFeedRow(entry)) ?? [], recordsFailed };
 }
