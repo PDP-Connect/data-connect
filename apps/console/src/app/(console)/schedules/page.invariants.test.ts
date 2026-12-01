@@ -26,3 +26,8 @@ test("the old schedules address still redirects to the canonical page", async ()
   const page = await readFile(new URL("../sources/schedules/page.tsx", import.meta.url), "utf8");
   assert.match(page, /redirect\("\/schedules"\)/);
 });
+
+test("empty schedules link to Add a data source", async () => {
+  const page = await readFile(new URL("page.tsx", import.meta.url), "utf8");
+  assert.match(page, /<EmptyRows add=\{\{ href: "\/sources\/add", label: "Add a data source" \}\}/);
+});
