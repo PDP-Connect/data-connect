@@ -406,6 +406,43 @@ test("a healthy CDP stream does not show reconnecting after four seconds", async
 	}
 });
 
+test("the first session id keeps the connect deadline", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	try {
+		await React.act(async () => {
+			root.render(null);
+			sessionId = null;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(3500);
+			await flush();
+		});
+		await React.act(async () => {
+			sessionId = "first";
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(500);
+			await flush();
+		});
+		assert.ok(waiting().includes("Still connecting to the browser"));
+		await React.act(async () => {
+			clock.tick(1000);
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		assert.ok(waiting().includes("Still connecting to the browser"));
+	} finally {
+		clock.reset();
+	}
+});
+
 test("replacement session gets a fresh deadline but a media swap does not", async () => {
 	const clock = mock.timers;
 	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });

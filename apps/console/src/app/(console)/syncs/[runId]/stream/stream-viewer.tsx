@@ -4862,7 +4862,7 @@ export function PictureStalledNotice({ error, onRetry, onStop, pictureSeen, pict
     <SurfaceNotice
       actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
       slot="stalled-veil"
-      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : `${pictureSeen ? "Reconnecting" : "Still connecting to the browser"}. Nothing you type is sent until this is live again.`}
+      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : pictureSeen ? "Reconnecting. Nothing you type is sent until this is live again." : "Still connecting to the browser. Nothing you type is sent until the browser is live."}
     />
   );
 }
@@ -5892,9 +5892,14 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
   const [unsupported, setPictureUnsupported] = useState(false);
   useLayoutEffect(() => {
     if (sessionId && sessionId !== lastSessionId.current) {
+      // The first id names the attempt already being waited on; only a
+      // different id later is a new browser with its own wait.
+      const replaced = lastSessionId.current !== null;
       lastSessionId.current = sessionId;
-      lastFrameAt.current = null;
-      setSeen(false);
+      if (replaced) {
+        lastFrameAt.current = null;
+        setSeen(false);
+      }
     }
     setNekoRemoteInputBlocked(true);
     setLive(false);
