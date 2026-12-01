@@ -100,7 +100,7 @@ export function ServerUnreachableView({
           </li>
         </ul>
       ) : null}
-      {desktop && state === "after-restart" ? (
+      {desktop ? (
         <div>
           <CopyReportButton
             className="underline underline-offset-2"
