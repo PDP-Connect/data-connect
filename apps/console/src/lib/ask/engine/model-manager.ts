@@ -21,7 +21,7 @@ export type ModelStatus =
 	| { kind: "downloading"; loaded: number; total: number }
 	| { kind: "verifying"; loaded: number; total: number; saved?: boolean }
 	/** On this device. `verified: false` means no expected checksum was given, so the file could not be checked. */
-	| { kind: "on-device"; verified: boolean }
+	| { kind: "on-device"; verified: boolean; loadError?: string }
 	| { kind: "loading"; progress: number }
 	| { kind: "ready"; verified: boolean }
 	| { kind: "error"; message: string };
@@ -99,6 +99,8 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	let deviceFacts: DeviceFacts | undefined;
 	let lastTurn: TurnStats | undefined;
 	let busy: AbortController | undefined;
+	let loading: { id: string; done: Promise<void> } | undefined;
+	let discovery: Promise<void> | undefined;
 	let activeDownload: { id: string; promise: Promise<void> } | undefined;
 	let loaded: string | undefined;
 	let snapshot: ManagerSnapshot | undefined;
@@ -125,6 +127,11 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	const statusOf = (id: string): ModelStatus =>
 		statuses.get(id) ?? { kind: "absent" };
 
+	function hasMatchingRecord(entry: ModelEntry) {
+		const record = store.verified(entry.id);
+		return !!record && (!entry.sha256 || record.sha256 === entry.sha256);
+	}
+
 	/** Detects what is already on the device: the engine says it is there, and the hash check was done before. */
 	async function detect(entry: ModelEntry) {
 		if (
@@ -140,7 +147,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				const record = store.verified(entry.id);
 				status = {
 					kind: "on-device",
-					verified: !!record && record.sha256 === entry.sha256,
+					verified: !!entry.sha256 && hasMatchingRecord(entry),
 				};
 			} else {
 				const bytes = await deps.savedWeightBytes(entry);
@@ -272,42 +279,80 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		}
 	}
 
-	async function load() {
+	function forgetLoaded() {
+		if (!loaded) {
+			return;
+		}
+		const id = loaded;
+		loaded = undefined;
+		const previous = statusOf(id);
+		if (previous.kind === "ready") {
+			setStatus(id, { kind: "on-device", verified: previous.verified });
+		}
+	}
+
+	function load(): Promise<void> {
 		const entry = entryById(store.selected());
-		if (!entry || busy) return;
+		if (loading && loading.id === entry?.id) {
+			return loading.done;
+		}
+		if (!entry || busy) {
+			return Promise.resolve();
+		}
 		const current = statusOf(entry.id);
-		if (current.kind === "ready" || current.kind === "loading") return;
-		if (current.kind !== "on-device") return;
+		if (current.kind !== "on-device") {
+			return Promise.resolve();
+		}
 		const run = new AbortController();
 		busy = run;
+		// Publish the shared operation before any progress notification can re-enter load().
+		const done = Promise.resolve().then(() => loadEntry(entry, current.verified, run));
+		loading = { id: entry.id, done };
+		return done;
+	}
+
+	async function loadEntry(entry: ModelEntry, wasVerified: boolean, run: AbortController) {
+		let verified = wasVerified;
 		try {
-			if (
-				!store.verified(entry.id) ||
-				(entry.sha256 && store.verified(entry.id)?.sha256 !== entry.sha256)
-			) {
-				if (!(await verify(entry, run.signal, true))) return;
+			run.signal.throwIfAborted();
+			if (!hasMatchingRecord(entry)) {
+				if (!(await verify(entry, run.signal, true))) {
+					return;
+				}
+				verified = !!entry.sha256;
 			}
 			setStatus(entry.id, { kind: "loading", progress: 0 });
-			if (loaded && loaded !== entry.id) await host.unload();
+			if (loaded && loaded !== entry.id) {
+				await host.unload();
+				forgetLoaded();
+			}
+			run.signal.throwIfAborted();
 			await host.load(entry.engineModel, {
 				onProgress: (progress) => {
+					if (run.signal.aborted) {
+						return;
+					}
 					statuses.set(entry.id, { kind: "loading", progress });
 					if (progressMoved(`l:${entry.id}`, progress)) emit();
 				},
 				signal: run.signal,
 			});
+			run.signal.throwIfAborted();
 			loaded = entry.id;
 			setStatus(entry.id, { kind: "ready", verified: !!entry.sha256 });
 		} catch (error) {
-			setStatus(
-				entry.id,
-				isAbort(error) || run.signal.aborted
-					? statusOf(entry.id).kind === "verifying"
-						? current
-						: { kind: "on-device", verified: !!entry.sha256 }
-					: { kind: "error", message: plainFailure(error) },
-			);
+			if (error instanceof DOMException && error.name === "NotFoundError") {
+				store.markVerified(entry.id, undefined);
+				setStatus(entry.id, { kind: "absent" });
+			} else {
+				setStatus(entry.id, {
+					kind: "on-device",
+					verified,
+					...(run.signal.aborted ? {} : { loadError: plainFailure(error) }),
+				});
+			}
 		} finally {
+			loading = undefined;
 			busy = undefined;
 		}
 	}
@@ -388,26 +433,40 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			return snapshot;
 		},
 		load,
-		async refresh() {
-			const facts = await device.probe();
-			await Promise.all(entries().map(detect));
-			deviceFacts = facts;
-			emit();
+		refresh() {
+			if (discovery) {
+				return discovery;
+			}
+			const done = device.probe().then(async (facts) => {
+				if (discovery !== done) {
+					return;
+				}
+				deviceFacts = facts;
+				emit();
+				await Promise.all(entries().map(detect));
+			}).catch((error: unknown) => {
+				if (discovery === done) {
+					setStatus(store.selected(), { kind: "error", message: plainFailure(error) });
+				}
+			}).finally(() => {
+				if (discovery === done) {
+					discovery = undefined;
+				}
+			});
+			discovery = done;
+			return done;
 		},
 		async release() {
+			discovery = undefined;
 			busy?.abort();
 			host.dispose();
-			if (loaded)
-				setStatus(loaded, {
-					kind: "on-device",
-					verified: !!entryById(loaded)?.sha256,
-				});
-			loaded = undefined;
+			forgetLoaded();
 		},
 		async remove(id) {
 			const entry = entryById(id);
 			if (!entry) return;
 			busy?.abort();
+			await loading?.done;
 			if (loaded === id) {
 				await host.unload();
 				loaded = undefined;

@@ -45,6 +45,7 @@ export function AskThread({
 	harness,
 	headerAction,
 	loadProgress,
+	onCompose,
 	onDownload,
 	panel,
 	runsOn,
@@ -62,6 +63,7 @@ export function AskThread({
 	loadProgress?: number | null;
 	/** Starts the model download from a question that ended for lack of it; resolves true once the model is on the device. */
 	onDownload?: () => Promise<boolean>;
+	onCompose?: (() => void) | undefined;
 	/** Replaces the thread while it is set; the conversation underneath is kept. */
 	panel?: ReactNode;
 	/** The graphics the model runs on, as the device check read it; "unknown" when it has not. */
@@ -84,6 +86,7 @@ export function AskThread({
 					harness={harness}
 					headerAction={headerAction}
 					loadProgress={loadProgress ?? null}
+					onCompose={onCompose}
 					onDownload={onDownload}
 					panel={panel}
 					runsOn={runsOn}
@@ -100,6 +103,7 @@ function ThreadBody({
 	harness,
 	headerAction,
 	loadProgress,
+	onCompose,
 	onDownload,
 	panel,
 	runsOn,
@@ -110,6 +114,7 @@ function ThreadBody({
 	harness: AskHarness;
 	headerAction: ReactNode;
 	loadProgress: number | null;
+	onCompose: (() => void) | undefined;
 	onDownload: (() => Promise<boolean>) | undefined;
 	panel: ReactNode;
 	runsOn: string | undefined;
@@ -242,7 +247,7 @@ function ThreadBody({
 					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}
-				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} />
+				<Composer awaiting={awaitingDownload} disabled={Boolean(blocked)} onCompose={onCompose} />
 			</ThreadPrimitive.Root>
 			{open ? (
 				<RecordSheet
@@ -460,10 +465,22 @@ const SEND_BUTTON =
 function Composer({
 	awaiting,
 	disabled,
+	onCompose,
 }: {
 	awaiting: boolean;
 	disabled: boolean;
+	onCompose: (() => void) | undefined;
 }) {
+	const hasDraft = useAuiState((s) => Boolean(s.composer.text.trim()));
+	const attempted = useRef(false);
+	useEffect(() => {
+		if (!hasDraft) {
+			attempted.current = false;
+		} else if (!attempted.current && onCompose && document.visibilityState === "visible") {
+			attempted.current = true;
+			onCompose();
+		}
+	}, [hasDraft, onCompose]);
 	return (
 		<ComposerPrimitive.Root className="flex shrink-0 items-stretch gap-2 border-border border-t bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
 			<ComposerPrimitive.Input
