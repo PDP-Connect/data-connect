@@ -155,6 +155,7 @@ interface StorageBindingLike {
 }
 
 interface OwnerScopeLike {
+  readonly owner_subject_id: string | null;
   readonly source?: SourceDescriptorLike | null;
   readonly [key: string]: unknown;
 }
@@ -1311,10 +1312,10 @@ async function buildStreamsListOwnerPlan(
   // Set source before manifest resolution so malformed connector failures
   // remain attributable in query.received/query.rejected.
   queryContext.sourceDescriptor = ctx.buildSourceDescriptor(ownerScope.source);
-  const ownerResolved = await ctx.resolveOwnerManifest(req, ctx.opts);
+  const ownerResolved = await ctx.resolveOwnerManifestFromScope(ownerScope, ctx.opts);
   const streamListFreshnessEvidence = await ctx.getConnectorFreshnessEvidence({
     manifest: ownerResolved.manifest,
-    ownerSubjectId: ctx.ownerSubjectIdForBindings(tokenInfo),
+    ownerSubjectId: ownerScope.owner_subject_id,
     storageBinding: ownerResolved.storageBinding,
   });
   return {

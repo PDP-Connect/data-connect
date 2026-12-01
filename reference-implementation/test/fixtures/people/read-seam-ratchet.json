@@ -11,7 +11,7 @@
 			"fn ownerSubjectIdForBindings | function ownerSubjectIdForBindings ( tokenInfo : TokenInfo | null | undefined ) {…}": 1,
 			"fn ownerSubjectIdForBindings | return ( ( ( grant ?. subject as Record < string , unknown > ) ?. id as string | undefined ) || tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID )": 1,
 			"fn resolveOwnerManifestFromScope | ownerSubjectId : ( ownerScope . owner_subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID @ namespace = await resolveOwnerConnectorInstanceNamespace ( { allowDefaultAccount :": 1,
-			"fn getVisibleStreamFreshness | ownerSubjectId : ownerSubjectIdForBindings ( tokenInfo ) @ summaries = await listSubjectVisibleStreamSummaries ( { grant :": 1,
+			"fn getVisibleStreamFreshness | ownerSubjectId = ownerSubjectIdForBindings ( tokenInfo )": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | return ( ( req . ownerSession as { sub ? : string } | null | undefined ) ?. sub || ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID )": 2,
 			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , handleError": 1,

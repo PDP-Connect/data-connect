@@ -4260,9 +4260,10 @@ async function getVisibleStreamFreshness({
   stream: string;
   manifest: Record<string, unknown>;
 }) {
+  const ownerSubjectId = ownerSubjectIdForBindings(tokenInfo);
   const freshnessEvidence = await getConnectorFreshnessEvidence({
     manifest,
-    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    ownerSubjectId,
     storageBinding,
   });
   const grant =
@@ -4283,7 +4284,7 @@ async function getVisibleStreamFreshness({
         }
       : null,
     manifest,
-    ownerSubjectId: ownerSubjectIdForBindings(tokenInfo),
+    ownerSubjectId,
     source,
     storageBinding,
   });
