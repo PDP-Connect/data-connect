@@ -1,0 +1,204 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { defineScene, done, record, type SceneStep } from "../scene-types.ts"
+import { failedDone, hold, steam, steamRun } from "./kit.ts"
+
+const email = (account: string) => `${account}@example.com`
+const source = (as: string, connect: string, displayName?: string): SceneStep => ({
+  as, connect, displayName, fields: { account_email: email(as), username: email(as), base_url: `https://${as}.example.com`, slack_workspace: "cedar-studio" },
+  secret: connect === "slack" ? JSON.stringify({
+    slack_workspace: "cedar-studio",
+    slack_cookie: "xoxd-fixture",
+    slack_token: "xoxc-fixture",
+  }) : {
+    password: `scene-${as}-fixture-value`,
+    secret: connect === "gmail" ? "aabbccddeeffgghh" : `scene-${as}-fixture-value`,
+  },
+  first: "auto",
+})
+const gmail = (as: string) => source(as, "gmail", `Gmail - ${email(as)}`)
+const stop = (run: string, code = "scene_sync_stopped", retryable = false): SceneStep => ({
+  run, via: "owner", script: { messages: [failedDone(code, "The sync stopped.", 0, retryable)] },
+})
+const installedLaterRemoved = [
+  source("studio", "slack", "Slack - Cedar Studio"),
+  source("projects", "github", "GitHub - Cedar Studio"),
+  source("contacts", "apple_contacts", `Apple Contacts - ${email("avery.rivera")}`),
+  source("groups", "groupme", "GroupMe"),
+  source("reading", "readwise", "Readwise"),
+]
+const removed = ["studio", "projects", "contacts", "groups", "reading"]
+
+function collector(as: string, connector: string, name: string, pending: number): SceneStep {
+  const device = `scene-device-${as}`
+  return {
+    store: "collector heartbeat",
+    why: "Represent a remote collector with a blocked outbox without starting a desktop app.",
+    sql: [
+      `UPDATE connector_instances SET source_kind = 'local_device' WHERE connector_instance_id = '{conn:${as}}'`,
+      `INSERT INTO device_exporters (device_id, owner_subject_id, display_name, created_at, updated_at)
+       SELECT '${device}', owner_subject_id, '${name}', created_at, updated_at FROM connector_instances WHERE connector_instance_id = '{conn:${as}}'`,
+      `INSERT INTO device_source_instances
+       (source_instance_id, device_id, connector_id, connector_instance_id, local_binding_id, source_kind, display_name,
+        last_heartbeat_at, last_heartbeat_status, records_pending, created_at, updated_at)
+       VALUES ('scene-binding-${as}', '${device}', '${connector}', '{conn:${as}}', '${as}', 'local_device', '${name}',
+        datetime('now', '-1 day'), 'blocked', ${pending}, datetime('now'), datetime('now'))`,
+    ],
+  }
+}
+
+function retrying(as: string): SceneStep {
+  return {
+    store: "scheduled retry",
+    why: "Give the scheduler three recent transient failures so it is waiting on a retry.",
+    sql: [
+      `INSERT OR REPLACE INTO connector_schedules (connector_instance_id, connector_id, interval_seconds, enabled, created_at, updated_at)
+       SELECT connector_instance_id, connector_id, 86400, 1, created_at, updated_at
+       FROM connector_instances WHERE connector_instance_id = '{conn:${as}}'`,
+      `UPDATE run_history SET scheduler_managed = 1, trigger_kind = 'scheduled' WHERE run_id = '{run:${as}}'`,
+      ...[1, 2].map(minutes => `INSERT INTO run_history (connector_instance_id, connector_id, trigger_kind, source_json, status,
+        connector_error_json, failure_reason, terminal_reason, started_at, completed_at, scheduler_managed)
+       SELECT connector_instance_id, connector_id, 'scheduled', source_json, status, connector_error_json, failure_reason, terminal_reason,
+        strftime('%Y-%m-%dT%H:%M:%fZ', started_at, '-${minutes} minutes'),
+        strftime('%Y-%m-%dT%H:%M:%fZ', completed_at, '-${minutes} minutes'), 1
+       FROM run_history WHERE run_id = '{run:${as}}'`),
+      `INSERT OR REPLACE INTO scheduler_last_run_times (connector_instance_id, connector_id, last_run_time_ms, updated_at)
+       SELECT connector_instance_id, connector_id, unixepoch(completed_at) * 1000, completed_at
+       FROM run_history WHERE run_id = '{run:${as}}'`,
+    ],
+  }
+}
+
+const readers = ["Notebook Assistant", "Cedar Research", "Archive Companion"]
+const appSteps: SceneStep[] = Array.from({ length: 44 }, (_, index) => ({
+  grant: {
+    allConnections: true, as: `app-${index}`, client: readers[index] ?? `Reading app ${index + 1}`,
+    source: index % 2 ? "steam" : "gmail", streams: [index % 2 ? "owned_games" : "messages"],
+  },
+}))
+
+const additionalScopes = [
+  ["amazon", "orders"], ["chase", "accounts"], ["doordash", "orders"], ["github", "user"],
+  ["gmail", "messages"], ["slack", "workspace"],
+  ["apple_contacts", "contacts"], ["groupme", "groups"], ["heb", "orders"], ["jellyfin", "libraries"], ["notion", "pages"],
+  ["oura", "sleep"], ["readwise", "books"], ["reddit", "submitted"], ["steam", "owned_games"], ["usaa", "accounts"],
+  ["venmo", "profile"], ["ynab", "budgets"],
+] as const
+const moreAccess: SceneStep[] = readers.flatMap((client, i) =>
+  additionalScopes.slice(0, additionalScopes.length - i * 2).filter(([source]) => source !== (i === 1 ? "steam" : "gmail")).map(([source, stream]) => ({
+    grant: { allConnections: true, as: `extra-${i}-${source}`, client, source, streams: [stream] },
+  }))
+)
+
+const activity: SceneStep = {
+  store: "app read history",
+  why: "Show the three apps that have read recently, with distinct times.",
+  sql: readers.map((name, index) => `INSERT INTO spine_events
+    (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+     subject_type, subject_id, object_type, object_id, status, grant_id, client_id, source_kind, source_id, connector_instance_id, data_json, version)
+    SELECT 'scene-read-${index}', 'disclosure.served', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${[29, 720, 1440][index]} minutes'),
+      strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 'scn_reference_default', 'scene-read-trace-${index}', 'client', g.client_id,
+      'owner', g.subject_id, 'grant', g.grant_id, 'succeeded', g.grant_id, g.client_id,
+      'connector', json_extract(g.grant_json, '$.source.id'),
+      '{conn:${index === 1 ? "games" : "long-inbox"}}', '{"query_shape":"record_list","record_count":12}', 'reference.spine.v1'
+    FROM grants g JOIN oauth_clients c ON g.client_id = c.client_id
+    WHERE json_extract(c.metadata_json, '$.client_name') = '${name}'
+    ORDER BY g.issued_at, g.grant_id LIMIT 1`),
+}
+
+export const largeAccount = defineScene({
+  id: "large-account",
+  title: "Large account: 34 data sources, mixed sync failures and 44 apps",
+  steps: [
+    { clock: "-100d" },
+    source("timeline", "jellyfin", "Jellyfin - Family Video Archive and Historical Watch History"),
+    ...installedLaterRemoved,
+    source("household", "amazon", `Amazon - ${email("household")}`),
+    gmail("weekend-inbox"),
+    source("weekly-shopping", "heb", `HEB - ${email("weekly-shopping")}`),
+    { clock: "+84d" },
+    source("bank", "usaa", "USAA"),
+    source("shared", "amazon", `Amazon - ${email("shared-orders")}`),
+    source("payments", "venmo", "Venmo"),
+    source("laptop", "doordash", "DoorDash - Travel laptop"),
+    source("studio-pc", "reddit", "Reddit - Office computer"),
+    source("primary", "chase", "Chase"),
+    { clock: "+15d" },
+    source("long-inbox", "gmail", `Gmail - ${email("avery.rivera-with-a-long-account-name")}`),
+    gmail("cedar-studio"),
+    gmail("home-inbox"),
+    source("fresh-food", "heb", `HEB - ${email("fresh-food")}`),
+    source("notes", "notion", "Notion - Cedar Studio"),
+    source("sleep", "oura", "Oura"),
+    source("second-sleep", "oura", "Oura - Weekend"),
+    source("shared-notes", "notion", "Notion - Shared notes"),
+    source("budget", "ynab", "YNAB"),
+    source("travel-budget", "ynab", "YNAB - Travel budget"),
+    source("backup-bank", "chase", "Chase - Household"),
+    source("books", "doordash", "DoorDash - Household"),
+    source("more-deliveries", "doordash", "DoorDash - School events"),
+    source("family", "amazon", `Amazon - ${email("family")}`),
+    steam("games", steamRun(4), "Steam - Game room"),
+    steam("reading-room", steamRun(3), "Steam - Reading room", "76561190000000002"),
+    source("movie-room", "jellyfin", "Jellyfin - Media room"),
+    source("vacation", "amazon", `Amazon - ${email("vacation")}`),
+    source("work-inbox", "gmail", `Gmail - ${email("work-inbox")}`),
+    {
+      store: "previously connected accounts",
+      why: "The scene's small schema samples do not prove first sync coverage for every service. The represented accounts have already finished setup.",
+      sql: ["UPDATE connector_instances SET status = 'active' WHERE status = 'draft'"],
+    },
+    ...appSteps,
+    ...moreAccess,
+    { clock: "+1d" },
+    stop("timeline"),
+    stop("payments"),
+    stop("bank"),
+    stop("weekend-inbox", "upstream_unavailable", true),
+    stop("weekly-shopping", "upstream_unavailable", true),
+    stop("household"),
+    stop("shared", "session_expired"),
+    { on: "primary", owner: "pause" },
+    ...removed.map(uninstall => ({ uninstall })),
+    collector("laptop", "doordash", "Travel laptop", 1),
+    collector("studio-pc", "reddit", "Office computer", 2525),
+    activity,
+    retrying("weekend-inbox"),
+    retrying("weekly-shopping"),
+    { clock: "-52m" },
+    { run: "long-inbox", via: "owner", script: { messages: [
+      ...Array.from({ length: 4 }, (_, i) => `cedar-thread-${i}`).flatMap(id => [
+        record("messages", `${id}-message`, { id: `${id}-message`, thread_id: id, received_at: new Date(Date.now() - 3_120_000).toISOString() }),
+        record("threads", id, { id, message_count: 1 }),
+      ]),
+      done(8),
+    ] } },
+    { clock: "+52m" },
+    { store: "past arrival times", why: "The scripted connector runs in a child process on the wall clock. Give its records the times of their scene syncs.", sql: [
+      `UPDATE records SET emitted_at = COALESCE(
+        (SELECT started_at FROM run_history
+         WHERE run_history.connector_instance_id = records.connector_instance_id AND status = 'succeeded'
+         ORDER BY started_at LIMIT 1), emitted_at)
+       WHERE record_key NOT LIKE 'cedar-thread-%'`,
+      `UPDATE records SET emitted_at = (SELECT started_at FROM run_history WHERE run_id = '{run:long-inbox}')
+       WHERE record_key LIKE 'cedar-thread-%'`,
+    ] },
+    { store: "retained totals", why: "Exercise real-size counts without inserting hundreds of thousands of records.", sql: [
+      `UPDATE connector_summary_evidence SET total_records = 92 + (rowid * 1499) % 48000,
+         record_snapshot_state = 'current'`,
+      "UPDATE connector_summary_evidence SET total_records = 92 WHERE connector_instance_id = '{conn:fresh-food}'",
+      "UPDATE connector_summary_evidence SET total_records = 394124 WHERE connector_instance_id = '{conn:long-inbox}'",
+    ] },
+    { store: "limited sign-ins", why: "Keep the app permissions and leave one of the scene's historical sign-ins active.", sql: [
+      "UPDATE tokens SET revoked = 1 WHERE grant_id IS NOT NULL AND rowid <> (SELECT MIN(rowid) FROM tokens WHERE grant_id IS NOT NULL)",
+    ] },
+    { run: "games", via: "owner", script: { messages: [hold] } },
+  ],
+  pages: [
+    { path: "/", name: "home", expect: "34 data sources" },
+    { path: "/sources", name: "sources", expect: "Needs you" },
+    { path: "/grants", name: "apps", expect: "Notebook Assistant" },
+    { path: "/audit", name: "activity", expect: "Notebook Assistant read your data 1 time" },
+  ],
+})
