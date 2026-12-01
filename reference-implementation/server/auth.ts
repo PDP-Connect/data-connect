@@ -10,6 +10,7 @@
  * - Issues opaque bearer tokens (random strings)
  * - Implements RFC 7662-style introspection with PDPP extensions
  */
+import { approvalTypeLabel } from "@pdpp/display";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import {
@@ -4157,12 +4158,24 @@ function buildConsentDeclarationDisplay(
       throw new Error("Declaration digest differs from the reviewed declaration");
     }
     const declaration = snapshot.declaration;
-    const declared = declaration.streams as { name: string; description?: string; display?: { label?: string } }[];
+    const declared = declaration.streams as {
+      name: string;
+      description?: string;
+      display?: { label?: string };
+      schema?: { properties?: Record<string, unknown> };
+    }[];
     const selected = new Set(streams.map(stream => stream.name));
     return {
       sourceName: isRecord(declaration.display) && isNonEmptyString(declaration.display.name) ? declaration.display.name : null,
       streamLabels: Object.fromEntries(declared.map(stream => [stream.name,
-        stream.display?.label?.trim() || (stream.description && stream.description.trim().length <= 60 && !/[\r\n]/u.test(stream.description) ? stream.description.trim() : null),
+        approvalTypeLabel(stream.name, stream.display?.label, stream.description),
+      ])),
+      fieldCounts: Object.fromEntries(declared.flatMap(stream => stream.schema?.properties
+        ? [[stream.name, Object.keys(stream.schema.properties).length]]
+        : [])),
+      requiredFields: Object.fromEntries(declared.map(stream => [
+        stream.name,
+        coreSchemaRequiredFields(stream as import("@pdpp/reference-contract/public/source").SourceDeclarationStream),
       ])),
       allStreamsCount: declared.length > 0 && selected.size === declared.length && declared.every(stream => selected.has(stream.name)) ? declared.length : null,
     };

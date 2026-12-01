@@ -16,6 +16,7 @@ import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
+import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
 import { buildDuplicateSourceReview, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
@@ -202,7 +203,7 @@ function SourceRow({
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={<SourceRowStatus instance={instance} />}
         time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : `${instance.recordsLabel} record${instance.totalRecords === 1 ? "" : "s"}`} />
-      {instance.statusWords.needsYou ? <RowAction
+      {instance.statusWords.needsYou || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         primary={primary}
         instance={instance}
         interactive={interactive}

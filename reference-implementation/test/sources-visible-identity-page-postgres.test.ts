@@ -1,15 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Postgres driver counterpart of `sources-visible-identity-page.test.ts`'s
- * never-succeeded-setup-shell escape. The SQLite and Postgres templates are
- * separate literal strings (`NEVER_SUCCEEDED_SETUP_SHELL_ESCAPE_SQLITE`/
- * `..._POSTGRES` in `connector-instance-store.ts`) and can drift from each
- * other independently of any SQLite-only test suite.
- *
- * Env-gated on `PDPP_TEST_POSTGRES_URL`; registers a single skipped test when
- * unset, mirroring `aggregation-rows-conformance-postgres.test.ts`.
+/** Postgres counterpart of the Sources-visible identity page tests.
+ * Env-gated on `PDPP_TEST_POSTGRES_URL`.
  */
 
 import assert from "node:assert/strict";
@@ -52,7 +45,7 @@ async function cleanup(ownerSubjectId: string, connectorIds: readonly string[]) 
 }
 
 if (POSTGRES_URL) {
-  test("Postgres listSourcesVisibleIdentityPage returns a never-succeeded revoked browser-enrollment shell", async () => {
+  test("Postgres listSourcesVisibleIdentityPage excludes a never-succeeded revoked browser-enrollment shell", async () => {
     await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
     try {
       await cleanup(OWNER, ["venmo_pg_test"]);
@@ -77,15 +70,15 @@ if (POSTGRES_URL) {
       const page = await store.listSourcesVisibleIdentityPage(OWNER, { limit: 100 });
       assert.deepEqual(
         page.rows.map((row) => row.connectorInstanceId),
-        ["cin_pg_venmo_shell"],
-        "a never-succeeded revoked setup shell must surface on the Postgres Sources page"
+        [],
+        "a retired setup that never succeeded must not appear on Postgres Sources"
       );
 
       const explorePage = await store.listOwnerVisibleIdentityPage(OWNER, { limit: 100 });
       assert.deepEqual(
         explorePage.rows,
         [],
-        "the shared owner-visible predicate is unchanged on Postgres — the escape is Sources-only"
+        "the shared owner-visible predicate also excludes the retired shell"
       );
     } finally {
       await cleanup(OWNER, ["venmo_pg_test"]);
@@ -140,5 +133,5 @@ if (POSTGRES_URL) {
   });
 } else {
   // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
-  test("Postgres never-succeeded-setup-shell escape (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {});
+  test("Postgres Sources-visible identity page (skipped: PDPP_TEST_POSTGRES_URL unset)", { skip: true }, () => {});
 }

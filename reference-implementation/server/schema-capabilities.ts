@@ -452,8 +452,7 @@ export function buildStreamDiscoveryCapabilities({
 
 /** Authored placement, separate from grant and query capabilities. */
 export function buildStreamDisplay(stream: { display?: unknown }) {
-  const display = stream.display as { feed_role?: unknown; sensitive?: boolean } | undefined;
+  const display = stream.display as { feed_role?: unknown } | undefined;
   const feed_role = parseFeedRole(display?.feed_role);
-  const sensitive = display?.sensitive;
-  return feed_role || sensitive !== undefined ? { ...(feed_role ? { feed_role } : {}), ...(sensitive !== undefined ? { sensitive } : {}) } : undefined;
+  return feed_role ? { feed_role } : undefined;
 }
