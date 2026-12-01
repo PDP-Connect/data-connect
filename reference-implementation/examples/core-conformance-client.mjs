@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -21,6 +22,26 @@ const { bin } = JSON.parse(readFileSync(join(packageDirectory, "package.json"), 
 const executable = join(packageDirectory, bin["pdpp-mcp-server"]);
 const targetVersion = execFileSync("git", ["rev-parse", "HEAD"], { cwd: targetRoot, encoding: "utf8" }).trim();
 
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const fileHash = (path) => sha256(readFileSync(path));
+const packages = ["mcp-server", "read-core", "cli"];
+const runtimeFiles = packages.flatMap((name) => {
+  const root = `reference-implementation/vendor/${name}`;
+  const files = readdirSync(join(targetRoot, root, "dist"), { recursive: true }).filter((path) =>
+    /\.(?:c?js|mjs|json)$/u.test(path)
+  );
+  return [`${root}/package.json`, ...files.map((path) => `${root}/dist/${path}`)];
+});
+const runtime = [...runtimeFiles, "package-lock.json"].sort().map((path) => [path, fileHash(join(targetRoot, path))]);
+const reviewIdentity = {
+  deploymentSha256: sha256(JSON.stringify([targetVersion, process.version, runtime])),
+  adapterFixtureSha256: sha256(JSON.stringify([
+    fileHash(fileURLToPath(import.meta.url)),
+    fileHash(new URL("./core-conformance-read-version.mjs", import.meta.url)),
+    fileHash(resolve(suiteRoot, "packages/conformance-suite/src/harness/client-adapter.ts")),
+  ])),
+};
+
 const require = createRequire(join(targetRoot, "package.json"));
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = require("@modelcontextprotocol/sdk/client/stdio.js");
@@ -29,7 +50,8 @@ const harnessModule = (name) =>
 const { startClientFixture } = await import(harnessModule("client-adapter.ts"));
 const { PreconditionFailed } = await import(harnessModule("adapter.ts"));
 
-const ACCESS_TOKEN = "client-fixture-access-token";
+// Earlier suite releases supplied a fixed bootstrap credential.
+const LEGACY_FIXTURE_TOKEN = "client-fixture-access-token";
 
 async function startReader(fixture) {
   const cacheRoot = await mkdtemp(join(tmpdir(), "pdpp-client-conformance-"));
@@ -52,7 +74,7 @@ async function startReader(fixture) {
     await mkdir(join(cacheRoot, "clients"), { mode: 0o700 });
     await writeFile(
       join(cacheRoot, "clients", `${host}.json`),
-      JSON.stringify({ credential: { access_token: ACCESS_TOKEN } }),
+      JSON.stringify({ credential: { access_token: fixture.accessToken ?? LEGACY_FIXTURE_TOKEN } }),
       { mode: 0o600 }
     );
     await client.connect(transport);
@@ -75,6 +97,7 @@ export default function createTarget() {
   return {
     targetId: "dataconnect-pdpp-mcp-server",
     targetVersion,
+    reviewIdentity,
     roles: ["client"],
     capabilities: {
       blobs: false,

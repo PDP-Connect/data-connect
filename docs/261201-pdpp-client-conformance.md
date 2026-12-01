@@ -4,13 +4,13 @@ This run starts the DataConnect `pdpp-mcp-server` executable with a disposable c
 
 ## Build and run
 
-The results below use the PDPP suite at commit `bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc`, which includes the record-read version cases. [PDPP suite revision](https://github.com/PDP-Connect/pdpp/tree/bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc/packages/conformance-suite)
+The results below use the PDPP suite at commit `4f63a2b1b39cf35e7b3f00b7f9d3f2f9937375d4`, which gives each client case an isolated fixture and credential. [PDPP suite revision](https://github.com/PDP-Connect/pdpp/tree/4f63a2b1b39cf35e7b3f00b7f9d3f2f9937375d4/packages/conformance-suite)
 
 From a PDPP checkout, fetch the suite revision and create a separate worktree:
 
 ```sh
 git fetch https://github.com/PDP-Connect/pdpp.git pull/459/head
-git worktree add --detach ../pdpp-client-suite bdc024b6f1be166f01c2ab9a2bd24c91c1f431bc
+git worktree add --detach ../pdpp-client-suite 4f63a2b1b39cf35e7b3f00b7f9d3f2f9937375d4
 cd ../pdpp-client-suite
 pnpm install --frozen-lockfile
 ```
@@ -40,7 +40,9 @@ The suite exits with `1` when a requirement fails and `2` when executable eviden
 
 Use DataConnect commit `59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113`, the target pinned by the PDPP suite's reference deployment. Build the three packages in an isolated checkout of that commit using the same commands above. Set `PDPP_DATACONNECT_CHECKOUT` to its absolute path when running the suite and keep `--target` pointing to this newer checkout's adapter file.
 
-The version cases fail at that pin. The outgoing request omits `PDPP-Version` and `query_records` reports success when the response omits it. To inspect all four version responses through the same executable, including the matching control, use:
+The pinned implementation and the client built at `9b4193af00a11aaa18cc2bcf4040285346bcf184` each passed 5 cases, failed 2 and skipped 104. The adapter identifies the deployment by hashing the target revision, Node version, dependency lock, package manifests and built JavaScript and JSON for the MCP server, CLI and read-core. A separate digest identifies the adapter and its fixture source.
+
+The two failures concern version negotiation. The outgoing request omits `PDPP-Version` and `query_records` reports success when the response omits it. To inspect all four version responses through the same executable, including the matching control, use:
 
 ```sh
 PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch -- node --import tsx \
