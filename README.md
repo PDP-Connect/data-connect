@@ -36,7 +36,9 @@ Download the latest release from [Releases](../../releases).
 
 ### macOS
 
-Install the DMG. If macOS blocks an unsigned build, run this command and open
+Install the DMG whose name ends in `_signed.dmg` when one is available. When
+signing is configured, each Mac architecture has a signed, notarized DMG. If
+you need the unsigned fallback and macOS blocks it, run this command and open
 the app again:
 
 ```bash
@@ -201,9 +203,9 @@ Do not create releases manually with `gh release create` or the GitHub UI. The
 CI workflow checks that `tauri.conf.json` matches the release tag.
 
 Release artifacts are manual installs: macOS DMGs, Linux `.deb` and AppImage
-files, and Windows NSIS installers. macOS artifacts do not have signatures
-unless CI has the optional Apple signing secrets. Signed builds do not have
-notarization.
+files, and Windows NSIS installers. When the signing workflow is configured,
+releases include separately named signed and notarized DMGs alongside the
+unsigned macOS DMGs.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.
