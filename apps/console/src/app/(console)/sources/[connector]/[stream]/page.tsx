@@ -59,7 +59,7 @@ import {
 } from "../../connection-route.ts";
 import { findManifestForConnectorId } from "../../lib/relationships.ts";
 import { ColumnsMenu } from "./columns-menu.tsx";
-import { partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
+import { emptyListNote, partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 import { recordOrderHref } from "./record-order-url.ts";
 import { ShowOnTodaySetting } from "./show-on-today-setting.tsx";
 import { readTodayKindChoices } from "../../../lib/show-on-today.ts";
@@ -382,7 +382,7 @@ export default async function StreamPage({
         </div>
       </div>
 
-      {partialReadMessage ? <p className="rr-g-second">{partialReadMessage}</p> : null}
+      {partialReadMessage && page.data.length > 0 ? <p className="rr-g-second">{partialReadMessage}</p> : null}
       {manifestUnavailable ? (
         <p className="rr-g-second">
           Record display details are unavailable.{" "}
@@ -390,7 +390,7 @@ export default async function StreamPage({
         </p>
       ) : null}
       {page.data.length === 0 ? (
-        <EmptyRows note="No records." />
+        <EmptyRows note={emptyListNote(page.warnings)} />
       ) : (
         <ul className="divide-y divide-border/70 border-border/70 border-y">
           {page.data.map((r) => {
