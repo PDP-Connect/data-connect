@@ -289,3 +289,8 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   assert.match(button, /const busy = running \|\| isPending/);
   assert.match(button, /disabled=\{busy\}/);
 });
+
+test("a renamed source page identifies its connector", async () => {
+  const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
+  assert.match(src, /listKindForDisplayName\(displayName, serviceName\)/);
+});

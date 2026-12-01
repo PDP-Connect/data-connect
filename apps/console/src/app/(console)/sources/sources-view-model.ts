@@ -593,7 +593,7 @@ function normalizeLabelForContainment(value: string): string {
  */
 const GENERIC_KIND_WORDS: ReadonlySet<string> = new Set(["app", "cli", "desktop", "inc", "web"]);
 
-function listKindForDisplayName(displayName: string, kind: string): string | null {
+export function listKindForDisplayName(displayName: string, kind: string): string | null {
   const display = normalizeLabelForContainment(displayName);
   const kindLabel = normalizeLabelForContainment(kind);
   if (!kindLabel || display.includes(kindLabel)) {
