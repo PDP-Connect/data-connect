@@ -87,6 +87,23 @@ export default async function ConsentPage({
       "use server";
       return { ok: true, redirectUrl: "" };
     }
+    if (demo === "review" || demo === "review-unverified") {
+      const { buildConsentDemoReviewFacts } = await import("@/components/consent-screen/consent-screen-demo.ts");
+      async function demoForm(_formData: FormData): Promise<void> {
+        "use server";
+      }
+      return (
+        <ConsentScreen
+          model={demoModel}
+          review={{
+            approveAction: demoForm,
+            denyAction: demoForm,
+            facts: buildConsentDemoReviewFacts(demoModel),
+            technical: <pre>{JSON.stringify(demoModel, null, 2)}</pre>,
+          }}
+        />
+      );
+    }
     return (
       <ConsentScreen
         acceptAction={acceptDemoAction}

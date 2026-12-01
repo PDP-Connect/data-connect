@@ -135,9 +135,9 @@ test("filter, notices, loading shape, and pager remain in their specified positi
     sourceFile("loading.tsx"),
   ]);
   assert.match(view, /listRows\.length > 10/);
-  assert.match(view, /onChange=\{\(event\) => setQuery/);
+  assert.match(view, /onChange=\{setQuery\}/);
   // DIRECTION.md, “What must stay true” item 2: the note counts the rows the filter searches, not the folded ones.
-  assert.match(view, /Filtering the \{listRows\.length\.toLocaleString\(\)\} data sources on this page\./);
+  assert.match(view, /Filtering the \$\{listRows\.length\.toLocaleString\(\)\} data sources on this page\./);
   assert.match(page, /error && purgeRetryId/);
   assert.match(view, /sources-runtime-advisory/);
   assert.match(view, /sources-duplicate-review/);

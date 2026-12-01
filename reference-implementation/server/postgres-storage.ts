@@ -2646,6 +2646,14 @@ async function bootstrapPostgresSchemaOnce({
       CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
         ON owner_sessions(subject_id, revoked_at, expires_at);
 
+      CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+        owner_subject_id TEXT NOT NULL,
+        connection_id TEXT NOT NULL,
+        stream TEXT NOT NULL,
+        show_on_today BOOLEAN NOT NULL,
+        PRIMARY KEY (owner_subject_id, connection_id, stream)
+      );
+
       CREATE TABLE IF NOT EXISTS owner_password_verifier (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         verifier_json TEXT NOT NULL,

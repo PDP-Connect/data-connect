@@ -121,6 +121,7 @@
   --chip-pad: var(--scale-12);
   /* Forms: one field height; the control's inner space. */
   --field-height: var(--scale-40);
+  --filter-width: calc(var(--scale-56) * 8);
   --field-pad-block: var(--scale-8);
   --field-pad-inline: var(--scale-12);
   --field-number-width: var(--measure-7);
@@ -135,6 +136,12 @@
   --hairline: var(--scale-1);
   --focus-width: var(--scale-2);
   --pill: var(--round-full);
+  /* A switch in a row's trailing slot: track, knob, the knob's inset and its travel. */
+  --switch-track-width: var(--scale-44);
+  --switch-track-height: var(--scale-24);
+  --switch-knob: var(--scale-16);
+  --switch-inset: var(--scale-3);
+  --switch-travel: var(--scale-20);
   /* A touch screen's smallest press area. */
   --touch-min: var(--scale-44);
 }

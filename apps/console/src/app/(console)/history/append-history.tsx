@@ -25,9 +25,11 @@ export function AppendHistory({ initial, load, label }: { initial: HistoryPageCh
       {pages.map(page => <div key={page.key}>{page.content}</div>)}
       {error ? <p role="alert">Couldn’t load more history.</p> : null}
       {last?.next && load ? (
-        <Button tone="outlined" disabled={busy} onClick={append} type="button">
-          {busy ? "Loading…" : actionLabel}
-        </Button>
+        <div>
+          <Button tone="quiet" disabled={busy} onClick={append} type="button">
+            {busy ? "Loading…" : actionLabel}
+          </Button>
+        </div>
       ) : null}
       {historyStart ? <p className="rr-g-second">{historyStart}</p> : null}
     </>
