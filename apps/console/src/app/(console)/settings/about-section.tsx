@@ -22,7 +22,6 @@ export function AboutSection({ identity }: { identity: ProductIdentity }) {
   return (
     <RowGroup label="About">
       <KV>
-        <KVRow k="Product">{identity.name}</KVRow>
         <KVRow k="Copyright">© 2026 The PDP-Connect Contributors</KVRow>
       </KV>
       <nav aria-label="Product resources" className="rr-g-links">

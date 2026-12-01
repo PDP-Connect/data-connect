@@ -5,6 +5,7 @@ import { SupportCopy } from "../components/support-copy.tsx";
 import { formatConnectorKeyForDisplay } from "@pdpp/display"
 import type { ReactNode } from "react"
 import { ListPage } from "../components/page-kinds.tsx"
+import { developersTrail } from "../settings/settings-trail.ts"
 import { Row, RowGroup } from "../components/row.tsx"
 import Link from "next/link"
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx"
@@ -182,13 +183,9 @@ function CollectorPage({
 }) {
   return (
     <ListPage
-      intro="A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
-      title={
-        <>
-          <span className="rr-g-tag" data-testid="experimental-badge">Experimental</span>
-          Collectors on your devices
-        </>
-      }
+      intro="Experimental. A collector runs on a phone or computer that holds data DataConnect can’t reach from here, and sends it to DataConnect. Setting one up needs a terminal on that device."
+      title="Collectors on your devices"
+      trail={developersTrail({ label: "Collectors on your devices" })}
 
     >
       {children}

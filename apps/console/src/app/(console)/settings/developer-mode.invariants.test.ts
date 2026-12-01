@@ -17,7 +17,6 @@ const PANEL_FILE = fileURLToPath(
 const SETTING_FILE = fileURLToPath(
   new URL("./developer-mode-setting.tsx", import.meta.url)
 )
-const PAGE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url))
 const NAV_FILE = fileURLToPath(
   new URL(
     "../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts",
@@ -46,7 +45,7 @@ test("developer-only data sources share one settings gate", async () => {
   const [panel, setting, page, nav] = await Promise.all([
     readFile(PANEL_FILE, "utf8"),
     readFile(SETTING_FILE, "utf8"),
-    readFile(PAGE_FILE, "utf8"),
+    readFile(new URL("./developers/page.tsx", import.meta.url), "utf8"),
     readFile(NAV_FILE, "utf8"),
   ])
 

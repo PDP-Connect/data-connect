@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
-import { NAV_DESTINATIONS } from "@pdpp/brand-react/navigation";
+import { NAV_DESTINATIONS, NAV_ITEMS, SEARCH_DESTINATION } from "@pdpp/brand-react/navigation";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const APP = join(ROOT, "..");
@@ -43,7 +43,8 @@ function menuFiles(href: string, view: string): string[] {
   ])];
 }
 
-for (const item of NAV_DESTINATIONS) {
+// The pages "For developers" lists are destinations, not menu items: they author their own trail.
+for (const item of [...NAV_ITEMS, SEARCH_DESTINATION]) {
   test(`${item.href} menu view, route wrapper and boundaries author no trail`, () => {
     const view = MENU_VIEWS[item.href];
     assert.ok(view, `${item.href} needs coverage`);
@@ -69,7 +70,7 @@ function assertSharedTrail(file: string, value: ts.Expression | undefined) {
     "settings/remote-access-setting.tsx": "frame.trail",
   };
   const text = value?.getText() ?? "";
-  assert.ok(/^(navTrail|settingsTrail)\(/.test(text) || forwarded[relative(ROOT, file)] === text,
+  assert.ok(/^(navTrail|settingsTrail|developersTrail)\(/.test(text) || forwarded[relative(ROOT, file)] === text,
     `${file} must derive its first navigation label from the menu`);
 }
 

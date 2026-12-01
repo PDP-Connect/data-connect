@@ -82,9 +82,9 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/deployment/technical": "settings",
   "/deployment/tokens": "settings",
   "/deployment/tokens/technical": "settings",
-  "/device-exporters": "data-sources",
-  "/event-subscriptions": "apps",
-  "/event-subscriptions/[subscriptionId]": "apps",
+  "/device-exporters": "settings",
+  "/event-subscriptions": "settings",
+  "/event-subscriptions/[subscriptionId]": "settings",
   "/explore": null,
   "/grants": "apps",
   "/grants/[grantId]": "apps",
@@ -101,6 +101,7 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/schedules": "data-sources",
   "/search": null,
   "/settings": "settings",
+  "/settings/developers": "settings",
   "/settings/packages": "settings",
   "/settings/remote-access": "settings",
   "/settings/sign-in": "settings",
@@ -338,5 +339,9 @@ test("floating record panels use the shared popover fill and shadow", async () =
 test("menu groups contain no Advanced heading", async () => {
   const navigation = await readFile(`${HERE}navigation.ts`, "utf8");
   assert.equal(navigation.includes('labelBefore: "Advanced"'), false);
-  assert.ok(navigation.includes('label: "Server checks", href: "/deployment"'));
+  // The pages for someone who runs the server are reached from Settings > For developers, not the menu.
+  const menu = navigation.slice(0, navigation.indexOf("DEVELOPER_DESTINATIONS: NavItem[]"));
+  for (const href of ["/deployment", "/device-exporters", "/event-subscriptions"]) {
+    assert.equal(menu.includes(`href: "${href}"`), false, href);
+  }
 });

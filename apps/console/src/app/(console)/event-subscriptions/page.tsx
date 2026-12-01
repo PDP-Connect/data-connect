@@ -4,6 +4,7 @@ import { PendingButton } from "../components/pending-button.tsx";
 import { SupportCopy } from "../components/support-copy.tsx";
 
 import { ListPage } from "../components/page-kinds.tsx"
+import { developersTrail } from "../settings/settings-trail.ts"
 import Link from "next/link"
 import { unstable_rethrow } from "next/navigation"
 import { readServerData } from "../lib/server-read.ts"
@@ -106,6 +107,7 @@ export default async function WebhooksPage({
       <ListPage
         intro="An app can ask to be told when your data changes. It gives DataConnect an address to send a short message to."
         title="Webhooks"
+        trail={developersTrail({ label: "Webhooks" })}
 
       >
         {rows.length > 5 || params.status ? <form
