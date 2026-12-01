@@ -97,6 +97,18 @@ export async function stopProcess(child) {
     throw new Error(`E2E process group ${child.pid} did not exit`)
 }
 
+async function waitForWorkTeardown(work) {
+  let timeout
+  try {
+    await Promise.race([
+      work.catch(() => {}),
+      new Promise(resolve => { timeout = setTimeout(resolve, 1000) }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 /** Own all mutable state and process groups, including partial startup failures. */
 export async function runOwnedHarness(
   start,
@@ -201,7 +213,7 @@ export async function runOwnedHarness(
     clearTimeout(timeout)
     const results = await Promise.allSettled(owned.reverse().map(stopProcess))
     // Readiness observes abort; a test process completes once its group exits.
-    if (work) await Promise.race([work.catch(() => {}), delay(1000)])
+    if (work) await waitForWorkTeardown(work)
     const cleanupErrors = results
       .filter(result => result.status === "rejected")
       .map(result => result.reason)
