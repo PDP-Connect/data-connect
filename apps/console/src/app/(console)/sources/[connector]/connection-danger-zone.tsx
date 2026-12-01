@@ -284,6 +284,7 @@ function RemoveForm({
 				<input checked={!erasing} name="remove_choice" onChange={() => setPicked("keep")} type="radio" value="keep" />
 				<span>
 					{REMOVE_KEEP_LABEL}
+					<br />
 					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName)}</span>
 				</span>
 			</label>
@@ -291,6 +292,7 @@ function RemoveForm({
 				<input checked={erasing} name="remove_choice" onChange={() => setPicked("erase")} type="radio" value="erase" />
 				<span>
 					{REMOVE_ERASE_LABEL}
+					<br />
 					<span className="rr-g-second">{sourceRemovalCopy.delete(serviceName)}</span>
 				</span>
 			</label>

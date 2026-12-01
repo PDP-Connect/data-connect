@@ -163,8 +163,9 @@
 .rr-g-page__state {
   margin: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  /* The state sentence, then its one action under it, never beside it. */
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--gap-inline) var(--gap-form);
   font-size: var(--text-state);
   line-height: var(--leading-state);
