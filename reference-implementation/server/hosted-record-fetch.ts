@@ -3,7 +3,7 @@
 
 import { pairwiseClientReadMap, type PairwiseReadToken } from "./pairwise-rs-identity.ts";
 
-const RECORD_DETAIL = /^\/v1\/streams\/([^/]+)\/records\/[^/]+$/;
+const RECORD_READ = /^\/v1\/streams\/([^/]+)\/records\/[^/]+(?:\/field-window)?$/;
 
 type Introspection = PairwiseReadToken & { active: boolean; pdpp_token_kind?: unknown };
 
@@ -17,7 +17,7 @@ export function createHostedRecordFetch(
   return async (input, init) => {
     if (input instanceof Request || init?.method !== "GET") return fetchImpl(input, init);
     const url = new URL(input);
-    const route = RECORD_DETAIL.exec(url.pathname);
+    const route = RECORD_READ.exec(url.pathname);
     const [storedId, ...duplicates] = url.searchParams.getAll("connection_id");
     const authorization = new Headers(init.headers).get("authorization");
     if (url.origin !== origin || !route?.[1] || !storedId || duplicates.length > 0 ||
@@ -46,7 +46,13 @@ export function createHostedRecordFetch(
 async function projectHostedRecord(response: Response, url: URL, handle: string, storedId: string): Promise<Response> {
   if (!response.ok) return response;
   const record = await response.clone().json() as Record<string, unknown>;
-  if (record.object !== "record" || record.instance_id !== handle) return response;
+  if (record.instance_id !== handle) return response;
+  if (record.object === "field_window") {
+    const { instance_id: _handle, ...legacyWindow } = record;
+    legacyWindow.url = url.pathname;
+    return legacyHostedResponse(response, legacyWindow);
+  }
+  if (record.object !== "record") return response;
 
   // These legacy MCP clients match saved results using the same identity
   // they originally received from hosted search. The RS response remains
