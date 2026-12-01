@@ -21,7 +21,8 @@ export function connectionApps(status: ConnectStatus, sourceNames: Record<string
   if (!selectedAssistant(status.appId)) {
     return [];
   }
-  return groupGrantAccessByApp(status.access, Date.now(), status.approvals, new Map(Object.entries(sourceNames)))
+  const inventory = Object.keys(sourceNames).length ? new Map(Object.entries(sourceNames)) : undefined;
+  return groupGrantAccessByApp(status.access, Date.now(), status.approvals, inventory)
     .map((app) => (app.pendingId ? {
       ...app,
       ...status.approvalClients[app.pendingId],
