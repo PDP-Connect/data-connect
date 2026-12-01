@@ -46,8 +46,15 @@ export interface FirstSyncFacts {
   readonly signedIn?: boolean;
   readonly pendingSignIn?: "browser" | "credentials" | null;
   readonly copyingStarted?: boolean;
+  /** The run timeline was read to its end. A cut-off one cannot show that no batch arrived. */
+  readonly timelineComplete?: boolean;
   readonly resultUnavailable?: boolean;
   readonly hasRetainedRecords?: boolean;
+  /** True only when the app list was read and no app can read anything yet; unknown keeps today's actions. */
+  readonly noAppConnected?: boolean;
+  /** Records stored so far by a sync that has not finished, per kind. */
+  readonly arrivedSoFar?: readonly { count: number; kind: string }[] | null;
+  readonly startedAt?: string | null;
   /** Counts of records accepted by storage for this run; null means no positive proof. */
   readonly kinds: readonly { count: number; kind: string }[] | null;
   /**
@@ -61,6 +68,8 @@ export interface FirstSyncFacts {
 export interface OutcomeLink {
   readonly href: string;
   readonly label: string;
+  /** Drawn as a quiet link, not a button. */
+  readonly quiet?: boolean;
 }
 
 type PrimaryAction = OutcomeLink | { readonly action: "retry" | "resume"; readonly label: string };
@@ -69,16 +78,21 @@ export interface FirstSyncOutcome {
   readonly kind: "worked" | "empty" | "unverified" | "unavailable" | "running" | "partial" | "needs-you" | "failed" | "paused" | "revoked";
   readonly title: string;
   readonly step?: string;
-  readonly primary: PrimaryAction;
+  /** The one filled action. Null while a sync runs: the person has nothing to do. */
+  readonly primary: PrimaryAction | null;
   readonly secondary?: OutcomeLink;
+  readonly tertiary?: OutcomeLink;
   readonly collected?: readonly CollectedKind[];
   readonly missing?: readonly MissingKind[];
   readonly note?: string | null;
   readonly technical?: OutcomeLink;
-  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean };
+  readonly progress?: { readonly runId: string | null; readonly label: string; readonly signedIn: boolean; readonly startedAt: string | null };
+  /** The heading over `collected`: records that finished arriving, or records so far. */
+  readonly collectedLabel?: string;
 }
 
-const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother };
+const ADD_ANOTHER: OutcomeLink = { href: "/sources/add", label: words.addAnother, quiet: true };
+const CONNECT_APP: OutcomeLink = { href: "/connect", label: words.connectApp };
 const DATA_SOURCES: OutcomeLink = { href: "/sources", label: words.dataSources };
 const KEY_REJECTION_END = /the sign-in\.$/;
 const GENERIC_SERVICE_SUBJECT = /^the service/;
@@ -178,6 +192,26 @@ export function getCopiedKinds(events: readonly SpineEvent[], terminal: SpineEve
   return total === accepted ? [...byStream].map(([kind, count]) => ({ count, kind })) : null;
 }
 
+/** What storage has accepted so far. Only a complete timeline counts; a cut-off one would understate. */
+export function getArrivedSoFar(events: readonly SpineEvent[], complete: boolean): FirstSyncFacts["kinds"] {
+  if (!complete) {
+    return null;
+  }
+  const byStream = new Map<string, number>();
+  for (const event of events) {
+    if (event.event_type !== "run.batch_ingested") {
+      continue;
+    }
+    const count = event.data.records_accepted ?? event.data.records_flushed;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 || !event.stream_id) {
+      return null;
+    }
+    byStream.set(event.stream_id, (byStream.get(event.stream_id) ?? 0) + count);
+  }
+  const kinds = [...byStream].filter(([, count]) => count > 0).map(([kind, count]) => ({ count, kind }));
+  return kinds.length ? kinds : null;
+}
+
 function describeCause(
   status: ConnectionSetupStatus,
   cause: ReturnType<typeof resolveSyncCause>,
@@ -246,31 +280,13 @@ function partialResult(status: ConnectionSetupStatus, name: string | null, facts
   };
 }
 
-function failedStageTitle(
-  name: string | null,
-  needsSignIn: boolean,
-  copyStarted: boolean,
-  unavailable: boolean | undefined,
-  runStatus: FirstSyncFacts["runStatus"],
-): string {
-  if (needsSignIn && !copyStarted) {
-    return words.signInFailed(name);
-  }
-  if (unavailable) {
-    return words.serviceUnavailable(name);
-  }
-  if (runStatus === "surface_failed" && !copyStarted) {
-    return words.browserFailed(name);
-  }
-  return copyStarted ? words.copyFailed(name) : words.setupFailed(name);
-}
-
 function failurePresentation(
   status: ConnectionSetupStatus,
   name: string | null,
   facts: FirstSyncFacts,
   view: OutcomeLink,
   copiedRecords: boolean,
+  copiedCount: number,
 ): Pick<FirstSyncOutcome, "title" | "primary" | "note"> | null {
   const reason = facts.failureReason ?? status.last_error?.reason;
   const stopped = reason === "owner_cancelled" || reason === "owner_cancel_forced";
@@ -284,7 +300,12 @@ function failurePresentation(
   const copyStarted = facts.signedIn || facts.copyingStarted || copiedRecords;
   if (stopped) {
     const wasCopying = copyStarted || (status.run?.run_id && status.setup_kind !== "browser_session");
-    return { title: wasCopying ? words.stopped(name) : words.stoppedSetup, primary: retryAction(status, view, words.startAgain) };
+    return {
+      title: wasCopying ? words.stopped(name) : words.stoppedSetup,
+      // What the person has: the stored count, or that none was confirmed. Never a guess.
+      note: wasCopying ? (copiedCount > 0 ? words.copiedBeforeStop(copiedCount) : words.noneConfirmedBeforeStop) : null,
+      primary: retryAction(status, view, words.startAgain),
+    };
   }
 
   const cause = resolveSyncCause(
@@ -292,9 +313,22 @@ function failurePresentation(
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
-  // An unnamed stop keeps its own sentence, not the copy-failure words used for a named missing record.
-  const note = cause.unavailable ? null : cause.known ? describeCause(status, cause) : failed && copyStarted ? cause.sentence : null;
-  const title = failedStageTitle(name, Boolean(repair), Boolean(copyStarted), cause.unavailable, facts.runStatus);
+  // Only a cause the code knows is named; otherwise it says it does not know and what trying again does.
+  let note: string;
+  if (cause.unavailable) {
+    note = words.serviceUnavailable(name);
+  } else if (facts.runStatus === "surface_failed" && !copyStarted) {
+    note = words.browserFailed(name);
+  } else {
+    note = cause.known ? describeCause(status, cause) : words.unknownStop;
+  }
+  // "Nothing was copied" is true only when no batch reached storage; otherwise the outcome stays unproven.
+  let title = words.copyFailed(name);
+  if (copiedRecords) {
+    title = words.partial(name);
+  } else if (!facts.copyingStarted && facts.timelineComplete === true) {
+    title = words.nothingCopied(name);
+  }
 
   let primary: PrimaryAction = view;
   if (repair) {
@@ -334,17 +368,27 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   const browserStarting = facts.runStatus === "waiting_for_browser_surface" || facts.runStatus === "starting_surface";
   const pastSignIn = status.setup_kind !== "browser_session" || facts.signedIn || facts.copyingStarted;
   const copying = serverRunning && !browserStarting && Boolean(pastSignIn);
+  const arrived = copying ? collectedKinds({ ...facts, kinds: facts.arrivedSoFar ?? null }) : [];
   return {
     kind: "running",
     title: copying ? words.copying(name) : words.queued(name),
-    note: copying && runId && facts.pendingSignIn === null ? words.leave : null,
-    primary: DATA_SOURCES,
-    progress: { runId: copying ? runId : null, label: copying ? words.copyingProgress : words.queuedProgress, signedIn: copying && facts.signedIn === true },
+    // No run yet means no sign-in can be waiting; an unread timeline stays silent.
+    note: !runId || facts.pendingSignIn === null ? words.leave : null,
+    primary: null,
+    secondary: DATA_SOURCES,
+    collected: arrived.length ? arrived : undefined,
+    collectedLabel: words.soFar,
+    progress: {
+      runId: copying ? runId : null,
+      label: copying ? words.copyingProgress : words.queuedProgress,
+      signedIn: copying && facts.signedIn === true,
+      startedAt: facts.startedAt ?? status.run?.started_at ?? null,
+    },
   };
 }
 
-export function unavailableResult(checkHref: string, secondary?: OutcomeLink): FirstSyncOutcome {
-  return { kind: "unavailable", title: words.unavailable, primary: { href: checkHref, label: words.checkAgain }, secondary };
+export function unavailableResult(checkHref: string, secondary?: OutcomeLink, name: string | null = null): FirstSyncOutcome {
+  return { kind: "unavailable", title: words.unavailable(name), note: words.unavailableNote, primary: { href: checkHref, label: words.checkAgain }, secondary };
 }
 
 function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | null, secondary: OutcomeLink): FirstSyncOutcome | null {
@@ -390,10 +434,10 @@ export function firstSyncOutcome(
     return saved;
   }
   if (facts.resultUnavailable) {
-    return unavailableResult(checkHref, retained);
+    return unavailableResult(checkHref, retained, name);
   }
 
-  const failure = failurePresentation(status, name, facts, view, Boolean(open));
+  const failure = failurePresentation(status, name, facts, view, Boolean(open), collected.reduce((sum, kind) => sum + kind.count, 0));
   if (failure) {
     return { kind: "failed", ...failure, secondary: retained, collected, technical };
   }
@@ -403,6 +447,12 @@ export function firstSyncOutcome(
     return live;
   }
 
+  // With no app connected yet, reading the records is not the next step: handing them to an app is.
+  const afterRecords = (records: OutcomeLink, others: readonly OutcomeLink[]): Pick<FirstSyncOutcome, "primary" | "secondary" | "tertiary"> =>
+    facts.noAppConnected
+      ? { primary: CONNECT_APP, secondary: records, tertiary: others[0] }
+      : { primary: records, secondary: others[0] };
+
   const partial = partialResult(status, name, facts);
   if (partial) {
     return {
@@ -411,8 +461,12 @@ export function firstSyncOutcome(
       collected,
       missing: partial.missing,
       note: partial.note,
-      primary: partial.repair ? { href: setupHref(status, { repair: true }), label: partial.repair } : (open ?? view),
-      secondary: partial.repair ? open : undefined,
+      ...(partial.repair || !open
+        ? {
+            primary: partial.repair ? { href: setupHref(status, { repair: true }), label: partial.repair } : view,
+            secondary: partial.repair ? open : undefined,
+          }
+        : afterRecords(open, [])),
       technical,
     };
   }
@@ -422,25 +476,27 @@ export function firstSyncOutcome(
       title: status.setup_kind === "manual_upload" ? words.importComplete : words.ready(name),
       collected,
       note: status.setup_kind === "manual_upload" ? words.importUpdate : scheduleSentence(name, facts.schedule),
-      primary: open,
-      secondary: ADD_ANOTHER,
+      ...afterRecords(open, [ADD_ANOTHER]),
     };
   }
   if (status.setup_state === "first_sync_verified_empty" || status.terminal_setup_disposition === "verified_empty") {
     return {
       kind: "empty",
-      title: words.empty(name),
-      note: status.setup_kind === "browser_session" || status.account_identity ? words.checkAccount : null,
-      primary: status.setup_kind === "manual_upload" ? { href: setupHref(status), label: words.importAgain } : view,
+      title: words.nothingCopied(name),
+      note: words.empty(name),
+      primary: retryAction(status, view),
+      secondary: ADD_ANOTHER,
+      technical,
     };
   }
   const hasUnverifiedDisposition = status.setup_state === "first_sync_unverified_zero" ||
     status.setup_state === "first_sync_unverified_missing_counts" || status.setup_state === "first_sync_zero_yield";
-  const retryFirstSync = hasUnverifiedDisposition && status.setup_kind === "static_secret" && status.credential.present;
+  const reportedZero = status.setup_state === "first_sync_unverified_zero" || status.setup_state === "first_sync_zero_yield";
   return {
     kind: "unverified",
-    title: words.unverified,
-    primary: retryFirstSync ? { action: "retry", label: words.retryFirstSync } : { href: checkHref, label: words.checkResult },
+    title: words.noneConfirmed(name),
+    note: reportedZero ? words.unverifiedZero : words.unverifiedNoCount,
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
   };

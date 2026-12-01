@@ -3,34 +3,22 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
-import {
-  approvalBreadth,
-  approvalCopies,
-  approvalDuration,
-  approvalHeadline,
-  approvalLabels,
-  approvalRetention,
-  approvalSelectionLimits,
-  humanizeFieldLabel,
-  unverifiedAppWarning,
-} from "@pdpp/display";
+import { approvalHeadline, approvalLabels, humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
-import { Fragment } from "react";
-import { Check } from "lucide-react";
 import { appSourceName, type AppSourceNamer } from "../../app-access.ts";
-import { pendingClientLine } from "../../app-access-words.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
+import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
+import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
-import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
+import { RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import type {
   ApprovalReview as ApprovalReviewData,
   ApprovalReviewJson,
   BatchConsentApprovalArtifact,
   ConsentApprovalArtifact,
-  ConsentApprovalReview,
   PendingApprovalClient,
   ReviewedStreamArtifact,
   SingleConsentApprovalArtifact,
@@ -137,8 +125,6 @@ function StreamFacts({ streams }: { streams: readonly ReviewedStreamArtifact[] }
     </ul>
   );
 }
-
-type ConnectorIconMap = Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
 
 function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact: SingleConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
   const display = artifact.client.client_display ?? {};
@@ -279,54 +265,9 @@ function ExactArtifactJson({ artifact }: { artifact: ConsentApprovalArtifact }) 
   );
 }
 
-function ReviewedSource({
-  icon,
-  name,
-  streams,
-  source,
-  display,
-}: {
-  icon: import("@pdpp/brand-react").ConnectorIconLike | null | undefined;
-  name: string;
-  streams: readonly ReviewedStreamArtifact[];
-  source: SingleConsentApprovalArtifact["source"];
-  display: ConsentApprovalReview["consent_display"];
-}) {
-  const accountIds = [...new Set(streams.flatMap(stream => stream.instance_ids))];
-  const groups = accountIds.length > 1 ? accountIds : [null];
-  return groups.map((account, position) => {
-    const storedName = display?.accounts?.[position];
-    const label = typeof storedName === "string" ? storedName : storedName?.name;
-    const id = account ?? accountIds[0];
-    const candidate = label?.startsWith(`${name} · `) ? label.slice(name.length + 3) : null;
-    const accountName = candidate === `Account ${id}` ? null : candidate;
-    const showId = typeof storedName === "object" && storedName?.showAccountId;
-    const suffix = id && (showId || (account && !accountName)) ? `Account ending in ${id.slice(-8)}` : null;
-    const identity = [accountName, suffix].filter(Boolean).join(" · ");
-    const selected = account ? streams.filter(stream => stream.instance_ids.includes(account)) : streams;
-    return (
-      <Fragment key={account ?? name}>
-        <Row
-          mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={icon} name={name} /> : undefined}
-          name={name}
-          second={identity || undefined}
-        />
-        {selected.map(stream => (
-          <Row
-            key={stream.name}
-            mark={<Check aria-hidden="true" className="rr-g-icon" />}
-            name={display?.streamLabels[stream.name] || humanizeFieldLabel(stream.name)}
-            second={approvalSelectionLimits(stream, display?.fieldCounts?.[stream.name]) || undefined}
-          />
-        ))}
-      </Fragment>
-    );
-  });
-}
-
 export function ApprovalReview({
   approveAction,
-  confirm,
+  confirm = false,
   denyAction,
   detail,
   error,
@@ -337,7 +278,8 @@ export function ApprovalReview({
   nameSource = appSourceName,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
-  confirm: boolean;
+  /** Owner-device requests only: whether the owner has already pressed Allow once. */
+  confirm?: boolean;
   denyAction: (formData: FormData) => void | Promise<void>;
   detail: ApprovalReviewData;
   error?: string;
@@ -349,95 +291,75 @@ export function ApprovalReview({
   connectorIcons?: ConnectorIconMap;
   nameSource?: AppSourceNamer;
 }) {
+  if (detail.kind === "consent") {
+    // One design for choosing and reviewing: a single-source request is the consent screen in review
+    // mode (the choices are fixed). review-consent-model.ts maps the saved review onto its model.
+    const reviewed = reviewedConsent({ client, clientUnreadable, connectorIcons, detail, nameSource });
+    if (reviewed) {
+      return (
+        <>
+          {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
+          <ConsentScreen
+            model={reviewed.model}
+            review={{
+              approveAction,
+              denyAction,
+              facts: reviewed.facts,
+              failed: error ? "This request could not be updated. Review it again before trying." : undefined,
+              technical: (
+                <>
+                  <ConsentFacts artifact={detail.approval_review} connectorIcons={connectorIcons} nameSource={nameSource} />
+                  <ExactArtifactJson artifact={detail.approval_review} />
+                </>
+              ),
+            }}
+          />
+        </>
+      );
+    }
+  }
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
-  const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
-  const isBatch = artifact?.version === "reference.batch-approval-review.v1";
   const appName = detail.kind === "consent" ? detail.approval_review.client.client_display?.name?.trim() || "This app" : "This app";
-  const sources = artifact
-    ? artifact.version === "reference.batch-approval-review.v1"
-      ? artifact.sources.map((source) => ({ key: String(source.index), source: source.source, streams: source.resolved_streams }))
-      : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
-    : [];
-  const singleDisplay = detail.kind === "consent" && !isBatch ? detail.consent_display : undefined;
-  const sourceNames = sources.map(({ source }) => nameSource(source) || singleDisplay?.sourceName || "this data source");
-  // What the request itself carries, in the words the app's own page uses after approval
-  // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
-  // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same
-  // rule the app list applies after approval, reference-implementation/lib/app-access.ts).
-  // This view has no fetched-and-matched result; a displayed URL cannot establish it, so a domain the list
-  // projection claims is not shown as verified here.
-  const verified = artifact ? false : null;
-  const checkedClient = client && verified === false ? { ...client, verified_domain: null } : client;
-  const askingLine = checkedClient
-    ? pendingClientLine(checkedClient)
-    : [
-        verified === false ? "Not verified." : "",
-        clientUnreadable ? "Could not check who is asking." : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-  const retention = artifact && (isBatch
-    ? [...new Set(artifact.sources.map(source => approvalRetention(appName, source.retention)).filter(Boolean))]
-    : [approvalRetention(appName, artifact.retention)].filter(Boolean));
-  const disclosure = artifact ? (
+  const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
+  const sources = artifact?.version === BATCH_ARTIFACT_VERSION ? artifact.sources.map(({ source }) => source) : [];
+  const sourceNames = sources.map((source) => nameSource(source) || "this data source");
+  // A batch request keeps its hand-off to the hosted page, where each source is chosen.
+  const decisionControl = detail.kind === "consent" ? (
+    <>
+      <p>Open this request in the hosted approval page to choose which data sources to share.</p>
+      <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
+        Review what to share
+      </a>
+    </>
+  ) : (
     <div className="rr-g-stack">
-      <p className="rr-g-second">{approvalCopies(appName)}</p>
-      {retention?.map(sentence => <p className="rr-g-second" key={sentence}>{sentence}</p>)}
-    </div>
-  ) : null;
-  const deny = (
-    <form action={denyAction}>
-      <input name="approval_id" type="hidden" value={detail.approval_id} />
-      <input name="kind" type="hidden" value={detail.kind} />
-      <input name="deny_confirmation" type="hidden" value="yes" />
-      <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
-    </form>
-  );
-  let decisionControl = (
-    <div className="rr-g-stack">
-      {disclosure}
+      {confirm ? <p>{appName} will be able to control this device.</p> : null}
       <div className="rr-g-buttons">
-        <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
-        {deny}
-      </div>
-    </div>
-  );
-  if (confirm) {
-    decisionControl = (
-      <div className="rr-g-stack">
-        {artifact ? disclosure : <p>{appName} will be able to control this device.</p>}
-        <div className="rr-g-buttons">
+        {confirm ? (
           <form action={approveAction}>
             <input name="approval_confirmation" type="hidden" value="approve" />
             <input name="approval_id" type="hidden" value={detail.approval_id} />
             <input name="kind" type="hidden" value={detail.kind} />
-            {detail.kind === "consent" ? (
-              <>
-                <input name="request_uri" type="hidden" value={detail.request_uri} />
-                <input name="approval_review_revision" type="hidden" value={detail.approval_review_revision} />
-              </>
-            ) : null}
             <PendingButton tone="filled" size="large" aria-label={`Allow ${appName}`} type="submit" pendingLabel="Working…">
               {approvalLabels.allow}
             </PendingButton>
           </form>
-          {detail.kind === "consent" ? deny : <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>}
-        </div>
+        ) : (
+          <Link className={buttonClass({ size: "large", tone: "filled" })} href={`${reviewHref}?confirm=1`}>{approvalLabels.allow}</Link>
+        )}
+        {confirm ? (
+          <a className={buttonClass({ size: "large" })} href={reviewHref}>Back</a>
+        ) : (
+          <form action={denyAction}>
+            <input name="approval_id" type="hidden" value={detail.approval_id} />
+            <input name="kind" type="hidden" value={detail.kind} />
+            <input name="deny_confirmation" type="hidden" value="yes" />
+            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+          </form>
+        )}
       </div>
-    );
-  }
-
-  if (detail.kind === "consent" && isBatch) {
-    decisionControl = (
-      <>
-        <p>Open this request in the hosted approval page to choose which data sources to share.</p>
-        <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
-          Review what to share
-        </a>
-      </>
-    );
-  }
-
+    </div>
+  );
   return (
     <TaskPage
       submit={decisionControl}
@@ -450,35 +372,12 @@ export function ApprovalReview({
         </p>
       ) : null}
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
-      {artifact ? (
-        <div>
-          <RowGroup label={approvalLabels.identity}>
-            <Row name={appName} second={askingLine || undefined} />
-            {verified === false ? <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p> : null}
-          </RowGroup>
-          <RowGroup label={approvalLabels.types}>
-            {singleDisplay?.allStreamsCount ? <p className="rr-g-second">{approvalBreadth(singleDisplay.allStreamsCount)}</p> : null}
-            {sources.map(({ key, source, streams }, index) => (
-              <ReviewedSource
-                key={key}
-                display={singleDisplay}
-                icon={connectorIcons[source.id]}
-                name={sourceNames[index] ?? "Data source"}
-                source={source}
-                streams={streams}
-              />
-            ))}
-          </RowGroup>
-          <RowGroup label={approvalLabels.duration}>
-            <p>{approvalDuration(artifact.access_mode, artifact.expires_at)}</p>
-          </RowGroup>
-        </div>
-      ) : (
+      {detail.kind === "owner_device" ? (
         <RowGroup label="Owner device control">
           <p>This request authorizes control of the owner's device. There is no data access to review.</p>
-          <p>Request expires at {detail.kind === "owner_device" ? <IcTimestamp value={detail.expires_at} /> : null}.</p>
+          <p>Request expires at <IcTimestamp value={detail.expires_at} />.</p>
         </RowGroup>
-      )}
+      ) : null}
     </TaskPage>
   );
 }

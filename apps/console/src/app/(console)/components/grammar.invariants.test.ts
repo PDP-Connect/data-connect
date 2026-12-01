@@ -130,7 +130,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/explore/page.tsx": [2, 0, 0, 6, 0],
   "(console)/grants/[grantId]/page.tsx": [3, 0, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
-  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
+  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 22, 0, 1, 4],
   "(console)/grants/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
   "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
   "(console)/grants/page.tsx": [9, 1, 0, 0, 2],

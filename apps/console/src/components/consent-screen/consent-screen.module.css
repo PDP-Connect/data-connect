@@ -566,6 +566,9 @@
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
+.decision form { display: contents; }
+.reviewCheck { width: var(--scale-20); height: var(--scale-20); flex: none; margin-top: 9px; color: var(--primary); }
+.reviewKind { margin: 0; min-width: 0; padding-block: var(--scale-8) 0; }
 .decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
 .grantExpiryRow { display: flex; flex-wrap: wrap; gap: var(--scale-8); }

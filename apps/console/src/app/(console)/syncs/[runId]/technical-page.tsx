@@ -20,7 +20,7 @@ import {
   getRunStatus,
   getRunTimeline,
   listRunRecordRejectionReceipts,
-  getStaticSecretSetup,
+  getStaticSecretSetupIfAny,
   type RunStatusEnvelope,
   type SpineEvent,
   type TimelineEnvelope,
@@ -175,7 +175,7 @@ export default async function RunDetailPage({
   const currentAssistance = active ? getCurrentRunAssistance(events) : null;
   const credentialSetup =
     currentAssistance?.kind === "credentials" && connectorId
-      ? await optionalServerData(getStaticSecretSetup(connectorId))
+      ? await optionalServerData(getStaticSecretSetupIfAny(connectorId))
       : null;
   const latestProgress = getLatestProgress(events);
   // The server totals the run's rejected and unaccounted records over every
@@ -327,7 +327,7 @@ function CurrentAssistanceSection({
   serviceName: string;
   returnHref: string;
   active: boolean;
-  credentialSetup: Awaited<ReturnType<typeof getStaticSecretSetup>> | null;
+  credentialSetup: Awaited<ReturnType<typeof getStaticSecretSetupIfAny>>;
   currentAssistance: CurrentRunAssistance | null;
   runId: string;
 }) {
