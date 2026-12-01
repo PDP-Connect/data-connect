@@ -5074,6 +5074,7 @@ async fn create_or_update_console_window(
     let window =
         WebviewWindowBuilder::new(app, CONSOLE_WINDOW_LABEL, WebviewUrl::External(blank_url))
             .title(crate::profile::decorate("DataConnect"))
+            .initialization_script("window.__PDPP_DESKTOP_WEBVIEW__ = true;")
             .visible(false)
             // Sizing grounded in measured prior art, not a round number —
             // see ai/research/desktop-app-packaging/vscode-electron-window-state-sizing-precedent-2026.md.

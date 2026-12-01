@@ -8,10 +8,12 @@ export function unreachableTitle(desktop: boolean, state: UnreachableState = "fi
   return state === "after-restart" ? "DataConnect still can't start" : "DataConnect needs to restart";
 }
 
-export function unreachableDesktopBody(state: UnreachableState): string {
+export function unreachableDesktopBody(state: UnreachableState, canRestart = false): string {
   return state === "after-restart"
     ? "Part of DataConnect isn't responding."
-    : "Part of the app stopped running in the background. Quit DataConnect and open it again.";
+    : canRestart
+      ? "Part of the app stopped running in the background. Restart DataConnect."
+      : "Part of the app stopped running in the background. Quit DataConnect and open it again.";
 }
 
 export function unreachableReport(appVersion: string, os: string): string {

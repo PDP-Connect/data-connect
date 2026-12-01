@@ -6,7 +6,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CopyReportButton } from "@/components/copy-report-button.tsx";
-import { ServerUnreachableRestartButton } from "./server-unreachable-restart-button.tsx";
+import { ServerUnreachableActions, ServerUnreachableRestartButton } from "./server-unreachable-restart-button.tsx";
 import {
   unreachableDesktopBody,
   unreachableReport,
@@ -28,6 +28,10 @@ function operatingSystem(): string {
 function subscribeToStorage(onChange: () => void): () => void {
   window.addEventListener("storage", onChange);
   return () => window.removeEventListener("storage", onChange);
+}
+
+function isDesktopWebview(): boolean {
+  return (window as Window & { __PDPP_DESKTOP_WEBVIEW__?: boolean }).__PDPP_DESKTOP_WEBVIEW__ === true;
 }
 
 function readUnreachableState(desktop: boolean, launchId: string): UnreachableState {
@@ -59,6 +63,7 @@ export function ServerUnreachableView({
     () => readUnreachableState(desktop, launchId),
     () => "first" as const
   );
+  const canRestart = useSyncExternalStore(subscribeToStorage, () => restartViaNavigation && isDesktopWebview(), () => false);
 
   useEffect(() => {
     if (!desktop || !launchId) return;
@@ -77,7 +82,7 @@ export function ServerUnreachableView({
       <h2 className="pdpp-title text-destructive">{title}</h2>
       <p className="pdpp-body mt-1 text-muted-foreground">
         {desktop ? (
-          unreachableDesktopBody(state)
+          unreachableDesktopBody(state, canRestart)
         ) : (
           <>
             This dashboard could not reach its PDPP authorization/resource server at{" "}
@@ -86,7 +91,6 @@ export function ServerUnreachableView({
           </>
         )}
       </p>
-      {desktop && restartViaNavigation ? <ServerUnreachableRestartButton onRestart={onRestart} /> : null}
       {!desktop ? (
         <ul className="pdpp-caption mt-3 grid gap-1 text-muted-foreground">
           <li>Confirm the PDPP service is running in your deployment (Docker, Railway, Fly, or your VPS).</li>
@@ -101,12 +105,13 @@ export function ServerUnreachableView({
         </ul>
       ) : null}
       {desktop ? (
-        <div>
+        <ServerUnreachableActions>
+          {canRestart ? <ServerUnreachableRestartButton onRestart={onRestart} /> : null}
           <CopyReportButton
             className="underline underline-offset-2"
             report={() => unreachableReport(appVersion, operatingSystem())}
           />
-        </div>
+        </ServerUnreachableActions>
       ) : null}
     </div>
   );
