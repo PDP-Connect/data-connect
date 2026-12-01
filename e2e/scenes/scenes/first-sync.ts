@@ -60,7 +60,7 @@ export const firstSyncScenes = [
       sql: [`UPDATE run_history SET facts_json = json_set(facts_json, '$.collection_facts.streams', json('[{"stream":"profile","collected":0,"considered":0,"covered":0,"checkpoint":"committed","pending_detail_gaps":0,"skipped":null}]')) WHERE connector_instance_id = '{conn:a}' AND run_id = '{run:a}'`],
     },
   ], "Nothing was copied from Steam.", 3),
-  firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "Nothing was copied from Steam.", 3),
+  firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed.", 3),
   defineScene({
     id: "first-sync-result-read-failed",
     journey: "first-sync",
