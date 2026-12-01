@@ -694,7 +694,7 @@ test("a needs-you row shows age only after seven days", () => {
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources: [synced, neverSynced] } }));
 
   // Lead decision (home-pictures 2): "last synced" appears only when the data source has a successful sync.
-  assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("last synced "));
+  assert.ok(data.needs.find((need) => need.name === "Amazon")?.syncNote?.startsWith("Last synced "));
   assert.equal(data.needs.find((need) => need.name === "Notion")?.syncNote, null);
   // Lead decision (home-pictures 1): the status words stay on the second line, capital first.
   assert.equal(data.needs.find((need) => need.name === "Notion")?.status?.words, "Setup in progress");
@@ -1309,7 +1309,7 @@ test("Home names the first two sources in a group, then how many more", () => {
   const sources = ["Ava’s messages", "Old books", "Library", "Photos"].map((name, index) =>
     statusSource(4, name, { connection_health: health({ last_success_at: `2026-09-0${index + 1}T12:00:00Z` }) }));
   const data = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "ok", sources } }));
-  assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
+  assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books and 2 more");
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
@@ -1326,4 +1326,22 @@ test("homeSourcesSummary says synced today only when some synced today", async (
   const { homeSourcesSummary } = await import("./home-copy.ts");
   assert.equal(homeSourcesSummary(34, 22), "34 data sources · 22 synced today");
   assert.equal(homeSourcesSummary(1, 0), "1 data source");
+});
+
+test("a source that needs you on a later page of the read is in Needs you, not left out", async () => {
+  const { loadHomeSourcePages } = await import("../../lib/home-source-pages.ts");
+  const pages: Record<string, { object: "list"; data: RefConnectorSummary[]; has_more: boolean; next_cursor?: string }> = {
+    first: { object: "list", data: [statusSource(20, "Fine one")], has_more: true, next_cursor: "two" },
+    two: { object: "list", data: [statusSource(4, "Late one")], has_more: false },
+  };
+  const read = await loadHomeSourcePages<RefConnectorSummary>({ cursor: undefined }, async ({ cursor }) => pages[cursor ?? "first"]!);
+  assert.equal(read.kind, "ok");
+  if (read.kind !== "ok") return;
+  const data = buildHomeViewModel(base({ sourcePage: { hasMore: read.hasMore, kind: "ok", sources: [...read.items] } }));
+  assert.equal(data.needsVisible, true);
+  assert.equal(data.needs[0]?.name, "Late one");
+  assert.notEqual(data.title, "Nothing needs you");
+  // A read cut short never says nothing needs the person.
+  const cut = buildHomeViewModel(base({ sourcePage: { hasMore: true, kind: "ok", sources: [statusSource(20, "Fine one")] } }));
+  assert.notEqual(cut.title, "Nothing needs you");
 });

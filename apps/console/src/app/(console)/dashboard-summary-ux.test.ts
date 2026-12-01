@@ -17,7 +17,7 @@ const STANDING_OVERVIEW_RENDER = /<StandingOverview\b/;
 const HOME_READS =
   /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
 const BOUNDED_SOURCE_READ =
-  /loadConnectorSummaryPage\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
+  /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
 const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, value: fallback \}/;
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;

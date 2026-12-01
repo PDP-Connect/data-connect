@@ -20,7 +20,7 @@ import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/c
 import { personDay } from "../../history/day-cut.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, homeSourcesSummary, type HomeNeedKind } from "./home-copy.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, homeServiceNames, homeSourcesSummary, type HomeNeedKind } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -296,12 +296,11 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   const iconId = first.source.connector_id;
   if (others.length) {
     const when = whenOlderThanAWeek(ageAt(first), now);
-    const names = [first, ...others.slice(0, 1)].map(({ name }) => name);
-    if (others.length > 1) {
-      names.push(homeMoreNames(others.length - 1));
-    }
+    const serviceOf = ({ source }: PreparedSource) => connectionDisplayName(null, source.connector_display_name, source.connector_id);
+    const services = [...new Set([first, ...others].map(serviceOf))].slice(0, 2);
+    const unnamed = sources.filter((row) => !services.includes(serviceOf(row))).length;
     return [{
-      actionHref: href, actionLabel: HOME_REVIEW, detail: joinHuman(names), groupSize: sources.length,
+      actionHref: href, actionLabel: HOME_REVIEW, detail: homeServiceNames(services, unnamed), groupSize: sources.length,
       href, iconId, id: `group:${kind}`, kind: "group", name: homeNeedGroupLine(kind, sources.length,
         sources.every(({ source }) => source.last_run?.status === "failed")),
       syncNote: when ? homeOldestLine(when) : null,

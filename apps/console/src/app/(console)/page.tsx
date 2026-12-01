@@ -3,6 +3,7 @@ import { HomeSetup } from "./components/views/home-setup.tsx";
 import { needsHomeSetup } from "./components/views/setup-state.ts";
 import { HOME_RECORD_SAMPLE } from "./components/views/new-records.tsx";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { loadHomeSourcePages } from "./lib/home-source-pages.ts";
 import { kindSentencesFor } from "./lib/kind-sentence.ts";
 import { historySourcesOf } from "./history/source-names.ts";
 import { readPersonOffset } from "./history/server-day.ts";
@@ -11,7 +12,6 @@ import { readPersonOffset } from "./history/server-day.ts";
 
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { loadConnectorSummaryPage } from "./components/connector-summary-page.tsx";
 import { parseConnectorSummaryPageState } from "./components/connector-summary-pager.ts";
 import { StandingOverview } from "./components/views/standing-overview.tsx";
 import {
@@ -94,7 +94,7 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     safeRead(
       "source_page",
       () =>
-        loadConnectorSummaryPage(pageState, (opts) =>
+        loadHomeSourcePages(pageState, (opts) =>
           ds.listConnectorSummaries({ ...opts, includeFleetHealth: false, sourcesVisibility: true }),
         ),
       { kind: "error" as const, message: "Could not load this page." },
