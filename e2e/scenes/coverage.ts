@@ -59,7 +59,8 @@ export const coverage = {
     "address unavailable to assistant": ["assistant-address-unreachable"],
     "waiting at forwarded public address": ["assistant-waiting"],
     "request pending": ["assistant-request-pending"],
-    "connected with questions": ["assistant-connected-questions"],
+    "earlier grant": ["assistant-existing-grant"],
+    "connected with questions": notYet("Keep the Connect page open while an app asks, then approve that request in another tab"),
   } satisfies Record<string, Entry>,
   AddDataSource: {
     catalog: ["add-catalog"],
