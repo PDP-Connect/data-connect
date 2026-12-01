@@ -1,5 +1,12 @@
 {
 	"tests": {
+		"review-12-saved-explore-views-do-not-survive-sign-out": {
+			"failsWith": "B sees A's saved Explore view after sign-out",
+			"file": "people-risks.test.ts",
+			"reason": "Explore reads saved views from a browser-wide localStorage key and sign-out does not clear that storage.",
+			"slice": "S5",
+			"status": "known_red"
+		},
 		"review-8-uninstall-does-not-disclose-foreign-run": {
 			"failsWith": "uninstall disclosed another person's active run",
 			"file": "people-risks.test.ts",

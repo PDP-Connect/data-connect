@@ -24,6 +24,7 @@ import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
+import { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } from "../../apps/console/src/app/(console)/explore/explore-saved-views.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -40,7 +41,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 
 let world: PeopleWorld;
@@ -58,6 +59,21 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
+	const storage = new Map<string, string>();
+	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
+	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
+	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST",
+	});
+	assert.equal(logout.status, 204, "control: A signs out");
+	if (/"storage"/i.test(logout.headers.get("clear-site-data") ?? "")) storage.clear();
+	assert.equal((await asB().as("/_ref/connections")).status, 200, "control: B is signed in");
+	const views = parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null);
+	assert.equal(views.length, 0, "B sees A's saved Explore view after sign-out");
+});
 
 peopleTest("review-13-semantic-query-cache-separates-people", async () => {
 	const previous = getSemanticBackend();
