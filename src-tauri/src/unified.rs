@@ -40,6 +40,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuild
 use tauri_plugin_notification::NotificationExt;
 
 pub(crate) const CONSOLE_WINDOW_LABEL: &str = "console";
+const STARTUP_WINDOW_LABEL: &str = "startup";
 pub(crate) const RECOVERY_WINDOW_LABEL: &str = "recovery";
 const TRAY_ICON_ID: &str = "dataconnect-tray";
 
@@ -116,6 +117,7 @@ const UNIFIED_SHUTDOWN_BUDGET: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StartupFailureKind {
+    Unknown,
     Server,
     SignIn,
     Console,
@@ -149,7 +151,9 @@ fn startup_window_copy(
                 Some(StartupFailureKind::Console) | Some(StartupFailureKind::Window) => {
                     "DataConnect couldn't open its window. Try again or show the log."
                 }
-                None => "DataConnect couldn't start. Try again or show the log.",
+                Some(StartupFailureKind::Unknown) | None => {
+                    "DataConnect couldn't start. Try again or show the log."
+                }
             },
             true,
         ),
@@ -737,7 +741,9 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let should_show = !crate::commands::read_start_minimized_preference();
     let app_handle = app.handle().clone();
     let _ = NAVIGATION_DIALOG_APP.set(app_handle.clone());
-    if !opens_attach_window_at_launch(crate::profile::current(), &crate::attach::current_target()) {
+    if should_show
+        && !opens_attach_window_at_launch(crate::profile::current(), &crate::attach::current_target())
+    {
         open_startup_window(&app_handle)?;
     }
     // Before anything is spawned: a previous session's orphan may still be
@@ -810,6 +816,7 @@ pub(crate) fn focus_or_bootstrap(app: AppHandle) {
         .unwrap_or(false);
     if let Some(window) = app
         .get_webview_window(CONSOLE_WINDOW_LABEL)
+        .or_else(|| app.get_webview_window(STARTUP_WINDOW_LABEL))
         .filter(|_| !should_retry)
     {
         let _ = window.show();
@@ -824,12 +831,12 @@ pub(crate) fn focus_or_bootstrap(app: AppHandle) {
 }
 
 fn open_startup_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    if app.get_webview_window(CONSOLE_WINDOW_LABEL).is_some() {
+    if app.get_webview_window(STARTUP_WINDOW_LABEL).is_some() {
         return Ok(());
     }
     let window = WebviewWindowBuilder::new(
         app,
-        CONSOLE_WINDOW_LABEL,
+        STARTUP_WINDOW_LABEL,
         WebviewUrl::App("startup.html".into()),
     )
     .title(crate::profile::decorate("DataConnect"))
@@ -873,6 +880,7 @@ fn handle_bootstrap_failure(app: &AppHandle, context: &str, failure: BootstrapFa
             );
             set_status(app, UnifiedStatus::NeedsRecovery);
             open_recovery_window(app);
+            close_startup_window(app);
         }
         BootstrapFailure::Other { message: error, kind } => {
             log::error!("{context} failed: {error}");
@@ -3006,16 +3014,15 @@ impl From<DatabaseKeyError> for BootstrapFailure {
 
 impl From<String> for BootstrapFailure {
     fn from(message: String) -> Self {
-        let lower = message.to_ascii_lowercase();
-        let kind = if lower.contains("login") || lower.contains("sign in") {
-            StartupFailureKind::SignIn
-        } else if lower.contains("console") || lower.contains("server did not answer") {
-            StartupFailureKind::Console
-        } else if lower.contains("window") || lower.contains("cookie") {
-            StartupFailureKind::Window
-        } else {
-            StartupFailureKind::Server
-        };
+        Self::Other {
+            message,
+            kind: StartupFailureKind::Unknown,
+        }
+    }
+}
+
+impl BootstrapFailure {
+    fn at(kind: StartupFailureKind, message: String) -> Self {
         Self::Other { message, kind }
     }
 }
@@ -3120,7 +3127,7 @@ async fn open_saved_attachment(
     attachment: crate::attach::Attachment,
     should_show: bool,
     preserved_path: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), BootstrapFailure> {
     let startup = resolve_attached_startup(
         &attachment,
         &crate::attach::KeychainSessionStore,
@@ -3154,6 +3161,7 @@ async fn open_saved_attachment(
             }
             set_status(app, UnifiedStatus::NeedsPairing);
             crate::attach_window::open_attach_window(app, prefill);
+            close_startup_window(app);
             Ok(())
         }
         AttachedStartup::IdentityChanged { prefill } => {
@@ -3162,6 +3170,7 @@ async fn open_saved_attachment(
             crate::attach_window::forget_console_session_cookie(app, &origin).await;
             set_status(app, UnifiedStatus::NeedsPairing);
             crate::attach_window::open_attach_window(app, prefill);
+            close_startup_window(app);
             Ok(())
         }
         AttachedStartup::Unreachable { prefill, error } => {
@@ -3171,7 +3180,7 @@ async fn open_saved_attachment(
                 &error,
             );
             crate::attach_window::open_attach_window(app, prefill);
-            Err(error)
+            Err(BootstrapFailure::from(error))
         }
     }
 }
@@ -3213,9 +3222,7 @@ async fn bootstrap_and_open_console_with_stack_guard(
     set_status(&app, UnifiedStatus::Starting);
 
     if let crate::attach::AttachTarget::Saved(attachment) = crate::attach::current_target() {
-        return open_saved_attachment(&app, attachment, should_show, preserved_path)
-            .await
-            .map_err(BootstrapFailure::from);
+        return open_saved_attachment(&app, attachment, should_show, preserved_path).await;
     }
 
     let attach = attach_mode();
@@ -3289,7 +3296,6 @@ async fn bootstrap_and_open_console_with_stack_guard(
         stack_restart_request_id,
     )
     .await
-    .map_err(BootstrapFailure::from)
 }
 
 /// How `finish_bootstrap` gets the owner session: sign in to the local RI
@@ -3330,7 +3336,7 @@ async fn finish_bootstrap(
     trusted_hosts: &str,
     preserved_path: Option<String>,
     stack_restart_request_id: Option<u64>,
-) -> Result<(), String> {
+) -> Result<(), BootstrapFailure> {
     let host_header = ri_readiness_host_header(trusted_hosts);
     let ri_origin_for_state = ri_origin.clone();
     let session_cookie = match sign_in {
@@ -3345,7 +3351,7 @@ async fn finish_bootstrap(
             Ok(login) => login.session_cookie,
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-                return Err(error);
+                return Err(BootstrapFailure::at(StartupFailureKind::SignIn, error));
             }
         },
         OwnerSignIn::Session(session) => session,
@@ -3364,7 +3370,7 @@ async fn finish_bootstrap(
     .await
     {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::at(StartupFailureKind::Console, error));
     }
 
     let console_origin = console_url
@@ -3374,14 +3380,14 @@ async fn finish_bootstrap(
         Ok(origin) => origin,
         Err(error) => {
             teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-            return Err(error);
+            return Err(BootstrapFailure::at(StartupFailureKind::Console, error));
         }
     };
     let owner_cookie = match owner_session_cookie(&console_origin, &session_cookie) {
         Ok(cookie) => cookie,
         Err(error) => {
             teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-            return Err(error);
+            return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
         }
     };
     let reveal_cookie = if managed {
@@ -3389,7 +3395,7 @@ async fn finish_bootstrap(
             Ok(cookie) => Some(cookie),
             Err(error) => {
                 teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-                return Err(error);
+                return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
             }
         }
     } else {
@@ -3414,7 +3420,7 @@ async fn finish_bootstrap(
     })();
     if let Err(error) = state_update {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::from(error));
     }
 
     let console_origin_for_health_watch = console_origin.to_string();
@@ -3430,8 +3436,9 @@ async fn finish_bootstrap(
 
     if let Err(error) = create_or_update_console_window(app, navigate_to, cookies, should_show).await {
         teardown_managed_on_error(app, managed, StopReason::BootstrapFailed);
-        return Err(error);
+        return Err(BootstrapFailure::at(StartupFailureKind::Window, error));
     }
+    close_startup_window(app);
     spawn_console_deep_health_watch(console_origin_for_health_watch);
     // No failure branch is left: this start carried out the restart request
     // it read. Complete it before Ready, while the restart watcher still
@@ -3445,6 +3452,14 @@ async fn finish_bootstrap(
     set_status(app, UnifiedStatus::Ready);
     close_recovery_window(app);
     Ok(())
+}
+
+fn close_startup_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
+        if let Err(error) = window.close() {
+            log::warn!("Failed to close startup window: {error}");
+        }
+    }
 }
 
 fn credential_recovery_state_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -3765,6 +3780,10 @@ async fn import_database_encryption_recovery_code_with_stack_guard(
         None,
     )
     .await
+    .map_err(|failure| match failure {
+        BootstrapFailure::NeedsRecovery => "Database recovery is required".to_string(),
+        BootstrapFailure::Other { message, .. } => message,
+    })
 }
 
 /// The console window's current path+query, read BEFORE `teardown()` runs --
@@ -5347,7 +5366,7 @@ fn set_status(app: &AppHandle, status: UnifiedStatus) {
         .lock()
         .ok()
         .and_then(|failure| *failure);
-    if let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) {
+    if let Some(window) = app.get_webview_window(STARTUP_WINDOW_LABEL) {
         let _ = window.emit("startup-status", startup_window_copy(status, failure));
     }
     let Some(tray) = app.tray_by_id(&tray_icon_id()) else {

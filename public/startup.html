@@ -22,6 +22,7 @@
         <button id="retry">Try again</button>
         <button id="logs">Show the log</button>
       </nav>
+      <p id="log-error" role="alert" hidden>DataConnect couldn't show the log.</p>
     </main>
     <script>
       const { invoke } = window.__TAURI__.core;
@@ -30,7 +31,11 @@
         document.querySelector("#actions").hidden = !failed;
       };
       document.querySelector("#retry").addEventListener("click", () => invoke("startup_retry"));
-      document.querySelector("#logs").addEventListener("click", () => invoke("startup_show_logs"));
+      document.querySelector("#logs").addEventListener("click", () => {
+        const error = document.querySelector("#log-error");
+        error.hidden = true;
+        invoke("startup_show_logs").catch(() => { error.hidden = false; });
+      });
       window.__TAURI__.event.listen("startup-status", event => apply(event.payload));
       invoke("startup_window_status").then(apply);
     </script>
