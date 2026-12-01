@@ -37,6 +37,7 @@ import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+const TEST_OWNER = "e2e_owner";
 
 async function fetchJson<T = unknown>(url: string, opts: RequestInit = {}): Promise<{ status: number; body: T }> {
   const resp = await fetch(url, opts);
@@ -68,7 +69,7 @@ async function issueOwnerDeviceToken(asUrl: string, clientId = "cli_longview"): 
     })
   ).body;
   await fetch(`${asUrl}/device/approve`, {
-    body: new URLSearchParams({ subject_id: "e2e_owner", user_code: device.user_code }).toString(),
+    body: new URLSearchParams({ subject_id: TEST_OWNER, user_code: device.user_code }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
   });
@@ -116,7 +117,7 @@ async function approveClientGrant(asUrl: string, connectorId: string, streamName
     approval_review?: unknown;
     approval_review_revision?: unknown;
   }>(`${asUrl}/consent/review`, {
-    body: JSON.stringify({ request_uri: par.request_uri, subject_id: "e2e_owner" }),
+    body: JSON.stringify({ request_uri: par.request_uri, subject_id: TEST_OWNER }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
@@ -139,14 +140,14 @@ async function approveClientGrant(asUrl: string, connectorId: string, streamName
 async function seedE2eConnectorInstance(connectorId: string): Promise<string> {
   const connectorKey = canonicalConnectorKey(connectorId);
   assert.ok(connectorKey, `expected a canonical connector key for ${connectorId}`);
-  const connectorInstanceId = makeDefaultAccountConnectorInstanceId("e2e_owner", connectorKey);
+  const connectorInstanceId = makeDefaultAccountConnectorInstanceId(TEST_OWNER, connectorKey);
   const now = new Date().toISOString();
   await createRequestConnectorInstanceStore().upsert({
     connectorId: connectorKey,
     connectorInstanceId,
     createdAt: now,
     displayName: "E2E Spotify account",
-    ownerSubjectId: "e2e_owner",
+    ownerSubjectId: TEST_OWNER,
     sourceBinding: { fixture: "client-event-subscriptions-e2e" },
     sourceBindingKey: connectorInstanceId,
     sourceKind: "account",
@@ -345,6 +346,7 @@ function assertCloudEventsTopLevelShape(payload: CloudEventPayload | null | unde
 
 test("client event subscriptions deliver signed hints end-to-end", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -482,6 +484,7 @@ test("client event subscriptions deliver signed hints end-to-end", async () => {
 
 test("grant revoke disables subscription and notifies client", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -545,6 +548,7 @@ test("grant revoke disables subscription and notifies client", async () => {
 
 test("trusted owner-agent event subscriptions deliver signed hints and are revoked with the registered client", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -565,7 +569,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
     });
     await seedE2eConnectorInstance(connectorId);
 
-    const ownerSubjectId = "e2e_owner";
+    const ownerSubjectId = TEST_OWNER;
     const registered = await registerDynamicClient(
       {
         client_name: "Local owner agent event subscription e2e",
@@ -677,6 +681,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
 
 test("discovery: RS protected-resource metadata advertises client_event_subscriptions", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -779,6 +784,7 @@ test("discovery: RS protected-resource metadata advertises client_event_subscrip
 
 test("registered owner bearer cannot see client-grant subscriptions", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -817,6 +823,7 @@ test("registered owner bearer cannot see client-grant subscriptions", async () =
 
 test("unregistered owner bearer cannot use event-subscription endpoints", async () => {
   const server = (await startServer({
+    ownerAuthSubjectId: TEST_OWNER,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
@@ -825,7 +832,7 @@ test("unregistered owner bearer cannot use event-subscription endpoints", async 
   })) as TestServer;
   const rsUrl = `http://localhost:${server.rsPort}`;
   try {
-    const ownerToken = await issueOwnerTokenRecord("e2e_owner");
+    const ownerToken = await issueOwnerTokenRecord(TEST_OWNER);
     const ownerListResp = await fetch(`${rsUrl}/v1/event-subscriptions`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
     });

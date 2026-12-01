@@ -50,6 +50,7 @@ import { startServer as startServerUntyped } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
 import {
+  CHECKPOINT_TEST_OWNER,
   runHydratedKeyCreditingScenario,
   runMultiParentScenario,
   runStaticParentEmitsCoverageScenario,
@@ -73,7 +74,7 @@ interface StartServerOptions {
   rsPort?: number;
 }
 const startServer = (opts: StartServerOptions) =>
-  startServerUntyped({ ...opts, ownerAuthSubjectId: "u1" }) as unknown as Promise<ClosableServer>;
+  startServerUntyped({ ...opts, ownerAuthSubjectId: CHECKPOINT_TEST_OWNER }) as unknown as Promise<ClosableServer>;
 
 type RunResult = RuntimeRunConnectorResult & {
   checkpoint_summary?: {
@@ -129,7 +130,7 @@ async function issueOwnerToken(asUrl: string, subjectId = "u1"): Promise<string>
 }
 
 function fakeAdmitRunConnection(
-  ownerSubjectIdDefault = "u1"
+  ownerSubjectIdDefault = CHECKPOINT_TEST_OWNER
 ): (input: {
   connectorId: string;
   connectorInstanceId: string | null;

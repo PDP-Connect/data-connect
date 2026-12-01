@@ -138,6 +138,7 @@ async function loadGithubManifest(): Promise<JsonObject> {
 
 test("served client tombstone is exactly Core; the owner tombstone also describes its deletion", async () => {
   const server = await startServer({
+    ownerAuthSubjectId: OWNER_SUBJECT,
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
