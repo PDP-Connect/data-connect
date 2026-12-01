@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { canonicalConnectorKey } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatConnectorKeyForDisplay, humanizeFieldLabel, streamDisplayLabel } from "@pdpp/display";
-import { connectionDisplayName } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionNameDisambiguators } from "../lib/connection-display-name.ts";
 export interface HistorySource { setupFailed?: boolean; currentKinds?: Record<string,ReturnType<typeof import("../lib/source-kind-line.ts").sourceKindLine>>; currentAnswer?: import("../lib/source-status-words.ts").SourceAnswer; currentState?: string; currentProblem?: boolean; id: string; connector: string; name: string; serviceName?:string; kinds?: { name:string; display?: {label?:string} }[] }
 export function historySourceDetailHref(source?: HistorySource): string | undefined {
   return source && !source.setupFailed ? `/sources/${encodeURIComponent(source.id)}` : undefined;
@@ -35,5 +35,20 @@ export function readSourceName(sources: HistorySource[], id: string | null, conn
   const serviceName = known.serviceName ?? known.name;
   const parts = known.name.split(" - ");
   const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
-  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
+  const short = account.length > ACCOUNT_LABEL_MAX ? `${account.slice(0, ACCOUNT_LABEL_MAX - 1).trimEnd()}…` : account;
+  return account && account !== serviceName ? `${serviceName} (${short})` : known.name;
 }
+
+/** The sources Home has already read, in the shape the shared source names take. */
+export function historySourcesOf(rows: readonly { connection_id: string; connector_id: string; connector_display_name?: string | null; display_name: string | null }[]): HistorySource[] {
+  const disambiguators = connectionNameDisambiguators(rows);
+  return rows.map(row => ({
+    id: row.connection_id,
+    connector: row.connector_id,
+    name: connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id, disambiguators.get(row.connection_id)),
+    ...(row.connector_display_name ? { serviceName: row.connector_display_name } : {}),
+  }));
+}
+
+/** A long account name (an email address) must not stretch a line that only needs to tell accounts apart. */
+const ACCOUNT_LABEL_MAX = 24;

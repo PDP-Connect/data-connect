@@ -2,16 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { formatRelative } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { exploreRecordRow, exploreRecordSecond } from "../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond, isBareKindTitle } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail }: {
+export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail, kindSentence }: {
   entry: ExplorerFeedEntry;
   now: number;
   underDayHeading?: boolean;
   clockTime?: string;
   detail?: string | undefined;
+  /** What the record's kind says when the record has no title of its own; used only then. */
+  kindSentence?: string | undefined;
 }) {
   const row = exploreRecordRow(entry, now);
   const relativeTime = Number.isFinite(Date.parse(entry.displayAt))
@@ -20,7 +22,7 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   const time = underDayHeading ? null : relativeTime;
   return (
     <Row
-      name={<span className="rr-g-record-name">{row.title}</span>}
+      name={<span className="rr-g-record-name">{kindSentence && isBareKindTitle(entry) ? kindSentence : row.title}</span>}
       second={detail ?? exploreRecordSecond(entry)}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
