@@ -12,7 +12,9 @@ import {
   getRunTimeline,
   getRunStatus,
   RefNotFoundError,
+  RefRequestError,
 } from "../../../lib/ref-client.ts";
+import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
@@ -43,11 +45,20 @@ async function readFacts(
   streams: FirstSyncFacts["streams"]
 ): Promise<FirstSyncFacts & { readUnavailable: boolean }> {
   const runId = status.run?.run_id;
+  // The schedule endpoint only accepts active connections. A draft can already be syncing.
+  const scheduleReadPromise = status.status === "active"
+    ? readServerData(
+      getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id }),
+      // The connection can be paused or disconnected after the setup status was read.
+      (error) => error instanceof RefRequestError && error.status === 400 &&
+        refErrorCode(error.bodyText) === "connector_instance_inactive",
+    )
+    : Promise.resolve({ available: true as const, data: undefined });
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readServerData(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    scheduleReadPromise,
     readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
