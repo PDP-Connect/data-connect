@@ -726,6 +726,8 @@ interface ReqLike {
   is?: (type: string) => string | false;
   method?: string;
   ownerSession?: { sub?: string } | null;
+  openInstanceSubject?: { sub: string } | null;
+  openInstanceError?: unknown;
   readAuthority?: ReadAuthority;
   params?: Record<string, string>;
   path?: string;
@@ -4641,6 +4643,18 @@ export function buildAsApp(opts: ServerOpts = {}) {
             );
           }),
   };
+  // Legacy owner resolvers are synchronous. Resolve the same open-instance
+  // session before those routes run, without treating it as a signed-in session.
+  app.use((async (req: ReqLike, _res: ResLike, next: () => void) => {
+    if (!ownerAuth.enabled && req.path?.startsWith("/_ref/")) {
+      try {
+        req.openInstanceSubject = await openInstanceSession(readAuthorityPeople, () => {});
+      } catch (error) {
+        req.openInstanceError = error;
+      }
+    }
+    next();
+  }) as unknown as Parameters<typeof app.use>[0]);
   const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
     purpose: "person_data",
     refuse: (res, refusal) => {
@@ -4660,9 +4674,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   function getOwnerSubjectId(req: ReqLike): string {
     const subjectId = (req.ownerSession as { sub?: string } | null | undefined)?.sub || req.tokenInfo?.subject_id;
     if (!subjectId && !ownerAuth.enabled) {
-      // Owner auth off (local development or an explicit override that
-      // requireOwnerSession already allowed): the install's configured owner acts.
-      return ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+      if (req.openInstanceError) throw req.openInstanceError;
+      if (req.openInstanceSubject) return req.openInstanceSubject.sub;
     }
     if (!subjectId) {
       throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
