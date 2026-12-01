@@ -6,7 +6,7 @@
 import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import {
   ADD_SOURCE_COPY,
@@ -19,6 +19,11 @@ import {
 } from "./add-source-list-model.ts";
 import { formatLocalTime } from "../../settings/plain-text.ts";
 import { Button, buttonClass } from "../../components/button.tsx";
+import {
+  getDeveloperModeServerSnapshot,
+  getDeveloperModeSnapshot,
+  subscribeToDeveloperMode,
+} from "../../lib/source-setup-development.ts";
 
 function Row({ row }: { row: AddSourceRow }) {
   return (
@@ -65,9 +70,14 @@ export function AddSourceList({
   query: string;
 }) {
   const [searchText, update] = useAddSourceSearch(query);
+  const developerMode = useSyncExternalStore(
+    subscribeToDeveloperMode,
+    getDeveloperModeSnapshot,
+    getDeveloperModeServerSnapshot,
+  );
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const result = searchAddSourceList(model, searchText);
+  const result = searchAddSourceList(model, searchText, developerMode);
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {notFresh ? (

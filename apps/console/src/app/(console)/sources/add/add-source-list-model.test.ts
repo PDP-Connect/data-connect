@@ -156,13 +156,33 @@ test("every row links to its own connect page, with no install step in the link"
 });
 
 // Design "Page 1": the two empty-search sentences.
-test("search answers a service that cannot be added, and a query that matches nothing", () => {
+test("normal search hides services that cannot be added", () => {
   const model = build();
-  assert.deepEqual(searchAddSourceList(model, "whoo"), { kind: "cannot-add", name: "WHOOP" });
+  assert.deepEqual(searchAddSourceList(model, "whoo"), { kind: "no-match", query: "whoo" });
   assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
   const hit = searchAddSourceList(model, "ama");
   assert.equal(hit.kind, "rows");
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
+});
+
+test("Developer mode can search for services that cannot be added", () => {
+  assert.deepEqual(searchAddSourceList(build(), "whoo", true), { kind: "cannot-add", name: "WHOOP" });
+});
+
+test("a saved account for a service that cannot be added remains searchable and links to its data source", () => {
+  const result = searchAddSourceList(build({ whoop: ["cin_w"] }), "whoo");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.href, "/sources/whoop?connection_id=cin_w");
+  }
+});
+
+test("an addable match remains searchable for a normal owner", () => {
+  const result = searchAddSourceList(build(), "ama");
+  assert.equal(result.kind, "rows");
+  if (result.kind === "rows") {
+    assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
+  }
 });
 
 test("fixtures cover each kind of service the design names", () => {
@@ -205,23 +225,22 @@ test("list and route lookup choose the connectable alias in either input order",
   }
 });
 
-// A service the server says cannot be set up on this computer is marked before it is picked.
-test("a sign-in service this computer cannot open is listed with a note, and the others are not", () => {
+test("search for an unsaved sign-in-blocked service only explains the block in Developer mode", () => {
   const blockedChase = { ...chase, readiness: { action: "configure", browserBound: true, connectorKey: "chase", detail: null, reason: "host_requirement_unmet" } } as ConnectorCatalogEntry;
   const model = build({}, [blockedChase, ynab]);
-  const row = Object.fromEntries(model.rows.map((entryRow) => [entryRow.connectorKey, entryRow.blockedNote]));
-  assert.equal(row.chase, "Can't be added on this computer yet");
-  assert.equal(row.ynab, null);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["ynab"]);
+  assert.deepEqual(searchAddSourceList(model, "chase"), { kind: "no-match", query: "chase" });
+  assert.deepEqual(searchAddSourceList(model, "chase", true), { kind: "cannot-add", name: "Chase" });
 });
 
 // The list and the page must agree: a service the console holds as installed, but whose server verdict
-// says the package must still be installed, is blocked on its setup page, so the list says so first.
-test("an installed service whose server verdict still says install is marked; one still to install is not", () => {
+// says the package must still be installed, is blocked on its setup page and absent from the list.
+test("an installed service whose server verdict still says install is hidden; one still to install is offered", () => {
   const verdict = { action: "install", browserBound: true, detail: null, reason: "not_installed" };
   const chaseNoArtifact = { ...chase, readiness: { ...verdict, connectorKey: "chase" } } as ConnectorCatalogEntry;
   const amazonToInstall = { ...amazon, readiness: { ...verdict, connectorKey: "amazon" } } as ConnectorCatalogEntry;
   const row = Object.fromEntries(build({}, [chaseNoArtifact, amazonToInstall]).rows.map((entryRow) => [entryRow.connectorKey, entryRow.blockedNote]));
-  assert.equal(row.chase, "Can't be added on this computer yet");
+  assert.equal(row.chase, undefined);
   assert.equal(row.amazon, null);
 });
 

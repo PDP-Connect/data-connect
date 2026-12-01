@@ -6869,8 +6869,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
+    // A page render names sources from registered manifests only. The picker's
+    // catalog fallback refreshes the signed registry over the network, which can
+    // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      consentPickerCaps as unknown as ConsentPickerCapabilities,
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
       ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
     ),
     setReferenceTraceId,

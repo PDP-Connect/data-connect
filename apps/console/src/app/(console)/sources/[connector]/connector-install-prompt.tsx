@@ -5,7 +5,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
-import { connectorNotInstalledWords } from "../../lib/source-status-words.ts";
+import { connectorReinstallWords, REINSTALL_SOURCE } from "../../lib/source-status-words.ts";
 import { installConnectorForSourceAction } from "./install-connector-action.ts";
 import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
 import { Button } from "../../components/button.tsx";
@@ -16,6 +16,7 @@ interface Props {
   displayName: string;
   actionLabel?: string;
   showSentence?: boolean;
+  installedFilesInvalid?: boolean;
   /** Route id of this source page, so the action revalidates it. */
   routeId: string;
   /**
@@ -34,7 +35,7 @@ type Feedback = { message: string; rawDetails?: string; tone: "error" | "success
  * action that fixes it. Installing is the owner's decision, so nothing runs
  * until the button is pressed; afterwards the page re-reads its state.
  */
-export function ConnectorInstallPrompt({ actionLabel, showSentence = false, connectorKey, displayName, onInstalled, routeId, variant }: Props) {
+export function ConnectorInstallPrompt({ actionLabel, showSentence = false, installedFilesInvalid = false, connectorKey, displayName, onInstalled, routeId, variant }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -66,7 +67,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, conn
       role={notice ? "status" : undefined}
     >
       {notice || showSentence ? <p className={`pdpp-caption min-w-0 break-words ${notice ? "font-medium" : "text-attention"}`}>
-        {connectorNotInstalledWords(displayName)}
+        {connectorReinstallWords(displayName, installedFilesInvalid)}
       </p> : null}
       {notice ? (
         <p className="pdpp-caption min-w-0 break-words text-muted-foreground">Your records stay.</p>
@@ -78,7 +79,7 @@ export function ConnectorInstallPrompt({ actionLabel, showSentence = false, conn
           onClick={install}
           type="button"
         >
-          {isPending ? "Installing…" : actionLabel ?? "Install again"}
+          {isPending ? "Installing…" : actionLabel ?? REINSTALL_SOURCE}
         </Button>
         {feedback ? (
           <div

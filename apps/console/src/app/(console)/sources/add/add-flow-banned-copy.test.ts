@@ -134,7 +134,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   const render = (props: Parameters<typeof SignInConnectBody>[0]) => visibleText(renderToStaticMarkup(createElement(SignInConnectBody, props))).replace(/\s+/g, " ");
   const optional = { checkboxName: "remember_sign_in_details", fields: signInFields, required: false };
   const fresh = render({ canConnect: true, capture: optional, service: service({ tier: "development" }) });
-  assert.match(fresh, /DataConnect signs in to Amazon for you, in a browser you can watch\. If Amazon asks for a code, you type it there\./);
+  assert.match(fresh, /If Amazon asks you to sign in or enter a code, do it in the browser\./);
   assert.match(fresh, /Amazon is new here\. It works in our tests, but it has not been tried with many accounts yet\./);
   assert.match(fresh, /Save my sign-in so DataConnect can sign in again without me/);
   assert.doesNotMatch(fresh, /Name for this account|Amazon password/);
@@ -143,7 +143,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   assert.match(second, /Name for this account/);
   const required = render({ canConnect: true, capture: { ...optional, required: true }, service: service() });
   assert.match(required, /Amazon email or phone/);
-  assert.match(required, /Your password is stored encrypted on the computer that runs DataConnect\. It is sent only to Amazon\./);
+  assert.match(required, /DataConnect encrypts your password on the computer it runs on and sends it only to Amazon\./);
   assert.doesNotMatch(required, /is new here/);
 });
 
@@ -255,12 +255,12 @@ test("a program you run yourself, in every state, uses none of the banned words,
   for (const view of views) {
     const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Claude Code", onRetry: noop, view }));
     assert.deepEqual(bannedCopyProblems(html, { allowWords: ["setup"] }), [], view.kind);
-    assert.match(visibleText(html), /This one runs on the computer that has the data\./);
+    assert.match(visibleText(html), /This setup uses the command line\./);
     // Design "Programs you run yourself": terminal sentence, and Node.js only for an npx command.
     if (view.kind === "waiting" || view.kind === "checked-in") {
-      assert.match(visibleText(html), /Open a terminal on that computer, paste this command and press Enter\. It needs Node\.js\./);
+      assert.match(visibleText(html), /Run this command in a terminal on the computer that has the data\. The command requires Node\.js\./);
     } else {
-      assert.doesNotMatch(visibleText(html), /Open a terminal/);
+      assert.doesNotMatch(visibleText(html), /Run this command/);
     }
     if (view.kind === "waiting") assert.match(visibleText(html), /Waiting for it to check in…/);
     if (view.kind === "checked-in") assert.match(visibleText(html), /Claude Code checked in\./);
@@ -270,7 +270,7 @@ test("a program you run yourself, in every state, uses none of the banned words,
 test("a program whose command does not start with npx does not mention Node.js", async () => {
   const { ProgramConnectBody } = await programModule;
   const html = renderToStaticMarkup(createElement(ProgramConnectBody, { name: "Codex", onRetry: noop, view: { command: "pdpp-collector setup --code abc", issuedAt: "2026-11-25T00:00:00.000Z", kind: "waiting" } }));
-  assert.match(visibleText(html), /paste this command and press Enter\./);
+  assert.match(visibleText(html), /Run this command in a terminal/);
   assert.doesNotMatch(visibleText(html), /Node\.js/);
 });
 

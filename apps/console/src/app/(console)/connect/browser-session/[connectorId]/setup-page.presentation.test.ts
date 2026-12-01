@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { signInCopy } from "../../../sources/add/connect-copy.ts";
 
 const PAGE_FILE = fileURLToPath(new URL("../../../sources/add/connect-bodies.tsx", import.meta.url));
 const COPY_FILE = fileURLToPath(new URL("../../../sources/add/connect-copy.ts", import.meta.url));
@@ -20,8 +21,8 @@ test("browser-session setup keeps one clear action and one way back", async () =
     readFile(COPY_FILE, "utf8"),
   ]);
   assert.match(page, /title=\{repairMode \? `Reconnect \$\{name\}` : connectHeading\(name\)\}/);
-  assert.match(copy, /DataConnect signs in to \$\{name\} for you, in a browser you can watch\. If \$\{name\} asks for a code, you type it there\./);
-  assert.match(copy, /Your password is stored encrypted on the computer that runs DataConnect\. It is sent only to \$\{name\}\./);
+  assert.equal(signInCopy.lead("Gmail"), "If Gmail asks you to sign in or enter a code, do it in the browser.");
+  assert.equal(signInCopy.storage("Gmail"), "DataConnect encrypts your password on the computer it runs on and sends it only to Gmail.");
   assert.match(copy, /Save my sign-in so DataConnect can sign in again without me/);
   // Reconnect still works where adding a new account is unavailable.
   assert.match(page, /if \(!\(repairMode \|\| canConnect\)\)/);
@@ -36,7 +37,7 @@ test("browser-session setup keeps one clear action and one way back", async () =
 
 test("browser-session copy examples use plain words in start, repair, unavailable, and failed states", () => {
   const samples = [
-    "Connect Gmail. DataConnect signs in to Gmail for you, in a browser you can watch.",
+    `Connect Gmail. ${signInCopy.lead("Gmail")}`,
     "Reconnect Gmail. Reconnect Gmail.",
     "Gmail can't be added here yet. Back to all services.",
     "The sign-in could not start. Try again.",
