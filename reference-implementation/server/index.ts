@@ -10471,6 +10471,9 @@ function createReferenceSchedulerManager({
               interaction: interaction as import("../server/web-push-notifications.ts").PendingInteractionInput,
               log: logger,
               ownerSubjectId,
+              // A connector-wide alert reaches every person with that source, so it
+              // carries no run or interaction id of one person's sync.
+              routeTo: instanceOwner ? "interaction" : "connector",
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
               // id is the runtime writer's default `att_<runId>_<requestId>`

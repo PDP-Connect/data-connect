@@ -1548,6 +1548,7 @@ test("reference scheduler Web Push fanout uses the server subscription store and
   assert.match(src, PENDING_INTERACTION_FANOUT_PATTERN);
   assert.match(src, WEB_PUSH_STORE_PATTERN);
   assert.match(src, /const \{ ownerSubjectId: instanceOwner, recipients \} = await resolvePushRecipients\(\{ connectorId, instanceId: typeof instanceId === "string" \? instanceId : null, store: createRequestConnectorInstanceStore\(\), log: logger \}\);[\s\S]*?recipients\.map\(\(ownerSubjectId\) => fanoutPendingInteractionWebPush\(\{[\s\S]*?ownerSubjectId,[\s\S]*?store: webPushSubscriptionStore,/);
+  assert.match(src, /recipients\.map\(\(ownerSubjectId\) => fanoutPendingInteractionWebPush\(\{[\s\S]*?routeTo: instanceOwner \? "interaction" : "connector",/, "a connector-wide pending-interaction alert must use the generic connector route");
   assert.match(src, STORE_PATTERN);
   assert.match(src, ROUTE_TO_RUN_PATTERN);
 });
