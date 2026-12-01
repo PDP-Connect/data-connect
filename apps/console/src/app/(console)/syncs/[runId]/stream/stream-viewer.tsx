@@ -3510,7 +3510,7 @@ function StreamStage({
   );
 
   // Input closes on each picture change; the notice appears only after pictures go quiet.
-  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported } = useStreamPictureState(status.display, nekoSession);
+  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionIdRef.current);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
@@ -3543,6 +3543,7 @@ function StreamStage({
           onPresentationViewportReady={handleNekoPresentationViewportReady}
           onRetry={onRetry}
           onStop={handleCloseRequest}
+          pictureSeen={pictureSeen}
           pictureStalled={pictureStalled}
           pictureUnsupported={pictureUnsupported}
           presentationViewportInfo={nekoPresentationViewportInfo}
@@ -3599,7 +3600,7 @@ function StreamStage({
         >
           <div className="pdpp-stream-frame relative flex h-full w-full items-center justify-center">
             {previewState ? <p className="text-white">Sample page, not a real sign-in</p> : <SurfacePlaceholder display={status.display} />}
-            {!previewState && <PictureStalledNotice error={null} onRetry={onRetry} onStop={handleCloseRequest} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} />}
+            {!previewState && <PictureStalledNotice error={null} onRetry={onRetry} onStop={handleCloseRequest} pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} />}
           </div>
         </div>
       )}
@@ -3628,6 +3629,7 @@ function StreamStage({
             ? handleMobilePaste
             : undefined
         }
+        pictureSeen={pictureSeen}
         pictureStalled={pictureStalled}
         pictureUnsupported={pictureUnsupported}
         status={status}
@@ -3905,6 +3907,7 @@ function NekoSurface({
   onPresentationViewportReady,
   onRetry,
   onStop,
+  pictureSeen,
   pictureStalled,
   pictureUnsupported,
   presentationViewportInfo,
@@ -3932,6 +3935,7 @@ function NekoSurface({
   /** Ends the sign-in, the same guarded path as the corner Stop. */
   onStop: () => void;
   /** The stream says live but the picture is frozen. */
+  pictureSeen: boolean;
   pictureStalled: boolean;
   pictureUnsupported: boolean;
   presentationViewportInfo: StreamViewportInfo | null;
@@ -4807,6 +4811,7 @@ function NekoSurface({
           error={error}
           onRetry={onRetry}
           onStop={onStop}
+          pictureSeen={pictureSeen}
           pictureStalled={pictureStalled}
           pictureUnsupported={pictureUnsupported}
         />
@@ -4844,8 +4849,9 @@ function NekoSurface({
   );
 }
 
-export function PictureStalledNotice({ error, onRetry, onStop, pictureStalled, pictureUnsupported }: {
+export function PictureStalledNotice({ error, onRetry, onStop, pictureSeen, pictureStalled, pictureUnsupported }: {
   error: string | null;
+  pictureSeen: boolean;
   onRetry?: (() => void) | undefined;
   onStop: () => void;
   pictureStalled: boolean;
@@ -4856,7 +4862,7 @@ export function PictureStalledNotice({ error, onRetry, onStop, pictureStalled, p
     <SurfaceNotice
       actions={pictureUnsupported ? [{ label: "Stop", onClick: onStop }] : [...(onRetry ? [{ label: "Try again", onClick: onRetry }] : []), { label: "Stop", onClick: onStop }]}
       slot="stalled-veil"
-      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : "Reconnecting. Nothing you type is sent until this is live again."}
+      title={pictureUnsupported ? "This browser cannot confirm the picture is live, so typing is turned off. Update the browser or use a different one." : `${pictureSeen ? "Reconnecting" : "Still connecting to the browser"}. Nothing you type is sent until this is live again.`}
     />
   );
 }
@@ -5595,6 +5601,7 @@ function CornerControls({
   onKeyboard,
   onMoveCard,
   onPaste,
+  pictureSeen,
   pictureStalled,
   pictureUnsupported,
   status,
@@ -5610,6 +5617,7 @@ function CornerControls({
   onClose: () => void;
   onKeyboard?: () => void;
   onPaste?: () => void;
+  pictureSeen: boolean;
   pictureStalled: boolean;
   pictureUnsupported: boolean;
   status: ConnectionStatus;
@@ -5625,7 +5633,7 @@ function CornerControls({
     <div className="pdpp-stream-corner-controls">
       {location ? <LocationLabel location={location} /> : null}
       <div className="pdpp-stream-control-row" ref={rowRef}>
-        <StatusDot pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} status={status} />
+        <StatusDot pictureSeen={pictureSeen} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} status={status} />
         {hasSecondaryActions ? (
           <button
             aria-expanded={expanded}
@@ -5835,7 +5843,7 @@ function statusTone(state: ShownState): string {
   return "bg-[color:var(--warning)]";
 }
 
-function statusLabel(state: ShownState): string {
+function statusLabel(state: ShownState, pictureSeen: boolean): string {
   if (state === "live") {
     return "Live";
   }
@@ -5844,13 +5852,13 @@ function statusLabel(state: ShownState): string {
   }
   if (state === "unsupported") return "This browser cannot confirm the picture is live";
   if (state === "stalled") {
-    return "Not live: reconnecting";
+    return pictureSeen ? "Not live: reconnecting" : "Still connecting to the browser";
   }
   return "Opening the browser";
 }
 
 /** The short word drawn beside the dot, so the state does not rest on colour alone. */
-function visibleStatusLabel(state: ShownState): string {
+function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string {
   if (state === "live") {
     return "Live";
   }
@@ -5859,7 +5867,7 @@ function visibleStatusLabel(state: ShownState): string {
   }
   if (state === "unsupported") return "Not supported";
   if (state === "stalled") {
-    return "Reconnecting";
+    return pictureSeen ? "Reconnecting" : "Still connecting to the browser";
   }
   return "Opening";
 }
@@ -5870,17 +5878,24 @@ function visibleStatusLabel(state: ShownState): string {
  * have gone quiet. It starts while connecting and is cleared on trouble or unmount. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-export function useStreamPictureState(display: DisplayState, session: NekoSessionInfo | null) {
-  const { live, quiet, unsupported } = usePictureIsLive(display !== "trouble", session, display === "live");
-  return { pictureIsLive: live, pictureStalled: pictureIsStalled({ streamIsLive: display !== "trouble", quiet, unsupported }), pictureUnsupported: unsupported };
+export function useStreamPictureState(display: DisplayState, session: NekoSessionInfo | null, backend: ReadyBackend = "neko", sessionId: string | null = null) {
+  const { live, quiet, unsupported, seen } = usePictureIsLive(display !== "trouble" && backend !== "cdp", session, display === "live", sessionId);
+  return { pictureIsLive: live, pictureStalled: backend !== "cdp" && pictureIsStalled({ streamIsLive: display !== "trouble", quiet, unsupported }), pictureUnsupported: backend !== "cdp" && unsupported, pictureSeen: seen };
 }
 
-export function usePictureIsLive(connectingOrLive: boolean, session: NekoSessionInfo | null, streamSaysLive = true): { live: boolean; quiet: boolean; unsupported: boolean } {
+export function usePictureIsLive(connectingOrLive: boolean, session: NekoSessionInfo | null, streamSaysLive = true, sessionId: string | null = null): { live: boolean; quiet: boolean; unsupported: boolean; seen: boolean } {
   const lastFrameAt = useRef<number | null>(null);
+  const lastSessionId = useRef<string | null>(null);
+  const [seen, setSeen] = useState(false);
   const [live, setLive] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
   useLayoutEffect(() => {
+    if (sessionId && sessionId !== lastSessionId.current) {
+      lastSessionId.current = sessionId;
+      lastFrameAt.current = null;
+      setSeen(false);
+    }
     setNekoRemoteInputBlocked(true);
     setLive(false);
     setQuiet(false);
@@ -5938,6 +5953,7 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
         if (!onEpochSignal(signal)) return;
         if (signal === "frame") {
           setQuiet(false);
+          setSeen(true);
           lastFrameAtMs = Date.now();
           lastFrameAt.current = lastFrameAtMs;
           if (timer === null) timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
@@ -5982,18 +5998,18 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
       window.removeEventListener("online", restart);
       document.removeEventListener("visibilitychange", restart);
     };
-  }, [connectingOrLive, session, streamSaysLive]);
-  return { live, quiet, unsupported };
+  }, [connectingOrLive, session, sessionId, streamSaysLive]);
+  return { live, quiet, unsupported, seen };
 }
 
-function StatusDot({ pictureStalled, pictureUnsupported, status }: { pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {
+export function StatusDot({ pictureSeen, pictureStalled, pictureUnsupported, status }: { pictureSeen: boolean; pictureStalled: boolean; pictureUnsupported: boolean; status: ConnectionStatus }) {
   const shown: ShownState = pictureUnsupported ? "unsupported" : pictureStalled ? "stalled" : status.display;
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
       <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
-      <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown)}</span>
+      <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span>
       <span className="sr-only" role="status">
-        {statusLabel(shown)}
+        {statusLabel(shown, pictureSeen)}
       </span>
     </span>
   );

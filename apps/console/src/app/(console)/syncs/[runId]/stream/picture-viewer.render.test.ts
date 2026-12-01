@@ -89,14 +89,17 @@ let session = {} as Parameters<
 	typeof import("./stream-viewer.tsx").usePictureIsLive
 >[1];
 let streamLive = true;
+let backend: "neko" | "cdp" = "neko";
+let sessionId: string | null = null;
 function Notice() {
-	const { pictureStalled, pictureUnsupported } = viewer.useStreamPictureState(streamLive ? "live" : "connecting", session);
-	return React.createElement(viewer.PictureStalledNotice, {
+	const { pictureStalled, pictureUnsupported, pictureSeen } = viewer.useStreamPictureState(streamLive ? "live" : "connecting", session, backend, sessionId);
+	return React.createElement(React.Fragment, null, React.createElement(viewer.StatusDot, { pictureSeen, pictureStalled, pictureUnsupported, status: { display: streamLive ? "live" : "connecting" } as Parameters<typeof viewer.StatusDot>[0]["status"] }), React.createElement(viewer.PictureStalledNotice, {
 		error: null,
+		pictureSeen,
 		pictureStalled,
 		pictureUnsupported,
 		onStop() {},
-	});
+	}));
 }
 const flush = async () => {
 	await Promise.resolve();
@@ -131,6 +134,7 @@ async function paint() {
 const waiting = () =>
 	dom.window.document.querySelector('[data-slot="stalled-veil"]')
 		?.textContent ?? "";
+const statusText = () => document.querySelector('[role="status"]')?.textContent ?? "";
 const key = () => client.dispatchNekoKeysymForAdapter(65);
 
 test.before(async () => {
@@ -142,6 +146,8 @@ test.before(async () => {
 test.beforeEach(async () => {
 	pending = [];
 	streamLive = true;
+	backend = "neko";
+	sessionId = null;
 	frames.clear();
 	now = 0;
 	sent.length = 0;
@@ -314,6 +320,7 @@ test("the notice appears when pictures have been quiet for four seconds", async 
 			await flush();
 		});
 		assert.match(waiting(), /Reconnecting/);
+		assert.equal(statusText(), "Not live: reconnecting");
 	} finally {
 		clock.reset();
 	}
@@ -333,7 +340,7 @@ test("the notice appears four seconds after connect even when no first picture a
 			clock.tick(4000);
 			await flush();
 		});
-		assert.match(waiting(), /Reconnecting/);
+		assert.match(waiting(), /Still connecting to the browser/);
 	} finally {
 		clock.reset();
 	}
@@ -350,7 +357,7 @@ test("the notice appears four seconds after connect even when no first picture a
       await flush();
     });
     await React.act(async () => { clock.tick(4000); await flush(); });
-    assert.ok(waiting().includes("Reconnecting"));
+    assert.ok(waiting().includes("Still connecting to the browser"));
   } finally { clock.reset(); }
 });
 
@@ -375,4 +382,96 @@ test("a picture before the connecting deadline keeps the notice hidden", async (
 		await React.act(async () => { clock.tick(1000); await flush(); });
 		assert.equal(waiting(), "");
 	} finally { clock.reset(); }
+});
+
+test("a healthy CDP stream does not show reconnecting after four seconds", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	try {
+		await React.act(async () => {
+			root.render(null);
+			backend = "cdp";
+			session = null;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(4000);
+			await flush();
+		});
+		assert.equal(waiting(), "");
+		assert.equal(statusText(), "Live");
+	} finally {
+		clock.reset();
+	}
+});
+
+test("replacement session gets a fresh deadline but a media swap does not", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	try {
+		await React.act(async () => {
+			root.render(null);
+			sessionId = "first";
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(3500);
+			await flush();
+		});
+		await React.act(async () => {
+			sessionId = "second";
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(500);
+			await flush();
+		});
+		assert.equal(waiting(), "");
+		await React.act(async () => {
+			clock.tick(3000);
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(500);
+			await flush();
+		});
+		assert.ok(waiting().includes("Still connecting to the browser"));
+		assert.equal(statusText(), "Still connecting to the browser");
+	} finally {
+		clock.reset();
+	}
+});
+
+test("a replacement session forgets the previous picture", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	try {
+		await React.act(async () => {
+			root.render(null);
+			sessionId = "first";
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await advance(80);
+		await React.act(async () => {
+			sessionId = "second";
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => {
+			clock.tick(4000);
+			await flush();
+		});
+		assert.ok(waiting().includes("Still connecting to the browser"));
+		assert.equal(statusText(), "Still connecting to the browser");
+	} finally {
+		clock.reset();
+	}
 });
