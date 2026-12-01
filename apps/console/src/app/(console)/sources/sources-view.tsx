@@ -124,18 +124,20 @@ export function SourcesView({
             </RowGroup>
           </div>
         ) : null}
-        <RowGroup>
-          <ul className="rr-s-list">
-            {otherRows.map((instance) => (
-              <SourceRow instance={instance} key={instance.id} {...rowProps} />
-            ))}
-            {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
-              <li className="rr-s-no-results">
-                {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
-              </li>
-            ) : null}
-          </ul>
-        </RowGroup>
+        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query)) ? (
+          <RowGroup>
+            <ul className="rr-s-list">
+              {otherRows.map((instance) => (
+                <SourceRow instance={instance} key={instance.id} {...rowProps} />
+              ))}
+              {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
+                <li className="rr-s-no-results">
+                  {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                </li>
+              ) : null}
+            </ul>
+          </RowGroup>
+        ) : null}
 
       <SourceGroup {...rowProps} instances={archived} label="Archived" note="These data sources no longer sync. Their records stay available." />
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />

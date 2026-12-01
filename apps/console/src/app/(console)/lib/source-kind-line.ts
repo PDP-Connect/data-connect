@@ -27,5 +27,5 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
 
 /** One closing line for the kinds that hold nothing, so they do not each take a row. Null when none are empty. */
 export function emptyKindsLine(labels: readonly string[]): string | null {
-  return labels.length === 0 ? null : `Nothing yet in ${joinHuman(labels)}.`;
+  return labels.length === 0 ? null : `Nothing yet in ${joinHuman(labels.map((label) => label.replace(/^Your /, "your ")))}.`;
 }
