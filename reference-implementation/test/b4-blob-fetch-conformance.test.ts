@@ -415,10 +415,10 @@ test("blob lifecycle: upload → seed record → grant with blob_ref → fetch b
     const attachment = recBody.data.find((r) => r.id === "msg-b4:2");
     assert.ok(attachment, "attachment record found");
     assert.ok(attachment.data.blob_ref, "blob_ref present on record");
-    assert.equal(
-      attachment.data.blob_ref.fetch_url,
-      `/v1/blobs/${blob.blob_id}`,
-      "fetch_url matches /v1/blobs/:blob_id shape"
+    assert.match(
+      attachment.data.blob_ref.fetch_url ?? "",
+      new RegExp(`^/v1/blobs/${blob.blob_id}\\?instance_id=inst_v1_[\\w-]+$`),
+      "fetch_url is /v1/blobs/:blob_id plus the caller's own instance handle"
     );
 
     // Step 5 — fetch blob bytes via fetch_url using the same client token
@@ -532,10 +532,37 @@ test("blob grant enforcement: blob_not_found when token lacks visibility to the 
       ],
     });
 
-    // Attempt to fetch the blob with the grant that cannot see it
-    const enforceResp = await fetch(`${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}`, {
-      headers: { Authorization: `Bearer ${noBlob.token}` },
+    // A grant that can see the blob names the client's instance handle in its fetch_url; the
+    // same client holds the same handle under the grant that cannot see it.
+    const withBlob = await issueClientGrant(asUrl, "b4_enforce_owner", {
+      access_mode: "continuous",
+      client_id: "longview",
+      connector_id: connectorId,
+      purpose_code: "https://pdpp.dev/purpose/assist_summarize",
+      purpose_description: "B4 enforcement: blob_ref visible, to learn the instance handle.",
+      source_id: sourceId,
+      streams: [
+        {
+          fields: ["id", "message_id", "filename", "content_type", "blob_ref"],
+          name: "attachments",
+        },
+      ],
     });
+    const { body: visibleBody } = await fetchJson<RecordsListBody>(
+      `${rsUrl}/v1/streams/attachments/records?connector_id=${encodeURIComponent(connectorId)}`,
+      { headers: { Authorization: `Bearer ${withBlob.token}` } }
+    );
+    const handle = new URL(
+      visibleBody.data.find((r) => r.id === "msg-enforce:2")?.data.blob_ref?.fetch_url ?? "",
+      rsUrl
+    ).searchParams.get("instance_id");
+    assert.ok(handle, "the visible grant's fetch_url names the instance handle");
+
+    // Attempt to fetch the blob with the grant that cannot see it
+    const enforceResp = await fetch(
+      `${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}?instance_id=${encodeURIComponent(handle)}`,
+      { headers: { Authorization: `Bearer ${noBlob.token}` } }
+    );
 
     assert.equal(enforceResp.status, 404, "blob fetch returns 404 when grant does not expose blob_ref");
 
@@ -584,10 +611,13 @@ test("blob fetch forces active content to download instead of rendering inline (
       },
     ]);
 
-    const response = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(blob.blob_id)}?connector_id=${encodeURIComponent(connectorId)}`,
+    const { body: listed } = await fetchJson<RecordsListBody>(
+      `${rsUrl}/v1/streams/attachments/records?connector_id=${encodeURIComponent(connectorId)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
+    const fetchUrl = listed.data.find((r) => r.id === "msg-active:2")?.data.blob_ref?.fetch_url;
+    assert.ok(fetchUrl, "owner list returns a fetch_url");
+    const response = await fetch(`${rsUrl}${fetchUrl}`, { headers: { Authorization: `Bearer ${ownerToken}` } });
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
     assert.equal(response.headers.get("Content-Disposition"), "attachment");

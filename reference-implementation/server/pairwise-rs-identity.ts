@@ -47,16 +47,19 @@ export interface PairwiseReadMap {
 	readonly stream: string;
 }
 
-/**
- * Validate the complete authenticated client context before resolving a request selector. The grant names the
- * stored instances it authorizes; `pdpp_instance_bindings` must cover exactly those and is the only source of the
- * handle an app sees for each.
- */
-export function pairwiseClientReadMap(
+export interface PairwiseClientReadContext {
+	readonly bindings: readonly PairwiseInstanceBinding[];
+	readonly byHandle: ReadonlyMap<string, string>;
+	readonly byInternalId: ReadonlyMap<string, string>;
+	readonly handlesByStream: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly sourceId: string;
+}
+
+/** Validate every authenticated client stream before selecting a request instance. */
+export function pairwiseClientReadContext(
 	token: PairwiseReadToken,
 	sourceId: string,
-	streamName: string,
-): PairwiseReadMap {
+): PairwiseClientReadContext {
 	const grant = token?.grant;
 	if (
 		!nonEmpty(token?.client_id) ||
@@ -100,14 +103,6 @@ export function pairwiseClientReadMap(
 			expected.add(JSON.stringify([sourceId, stream.name, storedId]));
 		}
 	}
-	const target = grant.streams.find((stream) => stream.name === streamName);
-	if (!target || !Array.isArray(target.instance_ids)) {
-		throw identityError(
-			"grant_invalid",
-			"Requested stream is outside the authenticated grant",
-		);
-	}
-
 	let bindings: ValidatedPairwiseInstanceBindings;
 	try {
 		if (!Array.isArray(token.pdpp_instance_bindings))
@@ -142,14 +137,51 @@ export function pairwiseClientReadMap(
 		);
 	}
 
+	const handlesByStream = new Map<string, ReadonlySet<string>>();
 	const byHandle = new Map<string, string>();
 	const byInternalId = new Map<string, string>();
 	for (const binding of bindings) {
-		if (binding.stream !== streamName) continue;
+		const stream = binding.stream as string;
+		handlesByStream.set(
+			stream,
+			new Set([...(handlesByStream.get(stream) ?? []), binding.instance_id]),
+		);
 		byHandle.set(binding.instance_id, binding.rs_instance);
 		byInternalId.set(binding.rs_instance, binding.instance_id);
 	}
-	return { bindings, byHandle, byInternalId, sourceId, stream: streamName };
+	return { bindings, byHandle, byInternalId, handlesByStream, sourceId };
+}
+
+/** Keep the detail/window view scoped to its existing target stream. */
+export function pairwiseClientReadMap(
+	token: PairwiseReadToken,
+	sourceId: string,
+	streamName: string,
+): PairwiseReadMap {
+	const context = pairwiseClientReadContext(token, sourceId);
+	const handles = context.handlesByStream.get(streamName);
+	if (!handles) {
+		throw identityError(
+			"grant_invalid",
+			"Requested stream is outside the authenticated grant",
+		);
+	}
+	const byHandle = new Map(
+		[...handles].map((handle) => [
+			handle,
+			context.byHandle.get(handle) as string,
+		]),
+	);
+	const byInternalId = new Map(
+		[...byHandle].map(([handle, internalId]) => [internalId, handle]),
+	);
+	return {
+		bindings: context.bindings,
+		byHandle,
+		byInternalId,
+		sourceId,
+		stream: streamName,
+	};
 }
 
 const OWNER_KEYS = "instance_id,rs_instance,source_id";
@@ -249,9 +281,17 @@ export function parsePairwiseReadSelectorSyntax(
 export function parsePairwiseReadSelector(
 	query: Readonly<Record<string, unknown>>,
 	readMap: PairwiseReadMap,
+	options: { readonly requireSelector?: boolean } = {},
 ): { readonly handle: string; readonly internalId: string } {
 	const handle = parsePairwiseReadSelectorSyntax(query);
 	if (handle === null) {
+		if (options.requireSelector) {
+			throw identityError(
+				"invalid_request",
+				"instance_id is required for blob reads",
+				"instance_id",
+			);
+		}
 		if (readMap.byHandle.size === 1) {
 			const [handle, internalId] = readMap.byHandle.entries().next().value as [
 				string,
@@ -370,6 +410,54 @@ export function safePairwiseDetailError(value: unknown): Error & {
 	});
 }
 
+/** Keep blob selector and visibility codes while dropping private backend details. */
+export function safePairwiseBlobError(value: unknown): Error & {
+	code: string;
+	param?: string;
+} {
+	const source = value as { code?: unknown; param?: unknown } | null;
+	const code = typeof source?.code === "string" ? source.code : "";
+	if (code === "invalid_request") {
+		const param =
+			typeof source?.param === "string" &&
+			/^[a-z_]{1,64}$/.test(source.param)
+				? source.param
+				: undefined;
+		return Object.assign(new Error("The blob request is invalid"), {
+			code,
+			...(param ? { param } : {}),
+		});
+	}
+	if (code === "grant_invalid") {
+		return Object.assign(
+			new Error("Authenticated instance bindings are invalid"),
+			{
+				code,
+			},
+		);
+	}
+	if (code === "not_found") {
+		return Object.assign(
+			new Error("Instance is not available under this authorization"),
+			{ code },
+		);
+	}
+	if (code === "blob_validation_unavailable") {
+		return Object.assign(new Error("Blob validation did not finish; retry"), {
+			code,
+		});
+	}
+	if (code === "blob_not_found") {
+		return Object.assign(
+			new Error("Blob is not available under this authorization"),
+			{
+				code,
+			},
+		);
+	}
+	return Object.assign(new Error("Blob request failed"), { code: "api_error" });
+}
+
 /** Keep field-window status codes while replacing backend text with fixed copy. */
 export function safePairwiseFieldWindowError(value: unknown): Error & {
 	code: string;
@@ -450,6 +538,67 @@ const INTERNAL_SELECTOR_KEYS = [
 	"connector_instance_id",
 ] as const;
 
+/** The blob link a caller can follow with the token that read it: blobs are addressed by the caller's own instance handle. */
+function publicBlobFetchUrl(blobId: string, handle: string): string {
+	return `/v1/blobs/${encodeURIComponent(blobId)}?instance_id=${encodeURIComponent(handle)}`;
+}
+
+/**
+ * List records keep their stored envelope, but their blob links must name the
+ * caller's handle. A record the map cannot place gets no link, since the blob
+ * route would refuse it.
+ */
+export function withPublicBlobFetchUrls(
+	value: unknown,
+	byInternalId: ReadonlyMap<string, string>,
+	inheritedInternalId: string | null = null,
+): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+	const record = value as Record<string, unknown>;
+	const stored = [...INTERNAL_SELECTOR_KEYS, "instance_id"].map((key) => record[key]).find(
+		(selector): selector is string => typeof selector === "string",
+	);
+	const internalId = stored ?? inheritedInternalId;
+	const handle = internalId ? byInternalId.get(internalId) : undefined;
+	const next: Record<string, unknown> = { ...record };
+	const data = record.data;
+	if (data && typeof data === "object" && !Array.isArray(data)) {
+		const blobRef = (data as Record<string, unknown>).blob_ref;
+		if (blobRef && typeof blobRef === "object" && !Array.isArray(blobRef)) {
+			const { fetch_url: _stale, ...rest } = blobRef as Record<string, unknown>;
+			const blobId = rest.blob_id;
+			next.data = {
+				...(data as Record<string, unknown>),
+				blob_ref:
+					handle && typeof blobId === "string"
+						? { ...rest, fetch_url: publicBlobFetchUrl(blobId, handle) }
+						: rest,
+			};
+		}
+	}
+	const expanded = record.expanded;
+	if (expanded && typeof expanded === "object" && !Array.isArray(expanded)) {
+		next.expanded = Object.fromEntries(
+			Object.entries(expanded as Record<string, unknown>).map(([name, child]) => {
+				if (child && typeof child === "object" && Array.isArray((child as Record<string, unknown>).data)) {
+					const list = child as Record<string, unknown>;
+					return [
+						name,
+						{
+							...list,
+							data: (list.data as unknown[]).map((item) =>
+								withPublicBlobFetchUrls(item, byInternalId, internalId ?? null),
+							),
+						},
+					];
+				}
+				return [name, withPublicBlobFetchUrls(child, byInternalId, internalId ?? null)];
+			}),
+		);
+	}
+	return next;
+}
+
 /** Project record envelopes and expanded children without changing application data. */
 export function projectPairwiseDetailRecord(
 	value: unknown,
@@ -491,6 +640,31 @@ export function projectPairwiseDetailRecord(
 			"Stored record is outside the authenticated instance set",
 		);
 	const projected: Record<string, unknown> = { ...record, instance_id: handle };
+	if (
+		record.data &&
+		typeof record.data === "object" &&
+		!Array.isArray(record.data)
+	) {
+		const data = record.data as Record<string, unknown>;
+		const blobRef = data.blob_ref;
+		if (
+			blobRef &&
+			typeof blobRef === "object" &&
+			!Array.isArray(blobRef) &&
+			typeof (blobRef as Record<string, unknown>).blob_id === "string"
+		) {
+			projected.data = {
+				...data,
+				blob_ref: {
+					...(blobRef as Record<string, unknown>),
+					fetch_url: publicBlobFetchUrl(
+						(blobRef as Record<string, unknown>).blob_id as string,
+						handle,
+					),
+				},
+			};
+		}
+	}
 	for (const key of INTERNAL_SELECTOR_KEYS) delete projected[key];
 	if (
 		record.expanded &&

@@ -614,6 +614,7 @@ import {
   createPostgresAcquisitionBatchStore,
   createSqliteAcquisitionBatchStore,
 } from "./stores/acquisition-batch-store.ts";
+import type { BlobScanLimits } from "./blob-scan-budget.ts";
 import { createBlobStore } from "./stores/blob-store.ts";
 import {
   type BrowserSurfaceLeaseStore,
@@ -855,6 +856,8 @@ interface MutationContext {
 }
 
 interface ServerOpts {
+  /** Limits for the blob reference scan; tests replace them to prove the exhausted-budget path. */
+  blobReadBudget?: Partial<BlobScanLimits>;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
@@ -7470,6 +7473,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     canonicalConnectorKey,
     countSearchIndexDirtyScopes: countDirtySearchIndexScopes,
     createBlobStore,
+    createRequestAbortSignal,
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
@@ -9196,6 +9200,7 @@ export async function startServer(opts: ServerOpts = {}) {
     .catch(() => logger.warn("reachability restart reconcile failed"));
   const rsApp = buildRsApp({
     connectorInstallService,
+    blobReadBudget: opts.blobReadBudget,
     agentDiscoveryOrigin: referenceTopology.browserOrigin,
     asIssuer: configuredAsIssuer || asPublicUrl,
     asPort,

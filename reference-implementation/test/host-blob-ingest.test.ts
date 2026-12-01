@@ -25,6 +25,8 @@ import test from "node:test";
 
 import { type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
 import { startServer } from "../server/index.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { admitOwnerRunConnection } from "../server/stores/connector-instance-store.ts";
@@ -132,6 +134,8 @@ function blobManifest(overrides: Record<string, unknown> = {}): Record<string, u
     manifest_uri: `https://registry.pdpp.dev/connectors/host-blob-ingest-${manifestCounter}`,
     protocol_capabilities: ["BLOB"],
     protocol_version: "0.1.0",
+    // The owner's blob URL names an instance handle, which exists only for a connector that declares its source.
+    source: { id: `https://registry.pdpp.dev/connectors/host-blob-ingest-${manifestCounter}`, kind: "connector" },
     streams: [manifestStream(STREAM, true), manifestStream(OTHER_STREAM, true)],
     version: "1.0.0",
     ...overrides,
@@ -278,7 +282,13 @@ function failureOf(outcome: RunOutcome): string {
 }
 
 async function setup(t: { after: (fn: () => Promise<void>) => void }, manifest: Record<string, unknown>) {
-  const server = await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 });
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  });
   t.after(() => closeTestServer(server as never));
   const registered = await fetch(`http://localhost:${server.asPort}/connectors`, {
     body: JSON.stringify(manifest),
@@ -310,8 +320,9 @@ async function storedRecords(
 }
 
 async function fetchBlob(server: TestServer, ownerToken: string, manifest: Record<string, unknown>, id: string) {
+  const handle = await instanceHandle(`http://localhost:${server.asPort}`, ownerToken);
   return await fetch(
-    `http://localhost:${server.rsPort}/v1/blobs/${encodeURIComponent(id)}?connector_id=${encodeURIComponent(manifest.connector_id as string)}`,
+    `http://localhost:${server.rsPort}/v1/blobs/${encodeURIComponent(id)}?connector_id=${encodeURIComponent(manifest.connector_id as string)}&instance_id=${encodeURIComponent(handle)}`,
     { headers: { Authorization: `Bearer ${ownerToken}` } }
   );
 }

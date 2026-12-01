@@ -527,7 +527,13 @@ test("owner-auth ingest admits explicit paused instances and still rejects revok
 });
 
 test("owner-auth blob upload and read route through explicit connector instance bindings", async () => {
-  const server = (await startServer({ asPort: 0, dbPath: ":memory:", quiet: true, rsPort: 0 })) as TestServer;
+  const server = (await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
+  })) as TestServer;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const rsUrl = `http://localhost:${server.rsPort}`;
@@ -590,15 +596,20 @@ test("owner-auth blob upload and read route through explicit connector instance 
     );
     assert.equal(ingestResp.status, 200);
 
-    const workRead = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_work`,
-      { headers: { Authorization: `Bearer ${ownerToken}` } }
-    );
+    const blobUrl = `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}`;
+    const storedIdRead = await fetch(`${blobUrl}&connector_instance_id=cin_spotify_work`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(storedIdRead.status, 400, "blob reads refuse the stored instance id");
+
+    const workRead = await fetch(`${blobUrl}&instance_id=${encodeURIComponent(await instanceHandle(asUrl, ownerToken, "cin_spotify_work"))}`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
     assert.equal(workRead.status, 200);
     assert.equal(await workRead.text(), "work blob");
 
     const personalRead = await fetchJson<ErrorBody>(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadResp.body.blob_id)}?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=cin_spotify_personal`,
+      `${blobUrl}&instance_id=${encodeURIComponent(await instanceHandle(asUrl, ownerToken, "cin_spotify_personal"))}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(personalRead.status, 404);

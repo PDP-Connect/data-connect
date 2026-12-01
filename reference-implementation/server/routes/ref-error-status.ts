@@ -111,6 +111,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   authentication_error: 401,
   blob_not_found: 404,
   blob_publication_conflict: 409,
+  blob_validation_unavailable: 503,
   browser_enrollment_shell_required: 400,
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,
