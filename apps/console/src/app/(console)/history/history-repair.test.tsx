@@ -101,7 +101,9 @@ test("practice summary and day use the same copied counts and outcome totals",as
     const summary=syncPractice(state,0);if(summary.history.mode!=="days") { throw Error("mode"); }
     for(const row of summary.history.data) {
       const day=syncDayPractice("history-day",0,Date.now(),row.connection_id,state);if(day.mode!=="syncs") { throw Error("mode"); }
-      assert.equal(day.data.length,row.ran);assert.equal(day.data.reduce((n,sync)=>n+sync.records,0),row.records);
+      assert.equal(day.data.length, row.ran + row.could_not_start);
+      assert.equal(day.data.filter(sync => sync.outcome === "could_not_start").length, row.could_not_start);
+      assert.equal(day.data.reduce((n, sync) => n + sync.records, 0), row.records);
       assert.equal(day.data.filter(sync=>sync.outcome==="failed").length,row.failed);
     }
   }

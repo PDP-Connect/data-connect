@@ -26,7 +26,7 @@ export function assertPlain(node: React.ReactElement) {
   assert.doesNotMatch(document.body.textContent ?? "",banned);
   return document;
 }
-for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async (t) => {
+for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain words and truthful counts`, async () => {
   const { loadHistoryRuns } = await import("../syncs/load-history-runs.ts");
   const model = syncPractice(state, 120);
   assert.equal(model.history.mode, "days");
@@ -45,18 +45,15 @@ for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain
     />
   );
   if (state === "mixed") {
-    const historyRows = document.querySelectorAll('a[data-row="sync"]');
-    assert.equal([...historyRows].filter((row) => row.textContent?.includes("Nothing to copy")).length, 24);
-    await t.test("Sync history includes each source's daily totals", {
-      skip: "Tim Nunamaker, expires 2026-12-08. Should the list of individual syncs also show daily totals?",
-    }, () => {
-      assert.match(document.body.textContent ?? "", /Checked 24 times · Nothing to copy/);
-      assert.match(document.body.textContent ?? "", /3 could not start/);
-    });
+    const summaries = [...document.querySelectorAll('a[data-row="sync-summary"]')];
+    assert.equal(summaries.filter(row => row.textContent?.includes("Checked 24 times · Nothing to copy")).length, 1);
+    assert.match(document.body.textContent ?? "", /3 could not start/);
+    assert.match(document.body.textContent ?? "", /Copied 14 records/);
+    assert.equal(document.querySelectorAll('a[data-row="sync"] .rr-g-row__second').length > 0, true);
   }
   if (state === "forty") {
     const connections = Array.from(
-      document.querySelectorAll('a[data-row="sync"][href]'),
+      document.querySelectorAll('a:is([data-row="sync"], [data-row="sync-summary"])[href]'),
       (row) => new URL(row.getAttribute("href")!, "https://console.example").searchParams.get("connection_id")
     );
     assert.equal(new Set(connections.filter(Boolean)).size, 40);
