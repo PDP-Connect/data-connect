@@ -14,7 +14,7 @@
 import type { PoolClient } from "pg";
 import { makeConnectorInstanceSourceBindingKey } from "./connector-instance-utils.ts";
 
-const RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
+export const CONNECTOR_ID_RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: true])[] = Object.freeze([
   ["apple_contacts", "apple-contacts", true],
   ["apple_photos", "apple-photos"],
   ["claude_code", "claude-code"],
@@ -24,12 +24,12 @@ const RENAMES: readonly (readonly [oldId: string, newId: string, installOnly?: t
 
 /** Resolve a catalog artifact without changing the connection's stored identity. */
 export function currentConnectorInstallId(connectorId: string): string {
-  return RENAMES.find(([oldId]) => oldId === connectorId)?.[1] ?? connectorId;
+  return CONNECTOR_ID_RENAMES.find(([oldId]) => oldId === connectorId)?.[1] ?? connectorId;
 }
 
 /** Preserve stored provenance while reading a canonical connector's history. */
 export function connectorObservationSpellings(connectorId: string): string[] {
-  return [connectorId, ...RENAMES.filter(([, current, installOnly]) => !installOnly && current === connectorId).map(([old]) => old)];
+  return [connectorId, ...CONNECTOR_ID_RENAMES.filter(([, current]) => current === connectorId).map(([old]) => old)];
 }
 
 /** Postgres migration receipt id. Versioned: a behavior change ships as a new id. */
@@ -360,7 +360,7 @@ function migrationTableError(table: string, cause: unknown): Error {
   );
 }
 
-const renameEntries = (): [string, string][] => RENAMES.filter(([, , installOnly]) => !installOnly).map(([oldId, newId]) => [oldId, newId]);
+const renameEntries = (): [string, string][] => CONNECTOR_ID_RENAMES.filter(([, , installOnly]) => !installOnly).map(([oldId, newId]) => [oldId, newId]);
 
 /**
  * Rows written before connection ids exist under `local-device:<connector>:<source>`.

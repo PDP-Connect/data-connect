@@ -559,7 +559,7 @@ export interface ControllerOptions {
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
-  connectorCatalogView?: () => Promise<ConnectorCatalogView>;
+  peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
     readonly connectionId: string | null;
@@ -4216,8 +4216,8 @@ export function createController(opts: ControllerOptions = {}): Controller {
         states.set(connectorId, path ? "built_in" : "not_installed");
       }
     }
-    if (opts.connectorCatalogView && [...states.values()].includes("not_installed")) {
-      const view = await opts.connectorCatalogView().catch(() => null);
+    if (opts.peekVerifiedConnectorCatalog && [...states.values()].includes("not_installed")) {
+      const view = opts.peekVerifiedConnectorCatalog();
       for (const [connectorId, state] of states) {
         if (state !== "not_installed") {
           continue;
@@ -4433,7 +4433,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Run admission owns ordered source-webhook replay, active-run, browser-surface, and runtime-launch state transitions.
   async function runNow(connectorId: string, options: RunNowOptions = {}): Promise<RunNowResult> {
-    const lifecycleId = currentConnectorInstallId(canonicalConnectorKey(connectorId) ?? connectorId);
+    const lifecycleId = canonicalConnectorKey(connectorId) ?? connectorId;
     const dataDir = connectorLifecycleDataDir();
     return withConnectorLifecycleLock(dataDir, lifecycleId, () => {
       assertConnectorLifecycleAvailable(dataDir, lifecycleId);

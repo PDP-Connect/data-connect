@@ -532,9 +532,20 @@ for(const state of AGREEMENT_STATES) {
 test("a connector that must be installed again gives no schedule promise", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", notInstalled: true, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
   assert.match(html, /Not checked until Steam is installed again\./);
   assert.doesNotMatch(html, /checks Steam|Next check/);
+});
+
+test("Schedule copy explains why the connector cannot be installed", async () => {
+  const { ScheduleSummary } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(19);
+  const props = { displayName: "Steam", schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") };
+  const unpublished = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "not_published" } }));
+  assert.match(unpublished, /Steam can’t sync in this version of DataConnect yet/);
+  const unavailable = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "catalog_unavailable" } }));
+  assert.match(unavailable, /DataConnect can’t check the connector catalog/);
+  assert.doesNotMatch(unpublished + unavailable, /installed again|Next check/);
 });
 
 test("Pause syncing is the button only, not also a heading above it", async () => {
@@ -622,8 +633,8 @@ test("while a sync runs, Recent syncs lists it first and the page offers Stop", 
 test("the Schedule section is given the real not-installed fact", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(source, /<ScheduleSummary [^>]*notInstalled=\{connectorNotInstalled\}/);
-  assert.doesNotMatch(source, /<ScheduleSummary [^>]*notInstalled=\{installPromptShown\}/);
+  assert.match(source, /<ScheduleSummary [^>]*connectorImplementation=\{source\.connector_implementation\}/);
+  assert.doesNotMatch(source, /<ScheduleSummary [^>]*connectorImplementation=\{installPromptShown\}/);
 });
 
 // Round 10 (R2): the sentence and the status words take one options object, so scheduleConfirmed reaches both.

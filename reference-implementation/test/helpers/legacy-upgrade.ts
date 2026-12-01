@@ -185,7 +185,7 @@ export async function withLegacyServer(
     serverOptions?: Record<string, unknown> | undefined;
     service?: InstallService | undefined;
   },
-  body: (urls: LegacyUrls) => Promise<void>
+  body: (urls: LegacyUrls, server: TestServer) => Promise<void>
 ): Promise<void> {
   const server = (await startServer({
     asPort: 0,
@@ -201,7 +201,7 @@ export async function withLegacyServer(
   })) as TestServer;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
-    await body({ asUrl, ownerToken: await issueOwnerToken(asUrl), rsUrl: `http://localhost:${server.rsPort}` });
+    await body({ asUrl, ownerToken: await issueOwnerToken(asUrl), rsUrl: `http://localhost:${server.rsPort}` }, server);
   } finally {
     await closeTestServer(server);
   }
@@ -358,18 +358,29 @@ export async function assertBootReconcilesMissingInstall(
   mkdirSync(dataDir, { recursive: true });
   let downloads = 0;
   let offline = true;
+  let releaseDownload: (() => void) | undefined;
+  let markDownloadStarted: (signal: AbortSignal) => void = () => assert.fail("download observer was not initialized");
+  const downloadStarted = new Promise<AbortSignal>((resolve) => {
+    markDownloadStarted = resolve;
+  });
   const catalog = fakeCatalogFor(catalogGithubProfile());
   const store = createFileConnectorInstallStore(dataDir);
   const service = createConnectorInstallService({
     catalogLoader: async () => [catalog.entry],
     dataDir,
-    installArtifact: (root) => {
+    installArtifact: async (root, _entry, signal) => {
       downloads += 1;
       if (offline) {
+        await new Promise<void>((resolve) => {
+          releaseDownload = resolve;
+          signal.addEventListener("abort", () => resolve(), { once: true });
+          markDownloadStarted(signal);
+        });
         throw new TypeError("fetch failed");
       }
       catalog.installArtifact(root);
     },
+    installTimeoutMs: 5000,
     registerManifest: (manifest) => registerConnector(manifest),
     store,
   });
@@ -390,19 +401,32 @@ export async function assertBootReconcilesMissingInstall(
     });
     await instances.updateStatus("cin_github_reconcile", { status: "paused", updatedAt: NOW });
   });
-  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
-    assert.equal(await store.getActive("github"), null);
-    assert.equal(downloads, 1, "try the verified install once during an offline boot");
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+    const signal = await downloadStarted;
+    try {
+      assert.equal(signal.aborted, false, "startup returned while the install was still pending");
+      assert.ok(server.schedulerManager, "the scheduler is available while the install is pending");
+      assert.ok(server.controller.inspectConnectorImplementations);
+      const states = await server.controller.inspectConnectorImplementations([{ connectorId: "github" }]);
+      assert.equal(states.get("github"), "not_installed");
+      assert.equal(await store.getActive("github"), null);
+      assert.equal(downloads, 1, "try the verified install once during an offline boot");
+    } finally {
+      releaseDownload?.();
+      await server.startupConnectorInstallReconciliationDone;
+    }
   });
   // Simulate a stop after publishing the artifact but before writing the active record.
   catalog.installArtifact(join(dataDir, "connectors", "github", catalog.entry.digest));
   offline = false;
-  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+    await server.startupConnectorInstallReconciliationDone;
     assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
     assert.equal((await backend.instanceStore().get("cin_github_reconcile"))?.status, "paused");
     assert.equal(downloads, 2, "retry on the next start");
   });
-  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+    await server.startupConnectorInstallReconciliationDone;
     assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
     assert.equal(downloads, 2, "keep an existing install on subsequent starts");
   });

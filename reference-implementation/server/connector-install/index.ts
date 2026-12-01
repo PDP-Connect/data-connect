@@ -25,6 +25,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { crashPoint } from "../crash-point.ts";
 import { currentConnectorInstallId } from "../connector-id-rename-migration.ts";
+import { assertCurrentStorageGeneration, currentStorageGeneration } from "../storage-generation.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { BindingDeclarationError, parseManifestJsonText } from "../../runtime/binding-declarations.ts";
 import { snapshotSourceDeclaration } from "../source-declaration.ts";
@@ -33,6 +34,7 @@ import {
   clearConnectorLifecycleUninstalled,
   isConnectorLifecycleUninstalled,
   markConnectorLifecycleUninstalled,
+  migrateConnectorLifecycleUninstallMarkers,
   withConnectorLifecycleLock,
 } from "../connector-lifecycle-lock.ts";
 import {
@@ -166,6 +168,7 @@ export async function reconcileConnectorUninstalls(
   store: ConnectorInstallStore,
   removeActivation: (connectorId: string) => Promise<void>
 ): Promise<void> {
+  migrateConnectorLifecycleUninstallMarkers(dataDir);
   for (const connectorId of listConnectorUninstallJournalIds(dataDir)) {
     await withConnectorLifecycleLock(dataDir, connectorId, async () => {
       const result = await reconcileConnectorUninstallJournal(dataDir, connectorId, {
@@ -1026,9 +1029,12 @@ export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
   catalogView?: () => Promise<ConnectorCatalogView>;
+  /** Last verified catalog for read-only projections. Does not refresh it. */
+  peekVerifiedCatalog?: () => ConnectorCatalogView | null;
   reconcileMissingInstalls?: (
     connectorIds: readonly string[],
-    report: (result: ReconciledInstall) => void
+    report: (result: ReconciledInstall) => void,
+    signal?: AbortSignal
   ) => Promise<void>;
   install: (connectorId: string, digest: string) => Promise<ConnectorInstallRecord>;
   resolveManifestFromCatalog?: (connectorId: string) => Promise<Record<string, unknown> | null>;
@@ -1097,7 +1103,8 @@ export function createConnectorInstallService(options: {
   let quietUntil = 0;
   let registryReachFailure: unknown;
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One catalog read owns the rollback floor, freshness and fallback decisions.
-  const loadCatalog = async (requireFresh: boolean, bounded = false): Promise<ConnectorCatalogView> => {
+  const loadCatalog = async (requireFresh: boolean, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const generation = currentStorageGeneration();
     const release = acquireCatalogStateLock(dataDir);
     try {
       const previousHighWater = await store.getCatalogHighWater();
@@ -1167,6 +1174,8 @@ export function createConnectorInstallService(options: {
       // Keep the list before raising the mark: a stop between the two leaves a
       // kept list at least as new as the mark, never older.
       const fetchedAt = new Date().toISOString();
+      signal?.throwIfAborted();
+      assertCurrentStorageGeneration(generation);
       writeCatalogSnapshotFile(snapshotPath, {
         entries: snapshot.entries,
         fetchedAt,
@@ -1178,18 +1187,21 @@ export function createConnectorInstallService(options: {
       release();
     }
   };
-  const refreshCatalog = async (requireFresh = false, bounded = false): Promise<ConnectorCatalogView> => {
-    const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded).then(
+  const refreshCatalog = async (requireFresh = false, bounded = false, signal?: AbortSignal): Promise<ConnectorCatalogView> => {
+    const refresh = catalogRefresh ?? loadCatalog(requireFresh, bounded, signal).then(
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
           quietUntil = 0;
+          registryReachFailure = undefined;
         }
         return view;
       },
       (error: unknown) => {
         // Verification failures must remain visible even within the read window.
-        if (!isRegistryUnreachable(error)) {
+        if (isRegistryUnreachable(error)) {
+          registryReachFailure = error;
+        } else {
           verifiedCatalog = undefined;
           quietUntil = 0;
         }
@@ -1323,13 +1335,14 @@ export function createConnectorInstallService(options: {
   };
   function installEntry(connectorId: string, entry: ConnectorCatalogEntry): Promise<ConnectorInstallRecord>;
   function installEntry(
-    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true
+    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing: true, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null>;
   async function installEntry(
-    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing = false
+    connectorId: string, entry: ConnectorCatalogEntry, onlyIfMissing = false, stopSignal?: AbortSignal
   ): Promise<ConnectorInstallRecord | null> {
     const lock = acquireInstallLock(dataDir);
     const deadline = new AbortController();
+    const signal = stopSignal ? AbortSignal.any([deadline.signal, stopSignal]) : deadline.signal;
     // A deadline that passes while the install still waits for the lifecycle
     // lock ends the wait, and the install fence goes with it. Once the work
     // has started, the fence is released only when the work settles: an
@@ -1340,16 +1353,17 @@ export function createConnectorInstallService(options: {
           dataDir,
           connectorId,
           async () => {
-            deadline.signal.throwIfAborted();
+            signal.throwIfAborted();
             const existing = await store.getActive(connectorId);
             if (onlyIfMissing && (existing || isConnectorLifecycleUninstalled(dataDir, connectorId))) {
               return null;
             }
-            const record = await installEntryCore(connectorId, entry, existing, deadline.signal, onlyIfMissing);
+            signal.throwIfAborted();
+            const record = await installEntryCore(connectorId, entry, existing, signal, onlyIfMissing);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
             return record;
           },
-          { signal: deadline.signal }
+          { signal }
         );
       } finally {
         lock.release();
@@ -1379,7 +1393,7 @@ export function createConnectorInstallService(options: {
     return await installEntry(connectorId, entry);
   };
   const reconcileMissingInstalls: NonNullable<ConnectorInstallService["reconcileMissingInstalls"]> = async (
-    connectorIds, report
+    connectorIds, report, signal
   ) => {
     if (connectorIds.length === 0) {
       return;
@@ -1392,7 +1406,8 @@ export function createConnectorInstallService(options: {
       return;
     }
 
-    const view = await refreshCatalog(true, true);
+    signal?.throwIfAborted();
+    const view = await refreshCatalog(true, true, signal);
     if (!view.fresh) {
       throw new Error("A fresh verified connector catalog is required.", { cause: registryReachFailure });
     }
@@ -1400,6 +1415,7 @@ export function createConnectorInstallService(options: {
     // The install fence covers one artifact at a time. On failure, leave the
     // connection alone and let the next boot try the same admission again.
     for (const connectorId of missing) {
+      signal?.throwIfAborted();
       const entry = connectorCatalogInstallTarget(view.entries, connectorId);
       if (!entry) {
         continue;
@@ -1407,7 +1423,7 @@ export function createConnectorInstallService(options: {
       const { digest } = entry;
       try {
         // biome-ignore lint/performance/noAwaitInLoops: Install under the shared one-install-at-a-time fence.
-        const record = await installEntry(connectorId, entry, true);
+        const record = await installEntry(connectorId, entry, true, signal);
         if (record) {
           report({ connectorId, digest, status: "installed" });
         }
@@ -1571,6 +1587,7 @@ export function createConnectorInstallService(options: {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
     catalogView,
+    peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
     reconcileMissingInstalls,
     resolveManifestFromCatalog,

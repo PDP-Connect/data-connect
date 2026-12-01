@@ -488,7 +488,13 @@ test("GET /_ref/connectors reports that a connector is unpublished before any ru
       const connectorId = connectorKeyForManifest(uninstalled);
       await seedSpotifyInstance(connectorId);
 
-      const before = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?limit=50`);
+      const url = `${asUrl}/_ref/connectors?limit=50`;
+      const unchecked = await fetchJson<RefListEnvelope>(url);
+      const uncheckedRow = unchecked.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(uncheckedRow?.connector_implementation, { connector_id: connectorId, state: "catalog_unavailable" });
+
+      await service.catalog();
+      const before = await fetchJson<RefListEnvelope>(url);
       assert.equal(before.status, 200);
       const uninstalledRow = before.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
       assert.deepEqual(uninstalledRow?.connector_implementation, { connector_id: connectorId, state: "not_published" });
