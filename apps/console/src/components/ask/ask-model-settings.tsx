@@ -49,6 +49,7 @@ export function AskModelSettings({
 	const status: ModelStatus = snap.statuses[entry.id] ?? { kind: "absent" };
 	const settings = provider.getSettings(entry.id);
 	const working =
+		status.kind === "checking-storage" ||
 		status.kind === "downloading" ||
 		status.kind === "verifying" ||
 		status.kind === "loading";
@@ -279,6 +280,15 @@ function StatusBlock({
 						Stored in this browser on this device. Nothing downloads until you
 						tap.
 					</p>
+				</div>
+			);
+		case "checking-storage":
+			return (
+				<div className="space-y-2">
+					<p role="status">Checking storage…</p>
+					<button className={buttonClass} onClick={() => provider.cancel()} type="button">
+						Cancel
+					</button>
 				</div>
 			);
 		case "downloading":

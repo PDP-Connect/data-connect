@@ -63,6 +63,14 @@ export function storageShortfall(
 	return `This browser estimates the download needs ${Math.ceil(missing / 1e6)} MB more space, including working space. Free that space and try again.`;
 }
 
+/** Free bytes this browser will let the site store, if it says. */
+export async function freeStorageBytes(): Promise<number | undefined> {
+	const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+	return estimate?.quota === undefined || estimate.usage === undefined
+		? undefined
+		: Math.max(0, estimate.quota - estimate.usage);
+}
+
 export function assessDevice(
 	facts: DeviceFacts,
 	remainingBytes: number,

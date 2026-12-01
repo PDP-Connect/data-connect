@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ModelEntry } from "./models.ts";
+import { matchesWeightsRange, type WeightResume } from "./resume-download.ts";
 
 /**
  * Where the engine keeps a model's weights file in the browser's private file
@@ -73,33 +74,34 @@ export async function savedWeightBytes(entry: ModelEntry): Promise<number> {
 }
 
 /** Credit complete weights by hash and a partial prefix by the downloader's range contract. */
-export async function cachedWeightBytes(
+export async function checkedWeightCredit(
 	entry: ModelEntry,
 	hash: (name: string, size: number) => Promise<{ bytes: number; sha256: string }>,
 	signal?: AbortSignal,
-): Promise<number> {
+): Promise<{ bytes: number; resume?: WeightResume }> {
 	for await (const weights of savedWeights(entry)) {
 		signal?.throwIfAborted();
 		if (weights.kind === "complete") {
 			if (!entry.sha256) continue;
 			const result = await hash(weights.name, weights.size);
 			if (result.sha256 === entry.sha256 && result.bytes === weights.size) {
-				return result.bytes;
+				return { bytes: result.bytes };
 			}
-		} else if (await serverCanResume(entry, weights, signal)) {
-			return weights.size;
+		} else {
+			const resume = await checkResume(entry, weights, signal);
+			if (resume) return { bytes: resume.offset, resume };
 		}
 	}
-	return 0;
+	return { bytes: 0 };
 }
 
-async function serverCanResume(
+async function checkResume(
 	entry: ModelEntry,
 	{ size, version }: Extract<SavedWeights, { kind: "partial" }>,
 	signal?: AbortSignal,
 ) {
 	// A strong ETag identifies the bytes, even when a different revision has the same length.
-	if (!/^"[^"]*"$/.test(version)) return false;
+	if (!/^"[^"]*"$/.test(version)) return undefined;
 	const url = entry.engineModel.startsWith("https://")
 		? entry.engineModel
 		: `https://huggingface.co/${entry.engineModel}/resolve/main/${entry.weightsFile}`;
@@ -109,12 +111,8 @@ async function serverCanResume(
 		signal,
 	});
 	await response.body?.cancel();
-	return (
-		response.status === 206 &&
-		response.headers.get("ETag") === version &&
-		response.headers.get("Content-Range") ===
-			`bytes ${size}-${entry.sizeBytes - 1}/${entry.sizeBytes}`
-	);
+	const resume = { offset: size, total: entry.sizeBytes, url, version };
+	return matchesWeightsRange(response, resume, size) ? resume : undefined;
 }
 
 async function storedFile(dir: FileSystemDirectoryHandle, name: string) {

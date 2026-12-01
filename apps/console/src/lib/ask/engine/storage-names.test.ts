@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { cachedWeightBytes, weightsDiskNames } from "./storage-names.ts";
+import { checkedWeightCredit, weightsDiskNames } from "./storage-names.ts";
 import { MODELS } from "./models.ts";
 
 const bytes = new TextEncoder().encode("current model");
@@ -37,16 +37,16 @@ const file = (value: BlobPart) => new File([value], "file");
 
 test("only a complete file matching the pinned model is credited", async () => {
 	await withFiles({ [name]: file(bytes), [`${name}.done`]: file("") }, async () => {
-		assert.equal(await cachedWeightBytes(entry, hash), bytes.length);
+		assert.equal((await checkedWeightCredit(entry, hash)).bytes, bytes.length);
 	});
 	await withFiles({ [name]: file("old model"), [`${name}.done`]: file("") }, async () => {
-		assert.equal(await cachedWeightBytes(entry, hash), 0);
+		assert.equal((await checkedWeightCredit(entry, hash)).bytes, 0);
 	});
 });
 
 test("a partial with a stale or unusable version is not credited", async () => {
 	await withFiles({ [name]: file(bytes), [`${name}.etag`]: file("old version") }, async () => {
-		assert.equal(await cachedWeightBytes(entry, hash), 0);
+		assert.equal((await checkedWeightCredit(entry, hash)).bytes, 0);
 	});
 });
 
@@ -66,7 +66,7 @@ test("a partial gets no credit when the range starts elsewhere or the source cha
 				new Response(null, { headers: { "Content-Range": range, ETag: etag }, status }),
 			);
 			await withFiles(files, async () => {
-				assert.equal(await cachedWeightBytes(partial, hash), 0);
+				assert.equal((await checkedWeightCredit(partial, hash)).bytes, 0);
 			});
 		});
 	}
@@ -81,15 +81,15 @@ test("a stale finished candidate does not hide a matching one", async () => {
 		[alternate]: file(bytes),
 		[`${alternate}.done`]: file(""),
 	}, async () => {
-		assert.equal(await cachedWeightBytes(entry, hash), bytes.length);
+		assert.equal((await checkedWeightCredit(entry, hash)).bytes, bytes.length);
 	});
 });
 
 test("a read error is reported", async () => {
 	await withFiles({ [name]: new Error("read failed") }, async () => {
-		await assert.rejects(cachedWeightBytes(entry, hash), /read failed/);
+		await assert.rejects(checkedWeightCredit(entry, hash), /read failed/);
 	});
 	await withFiles({ [name]: file(bytes), [`${name}.done`]: file("") }, async () => {
-		await assert.rejects(cachedWeightBytes(entry, async () => { throw new DOMException("gone", "NotFoundError"); }), /gone/);
+		await assert.rejects(checkedWeightCredit(entry, async () => { throw new DOMException("gone", "NotFoundError"); }), /gone/);
 	});
 });

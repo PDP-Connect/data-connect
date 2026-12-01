@@ -155,7 +155,7 @@ function engineRig(
 	let finishDownload: () => void = () => undefined;
 	const storage = new Map<string, string>();
 	const provider = m.createModelManager({
-		cachedWeightBytes: async () => 0,
+		checkedWeightCredit: async () => ({ bytes: 0 }),
 		savedWeightBytes: async () => 0,
 		device: {
 			hashFile: async () => ({ bytes: entry.sizeBytes, sha256: entry.sha256 ?? "" }),

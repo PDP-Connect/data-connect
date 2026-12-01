@@ -11,11 +11,13 @@ import type { TurnStats } from "./engine-types.ts";
 import type { ModelEntry } from "./models.ts";
 import { customModelEntry, MODELS, modelById } from "./models.ts";
 import type { EngineSettings, SettingsStore } from "./settings.ts";
-import { type cachedWeightBytes, weightsDiskNames } from "./storage-names.ts";
+import type { WeightResume } from "./resume-download.ts";
+import { type checkedWeightCredit, weightsDiskNames } from "./storage-names.ts";
 
 export type ModelStatus =
 	| { kind: "absent" }
 	| { kind: "paused"; loaded: number; total: number }
+	| { kind: "checking-storage" }
 	| { kind: "downloading"; loaded: number; total: number }
 	| { kind: "verifying"; loaded: number; total: number; saved?: boolean }
 	/** On this device. `verified: false` means no expected checksum was given, so the file could not be checked. */
@@ -61,7 +63,7 @@ export interface EngineModelProvider {
 }
 
 export interface ManagerDeps {
-	cachedWeightBytes: typeof cachedWeightBytes;
+	checkedWeightCredit: typeof checkedWeightCredit;
 	device: DeviceProbe;
 	/** The size a server reports for a file (0 if unknown); for a model the person adds by address. */
 	fetchSize: (url: string) => Promise<number>;
@@ -97,6 +99,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	let deviceFacts: DeviceFacts | undefined;
 	let lastTurn: TurnStats | undefined;
 	let busy: AbortController | undefined;
+	let activeDownload: { id: string; promise: Promise<void> } | undefined;
 	let loaded: string | undefined;
 	let snapshot: ManagerSnapshot | undefined;
 
@@ -125,7 +128,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	/** Detects what is already on the device: the engine says it is there, and the hash check was done before. */
 	async function detect(entry: ModelEntry) {
 		if (
-			["downloading", "verifying", "loading", "ready"].includes(
+			["checking-storage", "downloading", "verifying", "loading", "ready"].includes(
 				statusOf(entry.id).kind,
 			)
 		)
@@ -199,27 +202,39 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		return true;
 	}
 
-	async function download(id: string) {
+	function download(id: string): Promise<void> {
+		if (activeDownload?.id === id) return activeDownload.promise;
 		const entry = entryById(id);
-		if (!entry || busy) return;
+		if (!entry || busy) return Promise.resolve();
 		const run = new AbortController();
 		busy = run;
 		const previous = statusOf(id);
+		const promise = Promise.resolve().then(() => runDownload(entry, previous, run));
+		activeDownload = { id, promise };
+		setStatus(id, { kind: "checking-storage" });
+		return promise;
+	}
+
+	async function runDownload(entry: ModelEntry, previous: ModelStatus, run: AbortController) {
+		const { id } = entry;
 		try {
+			run.signal.throwIfAborted();
 			const free = await deps.freeStorageBytes();
 			run.signal.throwIfAborted();
+			let resume: WeightResume | undefined;
 			if (storageShortfall(free, entry.sizeBytes)) {
-				const cached = await deps.cachedWeightBytes(
+				const credit = await deps.checkedWeightCredit(
 					entry,
 					(name, size) => hashWeights(id, [name], size, run.signal, true),
 					run.signal,
 				);
 				run.signal.throwIfAborted();
-				const shortfall = storageShortfall(free, entry.sizeBytes - cached);
+				const shortfall = storageShortfall(free, entry.sizeBytes - credit.bytes);
 				if (shortfall) {
 					setStatus(id, { kind: "error", message: shortfall });
 					return;
 				}
+				resume = credit.resume;
 			}
 			setStatus(id, { kind: "downloading", loaded: 0, total: entry.sizeBytes });
 			run.signal.throwIfAborted();
@@ -229,6 +244,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 					statuses.set(id, { kind: "downloading", loaded: p.loaded, total });
 					if (progressMoved(`d:${id}`, total ? p.loaded / total : 0)) emit();
 				},
+				...(resume && { resume }),
 				signal: run.signal,
 			});
 			if (await verify(entry, run.signal)) {
@@ -239,7 +255,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				const s = statusOf(id);
 				if (s.kind === "downloading") {
 					setStatus(id, { kind: "paused", loaded: s.loaded, total: s.total });
-				} else if (s.kind === "verifying" && s.saved) {
+				} else if (s.kind === "checking-storage" || (s.kind === "verifying" && s.saved)) {
 					setStatus(
 						id,
 						previous.kind === "error" ? { kind: "absent" } : previous,
@@ -251,6 +267,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				setStatus(id, { kind: "error", message: plainFailure(error) });
 			}
 		} finally {
+			activeDownload = undefined;
 			busy = undefined;
 		}
 	}

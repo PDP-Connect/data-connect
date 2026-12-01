@@ -82,6 +82,15 @@ export function AskModelPrompt({
 				</div>
 			</>
 		);
+	} else if (status.kind === "checking-storage") {
+		body = (
+			<>
+				<p role="status">Checking storage…</p>
+				<button className={button} onClick={() => provider.cancel()} type="button">
+					Cancel
+				</button>
+			</>
+		);
 	} else if (status.kind === "loading") {
 		body = <p>Getting Chat's model ready…</p>;
 	} else if (waiting) {

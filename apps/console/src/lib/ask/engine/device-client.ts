@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DeviceFacts } from "./device-check.ts";
+import { freeStorageBytes } from "./device-check.ts";
 import type {
 	DeviceRequest,
 	DeviceResponse,
@@ -17,13 +18,6 @@ export interface DeviceProbe {
 		signal: AbortSignal,
 	): Promise<{ bytes: number; sha256: string }>;
 	probe(): Promise<DeviceFacts>;
-}
-
-export async function freeStorageBytes(): Promise<number | undefined> {
-	const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
-	return estimate?.quota === undefined || estimate.usage === undefined
-		? undefined
-		: Math.max(0, estimate.quota - estimate.usage);
 }
 
 async function browserFacts(): Promise<
