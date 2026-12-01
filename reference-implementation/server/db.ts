@@ -1124,6 +1124,15 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
 CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
   ON owner_sessions(subject_id, revoked_at, expires_at);
 
+-- A person's Today visibility choice is independent for each connection kind.
+CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+  owner_subject_id TEXT NOT NULL,
+  connection_id    TEXT NOT NULL,
+  stream           TEXT NOT NULL,
+  show_on_today    INTEGER NOT NULL CHECK (show_on_today IN (0, 1)),
+  PRIMARY KEY (owner_subject_id, connection_id, stream)
+);
+
 -- The single app-managed owner password is stored as a salted scrypt verifier.
 -- The verifier JSON contains no plaintext password; singleton=1 keeps this
 -- table intentionally limited to one owner credential.

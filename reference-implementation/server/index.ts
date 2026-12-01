@@ -437,7 +437,7 @@ import {
 import { ReachabilitySetups } from "./reachability/setups.ts";
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
-import { createShowOnTodayStore } from "./show-on-today-store.ts";
+import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
 import { mountOwnerShowOnToday } from "./routes/owner-show-on-today.ts";
 import { mountOwnerAutostart } from "./routes/owner-autostart.ts";
 import { mountOwnerLiveAs, mountOwnerLiveRs } from "./routes/owner-live.ts";
@@ -1772,7 +1772,8 @@ async function ensureReferenceConnectorCatalogEntry(
   exec(referenceQueries.authConnectorsInsertIfAbsent, [connectorKey, JSON.stringify(manifest)]);
 }
 
-function handleError(res: ResLike, err: ApiError) {
+function handleError(res: ResLike, error: Error) {
+  const err = error as ApiError;
   const code = err.code || "api_error";
   const status = codeToStatus[code] || 500;
   if (err.request_id) {
@@ -2494,7 +2495,7 @@ function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown) {
   return trimmed || null;
 }
 
-function getOwnerTokenSubjectId(req: ReqLike) {
+function getOwnerTokenSubjectId(req: { tokenInfo?: Pick<TokenInfo, "subject_id"> }) {
   return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
 }
 
@@ -8214,8 +8215,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     pdppError,
     requireOwner,
     requireToken,
-    store: createShowOnTodayStore(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "show-on-today.json")),
-  } as unknown as Parameters<typeof mountOwnerShowOnToday>[1]);
+    store: createOwnerShowOnTodayStore(),
+  });
 
   // Owner-authenticated HTTP routes for launch-at-login. Unlike app-config,
   // autostart is an imperative OS action only the Tauri/Rust process can
