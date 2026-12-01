@@ -72,6 +72,8 @@ export type SceneStep =
    * dependency answering; the scene's `dials` apply once the steps are done.
    */
   | { readonly dial: string }
+  /** Turn on the experimental data source setting in this browser. */
+  | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
@@ -79,9 +81,10 @@ export type SceneStep =
   /**
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
-   * `as` names the grant for a later `revokeGrant`.
+   * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
+   * accounts of this service added earlier in the scene.
    */
-  | { readonly grant: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).

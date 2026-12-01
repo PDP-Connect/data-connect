@@ -35,11 +35,11 @@ export const redesignScenes = [
     pages: assistantPage("Review the request"),
   }),
   defineScene({
-    id: "assistant-connected-questions",
-    title: "ChatGPT is connected: a question about the games it may read",
+    id: "assistant-existing-grant",
+    title: "Connect ChatGPT: an earlier grant is listed separately",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("Which of my games have I never played?"),
+    pages: assistantPage("App grants named ChatGPT"),
   }),
   defineScene({
     id: "home-today-three-sources",

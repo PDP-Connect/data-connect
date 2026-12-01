@@ -11,6 +11,9 @@ const CSS_FILE = `${HERE}sources-view.css`;
 const VIEW_FILE = `${HERE}sources-view.tsx`;
 const SOURCE_PAGE_FILE = `${HERE}[connector]/source-page.tsx`;
 const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
+const NEEDS_YOU_ROWS = /const needsRows = filteredRows\.filter\(instance => instance\.statusWords\.needsYou\)/;
+const OTHER_ROWS = /const otherRows = filteredRows\.filter\(instance => !instance\.statusWords\.needsYou\)/;
+const BOTH_GROUPS_RENDER = /\[needsRows, otherRows\]\.map\([\s\S]*?rows\.map\([\s\S]*?<SourceRow/;
 
 // DIRECTION.md, “Data sources /sources”: every screen uses one list, and each row opens its data source page.
 test("the sources page renders one list and no selected-source panel", async () => {
@@ -82,7 +85,9 @@ test("duplicate sources are not collapsed out of the list", async () => {
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
   // message-order-3 partitions the same rows by whether they need the person.
-  assert.match(view, /filteredRows\.filter\(instance => instance.statusWords.needsYou === needsYou\)\.map\([\s\S]*?<SourceRow/);
+  assert.match(view, NEEDS_YOU_ROWS);
+  assert.match(view, OTHER_ROWS);
+  assert.match(view, BOTH_GROUPS_RENDER);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
   assert.match(model, /return visibleSummaries\.map\(/);
 });

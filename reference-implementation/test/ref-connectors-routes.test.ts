@@ -14,12 +14,14 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { emitSpineEvent } from "../lib/spine.ts";
+import { createConnectorInstallService, createFileConnectorInstallStore } from "../server/connector-install/index.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -134,9 +136,13 @@ async function fetchJson<T = unknown>(url: string, opts: RequestInit = {}): Prom
   return { body: body as T, status: resp.status };
 }
 
-async function withServer(fn: (ctx: { asUrl: string; server: RefTestServer }) => Promise<void>): Promise<void> {
+async function withServer(
+  fn: (ctx: { asUrl: string; server: RefTestServer }) => Promise<void>,
+  connectorInstallService?: ReturnType<typeof createConnectorInstallService>
+): Promise<void> {
   const server: RefTestServer = await startServer({
     asPort: 0,
+    ...(connectorInstallService ? { connectorInstallService } : {}),
     connectionScopedRunEnvResolver: resolveCredentialFreeFixtureRunEnv,
     dbPath: ":memory:",
     quiet: true,
@@ -468,24 +474,41 @@ test("POST /_ref/connections/:connectorInstanceId/run refuses an uninstalled con
   });
 });
 
-test("GET /_ref/connectors reports connector_implementation before any run is attempted", async () => {
-  await withServer(async ({ asUrl }) => {
-    const uninstalled = await registerUninstalledSpotifyManifest(asUrl);
-    const connectorId = connectorKeyForManifest(uninstalled);
-    await seedSpotifyInstance(connectorId);
-
-    const before = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?limit=50`);
-    assert.equal(before.status, 200);
-    const uninstalledRow = before.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
-    assert.deepEqual(uninstalledRow?.connector_implementation, { connector_id: connectorId, state: "not_installed" });
-
-    // Re-registering the reference fixture manifest makes the seed connector
-    // runnable again; the summary must follow without a run in between.
-    await registerSpotifyManifest(asUrl);
-    const after = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?limit=50`);
-    const fixtureRow = after.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
-    assert.deepEqual(fixtureRow?.connector_implementation, { connector_id: connectorId, state: "built_in" });
+test("GET /_ref/connectors reports that a connector is unpublished before any run is attempted", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "ref-summary-catalog-"));
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [],
+    dataDir,
+    registerManifest: () => Promise.resolve(),
+    store: createFileConnectorInstallStore(dataDir),
   });
+  try {
+    await withServer(async ({ asUrl }) => {
+      const uninstalled = await registerUninstalledSpotifyManifest(asUrl);
+      const connectorId = connectorKeyForManifest(uninstalled);
+      await seedSpotifyInstance(connectorId);
+
+      const url = `${asUrl}/_ref/connectors?limit=50`;
+      const unchecked = await fetchJson<RefListEnvelope>(url);
+      const uncheckedRow = unchecked.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(uncheckedRow?.connector_implementation, { connector_id: connectorId, state: "catalog_unavailable" });
+
+      await service.catalog();
+      const before = await fetchJson<RefListEnvelope>(url);
+      assert.equal(before.status, 200);
+      const uninstalledRow = before.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(uninstalledRow?.connector_implementation, { connector_id: connectorId, state: "not_published" });
+
+      // Re-registering the reference fixture manifest makes the seed connector
+      // runnable again; the summary must follow without a run in between.
+      await registerSpotifyManifest(asUrl);
+      const after = await fetchJson<RefListEnvelope>(`${asUrl}/_ref/connectors?limit=50`);
+      const fixtureRow = after.body.data?.find((row) => row.connector_instance_id === SPOTIFY_INSTANCE_ID);
+      assert.deepEqual(fixtureRow?.connector_implementation, { connector_id: connectorId, state: "built_in" });
+    }, service);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
 });
 
 test("PUT /_ref/connections/:connectorInstanceId/schedule upserts and returns schedule", async () => {

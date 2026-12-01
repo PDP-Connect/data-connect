@@ -11,6 +11,7 @@ import test from "node:test";
 import { isCurrentBrowserSubscriptionRegistered, unavailableSentence, WebPushSettings } from "./web-push-settings.tsx";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
+const SERVER_NOTIFICATION_SETUP_PATTERN = /Notifications need to be set up on this server\. Contact the person who runs it\./;
 const HERE = new URL(".", import.meta.url).pathname;
 const APP_ROOT = join(HERE, "..", "..", "..", "..");
 const SERVICE_WORKER_KNOWN_TYPES_PATTERN = /PDPP_KNOWN_PUSH_TYPES\.has\(payload\.type\)/;
@@ -133,7 +134,7 @@ test("server-not-ready wording tells the owner what is missing and where to set 
   const detailsStart = markup.indexOf("<details");
 
   // DIRECTION.md, “Few words”: a state is one plain sentence; round 4 item 6 names the server environment as its fix.
-  assert.equal(unavailableSentence(config.unavailable_reason, true), "This server needs its notification keys set in its environment.");
+  assert.equal(unavailableSentence(config.unavailable_reason, true), "Notifications need to be set up on this server. Contact the person who runs it.");
   assert.ok(detailsStart >= 0);
   assert.doesNotMatch(src, /ask its administrator to set them up/);
   assert.match(markup.slice(detailsStart), /PDPP_WEB_PUSH_VAPID_PUBLIC_KEY/);
@@ -239,7 +240,7 @@ test("notification availability uses plain words and explains the next step", as
   assert.match(src, /This browser can’t receive notifications\. Use Chrome, Edge or Firefox/);
   assert.match(src, /notifications are blocked in your browser or device settings; allow them there, then return here/i);
   // Round 4 item 6: the server provides its keys through environment settings.
-  assert.match(src, /This server needs its notification keys set in its environment\./);
+  assert.match(src, SERVER_NOTIFICATION_SETUP_PATTERN);
   // DIRECTION.md, Notifications: browser support details are folded under Details.
   assert.match(src, /<summary className="min-h-11 cursor-pointer py-3 text-\[13px\] text-muted-foreground">Details<\/summary>/);
 });

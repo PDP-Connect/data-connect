@@ -26,6 +26,7 @@ export default async function DataSourcePackagesPage() {
     rows = buildPackageRows(read);
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
+    else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;
   }
   catch (cause) { unstable_rethrow(cause); error = cause instanceof Error ? cause.message : String(cause); }
   return (

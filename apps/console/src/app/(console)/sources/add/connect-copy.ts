@@ -9,11 +9,13 @@
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
 export const gettingReadyCopy = {
-  heading: (name: string) => `Getting ${name} ready…`,
-  failed: (name: string) => `${name} couldn't be set up. Check that this computer is online, then try again.`,
+  installing: (name: string) => `Installing support for ${name}…`,
+  checking: (name: string) => `Checking that ${name} is ready…`,
+  downloadFailed: (name: string) => `Couldn't download support for ${name}.`,
+  unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
   retry: "Try again",
+  checkAgain: "Check again",
   whatWentWrong: "What went wrong",
-  wait: "This can take a minute.",
 } as const;
 
 export const signInCopy = {
@@ -54,34 +56,90 @@ export const programCopy = {
   startStep: "Then start collecting:",
 } as const;
 
-export const cannotAddCopy = {
-  heading: (name: string) => `${name} can't be added here yet.`,
-  back: "Back to all services",
-} as const;
+export interface SetupLink {
+  readonly href: string;
+  readonly label: string;
+}
 
-/** The name a sentence uses: the catalog's qualifier "(browser session)" tells two entries apart and has no place in prose. */
+export interface AddSourceBlock {
+  readonly message: string;
+  readonly links: readonly SetupLink[];
+  readonly checkAgain: boolean;
+  readonly settings?: readonly string[];
+}
+
+export type AddSourceBlockKind =
+  | "provider-settings"
+  | "key-storage"
+  | "browser-host"
+  | "host"
+  | "testing"
+  | "unsupported"
+  | "unsupported-browser"
+  | "unsupported-import"
+  | "verification"
+  | "unchecked";
+
+export function keyStorageSettings(settings: readonly string[]): string {
+  return `Ask whoever manages this server to set ${settings.join(" or ")}.`;
+}
+
+export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md";
+
+const chooseAnother = { href: "/sources/add", label: "Choose another service" } as const;
+
+/** The catalog's parenthetical qualifier distinguishes rows and has no place in prose. */
 export function sentenceName(name: string): string {
   return name.replace(/\s*\(browser session\)\s*$/i, "");
 }
 
-/** Why a sign-in service cannot be added on this computer, and what to do instead. `reason` is the server's readiness reason. */
-export function cannotAddWhy(fullName: string, reason: string | null): { reason: string | null; instead: string; undecided: boolean } {
+export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, settings?: readonly string[]): AddSourceBlock {
   const name = sentenceName(fullName);
-  const pickAnother = "Pick another service from the list.";
+  switch (kind) {
+    case "provider-settings":
+      return {
+        checkAgain: true,
+        links: [{ href: "/deployment/provider-apps", label: "Open sign-in settings" }],
+        message: `Sign-in for ${name} needs to be set up on this server.`,
+      };
+    case "key-storage":
+      return {
+        checkAgain: true,
+        links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
+        message: "This server can't save your sign-in key yet.",
+        settings,
+      };
+    case "browser-host":
+      return { checkAgain: false, links: [chooseAnother], message: `This server can't open the browser ${name} needs.` };
+    case "host":
+      return { checkAgain: false, links: [chooseAnother], message: `This server can't run ${name} here.` };
+    case "testing":
+      return { checkAgain: false, links: [chooseAnother], message: `${name} is still in testing here.` };
+    case "unsupported-browser":
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't set up browser sign-in for ${name}.` };
+    case "unsupported-import":
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't import files from ${name}.` };
+    case "unsupported":
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't add ${name}.` };
+    case "verification":
+      return {
+        checkAgain: true,
+        links: [{ href: "/settings/packages", label: "Data source updates" }],
+        message: `DataConnect couldn't verify the installed files for ${name}.`,
+      };
+    case "unchecked":
+      return { checkAgain: true, links: [], message: `Couldn't check whether ${name} can be added.` };
+  }
+}
+
+/** The same browser readiness reason is used on the sign-in route and during source selection. */
+export function browserSetupBlock(name: string, reason: string | null): AddSourceBlock {
   switch (reason) {
-    case "host_requirement_unmet":
-      return { reason: `This computer can't open the browser that ${name} needs for signing in.`, instead: `Add ${name} from DataConnect on a computer that can open a browser. ${pickAnother}`, undecided: false };
-    case "not_published":
-      return { reason: `${name} has not been published for DataConnect yet.`, instead: `Check again after DataConnect updates. ${pickAnother}`, undecided: false };
-    case "catalog_unavailable":
-    case "inspection_unavailable":
-    case "artifact_invalid":
-      return { reason: `DataConnect couldn't check whether ${name} can run on this computer.`, instead: "Try again in a few minutes.", undecided: true };
+    case "host_requirement_unmet": return addSourceBlockCopy(name, "browser-host");
+    case "artifact_invalid": return addSourceBlockCopy(name, "verification");
     case "not_implemented":
-      return { reason: `DataConnect can't collect from ${name} yet.`, instead: `Check again after DataConnect updates. ${pickAnother}`, undecided: false };
-    default:
-      // An unknown reason still gets a neutral explanation and a way to retry.
-      return { reason: `DataConnect couldn't tell whether ${name} can be set up on this computer.`, instead: "Try again in a few minutes.", undecided: true };
+    case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
+    default: return addSourceBlockCopy(name, "unchecked");
   }
 }
 
