@@ -6,6 +6,13 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { appPlaceLine, pendingClientLine } from "./app-access-words.ts";
 
+const TECHNICAL_APP_NAMES = /groupGrantAccessByApp\(registrations,\s*Date\.now\(\),\s*\[\],\s*sourceNames\)/;
+
+test("Connect's technical app list uses the same data-source names as Apps", async () => {
+  const connect = await readFile(new URL("../connect/technical/page.tsx", import.meta.url), "utf8");
+  assert.match(connect, TECHNICAL_APP_NAMES);
+});
+
 test("the place line carries the not-verified mark the same way on the list and the page", () => {
   assert.equal(appPlaceLine({ name: "Scene Assistant", place: "this computer", verified: false }), "this computer · not verified");
   assert.equal(appPlaceLine({ name: "Scene Assistant", place: "no address given", verified: false }), "not verified");

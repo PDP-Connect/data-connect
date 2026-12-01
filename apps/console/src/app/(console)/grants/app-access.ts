@@ -70,9 +70,16 @@ export function deriveAppReadingView(app: Pick<AppAccess, "state" | "sourceAcces
   };
 }
 
-export function appSourceName(source: SourceDisplayInput | null | undefined): string | null {
+export function appSourceName(
+  source: SourceDisplayInput | null | undefined,
+  sourceNames?: ReadonlyMap<string, string>,
+): string | null {
   if (!source) {
     return null;
+  }
+  const name = source.connection_id ? sourceNames?.get(source.connection_id) : undefined;
+  if (name) {
+    return name;
   }
   const connectorId = source.connector_id ?? source.id;
   const service = formatConnectorNameForDisplay({ connectorId });
@@ -208,7 +215,7 @@ export function groupGrantAccessByApp(
           ...row,
           name: row.all_accounts
             ? `All ${appSourceName(row.source)} accounts`
-            : sourceNames.get(row.source.connection_id || "") || appSourceName(row.source) || "Data source",
+            : appSourceName(row.source, sourceNames) || "Data source",
           in_force: inForce,
           kinds: [...row.kinds],
           grant_ids: [...row.grant_ids],
@@ -234,7 +241,7 @@ export function groupGrantAccessByApp(
         if (!ids.length) { return row.source.connection_id && sourceNames.has(row.source.connection_id) ? [row] : []; }
         return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
       });
-      let rows: AppAccess["sourceAccess"] = mergeAppAccessSources(expanded.filter(row=>app.state !== "reading" || row.in_force)).map(row => ({...row, name: sourceNames.get(row.source.connection_id || "") || appSourceName(row.source) || "Data source"}));
+      let rows: AppAccess["sourceAccess"] = mergeAppAccessSources(expanded.filter(row=>app.state !== "reading" || row.in_force)).map(row => ({...row, name: appSourceName(row.source, sourceNames) || "Data source"}));
       if (!app.readsAllSources) {
         for (const wide of app.sourceAccess.filter(row => row.all_accounts && (app.state !== "reading" || row.in_force))) {
           const ids = (wide.connection_ids ?? []).filter(id => sourceNames.has(id));
