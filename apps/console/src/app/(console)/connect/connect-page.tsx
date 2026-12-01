@@ -115,7 +115,8 @@ export function ConnectView({
   const outcomeApp = outcomeClientId
     ? apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
     : undefined;
-  const readApp = approvedApp || outcomeApp;
+  // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
+  const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;

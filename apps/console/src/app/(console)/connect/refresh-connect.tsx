@@ -84,5 +84,5 @@ export function outcomeHeldKinds(model: Pick<ConnectModel, "apps" | "heldKinds" 
 
 function LiveConnectRead({ model, grantIds, appId, outcome }: { model: ConnectModel; grantIds: string[]; appId?: string; outcome?: ConnectOutcome }) {
   const read = useConnectRead(grantIds);
-  return <ConnectView {...model} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} />;
+  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome ?? null)} appId={appId} latestRead={read.data} latestReadFailed={read.isError} outcome={outcome} />;
 }
