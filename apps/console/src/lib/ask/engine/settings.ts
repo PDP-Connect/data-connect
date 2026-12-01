@@ -1,11 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ToolDescriptionMode } from "../harness/tool-prompt.ts";
 import type { ModelSettings } from "../harness/types.ts";
 import type { ModelEntry } from "./models.ts";
 import { DEFAULT_MODEL_ID } from "./models.ts";
 
-export type ToolDescriptionMode = "full" | "short";
+export type { ToolDescriptionMode };
 
 /** What the person can change per model. `ModelSettings` is what the harness reads; the mode is applied when the tool list is built. */
 export interface EngineSettings extends ModelSettings {
@@ -43,7 +44,7 @@ export function defaultSettings(entry: ModelEntry): EngineSettings {
 		repeatPenalty: entry.sampling.repeatPenalty,
 		temperature: entry.sampling.temperature,
 		thinking: entry.thinking.default,
-		toolDescriptionMode: "full",
+		toolDescriptionMode: entry.toolDescriptionMode ?? "full",
 		topK: entry.sampling.topK,
 		...(entry.sampling.topP === undefined ? {} : { topP: entry.sampling.topP }),
 	};

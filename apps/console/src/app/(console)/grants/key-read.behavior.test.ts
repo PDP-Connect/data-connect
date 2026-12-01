@@ -10,9 +10,19 @@ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.me
 
 let failed = true;
 let more = false;
+const tokens = [
+  { client_id: "first", client_name: null, created_at: "2026-12-01T12:00:00Z", active_token_count: 1 },
+  { client_id: "second", client_name: null, created_at: "2026-12-02T12:00:00Z", active_token_count: 1 },
+];
+let data: typeof tokens = [];
 mock.module(new URL("./load-apps.ts", import.meta.url).href, { namedExports: { loadApps: async () => ({ apps: [], approvals: [] }) } });
 mock.module(new URL("./deny-pending-group-action.ts", import.meta.url).href, { namedExports: { denyPendingGroupAction: async () => {} } });
-mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, { namedExports: { listOwnerIssuedClients: async () => { if (failed) throw Error("offline"); return { data: [], has_more: more }; } } });
+mock.module(new URL("../lib/ref-client.ts", import.meta.url).href, {
+  namedExports: {
+    listOwnerIssuedClients: () =>
+      failed ? Promise.reject(new Error("offline")) : Promise.resolve({ data, has_more: more }),
+  },
+});
 test("unknown key inventory never claims that no app can read data", async () => {
   const { default: Page } = await import("./page.tsx");
   for (const state of ["failed", "paged", "empty"]) {
@@ -21,4 +31,17 @@ test("unknown key inventory never claims that no app can read data", async () =>
     if (state === "empty") assert.match(html, /No app can read your data yet/);
     else { assert.doesNotMatch(html, /No app can read your data yet/); assert.match(html, /role="alert"/); }
   }
+});
+
+test("unnamed apps with full access show when each was made", async () => {
+  const { default: Page } = await import("./page.tsx");
+  failed = false;
+  more = false;
+  data = tokens;
+  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  const rows = html.split('href="/deployment/tokens">').slice(1);
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((row) => row.includes("Unnamed app")));
+  assert.ok(rows[0]?.includes("Made 1 Dec"));
+  assert.ok(rows[1]?.includes("Made 2 Dec"));
 });

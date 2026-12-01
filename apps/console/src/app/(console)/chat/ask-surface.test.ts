@@ -477,7 +477,7 @@ const STOP_BUTTON = /Stop/;
 const ANSWER = /You bought two things/;
 const DOWNLOAD_PROMPT = /Download for answers/;
 const GPU_ERROR = /GPU context lost/;
-const LOAD_PROMPT = /Getting Chat's model ready/;
+const LOAD_PROMPT = /Preparing Chat to answer/;
 
 test("composing starts one verified local load that Send joins with Stop available", async () => {
 	let finish!: () => void;

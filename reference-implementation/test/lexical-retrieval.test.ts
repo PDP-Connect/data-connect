@@ -46,11 +46,12 @@ import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { buildSearchPlanForGrant, parseSearchParams } from "../server/search.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // ─── harness ────────────────────────────────────────────────────────────────
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // startServer is imported from checkJs:false JS; TS's structural inference
 // for app.listen()'s return widens asServer/rsServer to a type missing

@@ -449,8 +449,23 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await mkdir(queueDir(key), { recursive: true })
       await writeFile(join(queueDir(key), "uninstalled"), "")
     }
+    else if ("damageInstalledFiles" in step) {
+      const { connector, version } = step.damageInstalledFiles
+      const key = registryKey(manifestFor(stack, connector))
+      const entrypoint = join(stack.dataDir, "connectors", key, artifactDigest(key, version), "dist", "collection-profile.mjs")
+      await writeFile(entrypoint, "// Damaged scene entrypoint\n", { flag: "r+" })
+    }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
+    else if ("enableDeveloperMode" in step) {
+      const page = await context.newPage()
+      try {
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        await page.getByRole("checkbox", { name: /Experimental data sources/ }).check()
+      } finally {
+        await page.close()
+      }
+    }
     else if ("skipSetup" in step) {
       const page = await context.newPage()
       try {

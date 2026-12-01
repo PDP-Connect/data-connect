@@ -374,6 +374,7 @@ import {
   listConnectorSummaryPage,
   listOwnerVisibleConnectorInstances,
   listPendingApprovals,
+  listRegisteredConnectorManifests,
 } from "./ref-control.ts";
 import {
   DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN,
@@ -480,6 +481,7 @@ import {
   mountRefConnectorDetail,
   mountRefConnectorInstanceDetail,
   mountRefConnectorInstancesList,
+  mountRefConnectorManifests,
   mountRefConnectorRun,
   mountRefConnectorScheduleDelete,
   mountRefConnectorScheduleGet,
@@ -4729,10 +4731,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (device?.status !== "active") {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
-      await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<void>)(
+      const marked = await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<boolean>)(
         credential.credentialId,
         new Date().toISOString()
       );
+      if (!marked) {
+        return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
+      }
       (req as unknown as Record<string, unknown>).deviceExporterCredential = credential;
       (req as unknown as Record<string, unknown>).deviceExporter = device;
       next();
@@ -6192,6 +6197,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   };
 
   mountRefConnectorsList(app, refConnectorsContext as unknown as Parameters<typeof mountRefConnectorsList>[1]);
+  mountRefConnectorManifests(app, {
+    handleError,
+    listRegisteredConnectorManifests,
+    requireOwnerSession: ownerAuth.requireOwnerSession,
+  } as unknown as Parameters<typeof mountRefConnectorManifests>[1]);
   mountRefFleetHealth(app, refConnectorsContext as unknown as Parameters<typeof mountRefFleetHealth>[1]);
   mountRefConnectorDetail(app, refConnectorsContext as unknown as Parameters<typeof mountRefConnectorDetail>[1]);
 
@@ -6861,8 +6871,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
+    // A page render names sources from registered manifests only. The picker's
+    // catalog fallback refreshes the signed registry over the network, which can
+    // hold a page for about a minute; an unnamed source shows its declared name.
     resolveSourceName: createConsentSourceNameLookup(
-      consentPickerCaps as unknown as ConsentPickerCapabilities,
+      { ...consentPickerCaps, getConnectorManifest } as unknown as ConsentPickerCapabilities,
       ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID
     ),
     setReferenceTraceId,

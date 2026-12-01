@@ -264,7 +264,11 @@ function UserMessage() {
 	// A question that has just been sent goes to the top of the view; the answer grows below it.
 	const ref = useRef<HTMLDivElement>(null);
 	useEffect(() => {
-		ref.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+		const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+		ref.current?.scrollIntoView?.({
+			behavior: reduced ? "auto" : "smooth",
+			block: "start",
+		});
 	}, []);
 	return (
 		<MessagePrimitive.Root
@@ -381,6 +385,7 @@ function ExchangeView({
 					folded={exchange.status === "answered"}
 					parts={lead}
 					running={running}
+					unfinished={!running && exchange.status !== "answered"}
 				/>
 			) : null}
 			{answer.map((part, index) =>

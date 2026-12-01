@@ -80,7 +80,7 @@ export function AskModelPrompt({
 			</>
 		);
 	} else if (status.kind === "loading") {
-		body = <p>Getting Chat's model ready…</p>;
+		body = <p>Preparing Chat to answer…</p>;
 	} else if (status.kind === "on-device" && status.loadError) {
 		body = <p role="alert">{status.loadError}</p>;
 	} else if (status.kind === "error" && !waiting) {

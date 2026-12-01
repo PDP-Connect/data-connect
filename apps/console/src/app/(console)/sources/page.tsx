@@ -42,6 +42,7 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
+import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
@@ -170,7 +171,7 @@ export default async function RecordsIndexPage({
     return (
       <RecordroomShellWithPalette host={host}>
         <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry}>
-        <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} message={page.message} />
+        <ConnectorSummaryPageError basePath={SOURCES_PATH} currentParams={params} subject="data sources" />
         </SourcesPage>
       </RecordroomShellWithPalette>
     );
@@ -266,5 +267,5 @@ function SourcesPage({
 function SyncStartedNotice({ message }: { message: string }) {
   const match = /^Run started(?: \(([^)]+)\))?$/.exec(message);
   if (!match) return message;
-  return <>Sync started.{match[1] ? <> <Link href={`/syncs/${encodeURIComponent(match[1])}`}>See this sync</Link></> : null}</>;
+  return <>Sync started.{match[1] ? <> <Link href={`/syncs/${encodeURIComponent(match[1])}`}>{VIEW_SYNC_LABEL}</Link></> : null}</>;
 }

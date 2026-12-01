@@ -149,13 +149,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     return (
       <RecordroomShellWithPalette>
         <TechnicalPage title="Sync history">
-          <p className="text-[15px] text-muted-foreground">
-            This could not be loaded. <Link className="text-primary underline" href={SYNCS_PATH}>Try again</Link>.
-          </p>
-          <details className="mt-4">
-            <summary className="min-h-11 cursor-pointer py-2 text-[13px] text-muted-foreground">Details</summary>
-            <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} message={connectorsPage.message} />
-          </details>
+          <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>
     );

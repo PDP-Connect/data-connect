@@ -16,10 +16,32 @@ test("append keeps earlier rows, adds the next page once, and states where histo
   Object.assign(globalThis,{document:dom.window.document,window:dom.window,HTMLElement:dom.window.HTMLElement,Element:dom.window.Element});
   const root=createRoot(document.getElementById("root") as HTMLElement);let calls=0;
   try{
-    await act(async()=>root.render(<AppendHistory initial={{content:<p>First 50 rows</p>,next:"page2"}} label="Show more" load={async cursor=>{assert.equal(cursor,"page2");calls++;return{content:<p>Next 40 rows</p>,next:null,firstDay:"2026-08-13"}}} />));
-    await act(async()=>{document.querySelector("button")?.click()});
+    await act(async () => root.render(
+      <AppendHistory
+        initial={{ content: <p>First 50 rows</p>, next: "page2" }}
+        label="Show more"
+        load={(cursor) => {
+          assert.equal(cursor, "page2");
+          calls += 1;
+          if (calls === 1) {
+            return Promise.reject(new Error("read failed"));
+          }
+          return Promise.resolve({ content: <p>Next 40 rows</p>, next: null, firstDay: "2026-08-13" });
+        }}
+      />
+    ));
+    await act(async () => {
+      document.querySelector("button")?.click();
+      await Promise.resolve();
+    });
+    assert.ok(document.body.textContent?.includes("Couldn’t load more history."));
+    assert.equal(document.querySelector("button")?.textContent, "Try again");
+    await act(async () => {
+      document.querySelector("button")?.click();
+      await Promise.resolve();
+    });
     assert.match(document.body.textContent ?? "",/First 50 rowsNext 40 rowsHistory starts 13 Aug 2026\./);
-    assert.equal(calls,1);assert.equal(document.querySelector("button"),null);
+    assert.equal(calls,2);assert.equal(document.querySelector("button"),null);
     await act(async()=>root.render(<AppendHistory initial={{content:<p>Updated first 50 rows</p>,next:"page2"}} label="Show more" load={async()=>({content:null,next:null})} />));
     assert.match(document.body.textContent ?? "",/Updated first 50 rowsNext 40 rows/);
     await act(async()=>root.render(<AppendHistory key="other-source" initial={{content:<p>Filtered first page</p>,next:null}} label="Show more" />));

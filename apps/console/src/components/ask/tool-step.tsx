@@ -89,6 +89,7 @@ export function StepsView({
 	folded = false,
 	parts,
 	running,
+	unfinished = false,
 }: {
 	/** The answer's own text has started to arrive after the last step. */
 	answering?: boolean;
@@ -97,6 +98,8 @@ export function StepsView({
 	folded?: boolean;
 	parts: readonly ExchangePart[];
 	running: boolean;
+	/** The run failed or was stopped before it finished: the line says how far it got, not that it looked. */
+	unfinished?: boolean;
 }) {
 	const steps = parts.filter(
 		(part): part is ToolStep & { type: "tool" } => part.type === "tool",
@@ -111,6 +114,8 @@ export function StepsView({
 	// While running, the line is the finished steps plus the time since the last one began or ended, so it never reads less than the rows under it.
 	const runningTotal = ((ms + sinceMs) / 1000).toFixed(1);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+	const stopped =
+		unfinished && !running && steps.length > 0 ? `Stopped after ${count}` : null;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
 	const [tapped, setTapped] = useState<boolean | null>(null);
 	const open = tapped ?? !folded;
@@ -130,7 +135,8 @@ export function StepsView({
 					aria-hidden="true"
 					className={FOLD_MARK}
 				/>
-				{steps.length === 0
+				{stopped ??
+					(steps.length === 0
 					? running
 						? `Thinking · ${seconds} s`
 						: "What it was thinking"
@@ -138,7 +144,7 @@ export function StepsView({
 						? `Looked in your records · ${count}`
 						: running
 							? `Looking in your records · ${count} · ${runningTotal} s`
-							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`}
+							: `Looked in your records · ${count} · ${(ms / 1000).toFixed(1)} s`)}
 			</summary>
 			{parts.map((part, index) =>
 				part.type === "tool" ? (

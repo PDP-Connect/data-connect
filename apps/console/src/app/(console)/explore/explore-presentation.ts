@@ -8,7 +8,7 @@ import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
-export const EXPLORE_FAILED_MESSAGE = "This could not be loaded.";
+export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
 /** A declared readable title, then the authored singular or human kind. */
 export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {

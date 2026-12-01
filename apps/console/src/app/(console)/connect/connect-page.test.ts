@@ -59,10 +59,14 @@ test("pending requests link to approval; failed reads are distinct from waiting"
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt" }),
     /href="\/grants\/approvals\/request-1"/
   );
-  assert.match(
-    render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true }),
-    /Requests could not be checked/
-  );
+  const failure = render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true });
+  assert.ok(failure.includes('Couldn’t load app requests'));
+  assert.ok(failure.includes('<form action="/connect" method="get">'));
+  assert.ok(failure.includes('name="app" value="chatgpt"'));
+  assert.ok(failure.includes('>Reload</button>'));
+  assert.ok(!failure.includes("This page updates when"));
+  const waitingPage = render({ origin: "https://data.example", apps: [], appId: "chatgpt" });
+  assert.ok(waitingPage.includes("This page updates when ChatGPT asks."));
 });
 
 const waiting = (over: Record<string, unknown>) => ({
@@ -142,7 +146,7 @@ test("a single connected app shows its origin and verification line", () => {
   const base = buildAppPractice("several").apps.find(app => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", place: "only.example", verified: false };
   const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
-  assert.match(html, /only\.example · not verified/);
+  assert.ok(html.includes("only.example · Identity not verified"));
 });
 
 test("same-name grants do not prove the selected assistant is connected", () => {
@@ -153,7 +157,8 @@ test("same-name grants do not prove the selected assistant is connected", () => 
   }));
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
   assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
-  assert.match(html, /App grants named ChatGPT/);
+  assert.match(html, /Apps listed as ChatGPT/);
+  assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/grants/${app.hrefId}`));
     assert.ok(html.includes(app.place));
@@ -168,4 +173,52 @@ test("an unrelated unverified same-name grant leaves the assistant setup entry p
   assert.match(html, /aria-label="Server address"/);
   assert.doesNotMatch(html, /Ask it something only your data can answer/);
   assert.match(html, /href="\/grants\/unrelated-grant"/);
+});
+
+test("an app verified at the assistant's address names the assistant and the types of data it can read", () => {
+  const assistant = assistants.find((entry) => entry.id === "claude");
+  const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
+  assert.ok(assistant?.url && readingApp);
+  const [access] = readingApp.sourceAccess;
+  assert.ok(access);
+  const app = {
+    ...readingApp,
+    name: assistant.name,
+    place: new URL(assistant.url).hostname,
+    clientIds: [`${assistant.url}/client-metadata`],
+    verified: true,
+    sourceAccess: [{ ...access, in_force: true, name: "Steam", kindNames: ["Owned games"] }],
+  };
+  const html = render({ origin: "https://data.example", apps: [app], appId: assistant.id });
+  assert.ok(html.includes(`>${assistant.name} can already read<`));
+  assert.ok(html.includes("Steam: Owned games"));
+  assert.ok(!html.includes("Identity not verified"));
+});
+
+test("a local return address is omitted from the access row while its identity warning links to the app", () => {
+  const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
+  assert.ok(readingApp);
+  const app = { ...readingApp, name: "ChatGPT", place: "this computer", verified: false };
+  const html = render({ origin: "https://data.example", apps: [app], appId: "chatgpt" });
+  const row = html.match(new RegExp(`<a[^>]+href="/grants/${app.hrefId}"[^>]*>[\\s\\S]*?</a>`))?.[0];
+  assert.ok(row);
+  assert.ok(row.includes("Identity not verified"));
+  assert.ok(!row.includes("this computer"));
+});
+
+test("an assistant with a relative or schemeless address still renders", () => {
+  const assistant = assistants.find((entry) => entry.id === "claude");
+  assert.ok(assistant);
+  const originalUrl = assistant.url;
+  try {
+    for (const url of ["/apps/claude", "claude.ai"]) {
+      assistant.url = url;
+      const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
+      assert.match(html, /Connect Claude/);
+      assert.ok(html.includes(`href="${url}"`));
+      assert.doesNotMatch(html, /verified at/);
+    }
+  } finally {
+    assistant.url = originalUrl;
+  }
 });

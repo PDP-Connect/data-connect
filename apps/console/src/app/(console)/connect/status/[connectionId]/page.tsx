@@ -1,4 +1,3 @@
-import { readServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -12,7 +11,10 @@ import {
   getRunTimeline,
   getRunStatus,
   RefNotFoundError,
+  RefRequestError,
 } from "../../../lib/ref-client.ts";
+import { readServerData } from "../../../lib/server-read.ts";
+import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { resumeConnectionAction } from "../../../sources/[connector]/actions.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
@@ -43,15 +45,20 @@ async function readFacts(
   streams: FirstSyncFacts["streams"]
 ): Promise<FirstSyncFacts & { readUnavailable: boolean }> {
   const runId = status.run?.run_id;
+  // The schedule endpoint only accepts active connections. A draft can already be syncing.
+  const scheduleReadPromise = scheduleReadApplies(status)
+    ? readServerData(
+      getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id }),
+      // The connection can be paused or disconnected after the setup status was read.
+      (error) => error instanceof RefRequestError && error.status === 400 &&
+        refErrorCode(error.bodyText) === "connector_instance_inactive",
+    )
+    : Promise.resolve({ available: true as const, data: undefined });
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readServerData(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readServerData(
-      scheduleReadApplies(status)
-        ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
-        : Promise.resolve(undefined)
-    ),
+    scheduleReadPromise,
     readServerData(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
@@ -88,7 +95,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, name, facts);
   return (
     <RecordroomShellWithPalette>
-      {facts.readUnavailable ? <p role="alert">Some sync details could not be loaded. Reload this page to try again.</p> : null}
+      {facts.readUnavailable ? <p role="alert">Couldn’t load all sync details. Reload to try again.</p> : null}
       <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
         connectionId={status.connection_id}
