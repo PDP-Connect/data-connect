@@ -2435,7 +2435,11 @@ function resolveSingleConnectorIdQueryValue(rawConnectorId: unknown) {
 }
 
 function getOwnerTokenSubjectId(req: ReqLike) {
-  return req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
+  const subjectId = req.tokenInfo?.subject_id;
+  if (!subjectId) {
+    throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+  }
+  return subjectId;
 }
 
 // The desktop host may still hold an old per-connector profile; the purger
@@ -4644,11 +4648,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   }
 
   function getOwnerSubjectId(req: ReqLike): string {
-    return (
-      (req.ownerSession as { sub?: string } | null | undefined)?.sub ||
-      ownerAuth.subjectId ||
-      OWNER_AUTH_DEFAULT_SUBJECT_ID
-    );
+    const subjectId = (req.ownerSession as { sub?: string } | null | undefined)?.sub || req.tokenInfo?.subject_id;
+    if (!subjectId) {
+      throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+    }
+    return subjectId;
   }
 
   // `resolveRefConnectorNamespace`, `resolveRefConnectionNamespace`,
@@ -5056,10 +5060,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const asDeviceAuthContext = {
     initiateDeviceAuth: async (clientId: string, opts2: { baseUrl: string; loginHint?: string }, req: ReqLike) => {
       const session = await ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0]);
-      const hint = !session && opts2.loginHint
-        ? await readAuthorityPeople.findBySignInName(opts2.loginHint.trim().toLowerCase())
-        : null;
-      const subjectId = session?.sub ?? (hint?.removedAt === null ? hint.subjectId : null);
+      const subjectId = session?.sub ?? null;
       return ownerDeviceAuthStore.initiate(clientId, { baseUrl: opts2.baseUrl, subjectId });
     },
     initiateMcpDeviceAuth: async (

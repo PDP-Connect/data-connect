@@ -753,7 +753,8 @@ interface ConnectorCatalogStore {
 }
 
 interface GrantPackageStore {
-  getPackageById: (packageId: string, subjectId?: string | null) => MaybePromise<DbRow | null>;
+  getPackageById: (packageId: string, subjectId: string) => MaybePromise<DbRow | null>;
+  getPackageByIdInstanceWide: (packageId: string) => MaybePromise<DbRow | null>;
   getPackageIdForGrant: (grantId: string) => MaybePromise<DbRow | null>;
   insertChildGrant: (input: {
     grantId: string;
@@ -8444,7 +8445,7 @@ async function resumeApprovedGrant(
     throw err;
   }
   if (tokenInfo.pdpp_token_kind === "mcp_package" && tokenInfo.grant_package_id === pending.grant_id) {
-    const packageRow = normalizePackageRow(await getGrantPackageStore().getPackageById(pending.grant_id));
+    const packageRow = normalizePackageRow(await getGrantPackageStore().getPackageById(pending.grant_id, subjectId));
     if (!(packageRow && packageRow.status === "active" && packageRow.subject_id === subjectId)) {
       const err: AuthError = new Error("Approved consent package is not available");
       err.code = "not_found";
@@ -8721,7 +8722,7 @@ function prepareInitialOAuthRefreshTokenForPackage({
 // row normalization, partial-failure accounting) stays caller-side so the
 // adapters remain thin and dialect-only.
 const postgresGrantPackageStore: GrantPackageStore = {
-  getPackageById: (packageId, subjectId = null) =>
+  getPackageById: (packageId, subjectId) =>
     pgOne(
       `SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
               parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
@@ -8729,6 +8730,10 @@ const postgresGrantPackageStore: GrantPackageStore = {
          WHERE package_id = $1 AND ($2::text IS NULL OR subject_id = $2)`,
       [packageId, subjectId]
     ),
+  getPackageByIdInstanceWide: (packageId) =>
+    pgOne(`SELECT package_id, subject_id, client_id, status, package_json::text AS package_json,
+                  parent_package_id, trace_id, scenario_id, created_at, approved_at, revoked_at
+             FROM grant_packages WHERE package_id = $1`, [packageId]),
   getPackageIdForGrant: (grantId) =>
     pgOne(
       `SELECT package_id
@@ -8928,8 +8933,10 @@ function readAllMemberPages(
 }
 
 const sqliteGrantPackageStore: GrantPackageStore = {
-  getPackageById: (packageId, subjectId = null) =>
+  getPackageById: (packageId, subjectId) =>
     getOne(referenceQueries.authGrantPackagesGetById, [packageId, subjectId, subjectId]),
+  getPackageByIdInstanceWide: (packageId) =>
+    getOne(referenceQueries.authGrantPackagesGetById, [packageId, null, null]),
   getPackageIdForGrant: (grantId) => getOne(referenceQueries.authGrantPackageMembersGetPackageIdByGrant, [grantId]),
   insertChildGrant: ({
     grantId,
@@ -9362,7 +9369,8 @@ async function getGrantPackageRow(packageId: unknown, subjectId?: string): Promi
   if (!isNonEmptyString(packageId)) {
     return null;
   }
-  const row = await getGrantPackageStore().getPackageById(packageId, subjectId);
+  const store = getGrantPackageStore();
+  const row = subjectId ? await store.getPackageById(packageId, subjectId) : await store.getPackageByIdInstanceWide(packageId);
   return normalizePackageRow(row);
 }
 
@@ -9937,7 +9945,7 @@ export async function getGrantPackageAccess(packageId: unknown): Promise<Record<
     return null;
   }
   const store = getGrantPackageStore();
-  const packageRow = await store.getPackageById(packageId);
+  const packageRow = await store.getPackageByIdInstanceWide(packageId);
   const grantPackage = normalizePackageRow(packageRow);
   if (grantPackage?.status !== "active") {
     return null;
@@ -10139,8 +10147,9 @@ async function listMemberLifecycleByPackage(
 }
 
 export async function listGrantPackagesForOwner(
-  opts: { limit?: number; cursor?: string; subjectId?: string } = {}
+  opts: { limit?: number; cursor?: string; subjectId: string }
 ): Promise<Record<string, unknown>> {
+  if (!opts.subjectId) throw new Error("Subject required");
   const requestedLimit = opts.limit;
   const limit =
     typeof requestedLimit === "number" && Number.isInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 50;
@@ -10229,7 +10238,8 @@ export async function listGrantPackagesForOwner(
  * `/_ref/grant-packages` list. Owner-session-gated by the route. Returns a
  * non-negative integer.
  */
-export async function countGrantPackagesForOwner(subjectId: string | null = null): Promise<number> {
+export async function countGrantPackagesForOwner(subjectId: string): Promise<number> {
+  if (!subjectId) throw new Error("Subject required");
   if (isPostgresStorageBackend()) {
     const row = await pgOne<{ package_count: number } & DbRow>(
       "SELECT COUNT(*)::int AS package_count FROM grant_packages WHERE ($1::text IS NULL OR subject_id = $1)",
@@ -10253,7 +10263,8 @@ export async function countGrantPackagesForOwner(subjectId: string | null = null
  *
  * Returns `null` when the package id does not exist.
  */
-export async function getGrantPackageForOwner(packageId: unknown, subjectId?: string): Promise<Record<string, unknown> | null> {
+export async function getGrantPackageForOwner(packageId: unknown, subjectId: string): Promise<Record<string, unknown> | null> {
+  if (!subjectId) throw new Error("Subject required");
   if (!isNonEmptyString(packageId)) {
     return null;
   }
@@ -11949,7 +11960,7 @@ export async function consumeConsentExchangeCode(
             grant = parsed;
             grantId = row.grant_id;
           } else {
-            const packageRow = sqliteGrantPackageStore.getPackageById(row.package_id || "") as DbRow | null;
+            const packageRow = sqliteGrantPackageStore.getPackageByIdInstanceWide(row.package_id || "") as DbRow | null;
             if (
               !(
                 packageRow &&

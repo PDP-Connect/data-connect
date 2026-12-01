@@ -50,7 +50,7 @@ import type {
 interface FakeStore extends ClientEventSubscriptionStore {
   _addAttempt: (subscriptionId: string, attempt: Partial<SubscriptionAttemptRow>) => void;
   getSubscriptionSummary: (subscriptionId: string) => SubscriptionSummaryRow | null;
-  listAllSubscriptions: (filters?: ListAllSubscriptionsFilters) => SubscriptionRow[];
+  listAllSubscriptions: (filters?: Omit<ListAllSubscriptionsFilters, "subjectId">) => SubscriptionRow[];
   listAttemptsForSubscription: (subscriptionId: string, limit: number) => SubscriptionAttemptRow[];
 }
 
@@ -137,7 +137,7 @@ function makeStore(): FakeStore {
       subs.set(row.subscription_id, { ...row });
     },
     // helpers for the operator-side helpers:
-    listAllSubscriptions({ clientId, grantId, status }: ListAllSubscriptionsFilters = {}) {
+    listAllSubscriptions({ clientId, grantId, status }: Omit<ListAllSubscriptionsFilters, "subjectId"> = {}) {
       return [...subs.values()].filter((s) => {
         if (s.status === "deleted") {
           return false;

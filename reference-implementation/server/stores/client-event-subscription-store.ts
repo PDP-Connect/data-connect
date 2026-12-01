@@ -461,7 +461,7 @@ export async function insertAttempt(
 //       reference-implementation-architecture/spec.md
 
 export interface ListAllSubscriptionsFilters {
-  readonly subjectId?: string | null;
+  readonly subjectId: string;
   readonly clientId?: string | null;
   readonly grantId?: string | null;
   readonly status?: SubscriptionStatus | null;
@@ -500,7 +500,8 @@ export interface SubscriptionAttemptRow {
   readonly status_code: number | null;
 }
 
-export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters = {}): Promise<SubscriptionRow[]> {
+export async function listAllSubscriptions(filters: ListAllSubscriptionsFilters): Promise<SubscriptionRow[]> {
+  if (!filters.subjectId) throw new Error("Subject required");
   const clientId = filters.clientId ?? null;
   const grantId = filters.grantId ?? null;
   const status = filters.status ?? null;
@@ -563,7 +564,8 @@ function pgSummaryRow(raw: Record<string, unknown>): SubscriptionSummaryRow {
   };
 }
 
-export async function getSubscriptionSummary(subscriptionId: string, subjectId: string | null = null): Promise<SubscriptionSummaryRow | null> {
+export async function getSubscriptionSummary(subscriptionId: string, subjectId: string): Promise<SubscriptionSummaryRow | null> {
+  if (!subjectId) throw new Error("Subject required");
   if (isPostgresStorageBackend()) {
     const result = await postgresQuery(
       `SELECT s.subscription_id,

@@ -83,7 +83,7 @@ scenario(
     // The package row and everything under it commit together or not at all.
     const layer = await packageLayer(spec, pkg.packageId);
     assertRevokedPackageIsComplete(layer, "after the kill");
-    const detail = await getGrantPackageForOwner(pkg.packageId);
+    const detail = await getGrantPackageForOwner(pkg.packageId, "owner_local");
     assert.ok(detail);
     assert.equal(detail.persisted_status, layer.packageStatus, "the owner route reads the same persisted status");
 

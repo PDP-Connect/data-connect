@@ -113,14 +113,13 @@ function isNonEmptyString(value: unknown): value is string {
 /**
  * Validate and normalize the request body into an `AcknowledgedLossRecord`,
  * or return the specific field that failed so the caller can report a precise
- * `invalid_request`. `acknowledgedBy` is supplied by the caller (there is no
- * owner-display-name concept on the server; the owner states their own name,
- * matching the design note's "the confirmation act itself... should write a
- * record with an actor"). `acknowledgedAt` defaults to now if absent.
+ * `invalid_request`. The authenticated subject supplies `acknowledgedBy`.
+ * `acknowledgedAt` defaults to now if absent.
  */
 export function parseAcknowledgeLossBody(
   body: unknown,
-  nowIso: string
+  nowIso: string,
+  acknowledgedBy: string
 ): { error: string; ok: false } | { ok: true; record: AcknowledgedLossRecord } {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "request body must be a JSON object", ok: false };
@@ -134,9 +133,6 @@ export function parseAcknowledgeLossBody(
   }
   if (!(isNonEmptyString(b.scope) && SCOPES.has(b.scope))) {
     return { error: "scope must be one of partial, total", ok: false };
-  }
-  if (!isNonEmptyString(b.acknowledged_by)) {
-    return { error: "acknowledged_by must be a non-empty string", ok: false };
   }
   const acknowledgedAt = isNonEmptyString(b.acknowledged_at) ? b.acknowledged_at : nowIso;
   if (Number.isNaN(Date.parse(acknowledgedAt))) {
@@ -152,7 +148,7 @@ export function parseAcknowledgeLossBody(
   }
   const record: AcknowledgedLossRecord = {
     acknowledgedAt,
-    acknowledgedBy: b.acknowledged_by.trim(),
+    acknowledgedBy,
     // Cast is safe: both fields were just checked against their closed Set
     // above, mirroring `isAcknowledgedLossRecord`'s own narrowing shape.
     cause: b.cause as AcknowledgedLossCause,
@@ -282,7 +278,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
         connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
         const nowIso = ctx.now ? ctx.now() : new Date().toISOString();
-        const parsed = parseAcknowledgeLossBody(req.body, nowIso);
+        const parsed = parseAcknowledgeLossBody(req.body, nowIso, ownerSubjectId);
         if (!parsed.ok) {
           ctx.pdppError(res, 400, "invalid_request", parsed.error);
           return;

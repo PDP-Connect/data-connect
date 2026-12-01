@@ -669,7 +669,7 @@ test("trusted owner-agent event subscriptions deliver signed hints and are revok
     });
     assert.equal(deleted.disabledSubscriptionCount, 1);
     assert.equal((await introspect(ownerToken)).active, false);
-    const summary = await getSubscriptionSummary(subscription_id);
+    const summary = await getSubscriptionSummary(subscription_id, TEST_OWNER);
     assert.ok(summary);
     assert.equal(summary.status, "disabled_revoked");
     assert.equal(summary.disabled_reason, "client_deleted");
