@@ -122,7 +122,7 @@ mock.module(new URL("../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     getRunStatus: async () => runStatus,
     getRunTimeline: async () => timeline,
-    getStaticSecretSetup: async () => null,
+    getStaticSecretSetupIfAny: async () => null,
     listRunRecordRejectionReceipts: async () => ({ receipts: [], truncated: false }),
   },
 });

@@ -35,6 +35,24 @@ test("getStaticSecretSetup requests and returns the encoded setup endpoint", asy
   assert.equal(requestPath, "http://reference.invalid/_ref/connectors/connector%2Fa/static-secret-setup");
 });
 
+test("a connector with no saved-sign-in setup reads as none, so its browser sign-in page still opens", async (t) => {
+  const { getStaticSecretSetupIfAny } = await api;
+  t.mock.method(globalThis, "fetch", async () => new Response(
+    JSON.stringify({ error: { code: "static_secret_credential_unsupported", message: "Connector 'chatgpt' is not a static-secret connector." } }),
+    { headers: { "content-type": "application/json" }, status: 409 },
+  ));
+  assert.equal(await getStaticSecretSetupIfAny("chatgpt"), null);
+});
+
+test("any other refusal of the setup read still fails", async (t) => {
+  const { getStaticSecretSetupIfAny } = await api;
+  t.mock.method(globalThis, "fetch", async () => new Response(
+    JSON.stringify({ error: { code: "conflict_other", message: "something else" } }),
+    { headers: { "content-type": "application/json" }, status: 409 },
+  ));
+  await assert.rejects(() => getStaticSecretSetupIfAny("chatgpt"));
+});
+
 test("source: mounted route registers the static-secret setup endpoint", async () => {
   const riRoute = await readFile(
     new URL("../../../../../../reference-implementation/server/routes/ref-static-secret-draft-connection.ts", import.meta.url),
