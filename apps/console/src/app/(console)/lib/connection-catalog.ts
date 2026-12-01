@@ -506,6 +506,7 @@ const CATALOG_NEXT_STEPS = new Set<ConnectorSetupNextStepKind>([
   "provide_import_file",
   "manual_runbook",
   "unsupported",
+  "unchecked",
 ]);
 const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "supported",
@@ -513,13 +514,16 @@ const CATALOG_SUPPORT_STATES = new Set<ConnectorSetupSupportState>([
   "proof_gated",
   "unsupported",
   "needs_deployment_config",
+  "unchecked",
 ]);
 const CATALOG_READINESS_STATES = new Set<ConnectorSetupDeploymentReadiness["state"]>([
   "not_applicable",
   "ready",
   "needs_config",
+  "unchecked",
 ]);
 const CATALOG_DISPOSITIONS = new Set<CatalogDisposition>([
+  "setup_unchecked",
   "local_collector_enroll",
   "local_collector_unproven",
   "browser_collector_manual",
