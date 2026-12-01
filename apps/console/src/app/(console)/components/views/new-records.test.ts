@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildRecordPreview } from "@pdpp/display";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
@@ -31,11 +32,23 @@ const YESTERDAY = />Yesterday</;
 
 test("Today gives dated records their declared names, authors, amounts and time", () => {
   const message = { ...named("Shelf delivery", "12:00"), preview: { title: "Shelf delivery", kind: "message" as const, author: "Cedar Books" } };
-  const payment = { ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"), preview: { title: "Workshop deposit", kind: "money" as const, amount: "$12.34", amountHasCurrency: true } };
-  const html = show([message, payment]);
+  const payment = {
+    ...named("Workshop deposit", "10:15", "Pay", "2026-11-29"),
+    preview: buildRecordPreview("money",
+      { recipient: "Fern Street Studio", memo: "Workshop deposit", total: 1234, currency: "USD" },
+      { total: { type: "currency_minor_units", currencyField: "currency" } }, { recipient: "actor", memo: "primary-title", total: "amount" }) ?? undefined,
+  };
+  const order = {
+    ...named("Market pickup", "11:30", "Shop"),
+    preview: buildRecordPreview("event",
+      { order: "Market pickup", shop: "Cedar Market" },
+      null, { shop: "actor", order: "primary-title" }) ?? undefined,
+  };
+  const html = show([message, order, payment]);
   assert.ok(html.includes('href="/sources/Library/owned_games/Shelf%20delivery"'));
   assert.ok(html.includes("Shelf delivery") && html.includes("Cedar Books"));
-  assert.ok(html.includes("Workshop deposit"));
+  assert.ok(html.includes("Workshop deposit") && html.includes("Fern Street Studio"));
+  assert.ok(html.includes("Market pickup") && html.includes("Cedar Market"));
   assert.match(html, FIGURE);
   assert.ok(html.includes("12:00") && html.includes("10:15"));
   assert.match(html, TODAY);
