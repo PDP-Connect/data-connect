@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { createWebPushSubscriptionStore, fanoutTestWebPush } from "../server/web-push-notifications.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { registerConnector } from "../server/auth.ts";
 import { createPostgresProviderAppConfigStore, createSqliteProviderAppConfigStore } from "../server/stores/provider-app-config-store.ts";
@@ -45,7 +46,7 @@ import {
 	peopleTest,
 	registerCompletenessCheck,
 } from "./helpers/people/known-red.ts";
-import { OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
+import { B_PASSWORD, OWNER_PASSWORD, signInAs, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 
 let world: PeopleWorld;
@@ -85,16 +86,35 @@ test("foreign record reads never map another person's connection", async (t) => 
 
 peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
 	const a = actAs(world, personActor(world, "A"));
-	const before = await a.as("/_ref/web-push/subscriptions");
-	assert.ok(before.text.includes(A().pushEndpoint), "control: A's browser is registered");
+	const endpoint = "https://push.example.invalid/sub/shared-browser";
+	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
+	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: registration })).status, 201, "control: A registers the browser");
 	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
 	const logout = await fetch(`${world.asUrl}/owner/logout`, {
-		method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+		method: "POST", body: JSON.stringify({ endpoint }), headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
 	});
 	assert.equal(logout.status, 204, "control: A signs out");
-	const after = await a.as("/_ref/web-push/subscriptions");
-	assert.equal(after.status, 200, "control: A's other session still works");
-	assert.ok(!after.text.includes(A().pushEndpoint), "sign-out left this browser's push registration active");
+	try {
+		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
+		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
+			method: "POST", body: JSON.stringify(registration), headers: { "Content-Type": "application/json", Cookie: bCookie },
+		});
+		assert.equal(bRegistration.status, 201, "control: B signs in and registers the same browser");
+		const store = createWebPushSubscriptionStore();
+		const config = { enabled: true as const, privateKey: "fixture", publicKey: "fixture", subject: "mailto:test@example.invalid", unavailableReason: null };
+		const delivered: string[] = [];
+		const sender = async (subscription: { endpoint: string }) => { delivered.push(subscription.endpoint); };
+		await fanoutTestWebPush({ config, ownerSubjectId: A().subject, sender, store });
+		const deliveredToA = delivered.includes(endpoint);
+		assert.ok(delivered.includes(A().pushEndpoint), "control: A still receives alerts on another device");
+		delivered.length = 0;
+		await fanoutTestWebPush({ config, ownerSubjectId: B().subject, sender, store });
+		assert.ok(delivered.includes(endpoint), "control: B's alert reaches the shared browser");
+		assert.equal(deliveredToA, false, "sign-out left this browser's push registration active for A");
+	} finally {
+		await asB().as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+		await a.as("/_ref/web-push/subscriptions", { method: "DELETE", body: { endpoint } });
+	}
 });
 
 test("push registration does not reveal another person's existing endpoint", async () => {

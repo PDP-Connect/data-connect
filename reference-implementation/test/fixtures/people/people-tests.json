@@ -3,7 +3,7 @@
 		"sign-out-removes-this-browsers-push-registration": {
 			"failsWith": "sign-out left this browser's push registration active",
 			"file": "people-risks.test.ts",
-			"reason": "Sign-out does not receive the browser's push endpoint and leaves that person's registration active for the browser.",
+			"reason": "Sign-out does not receive the browser's push endpoint and leaves that person's registration active for the browser. The sign-out page must tell the server which endpoint this browser holds, and the service worker should drop a payload not addressed to the person currently signed in.",
 			"slice": "S5",
 			"status": "known_red"
 		},
