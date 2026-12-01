@@ -65,5 +65,6 @@ test("an approved outcome with no matching reading app borrows no other app's qu
   }));
   assert.ok(html.includes("Example can read your data now"), html);
   assert.ok(!html.includes("Ask it one of these."), html);
+  assert.ok(!html.includes("This page will show what it reads."), html);
   assert.ok(!html.includes("What it can read"), html);
 });

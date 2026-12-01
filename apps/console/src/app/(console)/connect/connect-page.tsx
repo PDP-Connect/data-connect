@@ -49,6 +49,14 @@ export function ConnectView({
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const assistant = selectedAssistant(appId);
+  if (outcome?.state === "refused" || outcome?.state === "expired") {
+    const refused = outcome.state === "refused";
+    const startAgainHref = assistant ? `/connect?app=${encodeURIComponent(assistant.id)}` : "/connect";
+    return <TaskPage
+      title={refused ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
+      intro={refused ? `${outcome.name || "This app"} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
+  }
   if (!assistant)
     return (
       <TaskPage
@@ -63,13 +71,6 @@ export function ConnectView({
     );
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
-  if (outcome?.state === "refused" || outcome?.state === "expired") {
-    const refused = outcome.state === "refused";
-    return <TaskPage
-      title={refused ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
-      intro={refused ? `${outcome.name || "This app"} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
-      submit={<Link className={primaryActionClass} href={`/connect?app=${encodeURIComponent(assistant.id)}`} onClick={onStartAgain}>Start again</Link>} />;
-  }
   const accessSummary = (app: AppAccess) => {
     const names = app.sources.slice(0, 2);
     const remaining = app.sources.length - names.length;
@@ -110,7 +111,12 @@ export function ConnectView({
     </>
   );
   const [approvedApp] = approvedApps;
-  if (!outcome && approvedApp && latestRead) {
+  const outcomeClientId = outcome?.state === "approved" ? outcome.clientId : null;
+  const outcomeApp = outcomeClientId
+    ? apps.find((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
+    : undefined;
+  const readApp = approvedApp || outcomeApp;
+  if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
     if (otherSources > 0) {
@@ -118,7 +124,7 @@ export function ConnectView({
     }
     const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
     const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
-    const title = `${approvedApp.name} just read your data`;
+    const title = `${readApp.name} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine} />;
@@ -147,13 +153,17 @@ export function ConnectView({
   if (approvedApp || outcome?.state === "approved") {
     const questions = questionsForKinds(heldKinds);
     // A fresh load after approval has no wait list, so the outcome's client selects the app.
-    const outcomeApps = outcome?.state === "approved" && outcome.clientId
-      ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcome.clientId!))
+    const outcomeApps = outcomeClientId
+      ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : approvedApps;
+    const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
+    const approvedName = outcome?.state === "approved" ? outcome.name || "This app" : approvedApp?.name || "This app";
     return (
       <TaskPage
-        title={`${outcome?.state === "approved" ? outcome.name || "This app" : approvedApp!.name} can read your data now`}
-        intro={questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."}
+        title={`${approvedName} can read your data now`}
+        intro={readIsBound
+          ? questions.length ? "Ask it one of these. This page will show what it reads." : "This page will show what it reads."
+          : "Your data remains under your control."}
       >
         {questions.length ? (
           <RowGroup>
