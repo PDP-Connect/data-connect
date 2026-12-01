@@ -112,6 +112,48 @@ struct SystemKeyring {
     username: String,
 }
 
+enum KeychainReadError {
+    BackendUnavailable(String),
+    Failed(String),
+}
+
+impl From<KeychainReadError> for String {
+    fn from(error: KeychainReadError) -> Self {
+        match error {
+            KeychainReadError::BackendUnavailable(message) | KeychainReadError::Failed(message) => {
+                message
+            }
+        }
+    }
+}
+
+fn keychain_backend_unavailable(error: &keyring::Error) -> bool {
+    match error {
+        keyring::Error::Invalid(field, _) if field == "platform" => true,
+        #[cfg(target_os = "linux")]
+        keyring::Error::PlatformFailure(cause) => {
+            // Secret Service also uses Unavailable for malformed bus addresses.
+            let Some(secret_service::Error::Zbus(error)) =
+                cause.downcast_ref::<secret_service::Error>()
+            else {
+                return false;
+            };
+            match error {
+                zbus::Error::Connection(error, _) => error.kind() == std::io::ErrorKind::NotFound,
+                zbus::Error::MethodError(name, _, reply) => {
+                    name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
+                        && reply
+                            .header()
+                            .sender()
+                            .is_some_and(|sender| sender.as_str() == "org.freedesktop.DBus")
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 impl SystemKeyring {
     fn new(username: impl Into<String>) -> Self {
         Self {
@@ -119,10 +161,29 @@ impl SystemKeyring {
         }
     }
 
-    fn entry(&self) -> Result<keyring::Entry, String> {
-        refuse_keychain_under_test()?;
-        keyring::Entry::new(&crate::profile::keyring_service(KEYRING_SERVICE), &self.username)
-            .map_err(|error| format!("could not initialize OS keychain: {error}"))
+    fn entry(&self) -> Result<keyring::Entry, KeychainReadError> {
+        refuse_keychain_under_test().map_err(KeychainReadError::Failed)?;
+        let entry = keyring::Entry::new(
+            &crate::profile::keyring_service(KEYRING_SERVICE),
+            &self.username,
+        );
+        entry.map_err(|error| {
+            // NoDefaultStore hides all initialization failures. Only the
+            // original cause can establish that the backend is absent.
+            let cause = match error {
+                keyring::Error::NoDefaultStore => keyring::Entry::store_status().as_ref().err(),
+                _ => None,
+            };
+            let message = format!(
+                "could not initialize OS keychain: {}",
+                cause.unwrap_or(&error)
+            );
+            if cause.is_some_and(keychain_backend_unavailable) {
+                KeychainReadError::BackendUnavailable(message)
+            } else {
+                KeychainReadError::Failed(message)
+            }
+        })
     }
 
     fn provider_credential_reference(provider_id: &str) -> Result<Self, String> {
@@ -135,15 +196,15 @@ impl SystemKeyring {
     fn read<T>(
         &self,
         read: impl FnOnce(&keyring::Entry) -> keyring::Result<T>,
-    ) -> Result<Option<T>, String> {
+    ) -> Result<Option<T>, KeychainReadError> {
         log::info!("OS keychain load: entry username={}", self.username);
         let started = Instant::now();
-        let result = (|| {
-            match read(&self.entry()?) {
-                Ok(value) => Ok(Some(value)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(error) => Err(format!("could not read OS keychain: {error}")),
-            }
+        let result = (|| match read(&self.entry()?) {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(KeychainReadError::Failed(format!(
+                "could not read OS keychain: {error}"
+            ))),
         })();
         log::info!(
             "OS keychain load: exit username={} duration_ms={} ok={}",
@@ -174,6 +235,7 @@ impl SystemKeyring {
 impl CredentialStore for SystemKeyring {
     fn load(&mut self) -> Result<Option<String>, String> {
         self.read(keyring::Entry::get_password)
+            .map_err(String::from)
     }
 
     fn save(&mut self, credential: &str) -> Result<(), String> {

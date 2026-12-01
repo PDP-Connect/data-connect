@@ -60,13 +60,15 @@ impl FakeKeychain {
 }
 
 impl StartupKeychain for FakeKeychain {
-    fn load(&mut self, username: &str) -> Result<Option<Vec<u8>>, String> {
+    fn load(&mut self, username: &str) -> Result<Option<Vec<u8>>, KeychainReadError> {
         self.reads.push(username.into());
         if self.unavailable {
-            return Err("keychain unavailable".into());
+            return Err(KeychainReadError::BackendUnavailable(
+                "keychain unavailable".into(),
+            ));
         }
         if self.denied_read == Some(username) {
-            return Err("keychain read denied".into());
+            return Err(KeychainReadError::Failed("keychain read denied".into()));
         }
         Ok(self.items.get(username).cloned())
     }
@@ -206,6 +208,45 @@ fn corrupt_combined_item_recovers_from_complete_legacy_items() {
 }
 
 #[test]
+fn corrupt_migration_record_is_repaired_when_combined_and_legacy_agree() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain::with_legacy_items();
+    let original = keychain.load_startup(dir.path()).unwrap();
+    fs::write(&pending, b"not json").unwrap();
+    let mutations = keychain.mutations;
+
+    assert!(keychain.load_startup(dir.path()).unwrap() == original);
+    assert!(matches!(
+        read_migration_record(&pending).unwrap(),
+        MigrationRecord::Verified
+    ));
+    assert_eq!(keychain.mutations, mutations);
+    assert!(keychain.deletes.is_empty());
+}
+
+#[test]
+fn corrupt_migration_record_cannot_resolve_disagreeing_secrets() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain {
+        replace_combined_write: Some(
+            br#"{"version":1,"owner":"unverified","database_key":"database-key","credential_key":"credential-key"}"#.to_vec(),
+        ),
+        ..FakeKeychain::with_legacy_items()
+    };
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    fs::write(&pending, b"not json").unwrap();
+    let mutations = keychain.mutations;
+
+    assert!(matches!(
+        keychain.load_startup(dir.path()),
+        Err(DatabaseKeyError::StartupSecrets(_))
+    ));
+    assert_eq!(keychain.mutations, mutations);
+}
+
+#[test]
 fn corrupt_combined_item_with_partial_legacy_fails_closed() {
     let dir = tempdir().unwrap();
     let mut keychain = FakeKeychain::with_legacy_items();
@@ -296,11 +337,144 @@ fn denied_cleanup_does_not_retry_on_launch() {
     keychain.update_owner(dir.path(), "later-password").unwrap();
     assert_eq!(keychain.items.len(), 1);
     assert!(matches!(
-        read_migration_record(&dir.path().join(MIGRATION_FILE))
-            .unwrap()
-            .as_deref(),
-        Some(CLEANED_MIGRATION)
+        read_migration_record(&dir.path().join(MIGRATION_FILE)).unwrap(),
+        MigrationRecord::Cleaned
     ));
+}
+
+#[test]
+fn unavailable_keychain_starts_with_existing_fallback_files() {
+    let dir = tempdir().unwrap();
+    write_legacy_fallback_files(dir.path());
+    let mut keychain = FakeKeychain {
+        unavailable: true,
+        ..Default::default()
+    };
+
+    assert_legacy_secrets(&keychain.load_startup(dir.path()).unwrap());
+    assert_eq!(keychain.reads, [STARTUP_ITEM]);
+    assert_eq!(keychain.mutations, 0);
+    assert!(keychain.deletes.is_empty());
+    assert!(!dir.path().join(MIGRATION_FILE).exists());
+}
+
+#[test]
+fn locked_keychain_fails_closed_with_existing_fallback_files() {
+    let dir = tempdir().unwrap();
+    write_legacy_fallback_files(dir.path());
+    let mut keychain = FakeKeychain {
+        denied_read: Some(STARTUP_ITEM),
+        ..Default::default()
+    };
+
+    assert!(matches!(
+        keychain.load_startup(dir.path()),
+        Err(DatabaseKeyError::StartupSecrets(_))
+    ));
+    assert_eq!(keychain.reads, [STARTUP_ITEM]);
+    assert_eq!(keychain.mutations, 0);
+    assert!(keychain.deletes.is_empty());
+}
+
+#[test]
+fn unavailable_keychain_creates_only_missing_fallback_files() {
+    let dir = tempdir().unwrap();
+    write_legacy_fallback_files(dir.path());
+    let owner_path = dir.path().join(OWNER_CREDENTIAL_FILE);
+    fs::remove_file(&owner_path).unwrap();
+    let mut keychain = FakeKeychain {
+        unavailable: true,
+        ..Default::default()
+    };
+
+    let secrets = keychain.load_startup(dir.path()).unwrap();
+    assert!(!secrets.owner.is_empty());
+    assert_eq!(fs::read_to_string(owner_path).unwrap(), secrets.owner);
+    assert_eq!(secrets.database_key, "database-key");
+    assert_eq!(secrets.credential_key, "credential-key");
+    assert_eq!(keychain.reads, [STARTUP_ITEM]);
+    assert_eq!(keychain.mutations, 0);
+    assert!(keychain.deletes.is_empty());
+}
+
+#[test]
+fn unavailable_keychain_fails_closed_when_a_marker_records_keychain_use() {
+    for (marker, value) in [
+        (MIGRATION_FILE, "\"verified\""),
+        (CREDENTIAL_KEY_IN_KEYCHAIN_MARKER_FILE, ""),
+    ] {
+        let dir = tempdir().unwrap();
+        write_legacy_fallback_files(dir.path());
+        fs::write(dir.path().join(marker), value).unwrap();
+        let mut keychain = FakeKeychain {
+            unavailable: true,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            keychain.load_startup(dir.path()),
+            Err(DatabaseKeyError::StartupSecrets(_))
+        ));
+        assert_eq!(keychain.mutations, 0);
+        assert!(keychain.deletes.is_empty());
+    }
+}
+
+fn write_legacy_fallback_files(directory: &Path) {
+    for (file, value) in [
+        (OWNER_CREDENTIAL_FILE, "owner-password"),
+        (DATABASE_ENCRYPTION_KEY_FILE, "database-key"),
+        (CREDENTIAL_ENCRYPTION_KEY_FILE, "credential-key"),
+    ] {
+        fs::write(directory.join(file), value).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_keychain_classifies_only_explicit_backend_absence() {
+    let address: zbus::Address = "unix:path=/missing/test-bus".parse().unwrap();
+    for (kind, unavailable) in [
+        (std::io::ErrorKind::NotFound, true),
+        (std::io::ErrorKind::PermissionDenied, false),
+    ] {
+        let cause = zbus::Error::Connection(std::io::Error::from(kind).into(), address.clone());
+        let error = keyring::Error::PlatformFailure(Box::new(secret_service::Error::Zbus(cause)));
+        assert_eq!(keychain_backend_unavailable(&error), unavailable);
+    }
+
+    let call = zbus::Message::method_call("/org/freedesktop/secrets", "OpenSession")
+        .unwrap()
+        .build(&())
+        .unwrap();
+    let service_unknown = "org.freedesktop.DBus.Error.ServiceUnknown";
+    for (name, sender, unavailable) in [
+        (service_unknown, "org.freedesktop.DBus", true),
+        (service_unknown, ":1.2", false),
+        (
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "org.freedesktop.DBus",
+            false,
+        ),
+    ] {
+        let reply = zbus::Message::error(&call.header(), name)
+            .unwrap()
+            .sender(sender)
+            .unwrap()
+            .build(&())
+            .unwrap();
+        let cause = secret_service::Error::Zbus(reply.into());
+        let error = keyring::Error::PlatformFailure(Box::new(cause));
+        assert_eq!(keychain_backend_unavailable(&error), unavailable);
+    }
+
+    for cause in [
+        secret_service::Error::Unavailable,
+        secret_service::Error::Locked,
+    ] {
+        let error = keyring::Error::PlatformFailure(Box::new(cause));
+        assert!(!keychain_backend_unavailable(&error));
+    }
 }
 
 #[test]
@@ -395,6 +569,33 @@ fn failed_cleanup_record_write_does_not_block_startup() {
 }
 
 #[test]
+fn resurrected_digest_cannot_restore_a_password_from_retained_legacy_items() {
+    let dir = tempdir().unwrap();
+    let pending = dir.path().join(MIGRATION_FILE);
+    let mut keychain = FakeKeychain {
+        denied_delete: Some(LEGACY_ITEMS[0]),
+        ..FakeKeychain::with_legacy_items()
+    };
+    let original = keychain.load_startup(dir.path()).unwrap();
+    let old_digest = digest(original.serialize().unwrap().as_bytes());
+    keychain
+        .update_owner(dir.path(), "rotated-password")
+        .unwrap();
+    assert_eq!(
+        keychain.items.get(OWNER_KEYRING_USERNAME).unwrap(),
+        b"owner-password"
+    );
+    fs::write(&pending, serde_json::to_vec(&old_digest).unwrap()).unwrap();
+    keychain.reads.clear();
+    let mutations = keychain.mutations;
+
+    let updated = keychain.load_startup(dir.path()).unwrap();
+    assert_eq!(updated.owner, "rotated-password");
+    assert_eq!(keychain.reads, [STARTUP_ITEM]);
+    assert_eq!(keychain.mutations, mutations);
+}
+
+#[test]
 fn resurrected_legacy_digest_does_not_reject_an_updated_combined_item() {
     let dir = tempdir().unwrap();
     let pending = dir.path().join(MIGRATION_FILE);
@@ -414,8 +615,8 @@ fn resurrected_legacy_digest_does_not_reject_an_updated_combined_item() {
     assert!(updated.database_key == original.database_key);
     assert!(updated.credential_key == original.credential_key);
     assert!(matches!(
-        read_migration_record(&pending).unwrap().as_deref(),
-        Some(CLEANED_MIGRATION)
+        read_migration_record(&pending).unwrap(),
+        MigrationRecord::Verified
     ));
 }
 
@@ -560,6 +761,7 @@ fn password_and_recovery_writes_update_the_combined_item() {
 #[test]
 fn unavailable_keychain_does_not_replace_a_missing_encrypted_database_key() {
     let dir = tempdir().unwrap();
+    fs::write(dir.path().join(OWNER_CREDENTIAL_FILE), "owner-password").unwrap();
     fs::write(dir.path().join("pdpp.sqlite"), b"encrypted database").unwrap();
     let mut keychain = FakeKeychain {
         unavailable: true,
@@ -569,7 +771,7 @@ fn unavailable_keychain_does_not_replace_a_missing_encrypted_database_key() {
         .load_startup(dir.path())
         .err()
         .expect("missing key");
-    assert!(matches!(error, DatabaseKeyError::StartupSecrets(_)));
-    assert!(!dir.path().join(OWNER_CREDENTIAL_FILE).exists());
+    assert!(matches!(error, DatabaseKeyError::Missing(_)));
     assert!(!dir.path().join(DATABASE_ENCRYPTION_KEY_FILE).exists());
+    assert!(!dir.path().join(CREDENTIAL_ENCRYPTION_KEY_FILE).exists());
 }
