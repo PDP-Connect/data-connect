@@ -81,7 +81,7 @@ export const firstSyncScenes = [
     "first-sync-needs-you",
     "Venmo: sign-in details not saved yet",
     [{ as: "a", draft: "venmo" }],
-    "Finish signing in to Venmo",
+    "Enter your Venmo sign-in details",
     5
   ),
   firstSync(

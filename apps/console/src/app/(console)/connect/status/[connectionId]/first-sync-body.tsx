@@ -16,7 +16,7 @@ import type { FirstSyncOutcome, OutcomeLink } from "./first-sync-outcome.ts";
 import { StopCopying } from "./stop-copying.tsx";
 
 function LinkButton({ link, primary }: { link: OutcomeLink; primary: boolean }) {
-  const className = buttonClass({ size: primary ? "large" : "regular", tone: primary ? "filled" : "outlined" });
+  const className = buttonClass({ tone: primary ? "filled" : "outlined" });
   if (link.href.startsWith("/connect/status/")) {
     // Check again must perform a fresh read, including when the URL is the same.
     return <a className={className} href={link.href}>{link.label}</a>;
@@ -43,7 +43,7 @@ function PrimaryButton({
   return (
     <form action={primary.action === "resume" ? resumeAction : retryAction}>
       <input name="connection_id" type="hidden" value={connectionId} />
-      <PendingButton pendingLabel="Working…" size="large" tone="filled" type="submit">{primary.label}</PendingButton>
+      <PendingButton pendingLabel="Working…" tone="filled" type="submit">{primary.label}</PendingButton>
     </form>
   );
 }

@@ -85,6 +85,7 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
   assert.match(visibleText(html), /DataConnect checks Amazon every hour\./);
   assert.equal((html.match(/class="[^"]*pdpp-btn\b/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /pdpp-btn--lg/);
 });
 
 test("schedule sentence distinguishes hourly, daily, manual, and unknown", () => {
