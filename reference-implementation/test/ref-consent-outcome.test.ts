@@ -5,6 +5,7 @@ import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { getConsentRequestOutcome } from "../server/ref-control.ts";
 import { mountRefApprovals } from "../server/routes/ref-admin.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 
 test("outcome reads each persisted state and exposes only its allowlist", async () => {
   initDb(":memory:");
@@ -64,8 +65,7 @@ test("HTTP outcome requires an owner session and exposes only the outcome", asyn
     assert.equal(missing.status, 404);
     assert.equal((await missing.json() as { error: { code: string } }).error.code, "not_found");
   } finally {
-    server.asServer.closeAllConnections(); server.rsServer.closeAllConnections();
-    await Promise.all([new Promise<void>((resolve) => server.asServer.close(() => resolve())), new Promise<void>((resolve) => server.rsServer.close(() => resolve()))]);
+    await closeTestServer(server);
     closeDb();
   }
 });

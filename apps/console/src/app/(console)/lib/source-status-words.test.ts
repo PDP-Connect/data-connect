@@ -257,10 +257,10 @@ test("a pending rendered status does not outrank the maintainer row when owner s
   assert.equal(result.row, 13);
 });
 test("row 12 words an automatic retry", () => assertRow(12, "Trying again on its own · last synced 2 hours ago", "plain"));
-test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "Something stopped Example source from syncing.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
+test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain"));
 test("row 15 words stuck records", () => assertRow(15, "Some records are stuck · last synced 2 hours ago", "plain"));
-test("row 16 words another degraded result", () => assertRow(16, "Something stopped Example source from syncing.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
+test("row 16 words another degraded result", () => assertRow(16, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 17 words an old copy of a source that is checked only on request", () => assertRow(17, "Last synced 2 hours ago. DataConnect checks Example source only when you ask.", "plain", { kind: "sync_now", label: "Sync now", filled: false }));
 test("row 17 says a refresh is due only when a schedule is on", () => {
   const due = { ...fixture(17), schedule: automaticSchedule };
@@ -302,7 +302,7 @@ test("row 8 chooses words from each owner action surface and preserves its CTA",
   const cases = [
     ["browser_session", "Needs you to sign in again"],
     ["stored_credential", "Needs its saved sign-in details updated"],
-    ["provider_interaction", "Something stopped Example source from syncing."],
+    ["provider_interaction", "The last sync stopped for a reason DataConnect could not name. Records already copied are kept."],
     ["local_device", "Needs attention on your device"],
     ["runtime_retry", "Needs you"],
   ] as const;
@@ -399,11 +399,11 @@ test("first matching row wins for overlapping evidence", () => {
 });
 
 test("relative time and old dates have the required human forms and omit missing time", () => {
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T12:05:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "Something stopped Example source from syncing.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T10:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "Something stopped Example source from syncing.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-23T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "Something stopped Example source from syncing.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-12T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "Something stopped Example source from syncing.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: null }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "Something stopped Example source from syncing.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T12:05:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T10:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-23T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-12T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: null }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
 });
 
 test("source page sentences use the same row and named slots for page-owned facts", () => {
@@ -411,7 +411,7 @@ test("source page sentences use the same row and named slots for page-owned fact
   assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records stay.", slot: null });
   assert.deepEqual(sentence(fixture(5)), { text: "The first copy of Example source may not be complete.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
-  assert.deepEqual(sentence(fixture(13)), { text: "Something stopped Example source from syncing. Records already copied are kept.", slot: null });
+  assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
   assert.deepEqual(sentence(fixture(22)), { text: "Nothing imported yet. Add an export to copy your records.", slot: null });
 });
@@ -505,10 +505,10 @@ test("only the sole unmeasured-completeness maintainer cause gets the plain sync
   assert.equal(words.action, null);
   assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Synced 2 hours ago. DataConnect can't yet tell whether it got everything. Nothing for you to do.");
   for (const actions of [[{ ...unmeasured, cta: "Fix the copy" }], [{ ...unmeasured, terminal: true }], [unmeasured, requiredAction()]]) {
-    assert.ok((sourceStateSentence({ ...base, rendered_verdict: verdict("Not measured", actions) }, { now: NOW, name: "Northwind" }).text).includes("Something stopped Example source from syncing."));
+    assert.ok((sourceStateSentence({ ...base, rendered_verdict: verdict("Not measured", actions) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped for a reason DataConnect could not name. Records already copied are kept."));
   }
-  assert.ok((sourceStateSentence({ ...base, last_run: { run_id: "failed", status: "failed", event_count: 0, failure_reason: "failed", first_at: SUCCESS, last_at: SUCCESS, started_at: SUCCESS, finished_at: SUCCESS } }, { now: NOW, name: "Northwind" }).text).includes("Something stopped Example source from syncing."));
-  assert.ok((sourceStateSentence({ ...base, connection_health: health({ last_success_at: null }) }, { now: NOW, name: "Northwind" }).text).includes("Something stopped Example source from syncing."));
+  assert.ok((sourceStateSentence({ ...base, last_run: { run_id: "failed", status: "failed", event_count: 0, failure_reason: "failed", first_at: SUCCESS, last_at: SUCCESS, started_at: SUCCESS, finished_at: SUCCESS } }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped for a reason DataConnect could not name. Records already copied are kept."));
+  assert.ok((sourceStateSentence({ ...base, connection_health: health({ last_success_at: null }) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped for a reason DataConnect could not name. Records already copied are kept."));
 });
 
 test("retired setup visibility is authoritative despite leftover measurement evidence", () => {
@@ -557,6 +557,20 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
 });
 
+test("a scheduled retry keeps the cause of an unavailable service", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const base = fixture(12);
+  const value = source({
+    ...base,
+    connector_display_name: "Steam",
+    last_run: failedRun({ code: "upstream_unavailable", message: "Steam answered 503", retryable: true }),
+    schedule: { ...base.schedule!, scheduler_backoff: { ...base.schedule!.scheduler_backoff!, next_run_at: next } },
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.match(answer.words, /Steam was not available/);
+  assert.equal(answer.sentence.text, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+});
+
 test("a stale schedule cannot promise a retry after the schedule read failed", () => {
   const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
   const value = source({
@@ -589,7 +603,7 @@ test("a rejected saved username and password agrees with first sync: sign in aga
 test("only a fault in DataConnect's own program keeps the maintainers sentence", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
-  assert.equal(result.words, "Something stopped Steam from syncing.");
+  assert.equal(result.words, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
 });
 
 test("a sign-in that expired is the person's step even when the server blames the program", () => {
@@ -657,7 +671,7 @@ test("a partial sync with a known cause reads it when the server says only that 
 test("an enabled schedule alone does not establish that a failed sync will be retried", () => {
   const unknown = source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can't collect", [maintainerAction]) });
   const without = sourceStateSentence({ ...unknown, schedule: null }, { now: NOW, name: "Steam" }).text;
-  assert.equal(without, "Something stopped Steam from syncing. Records already copied are kept.");
+  assert.equal(without, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
   const withSchedule = sourceStateSentence({ ...unknown, schedule: automaticSchedule }, { now: NOW, name: "Steam" }).text;
   assert.equal(withSchedule, without);
   assert.deepEqual(sourceStatusWords(unknown, { now: NOW }).action, { kind: "sync_now", label: "Try again", filled: true });
@@ -714,8 +728,58 @@ test("a slow-down without a confirmed retry still gives the person a next step",
   const result = sourceStatusWords(slow, { now: NOW });
   assert.match(result.words, /^Not copied: friends\. Steam asked DataConnect to slow down\./);
   assert.equal(result.action?.label, "Try again");
-  assert.equal(result.needsYou, true);
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
   assert.ok(!sourceStateSentence(slow, { now: NOW, name: "Steam" }).text.includes("will try again"));
+});
+
+// Rule (sync-cause.ts): a slow-down does not require the person. Its retry is optional and never counts in Needs you.
+test("a rate-limited partial result without automatic retry does not count in Needs you", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    schedule: automaticSchedule,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
+});
+
+test("a rate-limited failed run without automatic retry shows the unfilled retry and does not count in Needs you", () => {
+  const rateLimited = { code: "rate_limited", message: "Steam asked to slow down", origin: null, retryable: true };
+  const failed = source({ connector_display_name: "Steam", schedule: automaticSchedule, last_run: failedRun(rateLimited) });
+  const result = sourceStatusWords(failed, { now: NOW });
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
+});
+
+test("a partial outage with an automatic retry scheduled keeps the outage cause in the words", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const outage = source({
+    connector_display_name: "Steam",
+    owner_state: healthyState,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }]),
+    schedule: Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never,
+  });
+  const result = sourceStatusWords(outage, { now: NOW });
+  assert.equal(result.words, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+  assert.equal(result.needsYou, false);
+});
+
+test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    owner_state: { ...healthyState, resolver: "system_degraded" as const },
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+    schedule: automaticSchedule,
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down.");
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
 });
 
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.

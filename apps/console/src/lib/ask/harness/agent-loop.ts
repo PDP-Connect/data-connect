@@ -29,6 +29,12 @@ import type {
 
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
+const PROVIDER_ERROR_CODE = "provider_error";
+const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an answer.";
+
+/** Said to the model on the one turn after the last step, when it may not call tools. */
+export const FINAL_TURN_NUDGE =
+	"You have no steps left, and no tools. Answer now from what you found above. Say plainly what you could not find.";
 
 export interface AgentRun {
 	exchangeId: string;
@@ -50,7 +56,7 @@ export interface AgentRun {
 
 interface TurnResult {
 	calls: ToolCall[];
-	failure?: string;
+	failure?: { code: string; message: string };
 	text: string;
 }
 
@@ -145,9 +151,20 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.failure) {
-				yield turn.failure === DOWNLOAD_DECLINED_MESSAGE
-					? finish("error", turn.failure)
-					: finish("error", failureSentence("unknown"), turn.failure, "unknown");
+				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
+					yield finish("error", turn.failure.message);
+				} else if (turn.failure.code === "context-length-exceeded") {
+					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
+					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
+				} else {
+					yield finish(
+						"error",
+						failureSentence("unknown"),
+						turn.failure.message,
+						"model_error",
+					);
+				}
 				return;
 			}
 			if (signal.aborted) {
@@ -181,6 +198,34 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					return;
 				}
 			}
+		}
+		// The steps are spent. Rather than hand back a list, ask once more with
+		// the tools off, so what was found becomes an answer.
+		const finalStart = exchange.parts.length;
+		const last = yield* takeTurn(limits.maxSteps + 1, FINAL_TURN_NUDGE);
+		if (!run.isCurrent()) {
+			return;
+		}
+		if (signal.aborted) {
+			keepPartialText(last.text);
+			yield finish("stopped");
+			return;
+		}
+		if (!last.failure && last.calls.length === 0 && last.text.trim()) {
+			messages.push({ content: last.text, role: "assistant" });
+			yield finish("answered");
+			return;
+		}
+		exchange.parts.splice(finalStart);
+		if (last.failure?.code === PROVIDER_ERROR_CODE) {
+			exchange.diagnostic = `Final answer failed (${last.failure.code}): ${last.failure.message}`;
+		} else if (last.failure) {
+			exchange.failureCode = "model_error";
+			exchange.detail = last.failure.message;
+		} else {
+			exchange.diagnostic = last.calls.length
+				? "Final answer requested a tool when none were available."
+				: "Final answer was empty.";
 		}
 		yield finish("step-cap", STEP_CAP_MESSAGE);
 	} catch (error) {
@@ -223,7 +268,11 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	}
 
 	/** One model generation. Text and proposed calls appear in the exchange as they stream. */
-	async function* takeTurn(step: number): AsyncGenerator<Snapshot, TurnResult> {
+	async function* takeTurn(
+		step: number,
+		/** A last instruction the model sees for this turn only, with the tools off. */
+		nudge?: string,
+	): AsyncGenerator<Snapshot, TurnResult> {
 		const calls: ToolCall[] = [];
 		let text = "";
 		/** The part now being written: a run of reasoning or of words, closed when the other kind or a tool call comes. */
@@ -232,13 +281,16 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
 			: [...messages];
-		const stream = run.model.generate({
-			messages: messagesForModel,
-			settings: run.settings,
-			signal,
-			tools: toolsShown,
-		});
+		if (nudge) {
+			messagesForModel.push({ content: nudge, role: "user" });
+		}
 		try {
+			const stream = run.model.generate({
+				messages: messagesForModel,
+				settings: run.settings,
+				signal,
+				tools: nudge ? [] : toolsShown,
+			});
 			for await (const event of abortable(stream, signal)) {
 				if (!run.isCurrent()) {
 					return { calls, text };
@@ -271,7 +323,15 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					open = null;
 					yield snapshot();
 				} else if (event.type === "error") {
-					return { calls, failure: event.message, text };
+					return {
+						calls,
+						failure: event.code === "context-length-exceeded"
+							? { code: "context-length-exceeded", message: "" }
+							: event.source === "provider"
+							? { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE }
+							: { code: "model_error", message: event.message },
+						text,
+					};
 				} else {
 					Object.assign(usage, event.usage);
 				}
@@ -282,10 +342,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			}
 			return {
 				calls,
-				failure:
-					error instanceof Error
-						? error.message
-						: "The model stopped unexpectedly.",
+				failure: { code: PROVIDER_ERROR_CODE, message: PROVIDER_ERROR_MESSAGE },
 				text,
 			};
 		}

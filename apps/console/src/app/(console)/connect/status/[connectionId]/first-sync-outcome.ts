@@ -13,7 +13,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
-import { resolveSyncCause } from "../../../lib/sync-cause.ts";
+import { RETRY_AFTER_FAILURE_LABEL, resolveSyncCause } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 
 interface CollectedKind {
@@ -133,7 +133,7 @@ function repairLabel(status: ConnectionSetupStatus): string | null {
 }
 
 /** A failed copy uses the existing connection run action when its setup method can run again. */
-function retryAction(status: ConnectionSetupStatus, fallback: OutcomeLink, label: string = words.retrySync): PrimaryAction {
+function retryAction(status: ConnectionSetupStatus, fallback: OutcomeLink, label: string = RETRY_AFTER_FAILURE_LABEL): PrimaryAction {
   if (status.setup_kind === "manual_upload") {
     return { href: setupHref(status), label: words.importAgain };
   }
@@ -292,7 +292,8 @@ function failurePresentation(
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
-  const note = cause.known && !cause.unavailable ? describeCause(status, cause) : null;
+  // An unnamed stop keeps its own sentence, not the copy-failure words used for a named missing record.
+  const note = cause.unavailable ? null : cause.known ? describeCause(status, cause) : failed && copyStarted ? cause.sentence : null;
   const title = failedStageTitle(name, Boolean(repair), Boolean(copyStarted), cause.unavailable, facts.runStatus);
 
   let primary: PrimaryAction = view;

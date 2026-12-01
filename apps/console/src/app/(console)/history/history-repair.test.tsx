@@ -38,19 +38,22 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
     ["venmo_login_incomplete_after_submit","The sign-in wasn't finished.","Try again"],
-    ["unknown","Something stopped Northwind from syncing.","Try again"],
+    ["unknown","The last sync stopped for a reason DataConnect could not name. Records already copied are kept.","Try again"],
   ] as const) {
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};
     const history=resolveSyncCause({reason},"Northwind");
     assert.equal(history.sentence,sentence);assert.equal(history.action,label);
     assert.equal(sourceStateSentence(shared,{now:new Date(),name:"Northwind"}).text,sentence);
+    // A slow-down has no history action, but the Sources surfaces show a quiet, unfilled retry (not Needs you).
+    const surfaceLabel = reason === "rate_limited" ? "Try again" : label;
     const words=sourceStatusWords(shared,{now:new Date()});
+    if(reason === "rate_limited") { assert.equal(words.action?.filled,false); assert.equal(words.needsYou,false); }
     const list=toSourceInstanceView(shared).statusWords;
     const homeModel=buildHomeViewModel({approvals:[],approvalsFailed:false,approvalsHaveMore:false,grants:[],grantsFailed:false,grantsHaveMore:false,ownerClients:[],ownerClientsFailed:false,ownerClientsHaveMore:false,sourcePage:{kind:"ok",hasMore:false,sources:[shared]},summary:null,summaryFailed:false,traces:[],tracesFailed:false,tracesHaveMore:false,now:new Date(),reloadHref:"/",hrefs:{addSource:"/sources/add",connect:"/connect",deployment:"/deployment",deploymentTokens:"/deployment/tokens",grant:(id)=>`/grants/${id}`,approval:(id)=>`/grants/approvals/${id}`,grants:"/grants",source:(id)=>`/sources/${id}`,sources:"/sources"}});
     const home=(homeModel.dataSources[0] ?? homeModel.needs[0])!.status!;
     if(label === "Sign in again") { assert.equal(homeModel.needs[0]?.actionLabel,label); }
-    for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,label);}
-    assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,label);
+    for(const status of [list,home]) {assert.equal(status.words,sentence);assert.equal(status.action?.label ?? null,surfaceLabel);}
+    assert.equal(words.words,sentence);assert.equal(words.action?.label ?? null,surfaceLabel);
   }
 });
 test("day counts describe copied records, including singular and zero",()=>{
