@@ -38,26 +38,28 @@ export function weightsDiskNames(entry: ModelEntry): string[] {
 	];
 }
 
-/** Read metadata only. A complete file or a partial with a version can be reused. */
-export async function cachedWeightBytes(entry: ModelEntry): Promise<number> {
+/** Credit only a complete file whose contents match the pinned identity. */
+export async function cachedWeightBytes(
+	entry: ModelEntry,
+	hash: (name: string) => Promise<{ bytes: number; sha256: string }>,
+): Promise<number> {
+	if (!entry.sha256) return 0;
 	const root = await navigator.storage.getDirectory();
+	let dir: FileSystemDirectoryHandle;
 	try {
-		const dir = await root.getDirectoryHandle(ENGINE_STORAGE_DIR);
-		for (const name of weightsDiskNames(entry)) {
-			const weights = await storedFile(dir, name);
-			if (!weights) continue;
-			if (
-				(await storedFile(dir, `${name}.done`)) ||
-				(await storedFile(dir, `${name}.etag`))?.size
-			) {
-				return weights.size;
-			}
-		}
-		return 0;
+		dir = await root.getDirectoryHandle(ENGINE_STORAGE_DIR);
 	} catch (error) {
 		if (error instanceof DOMException && error.name === "NotFoundError") return 0;
 		throw error;
 	}
+	for (const name of weightsDiskNames(entry)) {
+		const weights = await storedFile(dir, name);
+		if (!weights || !(await storedFile(dir, `${name}.done`))) continue;
+		const result = await hash(name);
+		if (result.sha256 === entry.sha256 && result.bytes === weights.size) return result.bytes;
+		return 0;
+	}
+	return 0;
 }
 
 async function storedFile(dir: FileSystemDirectoryHandle, name: string) {

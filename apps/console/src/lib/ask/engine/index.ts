@@ -34,9 +34,11 @@ async function headSize(url: string): Promise<number> {
  * and started only when a model is loaded, downloaded or checked.
  */
 export function createEngineModelProvider(): EngineModelProvider {
+	const device = createDeviceProbe();
 	return createModelManager({
-		cachedWeightBytes,
-		device: createDeviceProbe(),
+		cachedWeightBytes: (entry) => cachedWeightBytes(entry, (name) =>
+			device.hashFile([name], () => {}, new AbortController().signal)),
+		device,
 		fetchSize: headSize,
 		freeStorageBytes,
 		host: createWebgllmHost(),

@@ -60,7 +60,7 @@ export function storageShortfall(
 	if (free === undefined || remaining <= 0) return undefined;
 	const missing = Math.ceil(remaining * 1.05) - Math.max(0, free);
 	if (missing <= 0) return undefined;
-	return `This browser estimates the download needs ${Math.ceil(missing / 1e6)} MB more space, including working space.`;
+	return `This browser estimates the download needs ${Math.ceil(missing / 1e6)} MB more space, including working space. Free that space and try again.`;
 }
 
 export function assessDevice(
