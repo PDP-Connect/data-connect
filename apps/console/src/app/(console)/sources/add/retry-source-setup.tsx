@@ -14,13 +14,13 @@ export function RetrySourceSetup() {
 
 	return (
 		<Button
+			tone="outlined"
 			disabled={pending}
 			onClick={() =>
 				startTransition(() => {
 					router.refresh();
 				})
 			}
-			tone="filled"
 			type="button"
 		>
 			{pending ? "Checking…" : "Try again"}
