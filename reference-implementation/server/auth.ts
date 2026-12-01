@@ -11190,6 +11190,14 @@ function hasRefreshAuthorizationBinding(row: RefreshTokenRow): boolean {
   return isNonEmptyString(row.package_id) !== isNonEmptyString(row.grant_id);
 }
 
+class RefreshGrantExpiredError extends Error {
+  readonly code = "invalid_grant";
+
+  constructor() {
+    super("Refresh token grant has expired");
+  }
+}
+
 function refreshGrantUnavailable(message: string): AuthError {
   return buildOAuthRefreshTokenError("invalid_grant", message);
 }
@@ -11257,10 +11265,14 @@ function requireRefreshGrantRow(
   candidate: GrantIssuanceRow | null | undefined,
   refreshRow: RefreshTokenRow
 ): GrantIssuanceRow {
-  if (
-    !refreshAuthorizationRowMatches(candidate, refreshRow) ||
-    !isGrantLive(candidate.status, candidate.grant_expires_at, Date.now())
-  ) {
+  if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
+    throw refreshGrantUnavailable("Refresh token grant is no longer active");
+  }
+  const lifecycle = deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now());
+  if (lifecycle === "expired") {
+    throw new RefreshGrantExpiredError();
+  }
+  if (lifecycle !== "active") {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
   return candidate;
@@ -11592,7 +11604,7 @@ async function rotatePostgresOAuthRefreshToken({
     try {
       accessToken = await issuePostgresOAuthRefreshAccessToken(client, row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       await client.query(
@@ -11676,7 +11688,7 @@ function rotateSqliteOAuthRefreshToken({
     try {
       accessToken = issueSqliteOAuthRefreshAccessToken(row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       exec(referenceQueries.authOauthRefreshTokensRevokeFamily, [rotatedAt, row.family_id]);

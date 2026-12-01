@@ -492,14 +492,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
 				assert.ok(refreshed.access_token, "refresh, 1 ms before");
 
 				t.mock.timers.setTime(END_MS);
-				await assert.rejects(
-					() => refresh(refreshed.refresh_token as string),
-					(error: unknown) => (error as { code?: string }).code === "invalid_grant",
-					"refresh, at the end instant",
-				);
+				const expiredTokens = [app.accessToken, refreshed.access_token];
+				for (const token of expiredTokens) {
+					const result = await introspect(token);
+					assert.equal(result.active, false, "introspect before refused refresh");
+					assert.equal(result.inactive_reason, "grant_expired", "before refused refresh");
+				}
+				const refreshAtEnd = () => refresh(refreshed.refresh_token as string);
+				await assert.rejects(refreshAtEnd, { code: "invalid_grant" }, "refresh, at the end instant");
 				assert.equal((await consumeConsentExchangeCode(codeAt)).ok, false, "redeem, at the end instant");
-				assert.equal((await introspect(app.accessToken)).active, false, "introspect, at the end instant");
-				assert.equal((await introspect(refreshed.access_token)).active, false);
+				for (const token of expiredTokens) {
+					const result = await introspect(token);
+					assert.equal(result.active, false, "introspect after refused refresh");
+					assert.equal(result.inactive_reason, "grant_expired", "after refused refresh");
+				}
+				await assert.rejects(refreshAtEnd, {
+					code: "invalid_grant",
+					message: "Refresh token grant has expired",
+				});
 			}).finally(() => t.mock.timers.reset());
 		},
 	);
