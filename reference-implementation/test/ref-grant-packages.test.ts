@@ -587,9 +587,13 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.ok(brokenChild?.grant_id);
     assert.ok(healthyChild?.grant_id);
 
-    getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
-      .run('{"not":"a valid persisted grant"}', brokenChild.grant_id);
+    // Fail the real storage transaction for one child, after its token
+    // updates, so the test also checks rollback and partial-result reporting.
+    const quotedId = getDb().prepare("SELECT quote(?) AS id").get<{ id: string }>(brokenChild.grant_id);
+    assert.ok(quotedId);
+    getDb().exec(`CREATE TRIGGER fail_one_child_revoke BEFORE UPDATE OF status ON grants
+      WHEN OLD.grant_id = ${quotedId.id} AND NEW.status = 'revoked'
+      BEGIN SELECT RAISE(ABORT, 'injected child revoke failure'); END`);
 
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
       body: "{}",
@@ -608,7 +612,7 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     const [notRevokedChild] = revokeResult.not_revoked_child_grants;
     assert.ok(notRevokedChild);
     assert.equal(notRevokedChild.grant_id, brokenChild.grant_id);
-    assert.equal(notRevokedChild.error.code, "grant_invalid");
+    assert.equal(notRevokedChild.error.code, "SQLITE_CONSTRAINT_TRIGGER");
     assertNoSecretMaterial(revokeResult);
 
     const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
@@ -624,6 +628,10 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.equal(healthyChildRow.member_status, "revoked");
     assert.equal(brokenChildRow.grant_status, "active");
     assert.equal(brokenChildRow.member_status, "active");
+    const tokenCounts = getDb().prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(brokenChild.grant_id);
+    assert.ok(tokenCounts && tokenCounts.total > 0);
+    assert.equal(tokenCounts.revoked, 0, "the failed child transaction rolls back token revocation");
   } finally {
     await closeServer(server);
   }

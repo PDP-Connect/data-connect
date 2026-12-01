@@ -49,6 +49,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/auth-revocation-atomicity.test.ts",
   // Uses Postgres as a fixture for grant end-date enforcement over refresh and introspection, not as the subject of schema bootstrap.
   "test/grant-expiry-refresh.test.ts",
+  // Uses PostgreSQL as a revocation fixture; it does not test schema bootstrap.
+  "test/legacy-grant-revoke.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",

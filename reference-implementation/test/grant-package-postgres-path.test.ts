@@ -688,6 +688,59 @@ if (POSTGRES_URL) {
   // markGrantPackageRevoked (the 4-statement Postgres revocation cascade:
   // grant_packages + tokens + grant_package_members + oauth_refresh_tokens).
   // ---------------------------------------------------------------------
+  test("package revoke reports a PostgreSQL child transaction failure", async () => {
+    assert.ok(client && spotify && github);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+    });
+    const before = grantPackageDetail(await getGrantPackageForOwner(packageId));
+    assert.equal(before.children.length, 2);
+    const [brokenChild, healthyChild] = before.children;
+    assert.ok(brokenChild && healthyChild);
+    assert.match(brokenChild.grant_id, /^[a-zA-Z0-9_]+$/);
+    await postgresQuery(`CREATE FUNCTION test_fail_child_revoke() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.grant_id = '${brokenChild.grant_id}' AND NEW.status = 'revoked' THEN
+          RAISE EXCEPTION 'injected child revoke failure';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    try {
+      await postgresQuery(`CREATE TRIGGER test_fail_child_revoke BEFORE UPDATE OF status ON grants
+        FOR EACH ROW EXECUTE FUNCTION test_fail_child_revoke()`);
+      const response = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
+        body: "{}",
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(response.status, 500);
+      const result = requireObject(response.body, "partial revoke result");
+      assert.equal(result.status, "partial_failure");
+      assert.equal(result.revoked_at, null);
+      assert.deepEqual(result.revoked_child_grants, [healthyChild.grant_id]);
+      const failures = requireArray(result.not_revoked_child_grants, "failed children");
+      assert.equal(failures.length, 1);
+      const failure = requireObject(failures[0], "failed child");
+      assert.equal(failure.grant_id, brokenChild.grant_id);
+      assert.equal(requireObject(failure.error, "child failure error").code, "P0001");
+      const after = grantPackageDetail(await getGrantPackageForOwner(packageId));
+      assert.equal(after.status, "active");
+      const children = new Map(after.children.map((child) => [child.grant_id, child]));
+      assert.equal(children.get(brokenChild.grant_id)?.grant_status, "active");
+      assert.equal(children.get(brokenChild.grant_id)?.member_status, "active");
+      assert.equal(children.get(healthyChild.grant_id)?.grant_status, "revoked");
+      assert.equal(children.get(healthyChild.grant_id)?.member_status, "revoked");
+      const tokens = await postgresQuery<{ revoked: boolean }>("SELECT revoked FROM tokens WHERE grant_id = $1", [brokenChild.grant_id]);
+      assert.ok(tokens.rows.length > 0);
+      assert.ok(tokens.rows.every((token) => !token.revoked), "the failed child transaction rolls back token revocation");
+    } finally {
+      await postgresQuery("DROP TRIGGER IF EXISTS test_fail_child_revoke ON grants");
+      await postgresQuery("DROP FUNCTION test_fail_child_revoke()");
+    }
+  });
+
   test("revoke cascade flips package and every child to revoked through real auth.js postgres adapters", async () => {
     assert.ok(client && spotify && github, "premise: test.before registered the client and connectors");
     const { packageId } = await completeMultiSourcePackageFlow({
