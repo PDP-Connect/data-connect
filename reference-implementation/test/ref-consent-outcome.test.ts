@@ -19,7 +19,7 @@ test("outcome reads each persisted state and exposes only its allowlist", async 
     ] as const) {
       insert.run(`device-${id}`, `user-${id}`, "{}", status, "2026-01-01T00:00:00.000Z", expiry, id);
       const result = await getConsentRequestOutcome(id);
-      assert.deepEqual(result, { state: expected, name: null, address: null });
+      assert.deepEqual(result, { state: expected, name: null, address: null, clientId: null });
     }
     assert.equal(await getConsentRequestOutcome("unknown"), null);
   } finally { closeDb(); }
@@ -59,7 +59,7 @@ test("HTTP outcome requires an owner session and exposes only the outcome", asyn
     const read = (id: string) => fetch(`${base}/_ref/approvals/${id}/outcome`, { headers: { Cookie: cookie } });
     const known = await read("http-request");
     assert.equal(known.status, 200);
-    assert.deepEqual(await known.json(), { state: "approved", name: null, address: null });
+    assert.deepEqual(await known.json(), { state: "approved", name: null, address: null, clientId: null });
     const missing = await read("unknown");
     assert.equal(missing.status, 404);
     assert.equal((await missing.json() as { error: { code: string } }).error.code, "not_found");

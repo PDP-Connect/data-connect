@@ -262,7 +262,7 @@ test("review saves the request in the current address before navigation", async 
 test("returning with a request loads its outcome and start again clears it", async (t) => {
   const { RefreshConnect } = await component;
   const { LiveProvider } = await provider;
-  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=request-1" });
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect?app=chatgpt&request=appr_0000000000000001" });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
   t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(

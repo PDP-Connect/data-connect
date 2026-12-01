@@ -46,7 +46,7 @@ export function ConnectView({
   remoteAccess?: ReactNode;
   waited?: string[];
   onStartAgain?: () => void;
-  outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null } | null;
+  outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const assistant = selectedAssistant(appId);
   if (!assistant)
@@ -64,7 +64,10 @@ export function ConnectView({
   // The assistant chosen here selects instructions only. A request is shown as what it says it is, never matched to it.
   const approvedApps = approvedFromWait(apps, waited);
   if (outcome?.state === "refused" || outcome?.state === "expired") {
-    return <TaskPage title={outcome.state === "refused" ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
+    const refused = outcome.state === "refused";
+    return <TaskPage
+      title={refused ? `You did not allow ${outcome.name || "this app"}.` : "That request ran out."}
+      intro={refused ? `${outcome.name || "This app"} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
       submit={<Link className={primaryActionClass} href={`/connect?app=${encodeURIComponent(assistant.id)}`} onClick={onStartAgain}>Start again</Link>} />;
   }
   const accessSummary = (app: AppAccess) => {
@@ -143,6 +146,10 @@ export function ConnectView({
   }
   if (approvedApp || outcome?.state === "approved") {
     const questions = questionsForKinds(heldKinds);
+    // A fresh load after approval has no wait list, so the outcome's client selects the app.
+    const outcomeApps = outcome?.state === "approved" && outcome.clientId
+      ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcome.clientId!))
+      : approvedApps;
     return (
       <TaskPage
         title={`${outcome?.state === "approved" ? outcome.name || "This app" : approvedApp!.name} can read your data now`}
@@ -158,7 +165,7 @@ export function ConnectView({
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
         <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}
-          {approvedApps.map((app) => (
+          {outcomeApps.map((app) => (
             <Row
               key={app.hrefId}
               name="What it can read"
