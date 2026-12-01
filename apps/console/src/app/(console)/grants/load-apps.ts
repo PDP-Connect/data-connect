@@ -8,7 +8,7 @@ import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { listAppAccess, listAppHistory, listPendingApprovals } from "../lib/ref-client.ts";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { isOwnerRecordKind, sourceRecordLabel } from "../lib/source-record-label.ts";
-import { groupGrantAccessByApp } from "./app-access.ts";
+import { appSourceNames, groupGrantAccessByApp } from "./app-access.ts";
 import { loadSourceNames } from "./load-source-names.ts";
 export async function loadApps(demo?: string) {
   if (process.env.NODE_ENV !== "production" && demo) {
@@ -39,9 +39,7 @@ export async function loadApps(demo?: string) {
     }
   }
   for (const app of apps) {
-    app.sources = app.sourceAccess
-      .filter((row) => app.state !== "reading" || row.in_force)
-      .map((row) => row.name || "Data source");
+    app.sources = appSourceNames(app);
   }
   return { apps: apps.map(app => applyAppReading({...app, offset}, readingHistory.mode === "days" ? readingHistory.data : [])), approvals: approvals.data, readingHistory };
 }

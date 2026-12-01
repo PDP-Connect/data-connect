@@ -3,7 +3,7 @@
 
 import type { Model, ModelSettings } from "../harness/types.ts";
 import type { DeviceFacts, DeviceReport } from "./device-check.ts";
-import { assessDevice } from "./device-check.ts";
+import { assessDevice, storageShortfall } from "./device-check.ts";
 import type { DeviceProbe } from "./device-client.ts";
 import type { EngineHost } from "./engine-host.ts";
 import { createEngineModel } from "./engine-model.ts";
@@ -11,13 +11,15 @@ import type { TurnStats } from "./engine-types.ts";
 import type { ModelEntry } from "./models.ts";
 import { customModelEntry, MODELS, modelById } from "./models.ts";
 import type { EngineSettings, SettingsStore } from "./settings.ts";
-import { weightsDiskNames } from "./storage-names.ts";
+import type { WeightResume } from "./resume-download.ts";
+import { type checkedWeightCredit, weightsDiskNames } from "./storage-names.ts";
 
 export type ModelStatus =
 	| { kind: "absent" }
 	| { kind: "paused"; loaded: number; total: number }
+	| { kind: "checking-storage" }
 	| { kind: "downloading"; loaded: number; total: number }
-	| { kind: "verifying"; loaded: number; total: number }
+	| { kind: "verifying"; loaded: number; total: number; saved?: boolean }
 	/** On this device. `verified: false` means no expected checksum was given, so the file could not be checked. */
 	| { kind: "on-device"; verified: boolean }
 	| { kind: "loading"; progress: number }
@@ -61,16 +63,16 @@ export interface EngineModelProvider {
 }
 
 export interface ManagerDeps {
+	checkedWeightCredit: typeof checkedWeightCredit;
 	device: DeviceProbe;
 	/** The size a server reports for a file (0 if unknown); for a model the person adds by address. */
 	fetchSize: (url: string) => Promise<number>;
 	/** Free bytes this browser will let the site store, if it says. */
 	freeStorageBytes: () => Promise<number | undefined>;
 	host: EngineHost;
+	savedWeightBytes: (entry: ModelEntry) => Promise<number>;
 	settings: SettingsStore;
 }
-
-const GIB_HEADROOM = 1.05;
 
 /** Plain words for the usual failures of a download. */
 function plainFailure(error: unknown): string {
@@ -94,9 +96,10 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		.customModels()
 		.map((c) => customModelEntry(c.url, c.sha256, c.sizeBytes));
 	const statuses = new Map<string, ModelStatus>();
-	let deviceInfo: ManagerSnapshot["device"];
+	let deviceFacts: DeviceFacts | undefined;
 	let lastTurn: TurnStats | undefined;
 	let busy: AbortController | undefined;
+	let activeDownload: { id: string; promise: Promise<void> } | undefined;
 	let loaded: string | undefined;
 	let snapshot: ManagerSnapshot | undefined;
 
@@ -125,53 +128,63 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	/** Detects what is already on the device: the engine says it is there, and the hash check was done before. */
 	async function detect(entry: ModelEntry) {
 		if (
-			["downloading", "verifying", "loading", "ready"].includes(
+			["checking-storage", "downloading", "verifying", "loading", "ready"].includes(
 				statusOf(entry.id).kind,
 			)
 		)
 			return;
-		const present = await host
-			.isDownloaded(entry.engineModel)
-			.catch(() => false);
-		const record = store.verified(entry.id);
-		setStatus(
-			entry.id,
-			present
-				? {
-						kind: "on-device",
-						verified: !!record && record.sha256 === entry.sha256,
-					}
-				: { kind: "absent" },
-		);
+		const previous = statuses.get(entry.id);
+		let status: ModelStatus;
+		try {
+			if (await host.isDownloaded(entry.engineModel)) {
+				const record = store.verified(entry.id);
+				status = {
+					kind: "on-device",
+					verified: !!record && record.sha256 === entry.sha256,
+				};
+			} else {
+				const bytes = await deps.savedWeightBytes(entry);
+				status = bytes > 0
+					? { kind: "paused", loaded: bytes, total: entry.sizeBytes }
+					: { kind: "absent" };
+			}
+		} catch (error) {
+			status = { kind: "error", message: plainFailure(error) };
+		}
+		if (statuses.get(entry.id) === previous) setStatus(entry.id, status);
 	}
 
-	async function verify(
-		entry: ModelEntry,
+	function hashWeights(
+		id: string,
+		names: string[],
+		total: number,
 		signal: AbortSignal,
-	): Promise<boolean> {
-		setStatus(entry.id, {
-			kind: "verifying",
-			loaded: 0,
-			total: entry.sizeBytes,
-		});
-		const result = await device.hashFile(
-			weightsDiskNames(entry),
+		saved = false,
+	) {
+		const key = `v:${id}`;
+		lastStep.delete(key);
+		setStatus(id, { kind: "verifying", loaded: 0, saved, total });
+		signal.throwIfAborted();
+		return device.hashFile(
+			names,
 			(bytes) => {
-				statuses.set(entry.id, {
-					kind: "verifying",
-					loaded: bytes,
-					total: entry.sizeBytes,
-				});
-				if (
-					progressMoved(
-						`v:${entry.id}`,
-						entry.sizeBytes ? bytes / entry.sizeBytes : 1,
-					)
-				)
-					emit();
+				if (signal.aborted) return;
+				statuses.set(id, { kind: "verifying", loaded: bytes, saved, total });
+				if (progressMoved(key, total ? bytes / total : 1)) emit();
 			},
 			signal,
 		);
+	}
+
+	async function verify(entry: ModelEntry, signal: AbortSignal, saved = false) {
+		const result = await hashWeights(
+			entry.id,
+			weightsDiskNames(entry),
+			entry.sizeBytes,
+			signal,
+			saved,
+		);
+		signal.throwIfAborted();
 		if (entry.sha256 && result.sha256 !== entry.sha256) {
 			await host.remove(entry.engineModel);
 			store.markVerified(entry.id, undefined);
@@ -189,31 +202,49 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		return true;
 	}
 
-	async function download(id: string) {
+	function download(id: string): Promise<void> {
+		if (activeDownload?.id === id) return activeDownload.promise;
 		const entry = entryById(id);
-		if (!entry || busy) return;
-		const free = await deps.freeStorageBytes();
-		if (
-			free !== undefined &&
-			entry.sizeBytes > 0 &&
-			free < entry.sizeBytes * GIB_HEADROOM
-		) {
-			setStatus(id, {
-				kind: "error",
-				message: `This browser has room for ${(free / 1e9).toFixed(1)} GB more on this device and the model needs ${(entry.sizeBytes / 1e9).toFixed(1)} GB. Free some space first.`,
-			});
-			return;
-		}
+		if (!entry || busy) return Promise.resolve();
 		const run = new AbortController();
 		busy = run;
+		const previous = statusOf(id);
+		const promise = Promise.resolve().then(() => runDownload(entry, previous, run));
+		activeDownload = { id, promise };
+		setStatus(id, { kind: "checking-storage" });
+		return promise;
+	}
+
+	async function runDownload(entry: ModelEntry, previous: ModelStatus, run: AbortController) {
+		const { id } = entry;
 		try {
+			run.signal.throwIfAborted();
+			const free = await deps.freeStorageBytes();
+			run.signal.throwIfAborted();
+			let resume: WeightResume | undefined;
+			if (storageShortfall(free, entry.sizeBytes)) {
+				const credit = await deps.checkedWeightCredit(
+					entry,
+					(name, size) => hashWeights(id, [name], size, run.signal, true),
+					run.signal,
+				);
+				run.signal.throwIfAborted();
+				const shortfall = storageShortfall(free, entry.sizeBytes - credit.bytes);
+				if (shortfall) {
+					setStatus(id, { kind: "error", message: shortfall });
+					return;
+				}
+				resume = credit.resume;
+			}
 			setStatus(id, { kind: "downloading", loaded: 0, total: entry.sizeBytes });
+			run.signal.throwIfAborted();
 			await host.download(entry.engineModel, {
 				onProgress: (p) => {
 					const total = p.total || entry.sizeBytes;
 					statuses.set(id, { kind: "downloading", loaded: p.loaded, total });
 					if (progressMoved(`d:${id}`, total ? p.loaded / total : 0)) emit();
 				},
+				...(resume && { resume }),
 				signal: run.signal,
 			});
 			if (await verify(entry, run.signal)) {
@@ -222,16 +253,21 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		} catch (error) {
 			if (isAbort(error) || run.signal.aborted) {
 				const s = statusOf(id);
-				setStatus(
-					id,
-					s.kind === "downloading"
-						? { kind: "paused", loaded: s.loaded, total: s.total }
-						: { kind: "on-device", verified: false },
-				);
+				if (s.kind === "downloading") {
+					setStatus(id, { kind: "paused", loaded: s.loaded, total: s.total });
+				} else if (s.kind === "checking-storage" || (s.kind === "verifying" && s.saved)) {
+					setStatus(
+						id,
+						previous.kind === "error" ? { kind: "absent" } : previous,
+					);
+				} else if (s.kind === "verifying") {
+					setStatus(id, { kind: "on-device", verified: false });
+				}
 			} else {
 				setStatus(id, { kind: "error", message: plainFailure(error) });
 			}
 		} finally {
+			activeDownload = undefined;
 			busy = undefined;
 		}
 	}
@@ -249,7 +285,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				!store.verified(entry.id) ||
 				(entry.sha256 && store.verified(entry.id)?.sha256 !== entry.sha256)
 			) {
-				if (!(await verify(entry, run.signal))) return;
+				if (!(await verify(entry, run.signal, true))) return;
 			}
 			setStatus(entry.id, { kind: "loading", progress: 0 });
 			if (loaded && loaded !== entry.id) await host.unload();
@@ -266,12 +302,29 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			setStatus(
 				entry.id,
 				isAbort(error) || run.signal.aborted
-					? { kind: "on-device", verified: !!entry.sha256 }
+					? statusOf(entry.id).kind === "verifying"
+						? current
+						: { kind: "on-device", verified: !!entry.sha256 }
 					: { kind: "error", message: plainFailure(error) },
 			);
 		} finally {
 			busy = undefined;
 		}
+	}
+
+	function deviceReport(): ManagerSnapshot["device"] {
+		if (!deviceFacts) return undefined;
+		const selected = entryById(store.selected());
+		const size = selected?.sizeBytes ?? 0;
+		const status = statusOf(store.selected());
+		let remaining = 0;
+		if (status.kind === "absent") remaining = size;
+		// Refresh only reads disk. The download checks paused bytes against the source
+		// before budgeting, so the device report leaves that decision to the download.
+		if (status.kind === "downloading") {
+			remaining = Math.max(0, size - status.loaded);
+		}
+		return { facts: deviceFacts, report: assessDevice(deviceFacts, remaining) };
 	}
 
 	const provider: EngineModelProvider = {
@@ -326,7 +379,7 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		},
 		getSnapshot() {
 			snapshot ??= {
-				device: deviceInfo,
+				device: deviceReport(),
 				entries: entries(),
 				lastTurn,
 				selectedId: store.selected(),
@@ -337,13 +390,9 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		load,
 		async refresh() {
 			const facts = await device.probe();
-			const selected = entryById(store.selected()) ?? MODELS[0];
-			deviceInfo = {
-				facts,
-				report: assessDevice(facts, selected?.sizeBytes ?? 0),
-			};
-			emit();
 			await Promise.all(entries().map(detect));
+			deviceFacts = facts;
+			emit();
 		},
 		async release() {
 			busy?.abort();
@@ -381,13 +430,6 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 		select(id) {
 			if (!entryById(id) || busy) return;
 			store.select(id);
-			const entry = entryById(id);
-			if (entry && deviceInfo) {
-				deviceInfo = {
-					facts: deviceInfo.facts,
-					report: assessDevice(deviceInfo.facts, entry.sizeBytes),
-				};
-			}
 			emit();
 		},
 		setSettings(id, patch) {

@@ -10,6 +10,7 @@ let failure: Error | null = Object.assign(Error("timed out"), { name: "ServerRea
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, { namedExports: {
   getGrantPackage: async () => ({ package_id: "pkg", client_id: "app", parent_package_id: "parent", status: "revoked", subject_id: "owner", created_at: "2026-11-24T12:00:00Z", children: [] }),
   listGrants: async () => ({ data: [] }),
+  listConnectorSummaries: async () => ({ data: [], has_more: false }),
   getCumulativeClientAccess: async () => { if (failure) throw failure; return null; },
 } });
 mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, { namedExports: { listConnectorManifests: async () => [] } });

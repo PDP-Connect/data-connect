@@ -668,7 +668,7 @@ export interface RefCoverageHorizon {
 
 export interface RefConnectorImplementation {
   connector_id: string;
-  state: "built_in" | "installed" | "local_source" | "not_installed" | "unknown";
+  state: "built_in" | "installed" | "local_source" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
 /** See {@link RefConnectorSummary.coverage_as_of}. */
@@ -2317,6 +2317,7 @@ export interface DeploymentDiagnostics {
         last_reason?: string | null;
         last_reason_at?: string | null;
         parked_groups?: number;
+        source_failures?: readonly { connector_id: string; name: string; reason: string | null }[];
       } | null;
       backfill_progress: {
         active_jobs: number;

@@ -125,7 +125,7 @@ export function AppPage({
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={
                   <Link href={source.source.connection_id ? `/sources/${encodeURIComponent(source.source.connection_id)}` : "/sources"}>
-                    {name}
+                    {source.accountNames?.join(", ") || name}
                   </Link>
                 }
                 second={lines.join(" · ")}

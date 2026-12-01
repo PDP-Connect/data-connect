@@ -243,13 +243,10 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				if (!run.isCurrent()) {
 					return { calls, text };
 				}
-				if (
-					event.type !== "done" &&
-					exchange.details.timeToFirstTokenMs === null
-				) {
-					exchange.details.timeToFirstTokenMs = run.now() - startedAt;
-				}
 				if (event.type === "text" || event.type === "reasoning") {
+					if (event.delta && exchange.details.timeToFirstTokenMs === null) {
+						exchange.details.timeToFirstTokenMs = run.now() - startedAt;
+					}
 					if (event.type === "text") {
 						text += event.delta;
 					}
@@ -298,9 +295,6 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			prompt: usage.promptTokens ?? 0,
 		});
 		exchange.details.completionTokens += usage.completionTokens ?? 0;
-		if (step === 1 && usage.timeToFirstTokenMs !== undefined) {
-			exchange.details.timeToFirstTokenMs = usage.timeToFirstTokenMs;
-		}
 		return { calls, text };
 	}
 
