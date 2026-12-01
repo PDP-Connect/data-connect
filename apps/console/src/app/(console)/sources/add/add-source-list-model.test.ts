@@ -225,23 +225,22 @@ test("list and route lookup choose the connectable alias in either input order",
   }
 });
 
-// A service the server says cannot be set up on this computer is marked before it is picked.
-test("a sign-in service this computer cannot open is listed with a note, and the others are not", () => {
+test("search for an unsaved sign-in-blocked service only explains the block in Developer mode", () => {
   const blockedChase = { ...chase, readiness: { action: "configure", browserBound: true, connectorKey: "chase", detail: null, reason: "host_requirement_unmet" } } as ConnectorCatalogEntry;
   const model = build({}, [blockedChase, ynab]);
-  const row = Object.fromEntries(model.rows.map((entryRow) => [entryRow.connectorKey, entryRow.blockedNote]));
-  assert.equal(row.chase, "Can't be added on this computer yet");
-  assert.equal(row.ynab, null);
+  assert.deepEqual(model.rows.map((row) => row.connectorKey), ["ynab"]);
+  assert.deepEqual(searchAddSourceList(model, "chase"), { kind: "no-match", query: "chase" });
+  assert.deepEqual(searchAddSourceList(model, "chase", true), { kind: "cannot-add", name: "Chase" });
 });
 
 // The list and the page must agree: a service the console holds as installed, but whose server verdict
-// says the package must still be installed, is blocked on its setup page, so the list says so first.
-test("an installed service whose server verdict still says install is marked; one still to install is not", () => {
+// says the package must still be installed, is blocked on its setup page and absent from the list.
+test("an installed service whose server verdict still says install is hidden; one still to install is offered", () => {
   const verdict = { action: "install", browserBound: true, detail: null, reason: "not_installed" };
   const chaseNoArtifact = { ...chase, readiness: { ...verdict, connectorKey: "chase" } } as ConnectorCatalogEntry;
   const amazonToInstall = { ...amazon, readiness: { ...verdict, connectorKey: "amazon" } } as ConnectorCatalogEntry;
   const row = Object.fromEntries(build({}, [chaseNoArtifact, amazonToInstall]).rows.map((entryRow) => [entryRow.connectorKey, entryRow.blockedNote]));
-  assert.equal(row.chase, "Can't be added on this computer yet");
+  assert.equal(row.chase, undefined);
   assert.equal(row.amazon, null);
 });
 

@@ -13,7 +13,7 @@ import { sourceSetupAction, sourceSetupCardModel } from "../../lib/source-setup-
  * A service they have is always a row marked "Added": picking it adds a second
  * account when that is possible and opens its own page when it is not. A
  * service the server says cannot be connected, and that they do not have, is
- * not a row; it only answers a search that names it.
+ * not a row; in Developer mode it can still answer a search that names it.
  */
 export interface AddSourceRow {
   /** True when the person already has an account of this service. */
@@ -134,12 +134,12 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const connectable = isConnectableEntry(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable);
     const firstAccount = accounts.get(identity) ?? null;
     const addable = canBeAdded(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable);
-    if (connectable || firstAccount !== null || entry.deploymentReadiness.state === "unchecked") {
+    if (addable || firstAccount !== null || entry.deploymentReadiness.state === "unchecked") {
       rows.push({
         added: firstAccount !== null,
         blockedNote: entry.deploymentReadiness.state === "unchecked"
           ? "Couldn't check this source's setup. Try again."
-          : connectable && signInBlocked(entry, sourceSetupCardModel(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable).packageNeedsInstall) ? BLOCKED_NOTE : null,
+          : connectable && !addable ? BLOCKED_NOTE : null,
         connectorKey: entry.connectorKey,
         displayName: entry.displayName,
         href: !addable && firstAccount !== null ? existingSourceHref(entry.connectorKey, firstAccount) : addSourceHref(entry.connectorKey),
