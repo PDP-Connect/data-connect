@@ -332,3 +332,13 @@ test("a review of more than 12 data sources gets a filter box and still no ticks
   assert.match(html, /13 data sources/);
   assert.doesNotMatch(html, /type="checkbox"|Select all/);
 });
+
+test("a request for one named account shows that account under the source name", () => {
+  const base = artifact();
+  const detail = consent({
+    approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ["cin_music_primary"] }] }),
+    consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
+  });
+  const html = visibleMarkup(render(detail));
+  assert.match(html, /work@example\.com/);
+});

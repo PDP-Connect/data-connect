@@ -585,6 +585,7 @@ function ReviewSourceRow({
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
+            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
             <span className={styles.sourceCount}>{count}</span>
           </span>
         </span>
@@ -697,7 +698,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
     return undefined;
   }
   const said = plainCopy(purpose.description).replace(/[.!?]$/u, "");
-  return purpose.declared ? `${model.client.name} says this is for: ${said}.` : `Used for: ${said}.`;
+  return `${model.client.name} says this is for: ${said}.`;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {

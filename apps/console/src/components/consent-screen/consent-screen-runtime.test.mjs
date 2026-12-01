@@ -1259,7 +1259,7 @@ test("N1 verified domain never describes a different return host",()=>{
 });
 test("N2 hosted purpose is shown even without a requester declaration",()=>{
  const m=buildConsentDemoModel("one");m.purpose={code:"personal-assistant",description:"Read your data to answer your questions."};
- const v=pickerRegressionView(m);assert.ok(v.getByText("Used for: Read your data to answer your questions."));
+ const v=pickerRegressionView(m);assert.ok(v.getByText("ChatGPT says this is for: Read your data to answer your questions."));
 });
 test("N3 server-built held-data disclosure is complete on the console",()=>{
  assert.ok(model.afterGrant);
