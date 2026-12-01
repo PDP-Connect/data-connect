@@ -666,7 +666,7 @@ interface PendingConsentStore {
     deviceCode: string;
     deniedAt: string;
     event: AuthSpineEventInput;
-    expectedOwnerState?: Pick<PendingConsentRow, "subject_id" | "approval_review_revision">;
+    expectedOwnerState?: Pick<PendingConsentRow, "subject_id" | "approval_review_revision"> & { subjectId: string };
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
@@ -2709,11 +2709,11 @@ const postgresPendingConsentStore: PendingConsentStore = {
     withPostgresTransaction(async (client) => {
       const result = await client.query(
         `UPDATE pending_consents
-         SET status = 'denied', denied_at = $1
+         SET status = 'denied', denied_at = $1, subject_id = COALESCE($3, subject_id)
          WHERE device_code = $2 AND status = 'pending'
-           AND (NOT $3 OR (subject_id IS NOT DISTINCT FROM $4 AND approval_review_revision IS NOT DISTINCT FROM $5))
+           AND ($3::text IS NULL OR (subject_id IS NOT DISTINCT FROM $4 AND approval_review_revision IS NOT DISTINCT FROM $5))
          RETURNING device_code`,
-        [deniedAt, deviceCode, Boolean(expectedOwnerState), expectedOwnerState?.subject_id ?? null,
+        [deniedAt, deviceCode, expectedOwnerState?.subjectId ?? null, expectedOwnerState?.subject_id ?? null,
           expectedOwnerState?.approval_review_revision ?? null]
       );
       if (expectedOwnerState && result.rowCount === 0) {
@@ -2767,8 +2767,9 @@ const sqlitePendingConsentStore: PendingConsentStore = {
     writeTransaction(() => {
       const result = exec(referenceQueries.authPendingConsentsMarkDenied, [
         deniedAt,
+        expectedOwnerState?.subjectId ?? null,
         deviceCode,
-        Number(Boolean(expectedOwnerState)),
+        expectedOwnerState?.subjectId ?? null,
         expectedOwnerState?.subject_id ?? null,
         expectedOwnerState?.approval_review_revision ?? null,
       ]);
@@ -12034,7 +12035,7 @@ export async function denyGrant(
   const traceContext = requirePersistedPendingTraceContext(pending);
   const deniedContext = buildPendingConsentDeniedEventContext(request, pending.user_code);
   const deniedEvent: AuthSpineEventInput = {
-    actor_id: pending.subject_id || "owner_local",
+    actor_id: opts.subjectId ?? pending.subject_id ?? "owner_local",
     actor_type: "subject",
     client_id: deniedContext.clientId,
     data: deniedContext.data,
@@ -12044,6 +12045,7 @@ export async function denyGrant(
     request_id: traceContext.request_id,
     scenario_id: traceContext.scenario_id,
     status: "denied",
+    ...(opts.subjectId ? { subject_id: opts.subjectId, subject_type: "subject" } : {}),
     trace_id: traceContext.trace_id,
   };
   await opts.beforeCasHook?.();
@@ -12051,7 +12053,7 @@ export async function denyGrant(
     deniedAt: nowIso(),
     deviceCode,
     event: deniedEvent,
-    ...(opts.subjectId ? { expectedOwnerState: pending } : {}),
+    ...(opts.subjectId ? { expectedOwnerState: { ...pending, subjectId: opts.subjectId } } : {}),
     ...(opts.faultHook ? { faultHook: opts.faultHook } : {}),
   });
   return result.changes === 1;

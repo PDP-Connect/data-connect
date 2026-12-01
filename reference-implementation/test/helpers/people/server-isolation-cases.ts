@@ -509,7 +509,7 @@ async function proveOwnDecision(
 ): Promise<OwnControlProof | null> {
   if (key === "AS POST /consent/deny" && own.ids.approvalId) {
     const row = await getPendingConsentRowByApprovalId(own.ids.approvalId);
-    if (row?.status === "denied") {
+    if (row?.status === "denied" && row.subject_id === person.subject) {
       return "denied-own-request";
     }
   }
