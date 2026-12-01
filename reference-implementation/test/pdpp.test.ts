@@ -80,7 +80,9 @@ const REGEXP_25 = /streams\/0\/fields must NOT have fewer than 1 items/;
 const REGEXP_26 = /Unknown client_id/;
 const REGEXP_27 = /malformed or no longer valid/;
 const REGEXP_28 = /malformed or no longer valid/;
-const REGEXP_29 = /Longview wants to read your data/;
+const REGISTERED_LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Registered Longview<\/bdi> wants to read Spotify<\/h1>/;
+const LONGVIEW_SPOTIFY_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Spotify<\/h1>/;
+const LONGVIEW_NORTHSTAR_TITLE = /<h1[^>]*><bdi>Longview<\/bdi> wants to read Northstar HR<\/h1>/;
 const REGEXP_30 = /Forged Display Name/;
 const REGEXP_31 = /Updated Longview/;
 const REGEXP_32 = /Persisted Forgery/;
@@ -2643,7 +2645,7 @@ test("PDPP reference implementation integration", async (t) => {
         const consentResp = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(initiate.request_uri)}`);
         assert.equal(consentResp.status, 200);
         const consentHtml = await consentResp.text();
-        assert.match(consentHtml, REGEXP_29);
+        assert.match(consentHtml, REGISTERED_LONGVIEW_SPOTIFY_TITLE);
         assert.doesNotMatch(consentHtml, REGEXP_30);
 
         const { body: approved } = await approveGrantSuccess(asUrl, initiate.request_uri, "u1");
@@ -4144,7 +4146,7 @@ test("PDPP reference implementation integration", async (t) => {
           `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
         );
         assert.equal(consentResp.status, 200);
-        assert.match(await consentResp.text(), REGEXP_29);
+        assert.match(await consentResp.text(), LONGVIEW_SPOTIFY_TITLE);
 
         const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "owner_local");
         assert.equal(approveResp.status, 200);
@@ -4176,7 +4178,7 @@ test("PDPP reference implementation integration", async (t) => {
           `${asUrl}/consent?request_uri=${encodeURIComponent(initiate.body.request_uri)}`
         );
         assert.equal(consentResp.status, 200);
-        assert.match(await consentResp.text(), REGEXP_29);
+        assert.match(await consentResp.text(), LONGVIEW_NORTHSTAR_TITLE);
 
         const approveResp = await approveGrantSuccess(asUrl, initiate.body.request_uri, "employee_1");
         assert.equal(approveResp.status, 200);

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { toSourceInstanceView, sourceRowMenuItems } from "../sources/sources-view-model.ts";
 import type { RefConnectionHealthSnapshot, RefConnectorSummary, RefRenderedVerdict, RefRequiredAction } from "./ref-client.ts";
+import { formatLocalTime } from "../settings/plain-text.ts";
 import { isUpToDateRow, manifestCredentialKind, sourceAnswer, sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "./source-status-words.ts";
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -963,4 +964,77 @@ test("an explicit owner retry remains actionable until a future retry is confirm
   assert.equal(scheduled.words, "Up to date. A few older items are still being copied.");
   assert.equal(scheduled.needsYou, false);
   assert.equal(scheduled.action, null);
+});
+
+function unknownFailure(count: number, scheduled: boolean): RefConnectorSummary {
+  const schedule = scheduled ? { ...automaticSchedule as object, next_due_at: "2026-12-01T14:00:00Z" } as RefConnectorSummary["schedule"] : null;
+  return source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "unclassified_failure"), schedule, scheduled_failure_streak: count, source_work: !scheduled || count >= 3 ? "needs_owner" : "system_issue" } as Partial<RefConnectorSummary>);
+}
+
+test("first unknown scheduled failure offers a quiet retry and promises the next check", () => {
+  const answer = sourceAnswer(unknownFailure(1, true), { now: NOW });
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, false);
+  assert.match(answer.sentence.text, /DataConnect will try again at the next check\./);
+  assert.doesNotMatch(answer.sentence.text, /nothing.*(do|need)/i);
+});
+
+test("third consecutive scheduled failure needs the person", () => {
+  const answer = sourceAnswer(unknownFailure(3, true), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third consecutive scheduled failure says when the source last synced and why it stopped", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: SUCCESS };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(SUCCESS, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.equal(answer.words, answer.sentence.text);
+  assert.equal(answer.needsYou, true);
+});
+
+test("third consecutive scheduled failure with no successful sync says it has not synced yet", () => {
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: null };
+  value.last_successful_run = null;
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, "Steam has not synced yet. The last 3 checks did not finish.");
+  assert.equal(answer.words, answer.sentence.text);
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third scheduled failure after a sync yesterday names the day as well as the time", () => {
+  const yesterday = new Date(NOW.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: yesterday };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(yesterday, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.match(answer.sentence.text, /has not synced since [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M\./);
+  assert.equal(answer.action?.filled, true);
+});
+
+test("third scheduled failure after a sync earlier today shows the time only", () => {
+  const earlier = new Date(NOW.getTime() - 60 * 60 * 1000).toISOString();
+  const value = unknownFailure(3, true);
+  value.connection_health = { ...value.connection_health, last_success_at: earlier };
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.sentence.text, `Steam has not synced since ${formatLocalTime(earlier, { now: NOW.getTime() })}. The last 3 checks did not finish.`);
+  assert.doesNotMatch(answer.sentence.text, /[A-Z][a-z]{2} \d{1,2}, /);
+});
+
+test("a success resets the scheduled failure count", () => {
+  assert.equal(sourceAnswer(unknownFailure(1, true), { now: NOW }).needsYou, false);
+});
+
+test("an unknown failure with no scheduled check needs the person immediately", () => {
+  const answer = sourceAnswer(unknownFailure(1, false), { now: NOW });
+  assert.equal(answer.needsYou, true);
+  assert.equal(answer.action?.label, "Try again");
+  assert.equal(answer.action?.filled, true);
+  assert.doesNotMatch(answer.sentence.text, /next check|nothing.*(do|need)/i);
 });

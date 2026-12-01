@@ -50,7 +50,7 @@ test("a repeated source name is stripped from the account label", () => {
 });
 
 test("trust explanation is visible with no extra press", () => {
-  assert.match(CLIENT_SOURCE, /DataConnect could not confirm who runs this app/);
+  assert.match(CLIENT_SOURCE, /\{unverifiedAppWarning\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /What does this mean/);
 });
 
@@ -312,7 +312,7 @@ test("the screen takes its initial selection from the server, never defaulting a
 });
 
 test("Allow is disabled until the owner has chosen something", () => {
-  assert.match(CLIENT_SOURCE, /const nothingChosen = counts\.selectedStreamCount === 0/);
+  assert.match(CLIENT_SOURCE, /const nothingChosen = chosenSources\.length === 0/);
   assert.match(CLIENT_SOURCE, /disabled=\{busy \|\| nothingChosen \|\| invalidRange \|\| invalidExpiry\}/, "Allow must be disabled with an empty selection");
 });
 
@@ -320,13 +320,13 @@ test("a source with no chosen streams is not submitted as a grant", () => {
   // Submitting a checked-but-empty source would make the AS reject the whole
   // approval for an empty stream set — a confusing failure for a decision the
   // owner expressed perfectly clearly.
-  assert.match(CLIENT_SOURCE, /\.filter\(\(source\) => source\.streamNames\.length > 0\)/);
+  assert.match(CLIENT_SOURCE, /return streams\.length \? \[\{ source, streams \}\] : \[\]/);
 });
 
 test("the owner's refusal is a first-class action beside Allow", () => {
   // Consent brief: the two equal actions are Allow and Don't allow.
   assert.match(CLIENT_SOURCE, /rejectAction\(\)/, "Don't allow must call the reject action");
-  assert.match(CLIENT_SOURCE, /Don&apos;t allow/);
+  assert.match(CLIENT_SOURCE, /\{approvalLabels\.deny\}/);
   assert.match(CLIENT_SOURCE, /<Button tone="outlined" size="large" disabled=\{busy\} onClick=\{\(\) => submit\("reject"\)\}/, "Don't allow renders as a real secondary action, not a link");
 });
 

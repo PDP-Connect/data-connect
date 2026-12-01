@@ -29,3 +29,12 @@ test("a run that needs the person says what the source page says, in the same to
   assert.equal(mark?.textContent, "Venmo is waiting for a security code.");
   assert.doesNotMatch(html, /Needs you to finish signing in/);
 });
+
+test("a finished sync does not offer the source's current retry", async () => {
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const { oneSyncPractice } = await import("./one-sync-model.ts");
+  const base = oneSyncPractice("needs-you", Date.now())!;
+  const model = { ...base, outcome: "finished", retryHref: "/sources/venmo", currentSource: { currentAnswer: { action: { kind: "sync_now", label: "Try again" } } } } as unknown as Parameters<typeof OneSyncView>[0]["model"];
+  const html = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset: 0, practice: true }));
+  assert.doesNotMatch(html, /Try again/);
+});

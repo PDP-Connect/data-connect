@@ -29,6 +29,7 @@ export function SourceRowStatus({ instance }: { instance: SourceInstanceView }) 
       data-source-id={instance.connectionId ?? instance.id}
       data-status-row={instance.statusWords.row}
     >
+      {instance.listKind ? <span>{instance.listKind} · </span> : null}
       <span className="rr-s-row__status-parts">
         <SourceStatusText className="rr-s-row__status-part" status={{ tone, words: head }} />
         {when ? <SourceStatusText className="rr-s-row__status-part rr-s-row__status-when" status={{ tone, words: when }} /> : null}

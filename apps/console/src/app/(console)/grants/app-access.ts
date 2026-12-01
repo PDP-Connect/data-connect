@@ -154,12 +154,13 @@ export function groupGrantAccessByApp(
   registrations: readonly import("../lib/ref-client.ts").AppAccess[],
   now = Date.now(),
   pending: readonly import("../lib/ref-client.ts").PendingApproval[] = [],
-  sourceNames: ReadonlyMap<string, string> = new Map(),
+  inventory: ReadonlyMap<string, string> | undefined = undefined,
   { includeOwnerKey = false, namePendingSource = appSourceName }: {
     includeOwnerKey?: boolean;
     namePendingSource?: AppSourceNamer;
   } = {}
 ): AppAccess[] {
+  const sourceNames = inventory ?? new Map<string, string>();
   const groups = new Map<string, AppAccess>();
   const sourceLabel = (row: AppAccess["sourceAccess"][number]): string => {
     const service = appSourceName(row.source, row.connector_display_name) ?? "Data source";
@@ -262,15 +263,14 @@ export function groupGrantAccessByApp(
     app.hrefId = app.grantIds[0] || app.clientIds[0] || "";
     app.state = current.length ? "reading" : "stopped";
     app.status = current.length ? null : "Removed";
-    const visible = current.length ? current : app.sourceAccess;
     const connections = appConnectionIds(app);
     app.readsAllSources =
       sourceNames.size > 0 && [...sourceNames.keys()].every(id => connections.has(id));
-    if (sourceNames.size) {
+    if (inventory) {
       const expanded = app.sourceAccess.flatMap(row => {
         const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
         if (!ids.length) {
-          return !row.source.connection_id || sourceNames.has(row.source.connection_id) ? [row] : [];
+          return !row.all_accounts && (!row.source.connection_id || sourceNames.has(row.source.connection_id)) ? [row] : [];
         }
         return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
       });
@@ -291,10 +291,18 @@ export function groupGrantAccessByApp(
         }
       }
       app.sourceAccess = rows;
+      if (app.state === "reading" && !rows.some((row) => row.in_force)) {
+        // Every in-force source was dropped by the inventory (removed): no current read remains.
+        app.state = "stopped";
+        app.status = "Removed";
+      }
     }
     for (const row of app.sourceAccess) {
       row.name = sourceLabel(row);
     }
+    // Time labels come from the rows that survived the inventory filter above, so a dropped removed source cannot shift them.
+    const surviving = app.sourceAccess.filter((source) => source.in_force);
+    const visible = surviving.length ? surviving : app.sourceAccess;
     app.sources = appSourceNames(app);
     app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
     app.lastRead =
@@ -303,8 +311,8 @@ export function groupGrantAccessByApp(
         .sort()
         .at(-1) || null;
     app.expiresAt =
-      current.length && current.every((row) => row.expires_at)
-        ? current
+      app.state === "reading" && surviving.every((row) => row.expires_at)
+        ? surviving
             .map((row) => row.expires_at as string)
             .sort()
             .at(-1) || null

@@ -28,6 +28,7 @@ import {
   type RefRetainedSizeTopRow,
 } from "../../lib/ref-client.ts"
 import { rebuildDatasetSummaryAction } from "../actions.ts"
+import { SCRIPT_ACCESS_LABEL } from "../tokens/script-access-label.ts";
 import { WebPushSettings } from "../../components/web-push-settings.tsx"
 import {
   getWebPushConfig,
@@ -151,19 +152,20 @@ export default async function DeploymentPage({
         <nav aria-label="Server settings">
           <RowGroup>
             <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
-            <Row href="/deployment/tokens" name="Tokens for scripts and tools" />
+            <Row href="/deployment/tokens" name={SCRIPT_ACCESS_LABEL} />
           </RowGroup>
         </nav>
         {/* "Recompute now" lives in here and redirects back with ?notice= or
             ?error=; open the fold then, or its result is hidden. */}
         <details
           className="rr-g-technical"
+          id="server-diagnostics"
           open={
             Boolean(params.error) || params.notice === "dataset_summary_rebuilt"
           }
         >
           <summary>
-            Details
+            Server diagnostics
           </summary>
           <DeploymentDiagnosticsView
             breadcrumbs={navTrail("/deployment", { label: "Technical details" })}
@@ -181,7 +183,7 @@ export default async function DeploymentPage({
             sources={sources}
             sourcesTruncated={sourcesTruncated}
             streamSizes={streamSizes}
-            title="Details"
+            title="Server diagnostics"
             topBlobs={topBlobs}
             topRecords={topRecords}
           />
