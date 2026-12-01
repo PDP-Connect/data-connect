@@ -253,7 +253,7 @@ function parseTimestamp(
   const dateOnlyMatch = value.match(dateOnlyPattern)
   if (dateOnlyMatch) {
     const [, year, month, day] = dateOnlyMatch
-    const milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+    const milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
     return isValidCalendarDay(year, month, day, milliseconds)
       ? milliseconds
       : null
@@ -351,7 +351,7 @@ function isValidCalendarDay(
   year: string,
   month: string,
   day: string,
-  milliseconds = Date.UTC(Number(year), Number(month) - 1, Number(day))
+  milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
 ): boolean {
   if (!isValidTimestamp(milliseconds)) {
     return false
