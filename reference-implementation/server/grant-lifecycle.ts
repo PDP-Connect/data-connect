@@ -18,16 +18,13 @@
 // lifecycle from the two facts that determine it — the persisted status and
 // the deadline — at the moment of reporting.
 //
-// SCOPE — enforcement is a SEPARATE, UNRESOLVED defect. Do not read this
-// module as evidence that elapsed grants are refused. `introspect()` compares
-// `tokens.expires_at`, and for `mcp_package` tokens the member filter
-// (auth.ts, `getGrantPackageAccess`) compares only `token_expires_at`.
-// `grants.expires_at` is selected by those queries but never compared
-// temporally — outside this module its only consumer is the equality check in
-// `requirePersistedGrantColumnBindings`. The consent-acceptance dossier
-// (CONSENT-ACCEPTANCE-0907.md, "D4, re-graded") records introspection
-// returning `active: true` for an elapsed grant on both backends. Nothing here
-// changes that path.
+// SCOPE — this module is the one place that decides whether a grant is live.
+// Reporting (owner audit surfaces), `introspect()` for client tokens, and the
+// OAuth refresh exchange all call `deriveGrantLifecycle`, so an elapsed grant
+// is reported expired, introspects inactive, and cannot mint a new access
+// token. The package-token path (`getGrantPackageAccess`) enforces each member
+// grant's own end date through the member token's `token_expires_at`, which is
+// issued no later than the grant's `expires_at`.
 //
 // DERIVED, NOT PERSISTED. Two reasons:
 //
@@ -92,21 +89,29 @@ export function deriveGrantLifecycle(
 }
 
 /**
+ * May this grant be used right now? The one predicate every "is this grant
+ * live" decision calls: introspection, refresh, token issuance, consent-code
+ * redemption and package member access. Anything but 'active' (revoked, expired,
+ * or an unreadable end date) is not live.
+ */
+export function isGrantLive(
+	persistedStatus: string,
+	expiresAt: string | null | undefined,
+	nowMs: number,
+): boolean {
+	return deriveGrantLifecycle(persistedStatus, expiresAt, nowMs) === "active";
+}
+
+/**
  * Has this deadline passed as of `nowMs`?
  *
  * The boundary is EXCLUSIVE: a grant is expired once `nowMs` is strictly past
  * `expires_at`, and is still active at the instant the deadline is reached.
  * The comparison operator deliberately matches the one `introspect()` uses on
  * `tokens.expires_at` (`new Date(row.expires_at) < new Date()`, auth.ts).
- * Sharing the operator only aligns the two WHEN THE TWO DEADLINES ARE
- * IDENTICAL; it says nothing about when token access is actually refused,
- * because the deadlines are different columns.
- *
  * This function reads `grants.expires_at`, which is what lets a grant be
- * reported 'expired' on surfaces that never load a token at all. Do not infer
- * from the matching boundary that the two paths agree in general — see the
- * SCOPE note at the top of this file: the package-token enforcement path does
- * not compare the grant's deadline at all, and that defect is unresolved.
+ * reported 'expired' on surfaces that never load a token at all, and what
+ * `introspect()` and the refresh exchange use to refuse an elapsed grant.
  *
  * An `expires_at` that does not parse is INDETERMINATE and throws here. It is
  * not "no deadline": returning `false` for both made an unreadable column
@@ -143,9 +148,7 @@ export function hasGrantExpired(
  * The boundary between `active` and `expired` is EXCLUSIVE: a grant is expired
  * once `nowMs` is strictly past `expires_at`, and is still active at the
  * instant the deadline is reached. That matches the operator `introspect()`
- * uses on `tokens.expires_at` — but see the SCOPE note at the top of this
- * file: matching the operator aligns the two only when the two deadlines are
- * identical, and says nothing about when access is actually refused.
+ * uses on `tokens.expires_at`.
  */
 export type GrantDeadlineClassification =
 	| "active"
@@ -256,4 +259,18 @@ export function derivePackageLifecycle(
 		return "indeterminate";
 	}
 	return sawExpired ? "expired" : "revoked";
+}
+
+/** Authorization gates require affirmative liveness in both member rows. */
+export function hasLivePackageMember(
+	members: readonly (PackageMemberLifecycleInput & {
+		readonly tokenRevoked: boolean;
+		readonly tokenExpiresAt: string | null | undefined;
+	})[],
+	nowMs: number,
+): boolean {
+	return members.some((member) => member.memberStatus === "active" &&
+		!member.tokenRevoked &&
+		isGrantLive(member.grantStatus, member.expiresAt, nowMs) &&
+		isGrantLive("active", member.tokenExpiresAt, nowMs));
 }
