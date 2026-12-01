@@ -12,9 +12,8 @@ Object.assign(globalThis, { React });
 // L6: the loading screen has the shape of the page that follows, including its trail and title block.
 test("the first-sync loading screen has the trail and a title block, and names its page", () => {
   const html = renderToStaticMarkup(createElement(FirstSyncLoadingSkeleton));
-  assert.match(html, /aria-label="Breadcrumb"/);
-  assert.match(html, /href="\/">Home<\/a>|>Home</);
-  assert.match(html, />Data sources</);
+  const trail = html.match(/<nav[^>]*aria-label="Breadcrumb"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+  assert.deepEqual([...trail.matchAll(/<a[^>]*>([^<]+)<\/a>/g)].map(match => match[1]), ["Data sources"]);
   assert.match(html, /<h1[^>]*>/, "a title block where the page's title lands");
   assert.match(html, /aria-busy="true"/);
   assert.match(html, /Loading your first sync…/);
