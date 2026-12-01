@@ -108,6 +108,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 
 const row: PackageRow = {
   canUninstall: true,
+  upToDate: false,
   connectorId: "github",
   connectorKey: "github",
   displayName: "GitHub",

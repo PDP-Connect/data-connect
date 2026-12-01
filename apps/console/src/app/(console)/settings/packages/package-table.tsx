@@ -45,6 +45,9 @@ function PackageRowView({ row }: { row: PackageRow }) {
   // its two actions as rows.
   const [open, setOpen] = useState(false);
   const both = Boolean(update && uninstall);
+  const version = row.upToDate && !row.canUninstall
+    ? [row.version, packagesCopy.upToDate].filter(Boolean).join(" · ")
+    : row.version;
   return (
     <div data-testid={`package-row-${row.connectorKey}`}>
       <Row
@@ -54,7 +57,12 @@ function PackageRowView({ row }: { row: PackageRow }) {
         label="package"
         name={row.displayName}
         onClick={both ? () => setOpen(!open) : undefined}
-        second={row.version ?? undefined}
+        second={row.canUninstall ? (
+          <>
+            {version}
+            <span className="block">{packagesCopy.uninstallConsequence}</span>
+          </>
+        ) : version ?? undefined}
       >
         {both && open ? <div className="rr-g-buttons">{update}{uninstall}</div> : null}
         {error ? (

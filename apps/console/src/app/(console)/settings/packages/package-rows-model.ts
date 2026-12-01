@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
+import type { AddSourceCatalogRead } from "../../sources/add/add-source-catalog-read.ts";
 import {
-  type ConnectorInstallLifecycle,
   connectorInstallRowModel,
   connectorLookupKey,
 } from "../../lib/connector-install-presentation.ts";
@@ -19,19 +18,17 @@ export interface PackageRow {
   readonly canUninstall: boolean;
   /** The version an Update would move to; null when up to date or when it cannot be updated here. */
   readonly updateTo: string | null;
+  readonly upToDate: boolean;
   readonly version: string | null;
 }
 
-export interface PackageRowsInput {
-  readonly catalog: readonly ConnectorCatalogEntry[];
-  readonly existingAccountsUnavailable?: boolean;
-  readonly existingConnectionCounts: Readonly<Record<string, number>>;
-  readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
-}
+type PackageRowsInput = Pick<AddSourceCatalogRead, "catalog" | "existingConnectionCounts" | "lifecycleFor"> &
+  Partial<Pick<AddSourceCatalogRead, "catalogNotFresh" | "catalogTransientlyUnavailable" | "existingAccountsUnavailable">>;
 
 export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   const rows: PackageRow[] = [];
   const seen = new Set<string>();
+  const catalogIsFresh = !(input.catalogNotFresh || input.catalogTransientlyUnavailable);
   for (const entry of input.catalog) {
     const identity = connectorLookupKey(entry.connectorKey);
     if (seen.has(identity)) continue;
@@ -46,6 +43,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       displayName: entry.displayName,
       icon: entry.icon,
       updateTo: model.action?.kind === "update" ? (model.action.version || model.targetVersion || "latest") : null,
+      upToDate: catalogIsFresh && lifecycle.catalog?.digest === lifecycle.installed.digest,
       version: model.installedVersion,
     });
   }
@@ -58,4 +56,6 @@ export const packagesCopy = {
   heading: "Data source updates",
   settingsLink: "Data source updates",
   uninstallConfirm: (service: string) => `Remove the piece for ${service}? You can only do this when no data source uses it.`,
+  uninstallConsequence: "Uninstalling keeps your records, and you’ll need to reinstall before you can sync again.",
+  upToDate: "Up to date",
 } as const;

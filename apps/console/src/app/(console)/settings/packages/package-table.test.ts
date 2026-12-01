@@ -24,11 +24,13 @@ const lifecycles: Record<string, ReturnType<typeof installed>> = {
   chase: { ...installed("chase"), catalog: { bindings: {}, connector_id: "chase", connector_key: "chase", digest: "sha256:bbbb", latest: true, version: "1.3.0" } as never },
   ynab: notInstalled("ynab"),
 };
-const rows = buildPackageRows({
+const packageInput = {
   catalog: ALL_ENTRIES,
   existingConnectionCounts: { amazon: 1 },
-  lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
-});
+  lifecycleFor: (entry: (typeof ALL_ENTRIES)[number]) =>
+    lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
+};
+const rows = buildPackageRows(packageInput);
 
 // Design "Data source packages": a plain table; Update when there is one, Uninstall when nothing uses it.
 test("rows are the services with a package on this computer, A to Z", () => {
@@ -81,4 +83,14 @@ test("an unknown account inventory cannot prove that a package is unused", () =>
   const unknown = buildPackageRows({ catalog: ALL_ENTRIES, existingConnectionCounts: {}, existingAccountsUnavailable: true, lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null });
   assert.ok(unknown.length);
   assert.ok(unknown.every(row => !row.canUninstall));
+});
+
+test("package rows explain uninstalling and identify a package confirmed to be current", async () => {
+  const { PackageTable } = await tableModule;
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
+  assert.ok(html.includes("Uninstalling keeps your records, and you’ll need to reinstall before you can sync again."));
+  assert.equal(html.split("Up to date").length - 1, 1);
+  const stale = buildPackageRows({ ...packageInput, catalogNotFresh: { fetchedAt: null } });
+  const unknown = renderToStaticMarkup(createElement(PackageTable, { rows: stale }));
+  assert.ok(!unknown.includes("Up to date"));
 });
