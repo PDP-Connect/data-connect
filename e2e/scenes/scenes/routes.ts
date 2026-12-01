@@ -17,7 +17,7 @@ export const routeScenes = [
       { expect: "Scene Assistant", name: "audit-technical", path: "/audit/technical" },
       { expect: "Technical details for connecting an app", name: "connect-technical", path: "/connect/technical" },
       { expect: "Technical details", name: "deployment-technical", path: "/deployment/technical" },
-      { expect: "Tokens for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
+      { expect: "Access for scripts and tools", name: "tokens-technical", path: "/deployment/tokens/technical" },
       { expect: "Technical details for apps", name: "grants-technical", path: "/grants/technical" },
       { expect: "Data sources technical overview", name: "sources-history-technical", path: "/sources/technical/history" },
     ],
