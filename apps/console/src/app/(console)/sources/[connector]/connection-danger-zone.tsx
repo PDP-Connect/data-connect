@@ -40,6 +40,8 @@ interface Props {
 }
 
 export const REMOVE_KEEP_LABEL = "Remove the connection only";
+/** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
+export const REMOVE_KEEP_CHOICE = "Keep its saved records";
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
 
 export const sourceRemovalCopy = {
@@ -283,7 +285,7 @@ function RemoveForm({
 			<label className="rr-g-check">
 				<input checked={!erasing} name="remove_choice" onChange={() => setPicked("keep")} type="radio" value="keep" />
 				<span>
-					{REMOVE_KEEP_LABEL}
+					{REMOVE_KEEP_CHOICE}
 					<br />
 					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName)}</span>
 				</span>
@@ -307,12 +309,13 @@ function RemoveForm({
 							<input name="connection_id" type="hidden" value={connectionId} />
 							{activeRunId ? <input name="cancel_run_id" type="hidden" value={activeRunId} /> : null}
 							<input name="confirm_delete" type="hidden" value={confirmed ? connectionId : ""} />
-							{choices}
-							{neverConnected ? null : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
+							{choices ?? <input name="remove_choice" type="hidden" value="erase" />}
+							{neverConnected ? <input name="typed_name" type="hidden" value={displayName} /> : <Field id="confirm-delete-input" label={`Type ${displayName} to confirm.`}>
 								<IcInput
 									aria-label="Type the data source name to confirm deletion"
 									autoComplete="off"
 									id="confirm-delete-input"
+									name="typed_name"
 									onChange={(event) => setTyped(event.target.value)}
 									value={typed}
 								/>
