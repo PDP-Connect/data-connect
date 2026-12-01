@@ -1152,6 +1152,7 @@ test("cross_stream:false advertisement requires streams[] in the request", async
 
 test("app read stores a bounded reference sample, omits search text and advances only the app-read revision", async () => {
   const ownerLive = createLiveRevisions();
+  ownerLive.register("app-reads");
   await withHarness({ ownerLive }, async ({ asUrl, rsUrl }) => {
     const ownerToken = await issueOwnerToken(asUrl);
     await ingest(rsUrl, ownerToken, REDDITISH_MANIFEST_A.connector_id, "posts", Array.from({ length: 15 }, (_, index) => ({
