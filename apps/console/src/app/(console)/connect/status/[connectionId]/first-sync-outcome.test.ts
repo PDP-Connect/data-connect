@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, getArrivedSoFar, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -80,7 +80,7 @@ test("ready: labeled counts, scheduled cadence, and records for this connection"
   assert.deepEqual(outcome.primary, { href: "/explore?connection=conn_1", label: "Open records" });
   assert.equal(outcome.secondary?.label, "Add another data source");
   const html = await markup(outcome);
-  assert.match(html, /<h1[^>]*>Amazon records are ready<\/h1>/);
+  assert.match(html, /<h1[^>]*>Amazon records were copied.<\/h1>/);
   assert.match(html, /href="\/sources\/conn_1\/orders"/);
   assert.match(visibleText(html), /Purchases\s*1,204 records/);
   assert.match(visibleText(html), /DataConnect checks Amazon about every hour\./);
@@ -102,7 +102,7 @@ test("a verified import shows what was copied and how to update it", () => {
   const outcome = firstSyncOutcome(status({ setup_kind: "manual_upload" }), "Amazon", withOrders);
   assert.equal(outcome.title, "Import complete.");
   assert.equal(outcome.note, "To update this data, import a newer export.");
-  assert.equal(outcome.primary.label, "Open records");
+  assert.equal(outcome.primary?.label, "Open records");
 });
 
 test("a verified empty result, missing evidence, and a failed result read each have their own action", () => {
@@ -110,9 +110,9 @@ test("a verified empty result, missing evidence, and a failed result read each h
   const unverified = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts, "requested");
   const unavailable = firstSyncOutcome(status(), "Amazon", { ...withOrders, resultUnavailable: true }, "requested");
   assert.deepEqual([empty, unverified, unavailable].map(({ title, primary }) => [title, primary]), [
-    ["No records found in Amazon.", { href: "/sources/amazon?connection_id=conn_1", label: "View data source" }],
-    ["DataConnect couldn’t verify what was copied.", { href: "/connect/status/conn_1?run_id=requested", label: "Check result" }],
-    ["Couldn’t load the sync result.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
+    ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
+    ["Nothing was copied from Amazon.", { action: "retry", label: "Try again" }],
+    ["We couldn’t show the Amazon result just now.", { href: "/connect/status/conn_1?run_id=requested", label: "Check again" }],
   ]);
   assert.equal(unavailable.secondary?.label, "Open records");
   assert.equal(firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true, hasRetainedRecords: true }).secondary?.label, "Open records");
@@ -128,28 +128,28 @@ test("zero counts, legacy zero yield and missing counts stay unverified without 
     }
   }
   const retry = firstSyncOutcome(status({ setup_kind: "static_secret", setup_state: "first_sync_unverified_zero", credential: presentCredential }), "Amazon", noCounts);
-  assert.deepEqual(retry.primary, { action: "retry", label: "Retry first sync" });
+  assert.deepEqual(retry.primary, { action: "retry", label: "Try again" });
 });
 
 test("an empty export can be replaced for the same connection", () => {
   const outcome = firstSyncOutcome(status({ setup_kind: "manual_upload", setup_state: "first_sync_verified_empty" }), "Amazon", noCounts);
   assert.deepEqual(outcome.primary, { href: "/connect/manual-upload/amazon?connection_id=conn_1", label: "Import another file" });
-  assert.equal(outcome.note, null);
+  assert.match(outcome.note ?? "", /found no records/);
 });
 
 test("copying distinguishes an admitted run from a wait with no run or incomplete evidence", async () => {
   const queued = firstSyncOutcome(status({ setup_state: "first_sync_pending", run: null }), "Amazon", noCounts);
   const live = status({ setup_state: "first_sync_running", running: true });
   const running = firstSyncOutcome(live, "Amazon", { ...noCounts, pendingSignIn: null, signedIn: true });
-  assert.equal(queued.title, "Getting ready to copy Amazon records.");
+  assert.equal(queued.title, "Getting ready to sync Amazon.");
   assert.equal(queued.note, null);
-  assert.equal(running.title, "Copying Amazon records.");
-  assert.equal(running.note, "You can leave this page. DataConnect will keep copying.");
+  assert.equal(running.title, "Syncing Amazon.");
+  assert.equal(running.note, "You can leave this page. DataConnect will keep syncing.");
   assert.equal(firstSyncOutcome(live, "Amazon", { ...noCounts, signedIn: true }).note, null);
   assert.equal(firstSyncOutcome(live, "Amazon", { ...noCounts, runStatus: "starting_surface" }).title, queued.title);
   const text = visibleText(await markup(running));
   assert.match(text, /Go to Data sources/);
-  assert.match(text, /Stop copying/);
+  assert.match(text, /Stop sync/);
   assert.doesNotMatch(text, /Step 2 of 2/);
 });
 
@@ -170,7 +170,7 @@ test("partial: copied and missing groups are visible and the same-account sign-i
   assert.equal(outcome.missing?.length, 1);
   const html = await markup(outcome);
   const text = visibleText(html).replace(/\s+/g, " ");
-  assert.match(text, /Some Amazon records are ready\. Copied Orders 1,204 records Still missing Returns Amazon asked for a new sign-in\./);
+  assert.match(text, /Some Amazon records were copied\. Copied Orders 1,204 records Still missing Returns Amazon asked for a new sign-in\./);
   assert.match(text, /Sign in again Open records Technical details/);
   assert.doesNotMatch(text, /internal_code|Staged stream|Not copied|What went wrong/);
   assert.match(html, /\/syncs\/run_1\/technical/);
@@ -186,8 +186,8 @@ test("all streams gapped with zero records still show the partial result", async
   assert.equal(auth.kind, "partial");
   assert.equal(auth.collected?.length, 0);
   assert.equal(auth.missing?.length, 2);
-  assert.equal(auth.primary.label, "Sign in again");
-  assert.doesNotMatch(visibleText(await markup(auth)), /records are ready|Open records/);
+  assert.equal(auth.primary?.label, "Sign in again");
+  assert.doesNotMatch(visibleText(await markup(auth)), /records were copied|Open records/);
 
   const retry = firstSyncOutcome(status(), "Amazon", { ...facts, gaps: [retryable, { ...retryable, stream: "orders" }] });
   assert.equal(retry.kind, "partial");
@@ -198,7 +198,7 @@ test("a positive partial result with missing gap details keeps a visible warning
   for (const facts of [{ ...withOrders, gapsTruncated: true }, { ...withOrders, runStatus: "succeeded_with_gaps" as const }]) {
     const outcome = firstSyncOutcome(status(), "Amazon", facts);
     assert.equal(outcome.kind, "partial");
-    assert.equal(outcome.primary.label, "Open records");
+    assert.equal(outcome.primary?.label, "Open records");
     assert.match(outcome.missing?.[0]?.message ?? "", /Some records may be missing/);
   }
 });
@@ -207,7 +207,7 @@ test("partial: a retry promise needs a runnable schedule, automatic recovery, an
   const expected = "DataConnect will try again when it next checks Amazon.";
   const result = (facts: Partial<FirstSyncFacts>) => firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [retryable], ...facts });
   assert.equal(result({}).note, expected);
-  assert.equal(result({}).primary.label, "Open records");
+  assert.equal(result({}).primary?.label, "Open records");
   for (const schedule of [null, undefined, { ...hourly, enabled: false }, { ...hourly, next_due_at: null }, { ...hourly, human_attention_needed: true }, { ...hourly, ineligibility_reason: "policy" }]) {
     assert.equal(result({ schedule }).note, null);
   }
@@ -219,7 +219,7 @@ test("partial: a retry promise needs a runnable schedule, automatic recovery, an
 test("partial: a retryable gap with no owner action still opens records first", async () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [retryable], schedule: null });
   const text = visibleText(await markup(outcome)).replace(/\s+/g, " ");
-  assert.match(text, /Some Amazon records are ready\. Copied Orders 1,204 records Still missing Returns/);
+  assert.match(text, /Some Amazon records were copied\. Copied Orders 1,204 records Still missing Returns/);
   assert.match(text, /Open records/);
   assert.doesNotMatch(text, /Try again|Not copied\./i);
 });
@@ -227,7 +227,7 @@ test("partial: a retryable gap with no owner action still opens records first", 
 test("partial: an unknown cause gets one plain sentence and no guessed repair", async () => {
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [{ ...expired, reason: "odd_code" }] });
   assert.equal(outcome.missing?.[0]?.message, "DataConnect couldn’t copy these records.");
-  assert.equal(outcome.primary.label, "Open records");
+  assert.equal(outcome.primary?.label, "Open records");
   assert.doesNotMatch(await markup(outcome), /odd_code|internal_code|Staged stream/);
 });
 
@@ -246,11 +246,13 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   const auth = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "auth_failed" });
   const copy = firstSyncOutcome(failed, "Amazon", { ...noCounts, signedIn: true });
   const unknown = firstSyncOutcome(failed, "Amazon", noCounts);
-  assert.deepEqual([auth.title, copy.title, unknown.title], ["Couldn’t sign in to Amazon.", "Couldn’t copy Amazon records.", "Setup for Amazon didn’t finish."]);
+  assert.deepEqual([auth.title, copy.title, unknown.title], ["Nothing was copied from Amazon.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
-  assert.equal(copy.note, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
-  assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).title, "Couldn’t open the sign-in page for Amazon.");
+  assert.equal(copy.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
+  assert.equal(auth.note, "Amazon didn't accept the sign-in.");
+  assert.equal(unknown.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
+  assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).note, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
 });
 
@@ -259,7 +261,8 @@ test("a structured service error survives a generic terminal reason without expo
     ...noCounts, failureReason: "connector_reported_failed",
     connectorError: { code: "upstream_unavailable", message: "Amazon answered 503" },
   });
-  assert.equal(outlet.title, "Amazon didn’t respond.");
+  assert.equal(outlet.title, "Nothing was copied from Amazon.");
+  assert.equal(outlet.note, "Amazon didn’t respond.");
   const html = await markup(outlet);
   assert.doesNotMatch(html, /upstream_unavailable|Amazon answered 503|<details/);
   assert.match(html, /Technical details/);
@@ -275,20 +278,20 @@ test("a rejected saved key says key and what to check; a rejected password says 
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });
-    assert.equal(outcome.title, "You stopped copying Amazon.");
+    assert.equal(outcome.title, "You stopped syncing Amazon.");
     assert.equal(outcome.secondary?.label, "Open records");
     // biome-ignore lint/performance/noAwaitInLoops: Check each stop reason against the same rendered contract.
     assert.match(visibleText(await markup(outcome)), /1,204 records/);
   }
   const unrelated = firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "cancelled", failureReason: "connector_reported_cancelled" });
-  assert.equal(unrelated.title, "Setup for Amazon didn’t finish.");
+  assert.equal(unrelated.title, "Nothing was copied from Amazon.");
   assert.equal(unrelated.secondary, undefined);
 });
 
 test("stop asks before stopping and works without a service name", async () => {
   const { StopCopyingQuestion } = await import("./stop-copying.tsx");
   const html = renderToStaticMarkup(createElement(StopCopyingQuestion, { intent: "copy", name: "this data source", onKeepGoing: () => undefined, onStop: () => undefined }));
-  assert.match(visibleText(html), /Stop copying records\? DataConnect keeps the records already copied\./);
+  assert.match(visibleText(html), /Stop the sync\? DataConnect keeps the records already copied\./);
   assert.match(html, /role="alertdialog"/);
   assert.match(visibleText(html), /Keep going/);
 });
@@ -378,7 +381,7 @@ test("copying names the service and a paused bookmark names the account", () => 
   const account = status({ display_name: "Work purchases" });
   const running = firstSyncOutcome({ ...account, running: true }, "Amazon", { ...noCounts, signedIn: true });
   const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
-  assert.equal(running.title, "Copying Amazon records.");
+  assert.equal(running.title, "Syncing Amazon.");
   assert.equal(paused.title, "Work purchases is paused.");
 });
 
@@ -402,9 +405,79 @@ test("a browser sign-in only shows a step while the person must act", async () =
 
   const running = status({ running: true, setup_state: "first_sync_running" });
   const copying = firstSyncOutcome(running, "Amazon", { ...noCounts, signedIn: true });
-  assert.match(await markup(copying), /Copying Amazon records/);
+  assert.match(await markup(copying), /Syncing Amazon\./);
   assert.doesNotMatch(await markup(copying), /Step [12] of 2/);
 
   const copyingWithKey = firstSyncOutcome({ ...running, setup_kind: "static_secret" }, "Amazon", noCounts);
   assert.doesNotMatch(await markup(copyingWithKey), /Step [12] of 2/);
+});
+
+test("with no app connected, a sync that brought records leads to Connect an app and keeps records quiet", async () => {
+  const none = firstSyncOutcome(status(), "Amazon", { ...withOrders, noAppConnected: true });
+  assert.deepEqual(none.primary, { href: "/connect", label: "Connect an app" });
+  assert.deepEqual([none.secondary?.label, none.tertiary?.label], ["Open records", "Add another data source"]);
+  const html = await markup(none);
+  assert.equal((html.match(/pdpp-btn(?! pdpp-btn--ghost)"/g) ?? []).length, 1);
+  // An unknown answer, or a connected app, keeps today's actions.
+  for (const noAppConnected of [false, undefined]) {
+    const kept = firstSyncOutcome(status(), "Amazon", { ...withOrders, noAppConnected });
+    assert.deepEqual([kept.primary, kept.secondary?.label, kept.tertiary], [{ href: "/explore?connection=conn_1", label: "Open records" }, "Add another data source", undefined]);
+  }
+  // No records: no app is relevant yet.
+  assert.notDeepEqual(firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", { ...noCounts, noAppConnected: true }).primary, { href: "/connect", label: "Connect an app" });
+});
+
+test("a failure after some records leads with what was copied; one before any says nothing was", () => {
+  const some = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason: "session_expired" });
+  assert.equal(some.title, "Some Amazon records were copied.");
+  assert.equal(some.note, "Amazon asked for a new sign-in.");
+  const none = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "session_expired" });
+  assert.equal(none.title, "Nothing was copied from Amazon.");
+  // A batch reached storage but its total is unproven: do not claim either.
+  const unproven = firstSyncOutcome(failed, "Amazon", { ...noCounts, copyingStarted: true });
+  assert.equal(unproven.title, "Couldn’t sync Amazon.");
+});
+
+test("an unproven first sync says what is known, and what trying again does", () => {
+  const zero = firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", noCounts);
+  const noCount = firstSyncOutcome(status({ setup_state: "first_sync_unverified_missing_counts" }), "Amazon", noCounts);
+  assert.deepEqual([zero.title, noCount.title], ["Nothing was copied from Amazon.", "No Amazon records were confirmed."]);
+  for (const outcome of [zero, noCount]) {
+    assert.match(outcome.note ?? "", /Trying again syncs once more\./);
+    assert.deepEqual(outcome.primary, { action: "retry", label: "Try again" });
+    assert.equal(outcome.technical?.label, "Technical details");
+  }
+});
+
+test("while a sync runs the page offers no filled action and shows what has arrived so far", async () => {
+  const live = status({ running: true, setup_state: "first_sync_running", run: { finished_at: null, records_emitted: null, reported_records_emitted: null, run_id: "run_1", started_at: "2026-12-01T10:00:00.000Z", status: "active" } });
+  const running = firstSyncOutcome(live, "Amazon", { ...noCounts, signedIn: true, pendingSignIn: null, arrivedSoFar: [{ count: 3, kind: "orders" }] });
+  assert.equal(running.primary, null);
+  assert.equal(running.collectedLabel, "So far");
+  assert.equal(running.collected?.[0]?.count, 3);
+  assert.equal(running.progress?.startedAt, "2026-12-01T10:00:00.000Z");
+  const html = await markup(running);
+  assert.doesNotMatch(html, /pdpp-btn"/);
+  assert.match(visibleText(html).replace(/\s+/g, " "), /So far Orders 3 records/);
+  assert.match(visibleText(html), /Running for /);
+  assert.match(visibleText(html), /You can leave this page/);
+  const queued = firstSyncOutcome(status({ setup_state: "first_sync_pending", pending: true }), "Amazon", { ...noCounts, pendingSignIn: null });
+  assert.equal(queued.primary, null);
+  assert.equal(queued.note, "You can leave this page. DataConnect will keep syncing.");
+});
+
+test("an unreadable result says the sync may still have worked", () => {
+  const outcome = firstSyncOutcome(status(), "Amazon", { ...noCounts, resultUnavailable: true });
+  assert.equal(outcome.title, "We couldn’t show the Amazon result just now.");
+  assert.equal(outcome.note, "Your data source may still have synced.");
+  assert.deepEqual(outcome.primary, { href: "/connect/status/conn_1", label: "Check again" });
+  assert.equal(outcome.secondary, undefined);
+});
+
+test("arrived-so-far counts need a complete timeline and a storage count on every batch", () => {
+  const batch = (stream_id: string | null, records_accepted: unknown) => ({ event_type: "run.batch_ingested", stream_id, data: { records_accepted } }) as never;
+  assert.deepEqual(getArrivedSoFar([batch("orders", 2), batch("orders", 1), batch("returns", 0)], true), [{ count: 3, kind: "orders" }]);
+  assert.equal(getArrivedSoFar([batch("orders", 2)], false), null);
+  assert.equal(getArrivedSoFar([batch(null, 2)], true), null);
+  assert.equal(getArrivedSoFar([], true), null);
 });
