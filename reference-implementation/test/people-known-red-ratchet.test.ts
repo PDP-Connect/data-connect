@@ -115,6 +115,7 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"open-install-live-token-stops-when-a-second-person-joins",
 	"console-connection-config-bearer-belongs-to-caller",
 	"console-stream-bearer-belongs-to-caller",
 	"console-lexical-search-bearer-belongs-to-caller",

@@ -179,6 +179,13 @@
 			"reason": "The console hybrid search transport can send a bearer cached for another person.",
 			"slice": "S2",
 			"status": "known_red"
+		},
+		"open-install-live-token-stops-when-a-second-person-joins": {
+			"failsWith": "open-install live token or stream survived a second person",
+			"file": "people-live-open.test.ts",
+			"reason": "A live token minted with sign-in off can attach or keep delivering after the install gains a second active person.",
+			"slice": "S2 lane 2",
+			"status": "known_red"
 		}
 	}
 }
