@@ -101,7 +101,9 @@ test("practice summary and day use the same copied counts and outcome totals",as
     const summary=syncPractice(state,0);if(summary.history.mode!=="days") { throw Error("mode"); }
     for(const row of summary.history.data) {
       const day=syncDayPractice("history-day",0,Date.now(),row.connection_id,state);if(day.mode!=="syncs") { throw Error("mode"); }
-      assert.equal(day.data.length,row.ran);assert.equal(day.data.reduce((n,sync)=>n+sync.records,0),row.records);
+      assert.equal(day.data.length, row.ran + row.could_not_start);
+      assert.equal(day.data.filter(sync => sync.outcome === "could_not_start").length, row.could_not_start);
+      assert.equal(day.data.reduce((n, sync) => n + sync.records, 0), row.records);
       assert.equal(day.data.filter(sync=>sync.outcome==="failed").length,row.failed);
     }
   }
@@ -179,14 +181,11 @@ test("the current step button is not drawn under a sync that worked",()=>{
   assert.equal(currentActionShown({...base,last_outcome:"failed",currentState:undefined}),false);
   assert.equal(currentActionShown({...base,last_outcome:"failed",currentState:"Now: x"}),true);
 });
-// The generic "Something stopped" answer is only reached when the last run did not fail, so a
-// day whose sync worked must not say something stopped; named current states still show.
-test("a worked day never joins the generic stopped answer",()=>{
+test("a worked day shows the current source status separately",()=>{
   const fixture=syncPractice("mixed",0);if(fixture.history.mode!=="days") { throw Error("mode"); }
   const worked={...fixture.history.data[0]!,ran:1,failed:0,stopped:0,interrupted:0,could_not_start:0,missing:undefined,last_outcome:"finished" as const,records:3};
   const generic=syncDaySentence({...worked,currentState:"Now: Something stopped Venmo from syncing."},"Venmo");
-  assert.doesNotMatch(generic,/Something stopped/);
-  assert.match(generic,/copied 3 records$/);
+  assert.match(generic,/copied 3 records · Now: Something stopped Venmo from syncing\.$/);
   const named=syncDaySentence({...worked,currentState:"Now: A refresh is due · last synced 14 Nov."},"Venmo");
   assert.match(named,/ · Now: A refresh is due/);
 });

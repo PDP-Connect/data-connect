@@ -742,7 +742,7 @@ if (POSTGRES_URL) {
     } finally {
       await postgresQuery("DELETE FROM lexical_search_index WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM lexical_search_meta WHERE connector_id = $1", [connectorId]);
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = $1", ["Redactable"]);
+      await postgresQuery("DELETE FROM lexical_search_snapshots", []);
       await postgresQuery("DELETE FROM records WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
       await closePostgresStorage();
@@ -1665,6 +1665,9 @@ if (POSTGRES_URL) {
       );
       assert.equal(semanticNextPage.envelope.data.length, 1);
       assert.notEqual(semanticNextPage.envelope.data[0]?.record_key, semanticPage.envelope.data[0]?.record_key);
+      const semanticStored = await postgresQuery<{ query_digest: string }>("SELECT query_digest FROM semantic_search_snapshots");
+      assert.ok(semanticStored.rows.length > 0);
+      assert.ok(semanticStored.rows.every((row) => !row.query_digest.includes("postgres runtime storage")));
       const semanticSnapshot = await postgresQuery("SELECT COUNT(*)::int AS count FROM semantic_search_snapshots");
       assert.ok(Number(semanticSnapshot.rows[0]?.count ?? 0) > 0);
 
@@ -1718,8 +1721,8 @@ if (POSTGRES_URL) {
         "DELETE FROM spine_events WHERE trace_id = ANY($1::text[]) OR client_id = ANY($2::text[]) OR subject_id = $3 OR actor_id = ANY($2::text[]) OR actor_id = $3",
         [[traceId, recordTraceId, runTraceId], cleanupClientIds, ownerSubjectId]
       );
-      await postgresQuery("DELETE FROM lexical_search_snapshots WHERE query = 'postgres'");
-      await postgresQuery("DELETE FROM semantic_search_snapshots WHERE query = 'postgres runtime storage'");
+      await postgresQuery("DELETE FROM lexical_search_snapshots");
+      await postgresQuery("DELETE FROM semantic_search_snapshots");
       await postgresQuery("DELETE FROM controller_active_runs WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM connector_schedules WHERE connector_id = $1", [connectorId]);
       await postgresQuery("DELETE FROM grant_connector_state WHERE connector_id = $1", [connectorId]);
