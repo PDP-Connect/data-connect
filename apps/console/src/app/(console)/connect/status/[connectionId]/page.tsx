@@ -26,6 +26,7 @@ import { findManifestForConnectorId } from "../../../sources/lib/relationships.t
 import { getCollectionTerminalEvent } from "../../../syncs/[runId]/collected-kinds.ts";
 import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../../flow-preview.ts";
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
+import { refErrorCode } from "../../../lib/static-secret-refusal.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
 import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
@@ -46,13 +47,9 @@ function terminalConnectorError(event: ReturnType<typeof getCollectionTerminalEv
   return { code: data.connector_error_code, message: data.connector_error_message ?? null };
 }
 
-function readResult<T>(read: Promise<T>) {
-  return readServerData(read).catch((err: unknown) => {
-    if (err instanceof RefRequestError && err.status >= 500) {
-      return { available: false } as const;
-    }
-    throw err;
-  });
+function readResult<T>(read: Promise<T>, isUnavailable?: (error: RefRequestError) => boolean) {
+  return readServerData(read, (error) => error instanceof RefRequestError &&
+    (error.status >= 500 || isUnavailable?.(error) === true));
 }
 
 async function hasRetainedRecords(connectionId: string): Promise<boolean> {
@@ -65,15 +62,20 @@ async function readFacts(
   status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
 ): Promise<FirstSyncFacts & { scheduleUnavailable: boolean }> {
   const runId = status.run?.run_id;
+  // The schedule endpoint only accepts active connections. A draft can already be syncing.
+  const scheduleReadPromise = scheduleReadApplies(status)
+    ? readResult(
+      getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id }),
+      // The connection can be paused or disconnected after the setup status was read.
+      (error) => error.status === 400 &&
+        refErrorCode(error.bodyText) === "connector_instance_inactive",
+    )
+    : Promise.resolve({ available: true as const, data: undefined });
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
-  // The schedule route resolves only active connections. Drafts can have a real
-  // copy result before they have an account that the schedule route can read.
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readResult(scheduleReadApplies(status)
-      ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
-      : Promise.resolve(undefined)),
+    scheduleReadPromise,
     readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;

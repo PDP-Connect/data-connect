@@ -23,7 +23,7 @@ export function NewRecords({ entries, failed, now, timezoneOffset }: { entries: 
   return (
     <RowGroup label="New in your data" action={<a href="/explore">Explore</a>}>
       {failed ? (
-        <EmptyRows note="This could not be loaded." add={{ label: "Try again", href: "/" }} />
+        <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />
       ) : !visible.length ? (
         <EmptyRows note="Your newest records will appear here." />
       ) : (

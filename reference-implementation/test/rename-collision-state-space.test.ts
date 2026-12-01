@@ -12,6 +12,7 @@ import { CONNECTOR_ID_RENAME_MIGRATION_ID, migrateRenamedConnectorIdsSqlite, mig
 import { LOCAL_DEVICE_CANONICALIZATION_MIGRATION_ID } from "../server/postgres-migration-ledger.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { assertCollision, assertObservationScenario, assertLegacyLocalDevice, bindingScenarios, collisionTables, key, legacyConnectors, observationScenarios, seedLegacyLocalDevice, seedBindingScenario, seedCollision, seedObservationScenario, seedTombstoneShape, type Query } from "./helpers/rename-collision-fixtures.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Fixed seed, bounded product: independent old/new/both masks for each table,
 // with device pointers constrained to existing instances (or tombstoned sources).
@@ -53,7 +54,7 @@ test("empty synthetic pairs have bounded planner table reads", async t => {
       counts.sqlite.push(reads);
     } finally { closeDb(); }
   }
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_cost_${process.pid}`, closeConnections: closePostgresStorage }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     const client = await getPostgresPool().connect();
@@ -122,7 +123,7 @@ test("synthetic rename pairs reuse every unique-key collision policy", async t =
     finally { closeDb(); }
   }
   t.diagnostic(`${syntheticShapes.length} SQLite synthetic shapes ran`);
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   if (url) await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_synthetic_${process.pid}`, closeConnections: closePostgresStorage }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });
     const pool = getPostgresPool();
@@ -270,7 +271,7 @@ test("bounded rename state space: two boots, binding invariants and backend pari
     finally { closeDb(); rmSync(dir, { recursive: true, force: true }); }
   }
   t.diagnostic(`${shapes.length} SQLite shapes ran`);
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   if (!url) { t.diagnostic("Postgres parity skipped: PDPP_TEST_POSTGRES_URL unset"); assert.deepEqual(failures, []); return; }
   await withTemporaryPostgresDatabase({ connectionString: url, databaseName: `rename_shapes_${process.pid}`, closeConnections: closePostgresStorage }, async databaseUrl => {
     await initPostgresStorage({ backend: "postgres", databaseUrl });

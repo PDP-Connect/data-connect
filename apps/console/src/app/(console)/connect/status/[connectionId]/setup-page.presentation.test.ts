@@ -31,7 +31,7 @@ test("the status page separates failed result reads from unknown counts and keep
   const body = await readFile(BODY_FILE, "utf8");
   assert.match(page, /resultUnavailable: !\(timelineRead\.available && runStatusRead\.available\)/);
   assert.match(page, /getCopiedKinds\(events, terminal\)/);
-  assert.match(page, /scheduleReadApplies\(status\)\s+\? getConnectorSchedule\(/);
+  assert.match(page, /scheduleReadApplies\(status\)\s+\? readResult\(\s*getConnectorSchedule\(/);
   assert.match(page, /scheduleUnavailable: !scheduleRead\.available/);
   assert.match(page, /facts\.scheduleUnavailable && !facts\.resultUnavailable[\s\S]*?role="alert"/);
   assert.match(page, /runConnectorNowAction\(connectorId, accountId\)/);

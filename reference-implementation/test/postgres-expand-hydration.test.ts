@@ -33,6 +33,7 @@ import {
 import { getRecord as _getRecord, queryRecords as _queryRecords, ingestRecord } from "../server/records.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 interface ExpandedRelation {
@@ -90,7 +91,7 @@ function getRecord(
 // owner data; `dedicatedPostgresTestUrl` rejects anything that is not the
 // dedicated test URL shape, and `initPostgresStorage` separately refuses any
 // database that carries no test sentinel.
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 if (POSTGRES_URL) {
   test("postgres expand hydration parity", async (t) => {
