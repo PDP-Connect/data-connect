@@ -335,17 +335,19 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	const group = "shared-google-oauth-app";
 	const store = world.backend === "postgres" ? createPostgresProviderAppConfigStore() : createSqliteProviderAppConfigStore();
 	const path = `/_ref/provider-app-config?identity_group=${group}`;
-	const post = (client: ReturnType<typeof actAs>, value: string) => client.as("/_ref/provider-app-config", {
-		method: "POST", body: { identity_group: group, values: { client_id: value, client_secret: "fixture-secret" } },
+	const post = (client: ReturnType<typeof actAs>, value: string, secret: string) => client.as("/_ref/provider-app-config", {
+		method: "POST", body: { identity_group: group, values: { client_id: value, client_secret: secret } },
 	});
 	try {
 		assert.equal((await admin.as(path)).status, 200, "control: admin can read provider settings");
-		const initial = await post(admin, "admin-fixture");
+		const initial = await post(admin, "admin-fixture", "admin-secret");
 		assert.equal(initial.status, 200, `control: admin can write provider settings: ${initial.text}`);
 		const read = await asB().as(path);
-		const write = await post(asB(), "non-admin-fixture");
+		const write = await post(asB(), "non-admin-fixture", "non-admin-secret");
 		const value = await store.get({ identityGroup: group, logicalKey: "client_id" });
+		const secret = await store.get({ identityGroup: group, logicalKey: "client_secret" });
 		const violations = [
+			...(secret === "admin-secret" ? [] : ["write changed the shared client secret"]),
 			...(read.status === 403 ? [] : [`read returned ${read.status}`]),
 			...(write.status === 403 ? [] : [`write returned ${write.status}`]),
 			...(value === "admin-fixture" ? [] : ["write changed the shared client ID"]),
