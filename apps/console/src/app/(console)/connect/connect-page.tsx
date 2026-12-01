@@ -65,7 +65,7 @@ export function ConnectView({
     );
   };
   const namedApps = apps.filter((app) => app.state === "reading" && app.name.toLowerCase() === assistant.name.toLowerCase());
-  const assistantOrigin = assistant.url ? new URL(assistant.url).origin : null;
+  const assistantOrigin = assistant.url ? URL.parse(assistant.url)?.origin ?? null : null;
   // A name or a return address alone does not establish who runs the app.
   const namedAppsVerified = assistantOrigin !== null && namedApps.every((app) =>
     app.verified && app.clientIds.length > 0 && app.clientIds.every((id) => URL.parse(id)?.origin === assistantOrigin));

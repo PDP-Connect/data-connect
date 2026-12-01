@@ -134,8 +134,9 @@ function StreamHealthReport({
   const { fields, sampled, totalRecords, limited } = health;
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
   const checkedCount = sampled.toLocaleString();
-  const missing = fields.filter((field) => field.nullCount > 0);
-  const present = fields.filter((field) => field.nullCount === 0).map((field) => humanizeFieldLabel(field.name));
+  const absent = fields.filter((field) => field.declared && !field.present).map((field) => humanizeFieldLabel(field.name));
+  const missing = fields.filter((field) => field.present && field.nullCount > 0);
+  const present = fields.filter((field) => field.present && field.nullCount === 0).map((field) => humanizeFieldLabel(field.name));
 
   return (
     <RecordroomShellWithPalette>
@@ -159,7 +160,7 @@ function StreamHealthReport({
           <RowGroup><EmptyRows note={sampled === 0 ? "No records to check yet." : "No field information is available."} /></RowGroup>
         ) : (
           <>
-            <p>{missing.length ? "Some details are missing from these records." : "Every record has all of its details."}</p>
+            <p>{missing.length || absent.length ? "Some details are missing from these records." : "Every record has all of its details."}</p>
             {missing.length > 0 ? (
               <RowGroup label="Missing from some records">
                 <ul className="rr-g-group__body">
@@ -171,6 +172,7 @@ function StreamHealthReport({
                 </ul>
               </RowGroup>
             ) : null}
+            {absent.length > 0 ? <p>Missing from every record: {absent.join(", ")}</p> : null}
             {present.length > 0 ? <p>In every record: {present.join(", ")}</p> : null}
           </>
         )}

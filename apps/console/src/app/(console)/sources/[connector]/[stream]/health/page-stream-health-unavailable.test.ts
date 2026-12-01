@@ -89,3 +89,11 @@ test("the health page uses human names for the kind and source", async () => {
   assert.match(src, SHARED_CONNECTION_NAME_RE);
   assert.match(src, HEALTH_TITLE_RE);
 });
+
+test("a field absent from the sample is reported separately and cannot count as present in every record", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  assert.match(src, /const absent = fields.filter\(\(field\) => field.declared && !field.present\)/);
+  assert.match(src, /const present = fields.filter\(\(field\) => field.present && field.nullCount === 0\)/);
+  assert.match(src, /absent.length > 0.*Missing from every record/);
+  assert.match(src, /missing.length \|\| absent.length/);
+});

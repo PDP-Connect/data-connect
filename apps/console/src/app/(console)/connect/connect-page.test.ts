@@ -201,3 +201,20 @@ test("a local return address is omitted from the access row while its identity w
   assert.ok(row.includes("Identity not verified"));
   assert.ok(!row.includes("this computer"));
 });
+
+test("an assistant with a relative or schemeless address still renders", () => {
+  const assistant = assistants.find((entry) => entry.id === "claude");
+  assert.ok(assistant);
+  const originalUrl = assistant.url;
+  try {
+    for (const url of ["/apps/claude", "claude.ai"]) {
+      assistant.url = url;
+      const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
+      assert.match(html, /Connect Claude/);
+      assert.ok(html.includes(`href="${url}"`));
+      assert.doesNotMatch(html, /verified at/);
+    }
+  } finally {
+    assistant.url = originalUrl;
+  }
+});
