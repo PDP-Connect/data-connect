@@ -2672,6 +2672,14 @@ async function bootstrapPostgresSchemaOnce({
         inviting_allowed_at BIGINT
       );
 
+      CREATE TABLE IF NOT EXISTS people_invites (
+        invite_id  TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        expires_at BIGINT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         id TEXT PRIMARY KEY,
         owner_subject_id TEXT NOT NULL,

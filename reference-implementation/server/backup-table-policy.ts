@@ -325,6 +325,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Records that the ownership check passed before inviting was allowed.",
   },
+  people_invites: {
+    classification: "backup_required",
+    reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
+  },
   pending_consents: {
     classification: "backup_required",
     reason: "Pending consent transactions must not be silently dropped by a coherent restore.",
