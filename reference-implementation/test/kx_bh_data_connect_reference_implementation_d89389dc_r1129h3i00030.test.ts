@@ -33,8 +33,8 @@ test("autostart does not acknowledge a desktop result received after the wait de
           error: null,
         })
       );
-    }, 120);
-  }, { pollIntervalMs: 240, timeoutMs: 40 });
+    }, 50);
+  }, { pollIntervalMs: 100, timeoutMs: 20 });
 
-  await assert.rejects(store.requestChange(true), /Autostart change was not applied by the desktop app within 0\.04s/);
+  await assert.rejects(store.requestChange(true), /Autostart change was not applied by the desktop app within 0\.02s/);
 });
