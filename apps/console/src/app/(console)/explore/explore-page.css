@@ -6,7 +6,7 @@
    keep their source-page presentation. */
 /* Explore's canvas (rail, filters, feed) sits in a ListPage; the page kind draws its title. */
 .explore-page > .rr-x-main > .rr-x-pulse__note {
-  margin: -var(--scale-10) 0 0;
+  margin: calc(0px - var(--scale-10)) 0 0;
   font-size: var(--text-small);
   color: var(--muted-foreground);
 }

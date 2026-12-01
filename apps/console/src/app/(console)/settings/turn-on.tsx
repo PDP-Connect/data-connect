@@ -21,7 +21,7 @@ const factIcons: Record<FactKind, ReactNode> = {
 /** One short fact line with its icon. */
 function FactLineItem({ line }: { line: { kind: FactKind; text: string } }) {
   return (
-    <li className="flex items-start gap-2.5 rr-g-text-body">
+    <li className="rr-g-text-body flex items-start gap-2.5">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
         {factIcons[line.kind]}
       </span>
@@ -273,7 +273,7 @@ export function TurningOnChecklist({
             <li aria-current={index === step ? "step" : undefined} className="flex items-center gap-2.5 border-b border-border/70 py-2 rr-g-text-body last:border-b-0" key={label}>
               <span
                 aria-hidden="true"
-                className={`w-5 flex-none text-center rr-g-text-small ${
+                className={`rr-g-text-small w-5 flex-none text-center ${
                   index < step ? "text-primary" : index === step ? "text-attention" : "text-muted-foreground"
                 }`}
               >

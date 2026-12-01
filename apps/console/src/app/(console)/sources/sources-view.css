@@ -178,7 +178,7 @@
 .rr-s-row__status-parts {
   display: flex;
   flex-wrap: wrap;
-  margin-left: -var(--scale-16);
+  margin-left: calc(0px - var(--scale-16));
 }
 
 .rr-s-row__status-part {
@@ -198,7 +198,7 @@
 
 .rr-s-columns + .rr-s-list {
   /* Cancel the list's gap so the first row sits under the header line as rows sit under each other. */
-  margin-top: -var(--scale-20);
+  margin-top: calc(0px - var(--scale-20));
 }
 
 .rr-s-row__records {

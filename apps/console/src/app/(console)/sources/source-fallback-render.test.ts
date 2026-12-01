@@ -34,7 +34,7 @@ test("the source error boundary keeps the top bar and primary navigation", () =>
 
 test("a missing source keeps navigation and links back to Data sources", () => {
   assertSourceNavigation(createElement(SourcesNotFound), (document) => {
-    assert.equal(document.querySelector("h1")?.textContent, "This page does not exist.");
+    assert.equal(document.querySelector("h1")?.textContent, "Page not found");
     assert.equal(document.querySelector('main a[href="/sources"]')?.textContent, "Back to Data sources");
   });
 });

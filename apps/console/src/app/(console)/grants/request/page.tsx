@@ -209,10 +209,10 @@ function DraftFormActions() {
         Save draft
       </PendingButton>
       <PendingButton tone="outlined" formAction={registerGrantRequestClientAction} type="submit" pendingLabel="Working…">
-        <span>Register app</span><span className="ml-2 rr-g-text-small text-muted-foreground">POST /oauth/register</span>
+        <span>Register app</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /oauth/register</span>
       </PendingButton>
       <PendingButton tone="filled" formAction={stageGrantRequestAction} type="submit" pendingLabel="Working…">
-        <span>Ask for access</span><span className="ml-2 rr-g-text-small text-primary-foreground/70">POST /oauth/par</span>
+        <span>Ask for access</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /oauth/par</span>
       </PendingButton>
     </div>
   );
@@ -310,7 +310,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Allow</span><span className="ml-2 rr-g-text-small text-primary-foreground/70">POST /consent/approve</span>
+              <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
           </form>
         </details>
@@ -321,7 +321,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
-              <span>Don't allow</span><span className="ml-2 rr-g-text-small text-muted-foreground">POST /consent/deny</span>
+              <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
           </form>
         </details>

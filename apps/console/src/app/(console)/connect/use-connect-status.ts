@@ -9,8 +9,10 @@ import { type ConnectStatus, approvedFromWait, connectedRecordKinds, connectionA
 import type { ConnectModel } from "./load-connect.ts";
 import { startConnectPolling } from "./poll-connect-status.ts";
 
-export async function readConnectStatus(appId: string, signal: AbortSignal): Promise<ConnectStatus> {
-  const response = await fetch(`/api/connect-status?app=${encodeURIComponent(appId)}`, {
+export async function readConnectStatus(appId: string, signal: AbortSignal, requestId?: string): Promise<ConnectStatus> {
+  const query = new URLSearchParams({ app: appId });
+  if (requestId) query.set("request", requestId);
+  const response = await fetch(`/api/connect-status?${query}`, {
     signal,
     cache: "no-store",
     credentials: "same-origin",
@@ -21,7 +23,7 @@ export async function readConnectStatus(appId: string, signal: AbortSignal): Pro
   return (await response.json()) as ConnectStatus;
 }
 
-export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false) {
+export function useConnectStatus(initial: ConnectModel, appId?: string, practice = false, requestId?: string) {
   const [model, setModel] = useState(initial);
   const [shown, setShown] = useState({ appId, initial });
   if (shown.appId !== appId || shown.initial !== initial) {
@@ -37,7 +39,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
     const priorGrantIds = new Set(initial.apps.flatMap(app => app.grantIds));
     return startConnectPolling({
       visibility: document,
-      read: (signal) => readConnectStatus(appId, signal),
+      read: (signal) => readConnectStatus(appId, signal, requestId),
       onStatus: (status) => {
         const apps = connectionApps(status, initial.sourceNames);
         waited = waitedClientIds(waited, apps);
@@ -61,7 +63,7 @@ export function useConnectStatus(initial: ConnectModel, appId?: string, practice
       },
       onError: () => setModel((current) => ({ ...current, readFailed: true })),
     });
-  }, [appId, connected, initial, practice]);
+  }, [appId, connected, initial, practice, requestId]);
   return model;
 }
 

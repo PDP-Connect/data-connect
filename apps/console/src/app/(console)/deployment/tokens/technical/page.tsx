@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { SCRIPT_ACCESS_LABEL } from "../script-access-label.ts";
 
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { buttonClass } from "../../../components/button.tsx";
@@ -305,7 +306,7 @@ function FlowInspector({
 }) {
   return (
     <details className="rounded-md border border-border bg-card/30">
-      <summary className="cursor-pointer select-none px-4 py-3 font-medium rr-g-text-body">
+      <summary className="rr-g-text-body cursor-pointer select-none px-4 py-3 font-medium">
         Show manual bearer wire details
         <span className="pdpp-caption ml-2 text-muted-foreground">
           (real RFC 8628 wire — inspect, debug, or replay outside the dashboard)
@@ -368,22 +369,14 @@ export default async function DeploymentTokensPage({
     <RecordroomShellWithPalette>
       <TechnicalPage
         intro="For scripts and tools that read your data without signing in."
-        title="Tokens for scripts and tools"
-        trail={navTrail("/settings", { label: "Tokens for scripts and tools" })}
+        title={SCRIPT_ACCESS_LABEL}
+        trail={navTrail("/settings", { label: SCRIPT_ACCESS_LABEL })}
       >
       {error ? (
         <div className="mb-4">
           <p className="rr-g-text-small text-destructive">
             This could not be done. Try again.
           </p>
-          <details className="mt-2">
-            <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">
-              Details
-            </summary>
-            <p className="break-all font-mono rr-g-text-small text-muted-foreground">
-              The request could not be completed.
-            </p>
-          </details>
         </div>
       ) : null}
       {notice === "revoked" ? (
@@ -400,7 +393,7 @@ export default async function DeploymentTokensPage({
 
       <details className="mt-6 border-t border-border/70 pt-4">
         <summary className="min-h-11 cursor-pointer pdpp-label text-muted-foreground">
-          Details
+          Token setup and troubleshooting
         </summary>
         <div className="grid gap-5 border-b border-border/70 pb-5">
           <OwnerAgentOnboardingCard entrypoint={entrypoint} />

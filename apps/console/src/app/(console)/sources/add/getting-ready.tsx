@@ -26,6 +26,7 @@ export function GettingReadyBody({ name, onRetry, view }: {
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
         <p className="text-foreground">{downloadFailed ? gettingReadyCopy.downloadFailed(name) : gettingReadyCopy.unconfirmed(name)}</p>
+        {view.detail ? <p className="text-muted-foreground">{view.detail}</p> : null}
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
             {downloadFailed ? gettingReadyCopy.retry : gettingReadyCopy.checkAgain}

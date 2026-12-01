@@ -74,7 +74,7 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
         <p className="truncate rr-g-text-body text-foreground">{token.client_name ?? "Unnamed access token"}</p>
         <p className="rr-g-text-small text-muted-foreground sm:hidden">Can read everything</p>
       </div>
-      <p className="hidden rr-g-text-small text-muted-foreground sm:block">Everything</p>
+      <p className="rr-g-text-small hidden text-muted-foreground sm:block">Everything</p>
       <p className="rr-g-text-small tabular-nums text-muted-foreground">
         <span className="sm:hidden">Created </span>{token.createdLabel}
       </p>
@@ -94,7 +94,7 @@ function TokenAccessRow({ token }: { token: AccessTokenRow }) {
             <Menu.Positioner className="z-50" sideOffset={6}>
               <Menu.Popup className="min-w-40 rounded-control border border-border bg-background p-1 shadow-lg">
                 <Menu.Item
-                  className="flex min-h-11 cursor-pointer items-center rounded px-3 rr-g-text-small text-destructive outline-none data-[highlighted]:bg-muted"
+                  className="rr-g-text-small flex min-h-11 cursor-pointer items-center rounded px-3 text-destructive outline-none data-[highlighted]:bg-muted"
                   onClick={() => setConfirmingRevoke(true)}
                 >
                   Revoke

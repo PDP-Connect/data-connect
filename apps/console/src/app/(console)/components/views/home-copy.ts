@@ -51,3 +51,5 @@ export function homeLastSyncedLine(when: string): string {
 export function homeMoreNames(count: number): string {
   return `${count.toLocaleString("en-US")} more`;
 }
+
+export const HOME_RECORD_ROW_LIMIT = 6;

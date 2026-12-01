@@ -21,7 +21,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
-import * as ts from "typescript";
+import {
+  forEachChild,
+  isJsxAttribute,
+  isJsxExpression,
+  isNumericLiteral,
+  isObjectLiteralExpression,
+  isPropertyAssignment,
+  isStringLiteral,
+  ScriptKind,
+  ScriptTarget,
+  createSourceFile,
+  type Node,
+} from "typescript";
 import { APP, SRC, appFiles, PATTERNS, pageCounts, pages, sourceFiles, usesPageKind } from "./grammar-source.ts";
 
 /** Pages no kind draws, and why. */
@@ -57,25 +69,27 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, string> = {
 };
 
 function staticInlineStyleLines(file: string, source: string): number[] {
-  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const parsed = createSourceFile(file, source, ScriptTarget.Latest, true, ScriptKind.TSX);
   const lines: number[] = [];
-  const visit = (node: ts.Node) => {
+  const visit = (node: Node) => {
     if (
-      ts.isJsxAttribute(node) &&
+      isJsxAttribute(node) &&
       node.name.getText(parsed) === "style" &&
       node.initializer &&
-      ts.isJsxExpression(node.initializer) &&
+      isJsxExpression(node.initializer) &&
       node.initializer.expression &&
-      ts.isObjectLiteralExpression(node.initializer.expression)
+      isObjectLiteralExpression(node.initializer.expression)
     ) {
       const hasStaticValues = node.initializer.expression.properties.some(
         (property) =>
-          ts.isPropertyAssignment(property) &&
-          (ts.isStringLiteral(property.initializer) || ts.isNumericLiteral(property.initializer)),
+          isPropertyAssignment(property) &&
+          (isStringLiteral(property.initializer) || isNumericLiteral(property.initializer)),
       );
-      if (hasStaticValues) lines.push(parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1);
+      if (hasStaticValues) {
+        lines.push(parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line + 1);
+      }
     }
-    ts.forEachChild(node, visit);
+    forEachChild(node, visit);
   };
   visit(parsed);
   return lines;
@@ -94,53 +108,53 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/chat/page.tsx": [94, 35, 0, 5, 0],
   "(console)/connect/page.tsx": [115, 25, 0, 0, 24],
   // The page now reaches the shared outage component as well as its own timeline panels.
-  "(console)/audit/[traceId]/page.tsx": [24, 13, 1, 0, 0],
+  "(console)/audit/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 0, 1, 0, 1],
   "(console)/audit/page.tsx": [8, 0, 0, 0, 1],
-  "(console)/audit/technical/page.tsx": [16, 8, 1, 0, 1],
+  "(console)/audit/technical/page.tsx": [11, 4, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [22, 14, 0, 2, 1],
   "(console)/connect/manual-upload/[connectorId]/page.tsx": [44, 24, 0, 2, 2],
   "(console)/connect/provider-auth/[connectorId]/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/static-secret/[connectorId]/page.tsx": [22, 14, 0, 2, 1],
   "(console)/connect/status/[connectionId]/page.tsx": [10, 6, 0, 1, 2],
-  "(console)/connect/technical/page.tsx": [43, 18, 3, 0, 1],
+  "(console)/connect/technical/page.tsx": [38, 14, 3, 0, 1],
   "(console)/deployment/page.tsx": [5, 0, 1, 2, 0],
-  "(console)/deployment/provider-apps/page.tsx": [6, 4, 0, 0, 0],
-  "(console)/deployment/technical/page.tsx": [46, 14, 2, 1, 3],
+  "(console)/deployment/provider-apps/page.tsx": [1, 0, 0, 0, 0],
+  "(console)/deployment/technical/page.tsx": [41, 10, 2, 1, 3],
   "(console)/deployment/tokens/page.tsx": [1, 0, 0, 0, 5],
-  "(console)/deployment/tokens/technical/page.tsx": [41, 19, 0, 0, 0],
+  "(console)/deployment/tokens/technical/page.tsx": [40, 19, 0, 0, 0],
   "(console)/device-exporters/page.tsx": [47, 26, 0, 0, 1],
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
-  "(console)/explore/page.tsx": [7, 4, 0, 6, 0],
+  "(console)/explore/page.tsx": [2, 0, 0, 6, 0],
   "(console)/grants/[grantId]/page.tsx": [10, 0, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 0, 0, 0, 0],
   "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
-  "(console)/grants/packages/[packageId]/page.tsx": [30, 14, 2, 1, 0],
-  "(console)/grants/packages/page.tsx": [10, 7, 1, 0, 0],
+  "(console)/grants/packages/[packageId]/page.tsx": [25, 10, 2, 1, 0],
+  "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
   "(console)/grants/page.tsx": [9, 1, 0, 0, 2],
   "(console)/grants/request/page.tsx": [37, 23, 0, 3, 2],
   "(console)/grants/technical/page.tsx": [35, 4, 1, 0, 0],
   "(console)/notifications/page.tsx": [42, 10, 2, 1, 3],
   "(console)/page.tsx": [24, 0, 1, 0, 3],
   "(console)/schedules/page.tsx": [34, 12, 0, 1, 1],
-  "(console)/search/page.tsx": [15, 15, 1, 0, 0],
+  "(console)/search/page.tsx": [10, 11, 1, 0, 0],
   "(console)/settings/packages/page.tsx": [3, 0, 0, 0, 0],
   "(console)/settings/page.tsx": [18, 13, 0, 0, 2],
   "(console)/settings/remote-access/page.tsx": [113, 25, 0, 0, 23],
   "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
   "(console)/settings/technical/page.tsx": [113, 25, 0, 0, 23],
-  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [5, 4, 0, 2, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [11, 6, 0, 0, 0],
-  "(console)/sources/[connector]/[stream]/page.tsx": [43, 19, 3, 0, 0],
-  "(console)/sources/[connector]/page.tsx": [182, 164, 2, 12, 14],
-  "(console)/sources/[connector]/technical/page.tsx": [182, 164, 2, 12, 14],
+  "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [0, 0, 0, 2, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [6, 2, 0, 0, 0],
+  "(console)/sources/[connector]/[stream]/page.tsx": [38, 15, 3, 0, 0],
+  "(console)/sources/[connector]/page.tsx": [177, 160, 2, 12, 14],
+  "(console)/sources/[connector]/technical/page.tsx": [177, 160, 2, 12, 14],
   "(console)/sources/add/[connector]/page.tsx": [17, 9, 0, 1, 2],
   "(console)/sources/add/page.tsx": [7, 0, 0, 0, 0],
-  "(console)/sources/page.tsx": [7, 4, 0, 0, 9],
-  "(console)/sources/technical/history/page.tsx": [24, 4, 1, 0, 2],
-  "(console)/stream-playground/page.tsx": [58, 30, 0, 1, 8],
+  "(console)/sources/page.tsx": [2, 0, 0, 0, 9],
+  "(console)/sources/technical/history/page.tsx": [19, 0, 1, 0, 2],
+  "(console)/stream-playground/page.tsx": [53, 26, 0, 1, 8],
   "(console)/syncs/[runId]/page.tsx": [128, 63, 2, 3, 5],
   "(console)/syncs/[runId]/stream/page.tsx": [55, 29, 0, 1, 9],
   "(console)/syncs/[runId]/technical/page.tsx": [116, 57, 2, 1, 1],
@@ -220,20 +234,32 @@ test("shared styles use text and color tokens; static inline styles have a named
         }
       }
       const colorLiterals = /\b(?:stopColor|stop-color|fill|stroke|color)=(["'])#[\da-f]{3,8}\1/gi;
-      for (const match of source.matchAll(colorLiterals)) offenders.push(`${path}: ${match[0]} (use a named color token)`);
+      for (const match of source.matchAll(colorLiterals)) {
+        offenders.push(`${path}: ${match[0]} (use a named color token)`);
+      }
       const arbitraryHexColor = /\b(?:text|bg|border|fill|stroke)-\[\s*#[\da-f]{3,8}\s*\]/gi;
-      for (const match of source.matchAll(arbitraryHexColor)) offenders.push(`${path}: ${match[0]} (use a named color token)`);
+      for (const match of source.matchAll(arbitraryHexColor)) {
+        offenders.push(`${path}: ${match[0]} (use a named color token)`);
+      }
       for (const line of staticInlineStyleLines(file, source)) {
-        if (!(path in INLINE_STYLE_EXCEPTIONS)) offenders.push(`${path}:${line}: static inline style`);
+        if (!(path in INLINE_STYLE_EXCEPTIONS)) {
+          offenders.push(`${path}:${line}: static inline style`);
+        }
       }
     }
     const palette = /\b(?:text|bg|border|ring|fill|stroke)-(?:black|white|red|blue|green|yellow|orange|purple|pink|gray|slate|zinc|neutral|stone|amber|lime|emerald|teal|cyan|sky|indigo|violet|fuchsia|rose)(?:-\d{2,3})?(?:\/\d{1,3})?\b/g;
-    for (const match of source.matchAll(palette)) offenders.push(`${path}: ${match[0]} (use a semantic color token)`);
+    for (const match of source.matchAll(palette)) {
+      offenders.push(`${path}: ${match[0]} (use a semantic color token)`);
+    }
     if (file.endsWith(".css")) {
       const hexColor = /(?:^|[;{])\s*[\w-]+\s*:[^;]*#[\da-f]{3,8}\b/gim;
-      for (const match of source.matchAll(hexColor)) offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
+      for (const match of source.matchAll(hexColor)) {
+        offenders.push(`${path}: ${match[0].trim()} (use a named color token)`);
+      }
       const rawFontSize = /(?:^|[;{])\s*font-size\s*:\s*\d+(?:\.\d+)?(?:px|rem)\b/gim;
-      for (const match of source.matchAll(rawFontSize)) offenders.push(`${path}: ${match[0].trim()} (use a shared text role)`);
+      for (const match of source.matchAll(rawFontSize)) {
+        offenders.push(`${path}: ${match[0].trim()} (use a shared text role)`);
+      }
     }
   }
   assert.deepEqual([...fontExceptionCounts], [["components/ask/answer-markdown.tsx", 1]]);

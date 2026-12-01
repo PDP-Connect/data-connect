@@ -18,6 +18,20 @@ export {
   formatFreshnessAxis,
   formatOutboxAxis,
 } from "./health/axis-vocabulary.ts";
+export {
+  approvalBreadth,
+  approvalCopies,
+  approvalDuration,
+  approvalDurationWords,
+  approvalHeadline,
+  approvalLabels,
+  approvalRetention,
+  approvalReturnTo,
+  approvalSelectionLimits,
+  approvalTypeLabel,
+  recordIdentifierDisclosure,
+  unverifiedAppWarning,
+} from "./identity/approval-words.ts";
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,

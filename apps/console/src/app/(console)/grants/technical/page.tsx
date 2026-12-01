@@ -175,7 +175,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           {params.client_id ? <input name="client_id" type="hidden" value={params.client_id} /> : null}
           {params.source_kind ? <input name="source_kind" type="hidden" value={params.source_kind} /> : null}
           {params.source_id ? <input name="source_id" type="hidden" value={params.source_id} /> : null}
-          <label className="grid min-w-36 gap-1 pdpp-label text-muted-foreground">
+          <label className="pdpp-label grid min-w-36 gap-1 text-muted-foreground">
             Search access
             <input
               className="h-10 rounded-control border border-border bg-background px-3 text-foreground"
@@ -185,7 +185,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
               type="search"
             />
           </label>
-          <label className="grid min-w-32 gap-1 pdpp-label text-muted-foreground" htmlFor="access-filter-state">
+          <label className="pdpp-label grid min-w-32 gap-1 text-muted-foreground" htmlFor="access-filter-state">
             State
             <IcSelect
               defaultValue={params.status ?? ""}
@@ -206,7 +206,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
           </PendingButton>
           {params.q || params.status || params.client_id || params.source_kind || params.source_id ? (
             <Link
-              className="inline-flex min-h-11 items-center rounded-control border border-border px-3 py-2 rr-g-text-small text-muted-foreground"
+              className="rr-g-text-small inline-flex min-h-11 items-center rounded-control border border-border px-3 py-2 text-muted-foreground"
               href="/grants/technical"
             >
               Clear filters
@@ -222,13 +222,13 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
             {params.source_id ? " · data source selected" : ""}
           </p>
         ) : null}
-        <p className="py-2 rr-g-text-small text-muted-foreground">
+        <p className="rr-g-text-small py-2 text-muted-foreground">
           {result.data.length} {result.has_more ? "on this page" : "shown"}
         </p>
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <DataList>
             {result.data.length === 0 ? (
-              <li className="px-3 py-4 rr-g-text-small text-muted-foreground">{params.q || params.status || params.client_id || params.source_id || params.source_kind || params.cursor ? "No access records match these filters." : "No access records yet."}</li>
+              <li className="rr-g-text-small px-3 py-4 text-muted-foreground">{params.q || params.status || params.client_id || params.source_id || params.source_kind || params.cursor ? "No access records match these filters." : "No access records yet."}</li>
             ) : (
               result.data.map((grant) => {
                 const id = grant.grant_id;
@@ -285,7 +285,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {result.has_more && result.next_cursor ? (
           <div className="py-4 text-right">
             <Link
-              className="inline-flex min-h-11 items-center rounded-control border border-border px-3 rr-g-text-body text-primary hover:bg-muted"
+              className="rr-g-text-body inline-flex min-h-11 items-center rounded-control border border-border px-3 text-primary hover:bg-muted"
               href={listHref(params, { cursor: result.next_cursor, peek: undefined })}
             >
               Next →

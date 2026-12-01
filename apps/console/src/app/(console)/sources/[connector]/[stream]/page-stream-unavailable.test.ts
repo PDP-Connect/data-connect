@@ -70,7 +70,7 @@ const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{[\s\S]*?pre
 const RECORD_TITLE_LINK_RE = /<Link\n\s+aria-label=\{`Open \$\{row\.title\}[\s\S]*?<\/Link>/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /<span className="rr-x-row__title rr-g-text-body">\{row\.title\}<\/span>/;
-const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta truncate rr-g-text-small text-muted-foreground">\s*\{row\.source\}\s*<\/span>/;
+const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">\s*\{row\.source\}\s*<\/span>/;
 const EXPLORE_ROW_TIME_RE = /<span className="rr-x-row__time rr-g-text-body">\{row\.time\}<\/span>/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {

@@ -165,7 +165,7 @@ function ClientIdentityList({
             <div className="min-w-0">
               <div className="pdpp-body font-medium">{identity.client_name ?? "Custom MCP client"}</div>
               <div className="pdpp-caption mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                <code className="max-w-full overflow-x-auto font-mono rr-g-text-small">{identity.client_id}</code>
+                <code className="rr-g-text-small max-w-full overflow-x-auto font-mono">{identity.client_id}</code>
                 <span aria-hidden>·</span>
                 <span>{identity.redirect_uris[0] ?? "no redirect URI"}</span>
               </div>
@@ -178,7 +178,7 @@ function ClientIdentityList({
                 {selected ? "Selected" : "Use"}
               </Link>
               <details className="min-w-0">
-                <summary className="flex min-h-11 cursor-pointer items-center rounded-control px-3 rr-g-text-small text-destructive underline-offset-2 hover:bg-muted hover:underline">
+                <summary className="rr-g-text-small flex min-h-11 cursor-pointer items-center rounded-control px-3 text-destructive underline-offset-2 hover:bg-muted hover:underline">
                   Remove identity
                 </summary>
                 <div className="mt-2 rounded-md border border-border-strong p-3">
@@ -366,14 +366,14 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </Section>
 
       <Section title="ChatGPT">
-        <ol className="list-decimal space-y-1 pl-5 rr-g-text-small text-muted-foreground">
+        <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
           <li>In ChatGPT, open Settings and choose Apps.</li>
           <li>Add a custom app and paste the address above.</li>
         </ol>
       </Section>
 
       <Section title="Claude">
-        <ol className="list-decimal space-y-1 pl-5 rr-g-text-small text-muted-foreground">
+        <ol className="rr-g-text-small list-decimal space-y-1 pl-5 text-muted-foreground">
           <li>In Claude, open Settings and choose Connectors.</li>
           <li>Add a custom connector and paste the address above.</li>
         </ol>
@@ -419,7 +419,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
           </Section>
           <Section title="Owner credentials">
             <Link
-              className="mt-2 inline-block rr-g-text-body text-primary underline-offset-2 hover:underline"
+              className="rr-g-text-body mt-2 inline-block text-primary underline-offset-2 hover:underline"
               href="/deployment/tokens"
             >
               Manage owner credentials

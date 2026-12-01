@@ -928,7 +928,7 @@ export function WebPushSettings({
           if (event.currentTarget.open) void refreshSubscriptionState();
         }}
       >
-        <summary className="min-h-11 cursor-pointer py-3 rr-g-text-small text-muted-foreground">Details</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Details</summary>
         <WebPushSetupDetails
           busy={busy}
           caveat={caveat}
@@ -1017,7 +1017,7 @@ function WebPushSetupDetails({
           Server environment: <code>PDPP_WEB_PUSH_VAPID_PUBLIC_KEY</code> and <code>PDPP_WEB_PUSH_VAPID_PRIVATE_KEY</code>.
         </p>
       ) : null}
-      <div className="mt-4 grid gap-3 rr-g-text-small text-muted-foreground md:grid-cols-3">
+      <div className="rr-g-text-small mt-4 grid gap-3 text-muted-foreground md:grid-cols-3">
         <p><strong className="text-foreground">Only owner-action alerts.</strong> Notifications are for sign-ins and syncs that need your attention.</p>
         <p><strong className="text-foreground">Headline only.</strong> The message does not contain private data and brings you back to the console for details.</p>
         <p><strong className="text-foreground">Per device.</strong> Each phone, computer, and app must be enabled separately.</p>

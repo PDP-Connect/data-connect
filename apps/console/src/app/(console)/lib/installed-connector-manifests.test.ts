@@ -197,7 +197,7 @@ test("the approval page shows one manifest outage notice and keeps its review ac
   const html = renderToStaticMarkup(shell.props.children);
   assert.match(html, /name="approval_review_revision" value="review-revision"/);
   assert.match(html, /Allow Receipt organizer/);
-  assert.match(html, /will be able to read Heb/);
+  assert.match(html, /wants to read Heb/);
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);
 });
 

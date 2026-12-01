@@ -3525,7 +3525,7 @@ function StreamStage({
       onPointerDownCapture={handleRemotePageTap}
     >
       {wayBackHref ? (
-        <div className="flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 rr-g-text-body text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
+        <div className="rr-g-text-body flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-foreground" data-pdpp-stream-ui data-testid="stream-way-back">
           <Link className="font-medium underline-offset-4 hover:underline" href={wayBackHref}>← DataConnect</Link>
           <span className="text-muted-foreground">· signing in to {connectorName}</span>
         </div>
@@ -4818,7 +4818,7 @@ function NekoSurface({
         {showLoadingOverlay ? (
           <div
             aria-hidden="true"
-            className="absolute inset-0 z-20 flex items-center justify-center bg-media-black rr-g-text-body text-primary-foreground/70"
+            className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-media-black text-primary-foreground/70"
             data-pdpp-stream-loading
           >
             {status.display === "live" ? "Starting the browser…" : "Opening the browser…"}
@@ -4883,7 +4883,7 @@ function SurfaceNotice({
 }) {
   return (
     <div
-      className="absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground rr-g-text-body"
+      className="rr-g-text-body absolute inset-0 z-20 flex items-center justify-center bg-background/95 p-6 text-center text-muted-foreground"
       data-pdpp-stream-ui
       data-slot={slot}
     >
@@ -4894,7 +4894,7 @@ function SurfaceNotice({
         <div className="pdpp-stream-notice-actions mt-4">
           {actions.map((action) => (
             <button
-              className="rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground rr-g-text-small hover:bg-muted"
+              className="rr-g-text-small rounded-md border border-border bg-background px-3 py-1.5 font-medium text-foreground hover:bg-muted"
               key={action.label}
               onClick={action.onClick}
               type="button"
@@ -5419,7 +5419,7 @@ function ClipboardSheet({
           <div className="flex items-start justify-between gap-3 border-border/70 border-b px-4 py-3">
             <div>
               <IcDialogTitle className="text-base">Clipboard</IcDialogTitle>
-              <IcDialogDescription className="mt-1 rr-g-text-body">
+              <IcDialogDescription className="rr-g-text-body mt-1">
                 Move text between this device and the streamed browser with an explicit tap.
               </IcDialogDescription>
             </div>
@@ -5461,7 +5461,7 @@ function ClipboardSheet({
                 aria-label={`Text to paste into ${connectorName} browser`}
                 autoCapitalize="off"
                 autoCorrect="off"
-                className="pdpp-stream-clipboard-textarea min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground rr-g-text-body outline-none"
+                className="pdpp-stream-clipboard-textarea rr-g-text-body min-h-24 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 data-masked={localInputMasked ? "true" : "false"}
                 onChange={(event) => {
                   setLocalText(event.target.value);
@@ -5514,7 +5514,7 @@ function ClipboardSheet({
               </div>
               <textarea
                 aria-label="Text copied from browser"
-                className="min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground rr-g-text-body outline-none"
+                className="rr-g-text-body min-h-20 resize-y rounded-lg border border-border/80 bg-muted/30 p-3 text-foreground outline-none"
                 readOnly
                 // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
                 value={remoteClipboard?.text ?? ""}

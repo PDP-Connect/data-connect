@@ -566,7 +566,7 @@
 .decision { display: flex; flex-direction: column; gap: var(--scale-8); }
 .decision > p { font-size: var(--text-body); margin: 0; }
 .decision :global(.rr-g-buttons) { display: flex; gap: var(--scale-8); }
-.decision :global(button) { flex: 1; min-height: var(--scale-44); padding-block: var(--scale-10); }
+.decision :global(button) { min-height: var(--scale-44); padding-block: var(--scale-10); }
 .duration { display: flex; flex-direction: column; gap: var(--scale-4); }
 .grantExpiryRow { display: flex; flex-wrap: wrap; gap: var(--scale-8); }
 .chip { min-height: var(--scale-44); padding: var(--scale-8) var(--scale-12); background: transparent; color: var(--foreground); border: var(--scale-1) solid var(--border); border-radius: var(--scale-24); font: inherit; font-size: var(--text-body); cursor: pointer; }

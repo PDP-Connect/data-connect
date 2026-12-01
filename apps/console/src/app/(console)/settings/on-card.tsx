@@ -40,7 +40,7 @@ export function CopyButton({
 /** One fact line under the address: an icon, then the sentence. */
 function FactLine({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <li className="flex items-start gap-2.5 rr-g-text-body">
+    <li className="rr-g-text-body flex items-start gap-2.5">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
         {icon}
       </span>
@@ -192,7 +192,7 @@ export function OnCard({
         {route.origin ? (
           <div className="grid gap-2">
             <span className="rr-g-text-small text-muted-foreground">Your address</span>
-            <p className="break-all rr-g-text-body">{route.origin}</p>
+            <p className="rr-g-text-body break-all">{route.origin}</p>
             <div className="flex flex-wrap items-center gap-3">
               <CopyButton label="Copy address" text={route.origin} variant="default" />
             </div>

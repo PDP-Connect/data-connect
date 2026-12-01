@@ -1181,7 +1181,7 @@ export function RemoteAccessSetting({
       {passwordMissing && canSetPasswordHere === true ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
           <h3 className="pdpp-label">Choose your own password for remote access</h3>
-          <p className="max-w-prose rr-g-text-body">
+          <p className="rr-g-text-body max-w-prose">
             DataConnect made a password for you. To turn on remote access, choose your own password first.
           </p>
           <div className="flex flex-wrap gap-3">
@@ -1461,7 +1461,7 @@ export function RemoteAccessSetting({
                 way={onWay}
               >
                 {extras}
-                <Diagnostics technicalOnly={!hostReasonShown} label="Details" note={`What we checked, and everything ${routeProvider ? plain(routeProvider.label) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? plain(routeProvider.label) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>

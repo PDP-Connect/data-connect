@@ -19,7 +19,7 @@ export default function ExploreLoading() {
     <RecordroomShellWithPalette host="this server">
       <div className="mx-auto w-full max-w-5xl">
         <NamedPageLoadingSkeleton label="records" rows={8} shape="list" title="Explore" />
-        <p aria-live="polite" className="mt-4 rr-g-text-small text-muted-foreground" role="status">
+        <p aria-live="polite" className="rr-g-text-small mt-4 text-muted-foreground" role="status">
           {EXPLORE_LOADING_MESSAGE}
         </p>
       </div>

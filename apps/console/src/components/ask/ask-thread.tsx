@@ -183,14 +183,14 @@ function ThreadBody({
 		<OpenRecordContext.Provider value={openRecord}>
 			<header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
 				<div className="flex items-center gap-2">
-					<span className="rounded-sm bg-secondary px-1.5 py-0.5 rr-g-text-small">
+					<span className="rr-g-text-small rounded-sm bg-secondary px-1.5 py-0.5">
 						Experimental
 					</span>
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
 					<button
-						className="min-h-11 text-primary rr-g-text-body"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={() => harness.reset()}
 						type="button"
 					>
@@ -218,14 +218,14 @@ function ThreadBody({
 					ref={follow.viewport}
 				>
 					<p
-						className="mb-4 text-muted-foreground rr-g-text-body"
+						className="rr-g-text-body mb-4 text-muted-foreground"
 						data-ask-caution=""
 					>
 						Chat is new and can be wrong. Check the records under each answer.
 					</p>
 					<ThreadPrimitive.Empty>
 						<div
-							className="space-y-2 pt-12 text-muted-foreground rr-g-text-body"
+							className="rr-g-text-body space-y-2 pt-12 text-muted-foreground"
 							data-ask-empty=""
 						>
 							{blocked ? (
@@ -272,12 +272,12 @@ function UserMessage() {
 	}, []);
 	return (
 		<MessagePrimitive.Root
-			className="mb-5 flex justify-end rr-g-text-body"
+			className="rr-g-text-body mb-5 flex justify-end"
 			data-ask-question=""
 			ref={ref}
 			style={{ scrollMarginTop: "var(--scale-20)" }}
 		>
-			<div className="max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3 rr-g-text-body">
+			<div className="rr-g-text-body max-w-[90%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-4 py-3">
 				<MessagePrimitive.Parts />
 			</div>
 		</MessagePrimitive.Root>
@@ -401,7 +401,7 @@ function ExchangeView({
 				<WorkingLine loadProgress={loadProgress} />
 			) : null}
 			{words || note ? (
-				<p className="mb-3 rr-g-text-body" role="status">
+				<p className="rr-g-text-body mb-3" role="status">
 					{words}
 					{note ? (
 						<span className="block text-muted-foreground" data-ask-note="">
@@ -416,7 +416,7 @@ function ExchangeView({
 				<>
 					<AnswerRecords records={records} />
 					<button
-						className="min-h-11 text-primary rr-g-text-body"
+						className="rr-g-text-body min-h-11 text-primary"
 						onClick={onRetry}
 						type="button"
 					>
@@ -430,7 +430,7 @@ function ExchangeView({
 			exchange.message === DOWNLOAD_DECLINED_MESSAGE &&
 			onDownload ? (
 				<button
-					className="min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground rr-g-text-body"
+					className="rr-g-text-body min-h-11 rounded-md border border-border bg-primary px-4 font-medium text-primary-foreground"
 					onClick={onDownload}
 					type="button"
 				>

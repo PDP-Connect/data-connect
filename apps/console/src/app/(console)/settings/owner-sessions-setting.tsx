@@ -57,8 +57,8 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
         <div role="alert">
           <p className="rr-g-text-small text-destructive">This could not be done. Try again.</p>
           <details className="mt-2">
-            <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">Details</summary>
-            <p className="break-words font-mono rr-g-text-small text-muted-foreground">{error}</p>
+            <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
+            <p className="rr-g-text-small break-words font-mono text-muted-foreground">{error}</p>
           </details>
         </div>
       ) : null}
@@ -143,7 +143,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
 
       <div className="grid gap-1">
         <h3 className="py-2 pdpp-label text-muted-foreground">Apps and scripts signed in as you</h3>
-        {bearers.length === 0 ? <p className="py-2 rr-g-text-small text-muted-foreground">No apps or scripts are signed in as you.</p> : null}
+        {bearers.length === 0 ? <p className="rr-g-text-small py-2 text-muted-foreground">No apps or scripts are signed in as you.</p> : null}
         {bearers.map(bearer => (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/70 py-3" key={bearer.id}>
             <div className="grid min-w-0 gap-1">

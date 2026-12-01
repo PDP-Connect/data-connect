@@ -221,7 +221,7 @@ export function buildAppPractice(demo: string) {
     for (let index=0;index<3;index+=1) { sourceNames.set(`practice-gmail-${index}`, `Gmail account ${index+1}`); }
     sourceNames.set("practice-other", "Spotify");
   }
-  const apps = groupGrantAccessByApp(data, now, approvals, sourceNames);
+  const apps = groupGrantAccessByApp(data, now, approvals, sourceNames.size ? sourceNames : undefined);
   const kindNames: Record<string,string[]> = {spotify:["Your playlists","Your saved tracks"],amazon:["Your orders"],"google-drive":["Your files"],calendar:["Your events"],notion:["Your pages"],github:["Your repositories"],dropbox:["Your files"],slack:["Your messages"],figma:["Your files"],trello:["Your boards"],airtable:["Your tables"]};
   for (const app of apps) {
     for (const source of app.sourceAccess) {

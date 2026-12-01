@@ -36,7 +36,7 @@ function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: stri
 
 function PageWarning({ href }: { href: string }) {
   return (
-    <Text as="p" className="mb-5 rr-g-text-small text-muted-foreground">
+    <Text as="p" className="rr-g-text-small mb-5 text-muted-foreground">
       DataConnect could not check the record totals, so they may be out of date.{" "}
       <Link
         className="text-primary underline-offset-4 hover:underline"
@@ -86,7 +86,7 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
 
   return (
     <>
-      <Text as="p" className="truncate rr-g-text-body text-foreground">
+      <Text as="p" className="rr-g-text-body truncate text-foreground">
         {need.name}
       </Text>
       <Text as="p" className={SECOND_LINE}>

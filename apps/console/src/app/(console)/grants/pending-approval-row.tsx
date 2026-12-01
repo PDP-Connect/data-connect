@@ -42,7 +42,7 @@ export function PendingApprovalRow({
           {requests.length > 1 ? ` is waiting for your answer · ${requests.length} requests` : ""}
         </p>
         {place ? <p className="rr-g-text-small text-muted-foreground">{place}</p> : null}
-        <p className="mt-1 rr-g-text-small text-muted-foreground">
+        <p className="rr-g-text-small mt-1 text-muted-foreground">
           {approval.grant_preview?.source
             ? `Wants to read ${sourceName ?? appSourceName(approval.grant_preview.source)}`
             : "Wants to read your data"}

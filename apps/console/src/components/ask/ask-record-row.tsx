@@ -33,11 +33,11 @@ export function AskRecordRow({ record }: { record: RecordRef }) {
 				{(record.source ?? record.connectorId).slice(0, 1).toUpperCase()}
 			</span>
 			<span className="flex min-w-0 flex-col">
-				<strong className="truncate font-medium rr-g-text-body">
+				<strong className="rr-g-text-body truncate font-medium">
 					{title}
 				</strong>
 				{line ? (
-					<small className="truncate text-muted-foreground rr-g-text-small">
+					<small className="rr-g-text-small truncate text-muted-foreground">
 						{line}
 					</small>
 				) : null}

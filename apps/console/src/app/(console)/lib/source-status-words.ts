@@ -7,6 +7,7 @@ import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved
 import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, emptyFirstSyncWords, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
 import { isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
+import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative } from "@pdpp/display";
 import type { RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
@@ -392,6 +393,24 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   const cause = failed
     ? resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, name)
     : resolveSyncCause({ connector_error: gaps }, name);
+  if (failed && !cause.known) {
+    const schedule = source.schedule;
+    const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
+    const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > options.now.getTime();
+    const needsOwner = source.source_work === "needs_owner";
+    // The third failed scheduled check: the schedule is still armed, so the row says what happened
+    // instead of promising another check. With no successful sync there is no time to name.
+    const armed = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
+    const thirdFailure = armed && (source.scheduled_failure_streak ?? 0) >= 3;
+    const lastSynced = lastSuccessfulSync(source);
+    const synced = lastSynced !== null && !Number.isNaN(Date.parse(lastSynced));
+    const sentence = thirdFailure && synced
+      ? `${name} has not synced since ${formatLocalTime(lastSynced, { now: options.now.getTime() })}. The last 3 checks did not finish.`
+      : thirdFailure
+        ? `${name} has not synced yet. The last 3 checks did not finish.`
+        : `${cause.sentence}${scheduled ? " DataConnect will try again at the next check." : ""}`;
+    return { needsOwner, row: 16, words: sentence, tone: "plain", action: canStartSync(source) ? action("sync_now", RETRY_AFTER_FAILURE_LABEL, needsOwner) : null, sentence: { text: sentence, slot: null }, problem: true };
+  }
   if (!(failed && any || cause.needsPerson || cause.unavailable)) {
     return null;
   }

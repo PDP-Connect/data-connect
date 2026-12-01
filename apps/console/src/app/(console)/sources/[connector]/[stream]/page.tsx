@@ -391,7 +391,7 @@ export default async function StreamPage({
                   </span>
                   <span className="rr-x-row__body">
                     <span className="rr-x-row__title rr-g-text-body">{row.title}</span>
-                    <span className="rr-x-row__meta truncate rr-g-text-small text-muted-foreground">
+                    <span className="rr-x-row__meta rr-g-text-small truncate text-muted-foreground">
                       {row.source}
                     </span>
                   </span>

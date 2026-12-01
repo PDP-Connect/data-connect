@@ -126,15 +126,17 @@ test("a remote browser hides controls for this computer", async () => {
   assert.doesNotMatch(html, /data-widget="recovery-key"/)
 })
 
+const SCRIPT_ACCESS_LINK = /href="\/deployment\/tokens"[\s\S]*?Access for scripts and tools/
+
 test("settings keeps the required section order and links to access tokens", async () => {
   const html = await render(true)
-  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Tools and integrations", "Tokens for scripts and tools", "Help and checks", "This computer", "About"]
+  const order = ["Remote access", "Password and sign-in", "Notifications", "Updates", "Tools and integrations", "Access for scripts and tools", "Help and checks", "This computer", "About"]
   // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
   // Brief settings-pages, decision 3: the Access tokens row opens the unchanged address.
-  assert.match(html, /href="\/deployment\/tokens"[\s\S]*?Tokens for scripts and tools/)
+  assert.match(html, SCRIPT_ACCESS_LINK)
 })
 
 test("developer mode follows About and is the last settings content", async () => {

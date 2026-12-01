@@ -100,7 +100,7 @@ function TechnicalServerChecks({ inputs }: { inputs: ServerInputs }) {
           ))}
         </ul>
         <details className="mt-3">
-          <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">Details</summary>
+          <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
           <p className="rr-g-text-small text-muted-foreground">Raw check details are shown above.</p>
         </details>
       </Section>
@@ -135,9 +135,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
         </div>
       ) : null}
       <details className="sm:col-start-2">
-        <summary className="min-h-11 cursor-pointer rr-g-text-small text-muted-foreground">Details</summary>
-        <p className="break-words rr-g-text-small text-muted-foreground">{row.detail}</p>
-        {row.hint ? <p className="break-words rr-g-text-small text-muted-foreground">{row.hint}</p> : null}
+        <summary className="rr-g-text-small min-h-11 cursor-pointer text-muted-foreground">Details</summary>
+        <p className="rr-g-text-small break-words text-muted-foreground">{row.detail}</p>
+        {row.hint ? <p className="rr-g-text-small break-words text-muted-foreground">{row.hint}</p> : null}
       </details>
     </li>
   );

@@ -313,7 +313,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
               <ConnectorMark spacing="after" connectorId={connectorKey} icon={connectorIcon} name={displayName} />
               {displayName}
             </Link>
-            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 rr-g-text-body">
+            <div className="rr-g-text-body mt-1 flex flex-wrap gap-x-4 gap-y-1">
               <SourceStatusText status={sourceStatus} />
               <span className="text-muted-foreground">{frequency}</span>
               <span className="text-muted-foreground">

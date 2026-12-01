@@ -20,7 +20,7 @@ export function ReadDayPager({rows,discovery,sources,offset,nextCursor,loadMore,
   return <><ReadDayRows rows={[...rows,...extra]} sources={sources} offset={offset} complete={!next && startsAtBeginning} />
     {next ? <p className="rr-g-text-small text-muted-foreground">Totals appear after all of this day’s reads have loaded.</p> : null}
     {discovery.length ? <><ReadDayRows rows={discovery} sources={sources} offset={offset} /><p className="rr-g-text-small text-muted-foreground">Asking what it may read is not reading your data.</p></> : null}
-    {error ? <p>This could not be loaded. Try again.</p> : null}
+    {error ? <p>Couldn’t load more activity.</p> : null}
     {next && loadMore ? <Button tone="filled" disabled={busy} onClick={append} type="button">{busy?"Loading…":"Show more"}</Button> : null}
   </>;
 }
