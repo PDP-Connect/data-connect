@@ -1943,7 +1943,7 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule
   asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean;
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
-  let installText = `Not checked until the DataConnect package for ${displayName} is installed again.`;
+  let installText = `Not checked until ${displayName} is installed again.`;
   if (connectorImplementation?.state === "restoring") {
     installText = "Not checked while DataConnect restores this connection.";
   } else if (connectorImplementation?.state === "not_published") {

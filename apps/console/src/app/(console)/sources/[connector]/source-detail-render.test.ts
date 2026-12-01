@@ -344,7 +344,7 @@ test("state-specific sections, counts and sentences do not contradict each other
   const unknown = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(unknown.querySelector("header")?.textContent ?? "", /records/);
   const install = (await renderDemo("status-4")).window.document.body.textContent ?? "";
-  assert.equal(install.split("The DataConnect package for Claude Code needs to be installed again before it can sync.").length, 2);
+  assert.equal(install.split("Claude Code needs to be installed again before it can sync.").length, 2);
   assert.equal([...((await renderDemo("status-10")).window.document.querySelectorAll("a, button"))].filter((node) => /Resume/.test(node.textContent ?? "")).length, 1);
 });
 
@@ -533,7 +533,7 @@ test("a connector that must be installed again gives no schedule promise", async
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
-  assert.match(html, /Not checked until the DataConnect package for Steam is installed again\./);
+  assert.match(html, /Not checked until Steam is installed again\./);
   assert.doesNotMatch(html, /checks Steam|Next check/);
 });
 

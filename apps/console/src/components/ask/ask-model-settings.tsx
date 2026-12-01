@@ -328,6 +328,9 @@ function StatusBlock({
 		case "ready":
 			return (
 				<div className="flex flex-wrap items-center gap-2">
+					{status.kind === "on-device" && status.loadError ? (
+						<p role="alert">{status.loadError}</p>
+					) : null}
 					<span>
 						{status.verified
 							? "Downloaded and checked."

@@ -161,9 +161,8 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
 export const REINSTALL_SOURCE = "Reinstall";
 
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
-  return installedFilesInvalid
-    ? `DataConnect couldn't verify the installed files for ${name}.`
-    : `The DataConnect package for ${name} needs to be installed again before it can sync.`;
+  const installAgain = `${name} needs to be installed again before it can sync.`;
+  return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
 }
 
 function lifecycleRow(

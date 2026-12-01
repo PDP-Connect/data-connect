@@ -113,7 +113,7 @@ test("a connector_not_installed refusal reads as plain copy with an Install acti
     await act(async () => button(container, "Refresh now").click());
     const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
     assert.ok(prompt, "the inline install prompt renders after the refusal");
-    assert.match(prompt.textContent ?? "", /The DataConnect package for Chase needs to be installed again before it can sync\./);
+    assert.match(prompt.textContent ?? "", /Chase needs to be installed again before it can sync\./);
     assert.doesNotMatch(container.textContent ?? "", /reference server rejected|reference fixture|verified install/);
     button(container, "Reinstall");
     assert.equal(installCalls.length, 0, "nothing installs until the owner presses Install");
@@ -155,7 +155,7 @@ test("when the page already shows the install notice, a refusal restates the rea
       0
     );
     const toast = container.querySelector('[role="status"]');
-    assert.equal(toast?.textContent?.trim(), "The DataConnect package for Chase needs to be installed again before it can sync.");
+    assert.equal(toast?.textContent?.trim(), "Chase needs to be installed again before it can sync.");
   });
 });
 

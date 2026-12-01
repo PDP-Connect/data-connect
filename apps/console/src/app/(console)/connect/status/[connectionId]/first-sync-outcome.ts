@@ -292,7 +292,8 @@ function failurePresentation(
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
-  const note = !cause.unavailable && (cause.known || (failed && copyStarted)) ? describeCause(status, cause) : null;
+  // An unnamed stop keeps its own sentence, not the copy-failure words used for a named missing record.
+  const note = cause.unavailable ? null : cause.known ? describeCause(status, cause) : failed && copyStarted ? cause.sentence : null;
   const title = failedStageTitle(name, Boolean(repair), Boolean(copyStarted), cause.unavailable, facts.runStatus);
 
   let primary: PrimaryAction = view;

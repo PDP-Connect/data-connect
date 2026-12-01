@@ -161,7 +161,7 @@ test("row 4 asks the owner to wait during an automatic restore", () => {
   assert.deepEqual(sourceStateSentence(value, { now: NOW, name: "Example source" }), { text: copy, slot: null });
   assert.ok(!sourceRowMenuItems(toSourceInstanceView(value, { now: NOW })).some((item) => item.kind === "sync"));
 });
-test("row 4 offers Reinstall for a missing or deliberately uninstalled connector", () => assertRow(4, "The DataConnect package for Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
+test("row 4 offers Reinstall for a missing or deliberately uninstalled connector", () => assertRow(4, "Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
 test("row 5 uses the server action or starts a sync when no server action exists", () => {
   const status = sourceStatusWords(fixture(5), { now: NOW });
   // DIRECTION.md, one status table row 5: the needs-you status has one next action.
