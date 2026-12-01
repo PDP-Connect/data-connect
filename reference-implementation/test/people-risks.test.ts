@@ -24,7 +24,6 @@ import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { createConnectorInstallStore } from "../server/connector-install/index.ts";
-import { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } from "../../apps/console/src/app/(console)/explore/explore-saved-views.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -61,6 +60,8 @@ const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
 peopleTest("review-12-saved-explore-views-do-not-survive-sign-out", async () => {
+	const savedViewsUrl = new URL("../../apps/console/src/app/(console)/explore/explore-saved-views.ts", import.meta.url);
+	const { parseSavedViews, SAVED_VIEWS_STORAGE_KEY } = await import(savedViewsUrl.href);
 	const storage = new Map<string, string>();
 	storage.set(SAVED_VIEWS_STORAGE_KEY, JSON.stringify([{ id: "private", name: "A private view", href: "/explore?q=private" }]));
 	assert.equal(parseSavedViews(storage.get(SAVED_VIEWS_STORAGE_KEY) ?? null)[0]?.name, "A private view", "control: A sees the saved view");
