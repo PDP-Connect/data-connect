@@ -166,7 +166,8 @@ export default async function ConnectionSetupStatusPage({
     shouldCheckRetained ? hasRetainedRecords(status.connection_id) : false,
   ]);
   const name = nameRead.available ? nameRead.data : NO_NAME_FALLBACK;
-  const outcome = firstSyncOutcome(status, name, {
+  const serviceName = manifest?.display_name?.trim() || name;
+  const outcome = firstSyncOutcome(status, serviceName, {
     ...facts,
     hasRetainedRecords: retained,
     streams: manifest?.streams as FirstSyncFacts["streams"],

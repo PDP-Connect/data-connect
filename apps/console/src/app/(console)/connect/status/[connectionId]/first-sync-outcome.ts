@@ -7,7 +7,7 @@
  */
 
 import type { StreamManifestEntry } from "@pdpp/display";
-import { NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
+import { connectionDisplayName, NO_NAME_FALLBACK } from "../../../lib/connection-display-name.ts";
 import type { ConnectionSetupStatus, RefSchedule, RunHandleStatus, RunRecordOutcomes, SpineEvent } from "../../../lib/ref-client.ts";
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
@@ -334,23 +334,25 @@ export function unavailableResult(checkHref: string, secondary?: OutcomeLink): F
 }
 
 function savedConnectionOutcome(status: ConnectionSetupStatus, name: string | null, secondary: OutcomeLink): FirstSyncOutcome | null {
-  if (status.setup_state === "revoked") {
+  const state = status.setup_state;
+  if (state !== "paused" && state !== "revoked") {
+    return null;
+  }
+  const account = serviceName(connectionDisplayName(status.display_name, name, status.connector_id));
+  if (state === "revoked") {
     return {
       kind: "revoked",
-      title: words.disconnected(name),
+      title: words.disconnected(account),
       primary: { href: setupHref({ ...status, status: "revoked" }), label: words.setUpAgain },
       secondary,
     };
   }
-  if (status.setup_state === "paused") {
-    return {
-      kind: "paused",
-      title: words.paused(name),
-      primary: { action: "resume", label: words.resume },
-      secondary,
-    };
-  }
-  return null;
+  return {
+    kind: "paused",
+    title: words.paused(account),
+    primary: { action: "resume", label: words.resume },
+    secondary,
+  };
 }
 
 export function firstSyncOutcome(

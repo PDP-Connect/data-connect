@@ -355,3 +355,12 @@ test("accepted records with known loss show a partial result even without a conn
     ["Some records", "DataConnect couldn’t save 2 records."],
   ]);
 });
+
+
+test("copying names the service and a paused bookmark names the account", () => {
+  const account = status({ display_name: "Work purchases" });
+  const running = firstSyncOutcome({ ...account, running: true }, "Amazon", { ...noCounts, signedIn: true });
+  const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
+  assert.equal(running.title, "Copying Amazon records.");
+  assert.equal(paused.title, "Work purchases is paused.");
+});
