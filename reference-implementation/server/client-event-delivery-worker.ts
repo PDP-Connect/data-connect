@@ -226,13 +226,17 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
     return subscription?.status === row.subscription_status;
   }
 
-  async function processOne(row: QueueRow): Promise<DeliveryOutcome> {
+  async function processOne(row: QueueRow): Promise<DeliveryOutcome | null> {
     const deliveryDeps: DeliveryDependencies = {
       nowIso: () => new Date(nowMs()).toISOString(),
       nowSeconds: () => Math.floor(nowMs() / 1000),
       request: transport,
       ...(opts.randomJitterFactor ? { randomJitterFactor: opts.randomJitterFactor } : {}),
     };
+    if (!(await mayDeliver(row))) {
+      await dropRow(row, "person_inactive");
+      return null;
+    }
     const outcome = await executeDelivery(
       {
         attemptCount: row.attempt_count,
@@ -378,7 +382,12 @@ export function createDeliveryWorker(opts: DeliveryWorkerOptions = {}): Delivery
           await dropRow(row, disposition.reason);
           continue;
         }
-        if (await mayDeliver(row)) outcomes.push(await processOne(row));
+        if (!(await mayDeliver(row))) {
+          await dropRow(row, "person_inactive");
+          continue;
+        }
+        const outcome = await processOne(row);
+        if (outcome) outcomes.push(outcome);
       }
       return { attempted: outcomes.length, outcomes };
     } finally {
