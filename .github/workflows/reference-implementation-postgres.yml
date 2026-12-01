@@ -5,7 +5,10 @@ name: reference-implementation postgres
 # is the one CI lane that exercises the PostgreSQL storage paths, pgvector, and
 # the pg_dump/psql backup tests. It is a scheduled backstop rather than a
 # per-PR check because it takes far longer than the PR gate. It also runs on
-# PRs that change the lane itself.
+# every PR into a design/set1-on-integration-* branch (a PostgreSQL-only break
+# is caught on the PR) and on PRs that change the lane itself. It is not a
+# required check. A run fails if any test skipped because the PostgreSQL
+# address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
@@ -27,12 +30,9 @@ on:
   pull_request:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
+    # A `paths` filter would apply to every base branch, so the lane-files rule
+    # lives in the `gate` job below.
     branches-ignore: [testeng/integration]
-    paths:
-      - ".github/workflows/reference-implementation-postgres.yml"
-      - "reference-implementation/scripts/test-postgres-private.sh"
-      - "reference-implementation/scripts/test-sandboxed.sh"
-      - "scripts/test-sandbox/**"
 
 concurrency:
   group: reference-implementation-postgres-${{ github.ref }}
@@ -42,8 +42,43 @@ permissions:
   contents: read
 
 jobs:
+  # Schedule and manual runs always run the lane. A PR runs it when its base is
+  # a design/set1-on-integration-* branch, or when it changes the lane's files.
+  gate:
+    name: decide whether the postgres lane runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [[ "${EVENT}" != "pull_request" || "${BASE_REF}" == design/set1-on-integration-* ]]; then
+            run=true
+          else
+            changes="$(git diff --name-only HEAD^1 HEAD)"
+            if grep -qE '^(\.github/workflows/reference-implementation-postgres\.yml|reference-implementation/scripts/test-postgres-private\.sh|reference-implementation/scripts/test-sandboxed\.sh|scripts/test-sandbox/|scripts/ci/postgres-skip-gate)' <<<"$changes"; then
+              run=true
+            fi
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+
   test-postgres:
     name: test reference implementation (postgres)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
@@ -54,6 +89,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check the skip gate
+        run: bash scripts/ci/postgres-skip-gate-test.sh
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -71,6 +109,12 @@ jobs:
           sudo apt-get install -y -qq "postgresql-${major}-pgvector"
           dpkg-query -W "postgresql-${major}" "postgresql-${major}-pgvector"
           echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
+
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
 
       - name: Install dependencies
         run: npm ci
@@ -98,4 +142,15 @@ jobs:
           # repair case that prints nothing for about 100 s on a fast host; the
           # default 120 s idle watchdog killed it on the hosted runner.
           PDPP_TEST_FILE_TIMEOUT_MS: "300000"
-        run: npm --prefix reference-implementation run test:postgres
+        run: |
+          set -euo pipefail
+          rm -f "${RUNNER_TEMP}/postgres-lane.success"
+          npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+          printf '%s\n' success > "${RUNNER_TEMP}/postgres-lane.success"
+
+      # Runs even when the tests failed, so the skip table is always in the
+      # summary. Fails the job when a test skipped for want of the PostgreSQL
+      # address, which an exit-0 run does not show.
+      - name: Report skipped tests
+        if: always()
+        run: bash scripts/ci/postgres-skip-gate.sh "${RUNNER_TEMP}/postgres-lane.log" "${RUNNER_TEMP}/postgres-lane.success" >> "$GITHUB_STEP_SUMMARY"

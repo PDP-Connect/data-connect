@@ -32,7 +32,7 @@ test("Settings places tools and pairing under their tasks", () => {
   assert.equal(page.includes('label="Advanced"'), false);
   assert.ok(group("Access and alerts").includes("<DesktopPairingSetting"));
   for (const name of [
-    "Tokens for scripts and tools",
+    "SCRIPT_ACCESS_LABEL",
     "Collectors on your devices",
     "Webhooks",
     "Sign-in apps for data sources",

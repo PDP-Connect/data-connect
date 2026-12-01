@@ -44,8 +44,9 @@ import {
   seedMigratedGmail as seedGmail,
 } from "./helpers/connector-install-gmail-fixture.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const INSTANCES = ["cin_gmail_primary", "cin_gmail_work"] as const;
 const RECORDS_PER_STREAM = 40;

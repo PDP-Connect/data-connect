@@ -118,11 +118,13 @@ test("run-now helpers send options through connector and connection routes", asy
   await runConnectorNow("gmail");
   await runConnectorNow("gmail", { force: true });
   await runConnectionNow("cin/1", { runAdmission: "setup" });
+  await runConnectionNow("cin/1", { runAdmission: "setup", retryOlderItems: true });
 
   assert.deepEqual(requests.map(({ path, method, body }) => [path, method, body]), [
     ["/_ref/connectors/gmail/run", "POST", undefined],
     ["/_ref/connectors/gmail/run", "POST", '{"force":true}'],
     ["/_ref/connections/cin%2F1/run", "POST", '{"run_admission":"setup"}'],
+    ["/_ref/connections/cin%2F1/run", "POST", '{"run_admission":"setup","retry_older_items":true}'],
   ]);
   assert.equal(requests[0]?.headers.has("content-type"), false);
   assert.equal(requests[1]?.headers.get("content-type"), "application/json");

@@ -25,6 +25,7 @@ export function formatSourceRowSchedule(schedule: ScheduleFacts | null): string 
 
   const seconds = scheduleIntervalSeconds(schedule.interval_seconds);
   if (seconds === null) return "—";
+  if (seconds === SECONDS_PER_HOUR) return "About every hour";
   const units = [
     { label: "day", seconds: SECONDS_PER_DAY },
     { label: "hour", seconds: SECONDS_PER_HOUR },
@@ -46,7 +47,7 @@ export function scheduleState(schedule: ScheduleFacts | null | undefined): Sched
   if (schedule === undefined) return { kind: "unknown" };
   const label = formatSourceRowSchedule(schedule);
   if (label === "Manual") return { kind: "manual" };
-  if (/^Every\b/.test(label)) return { every: `${label.charAt(0).toLowerCase()}${label.slice(1)}`, kind: "scheduled" };
+  if (/^(?:Every|About every)\b/.test(label)) return { every: `${label.charAt(0).toLowerCase()}${label.slice(1)}`, kind: "scheduled" };
   return { kind: "unknown" };
 }
 

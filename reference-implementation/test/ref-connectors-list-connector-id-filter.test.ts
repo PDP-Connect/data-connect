@@ -21,6 +21,7 @@ import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const TARGET_CONNECTOR_ID = "connector-id-filter-target";
@@ -28,7 +29,7 @@ const OTHER_CONNECTOR_ID = "connector-id-filter-other";
 const SECRET = "connector-id-filter-secret-must-never-leak";
 const TARGET_COUNT = 150;
 const OTHER_COUNT = 5;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "connector id filter cursor key";
 

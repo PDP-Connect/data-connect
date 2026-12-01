@@ -22,6 +22,7 @@ import {
 import { listDeviceExporterDiagnostics } from "../lib/ref-client.ts"
 import { listConnectorManifests } from "../lib/rs-client.ts"
 import { CollectorSetup } from "./collector-setup.tsx"
+import { revokeUnusedDeviceExportersAction } from "./actions.ts"
 import { CollectorList } from "./collector-list.tsx"
 import { buildCollectorPractice } from "./collector-model.ts"
 
@@ -128,6 +129,7 @@ export default async function DeviceExportersPage({
           collectorConnectorIds={collectorConnectorIds}
           devices={devices}
           referenceBaseUrl={referenceBaseUrl}
+          removeUnusedAction={revokeUnusedDeviceExportersAction}
         />
       </CollectorPage>
     </RecordroomShellWithPalette>

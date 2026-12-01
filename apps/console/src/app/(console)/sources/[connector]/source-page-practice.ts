@@ -15,7 +15,7 @@ export const SOURCE_PRACTICE_STATES = [
   "manual-only", "apps-some", "apps-none", "summary-zero-held", "device-zero-pending", "device-no-steps",
   "raw-error", "settings-machine-change", "settings-migration-choice", "settings-long-list", "waiting-unknown", "waiting-for-code", "archive-leftover", "trouble-unknown", "strong-state-pending", "records-zero-one", "measurement-shortfall", "bookkeeping-kinds", "long-account-name", "own-account",
   "unmeasured-completeness",
-	"unknown-count",
+	"unknown-count", "uncounted-kind",
   "atlas",
 	...Array.from({ length: 24 }, (_, i) => `status-${i + 1}`),
 	"status-8-stored-credential",
@@ -159,6 +159,7 @@ function buildPracticeModel(
     };
     model = { ...model, connectionRenderedVerdict: verdict, source: { ...model.source, last_run: model.source.last_successful_run, owner_state: { ...fixtureValue(model.source.owner_state), resolver: "blocked_maintainer" }, rendered_verdict: verdict } };
   }
+  if (state === "uncounted-kind") model.streams = model.streams.map((stream) => stream.name === "sessions" ? { ...stream, record_count: null, retained_record_count: null, count_state: "unobserved", last_updated: "2026-11-20T12:00:00Z" } : stream);
   if (state === "unknown-count") model.streams = model.streams.map((stream) => stream.name === "messages" ? { ...stream, record_count: 999, count_state: "stale" } : { ...stream, record_count: null, count_state: "known_zero" });
 	if (state.startsWith("settings-")) {
 		const revision: ConfigRevisionWire = {

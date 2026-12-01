@@ -18264,7 +18264,8 @@
                                   "needs_deployment_config",
                                   "provide_import_file",
                                   "manual_runbook",
-                                  "unsupported"
+                                  "unsupported",
+                                  "unchecked"
                                 ],
                                 "type": "string"
                               },
@@ -18297,7 +18298,8 @@
                                   "supported",
                                   "proof_gated",
                                   "unsupported",
-                                  "needs_deployment_config"
+                                  "needs_deployment_config",
+                                  "unchecked"
                                 ],
                                 "type": "string"
                               },

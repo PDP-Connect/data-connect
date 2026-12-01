@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+
 export type {
   RemoveAppAccessInput,
   RemoveAppAccessResult,
@@ -15,6 +17,7 @@ export interface AppAccessSourceIdentity {
 
 export interface AppAccessSource {
   source: AppAccessSourceIdentity;
+  connector_display_name?: string;
   all_accounts?: boolean;
   connection_ids?: string[];
   kinds: string[];
@@ -115,13 +118,43 @@ function text(value: unknown): string | null {
 
 const LEADING_WWW = /^www\./;
 
+/** Keep provider-native identities opaque unless their binding names a connector. */
+export function appAccessConnectorKey(source: {
+  kind?: string | null;
+  id?: string | null;
+  connector_id?: string | null;
+} | null | undefined): string | null {
+  const id = source?.connector_id ?? (source?.kind === "connector" ? source.id : null);
+  return canonicalConnectorKey(id) ?? id ?? null;
+}
+
+export function canonicalAppAccessSource(source: AppAccessSourceIdentity): AppAccessSourceIdentity {
+  const key = appAccessConnectorKey(source);
+  return key
+    ? { kind: "connector", id: key, connector_id: key, connection_id: source.connection_id }
+    : source;
+}
+
+export function connectorDisplayNamesFromManifests(
+  manifests: readonly { display_name?: string | null }[]
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const manifest of manifests) {
+    const key = canonicalConnectorKeyFromManifest(manifest);
+    const name = manifest.display_name?.trim();
+    if (key && name) {
+      names.set(key, name);
+    }
+  }
+  return names;
+}
+
+function sameSourceIdentity(a: AppAccessSourceIdentity, b: AppAccessSourceIdentity): boolean {
+  return a.kind === b.kind && a.id === b.id && a.connector_id === b.connector_id && a.connection_id === b.connection_id;
+}
+
 export function sameAppAccessSource(a: AppAccessSourceIdentity, b: AppAccessSourceIdentity): boolean {
-  return (
-    a.kind === b.kind &&
-    a.id === b.id &&
-    a.connector_id === b.connector_id &&
-    a.connection_id === b.connection_id
-  );
+  return sameSourceIdentity(canonicalAppAccessSource(a), canonicalAppAccessSource(b));
 }
 
 function later(a: string | null, b: string | null): string | null {
@@ -252,7 +285,7 @@ export function projectAppAccess(
         connector_id: connectorId,
         connection_id: connection,
       };
-      let source = app.sources.find((entry) => sameAppAccessSource(entry.source, identity));
+      let source = app.sources.find((entry) => sameSourceIdentity(entry.source, identity));
       if (!source) {
         source = {
           source: identity,
@@ -269,7 +302,10 @@ export function projectAppAccess(
         };
         app.sources.push(source);
       }
-      source.kinds = [...new Set([...source.kinds, ...kinds])].sort();
+      if (active || !source.in_force) {
+        const existingKinds = active && !source.in_force ? [] : source.kinds;
+        source.kinds = [...new Set([...existingKinds, ...kinds])].sort();
+      }
       source.grant_ids.push(row.grant_id);
       source.package_ids = [
         ...new Set([...source.package_ids, ...(packages.get(row.grant_id) ?? [])]),
@@ -334,26 +370,27 @@ export function mergeAppAccessSources(
 ): AppAccessSource[] {
   const accounts = new Map<string, Set<string>>();
   for (const row of connections) {
-    const ids = accounts.get(row.connector_id) ?? new Set<string>();
+    const key = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
+    const ids = accounts.get(key) ?? new Set<string>();
     ids.add(row.connector_instance_id);
-    accounts.set(row.connector_id, ids);
+    accounts.set(key, ids);
   }
   for (const row of sources) {
-    const service = row.source.connector_id ?? row.source.id;
+    const service = appAccessConnectorKey(row.source);
+    if (!service) {
+      continue;
+    }
     const ids = accounts.get(service) ?? new Set<string>();
     if (row.source.connection_id) ids.add(row.source.connection_id);
     accounts.set(service, ids);
   }
   const merged = new Map<string, AppAccessSource>();
   for (const row of sources) {
-    const service = row.source.connector_id ?? row.source.id;
-    const ids = [...(accounts.get(service) ?? [])].sort();
-    const connection = row.source.connection_id ?? (ids.length === 1 ? ids[0]! : null);
-    const identity: AppAccessSourceIdentity = {
-      kind: row.source.connector_id ? "connector" : row.source.kind,
-      id: service, connector_id: row.source.connector_id, connection_id: connection,
-    };
-    const key = connection ? `connection:${connection}` : JSON.stringify(identity);
+    const source = canonicalAppAccessSource(row.source);
+    const ids = source.connector_id ? [...(accounts.get(source.connector_id) ?? [])].sort() : [];
+    const connection = source.connection_id ?? (ids.length === 1 ? ids[0] ?? null : null);
+    const identity = { ...source, connection_id: connection };
+    const key = JSON.stringify([identity.kind, identity.id, connection]);
     const previous = merged.get(key);
     if (!previous) {
       merged.set(key, { ...row, source: identity,
@@ -361,7 +398,10 @@ export function mergeAppAccessSources(
         kinds: [...row.kinds], grant_ids: [...row.grant_ids], active_grant_ids: [...row.active_grant_ids], package_ids: [...row.package_ids] });
       continue;
     }
-    previous.kinds = [...new Set([...previous.kinds, ...row.kinds])].sort();
+    if (row.in_force || !previous.in_force) {
+      const existingKinds = row.in_force && !previous.in_force ? [] : previous.kinds;
+      previous.kinds = [...new Set([...existingKinds, ...row.kinds])].sort();
+    }
     previous.grant_ids = [...new Set([...previous.grant_ids, ...row.grant_ids])].sort();
     previous.active_grant_ids = [...new Set([...previous.active_grant_ids, ...row.active_grant_ids])].sort();
     previous.package_ids = [...new Set([...previous.package_ids, ...row.package_ids])].sort();

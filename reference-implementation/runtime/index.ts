@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { interactionDisplayMessage, sanitizeAssistanceTimelineString } from "../lib/assistance-message.ts";
+export { interactionDisplayMessage } from "../lib/assistance-message.ts";
+
 /**
  * PDPP Connector Runtime
  *
@@ -83,7 +86,6 @@ import {
   buildKnownGap,
   buildRecoveryGapClosureFacts,
   capCoveredCount,
-  ASSISTANCE_TEXT_MAX,
   isValidRecoveryHintShape,
   normalizeGapScope,
   VIOLATION_LIST_MAX,
@@ -2253,43 +2255,6 @@ function safeAttachmentString(value: unknown, maxLength = 160): string | null {
     return null;
   }
   return trimmed;
-}
-
-// Plain e-mail addresses are masked on the whole value, before the final cut, so no
-// half-cut address can survive at the length bound.
-const ASSISTANCE_EMAIL_PATTERN = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
-
-function sanitizeAssistanceTimelineString(value: unknown, maxLength = ASSISTANCE_TEXT_MAX): string | null {
-  const redacted = boundGapString(
-    typeof value === "string" ? value.replace(ASSISTANCE_EMAIL_PATTERN, "[REDACTED_EMAIL]") : value,
-    ASSISTANCE_TEXT_MAX
-  );
-  if (!redacted) {
-    return null;
-  }
-  const sanitized = redacted
-    .replace(/\b(?:https?|wss?):\/\/[^\s<>"')]+/gi, "[REDACTED_URL]")
-    .replace(
-      /\b((?:qr[_-]?)?(?:secret|token|password|passwd|cookie|otp|bearer))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    )
-    .replace(
-      /\b((?:cdp|playwright|webrtc|neko)[_-]?(?:url|uri|endpoint|token|secret))\b\s*[:=]\s*["']?[^"',\s}]+/gi,
-      "$1=[REDACTED]"
-    );
-  if (sanitized.length <= maxLength) {
-    return sanitized;
-  }
-  return `${sanitized.slice(0, maxLength - 1)}…`;
-}
-
-/**
- * The one display value for an interaction message: bounded to 2,000 characters and
- * redacted. Used for both event shapes and the interactive stderr line. The full
- * input stays only in the in-memory interaction contract given to the handler.
- */
-export function interactionDisplayMessage(value: unknown): string {
-  return sanitizeAssistanceTimelineString(value) || "Owner assistance requested.";
 }
 
 function sanitizeAssistanceInputSchema(value: unknown, depth = 0): unknown {

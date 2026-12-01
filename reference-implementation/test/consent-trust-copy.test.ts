@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveOperatorTrustConfig } from "../server/client-trust-registry.ts";
 import { escapeHtml, renderKeyValueList } from "../server/hosted-ui.ts";
-import { buildConsentClientDisplay, renderPendingGrantConsentHtml, renderHostedMcpSourceSelection, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
+import { buildConsentClientDisplay, renderPendingGrantConsentHtml, renderHostedMcpSourceSelection, renderSingleConsentIdentity, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
 const ui: ConsentUiRenderer = {
   escapeHtml, renderKeyValueList,
   renderActionRow: () => "", renderHostedDocument: ({ body }) => body,
@@ -48,4 +48,23 @@ test("a metadata-document app without its own name keeps the missing-name notice
   const display = buildConsentClientDisplay(client, ui, config);
   assert.notEqual(display.displayName, "Operator-approved name");
   assert.equal(display.nameNotice, "This app did not provide a name.");
+});
+
+test("operator approval does not verify a client's displayed domain", () => {
+  const registered = { ...operatorClient, client_id: "https://operator.example/client" };
+  const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: registered.client_id }] });
+  const client = buildConsentClientDisplay(registered, ui, config);
+  assert.equal(client.domainLabel, "operator.example");
+  assert.equal(client.verifiedDomain, null);
+  const html = renderSingleConsentIdentity(client, ui, "");
+  assert.match(html, /Verified by this server/);
+  assert.doesNotMatch(html, /Verified domain/);
+});
+
+test("a URL client that has no domain verification still displays its domain", () => {
+  const client = { ...operatorClient, client_id: "https://unverified.example/client" };
+  const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
+  const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
+  assert.match(html, /class="hosted-ui-client-trust"><bdi>unverified\.example · not verified<\/bdi>/);
+  assert.doesNotMatch(html, /Verified domain|Verified by this server/);
 });

@@ -8,6 +8,7 @@
  * connector supplies each run's messages; the server does the rest.
  */
 
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -28,6 +29,9 @@ export interface Seeded {
   /** Request URIs and pending approval ids by the `as` of a request step. */
   readonly requests: Record<string, string>
   readonly approvals: Record<string, string>
+  readonly pickerQueries: Record<string, string>
+  readonly approveRequest: (as: string) => Promise<string>
+  readonly readAsApp: (token: string, stream: string) => Promise<void>
   /** Trace ids of the last run of each connection. */
   readonly traces: Record<string, string>
   readonly runStatus: Record<string, string>
@@ -366,6 +370,29 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     }
   }
 
+  async function approve(requestUri: string) {
+    const origin = stack.baseUrl
+    const review = must(
+      await call(request, "POST", `${origin}/consent/review`, { request_uri: requestUri }),
+      "The owner's review of the request",
+      "Is the owner signed in?"
+    )
+    const approved = must(
+      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: requestUri }),
+      "The owner's approval",
+      "The review revision must match"
+    )
+    return approved
+  }
+
+  async function readAsApp(token: string, stream: string) {
+    const url = `/v1/streams/${encodeURIComponent(stream)}/records`
+    const response = await fetch(`${stack.rsUrl}${url}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!response.ok) throw new SceneError("scene", `App read answered ${response.status}`, "Check the scene app's grant and stream")
+    const body = await response.json() as { data?: unknown[] }
+    if (!body.data?.length) throw new SceneError("scene", "App read returned no records", "Give the scene's app a stream with records")
+  }
+
   const grants: Record<string, string> = {}
   const clients: Record<string, string> = {}
   async function grant(step: Extract<SceneStep, { grant: unknown }>["grant"]) {
@@ -378,53 +405,84 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       `Registering the app ${step.client}`,
       "The scripted client uses dynamic registration"
     )
+    const instanceIds = step.allConnections
+      ? Object.entries(connections).filter(([name]) => keys[name] === step.source).map(([, id]) => id)
+      : undefined
     const pushed = must(
       await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name })), type: "https://pdpp.dev/data-access" }],
+        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name, instance_ids: instanceIds })), type: "https://pdpp.dev/data-access" }],
         client_id: client.client_id,
       }),
       `The app's request for ${step.source}`,
       "The source id is the manifest's `source.id`; the streams must exist in the manifest"
     )
-    const review = must(
-      await call(request, "POST", `${origin}/consent/review`, { request_uri: pushed.request_uri }),
-      "The owner's review of the request",
-      "Is the owner signed in?"
-    )
-    const approved = must(
-      await call(request, "POST", `${origin}/consent/approve`, { approval_review_revision: review.approval_review_revision, confirm_reviewed_decision: "1", request_uri: pushed.request_uri }),
-      "The owner's approval",
-      "The review revision must match"
-    )
+    const approved = await approve(String(pushed.request_uri))
     grants[step.as] = String(approved.grant?.grant_id ?? "")
     clients[step.as] = String(client.client_id)
     if (!grants[step.as]) throw new SceneError("scene", "The approval returned no grant", "Check the consent response")
+    if (step.readStream) await readAsApp(String(approved.token), step.readStream)
   }
 
   const requests: Record<string, string> = {}
   const approvals: Record<string, string> = {}
-  async function pendingRequest(step: Extract<SceneStep, { request: unknown }>["request"]) {
-    await register(step.source)
-    const sourceId = manifestFor(stack, step.source).source?.id
-    const origin = stack.baseUrl
-    const client = must(
-      await call(request, "POST", `${origin}/oauth/register`, { client_name: step.client, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
-      `Registering the app ${step.client}`,
+  const pickerQueries: Record<string, string> = {}
+  async function registerApprovalApp(clientName: string) {
+    return must(
+      await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      `Registering the app ${clientName}`,
       "The scripted client uses dynamic registration"
     )
+  }
+
+  async function pendingRequest(step: Extract<SceneStep, { request: unknown }>["request"]) {
+    const client = await registerApprovalApp(step.client)
+    const details = []
+    for (const entry of step.extra ? [step, step.extra] : [step]) {
+      await register(entry.source)
+      const sourceId = manifestFor(stack, entry.source).source?.id
+      details.push({
+        access_mode: "continuous",
+        purpose_code: "https://pdpp.dev/purpose/personalization",
+        source: { id: sourceId, kind: "connector" },
+        streams: entry.streams.map(name => {
+          const instances = entry.accounts?.map(as => connections[as])
+          const time_range = entry.since ? { since: entry.since } : undefined
+          return { name, instance_ids: instances, time_range }
+        }),
+        type: "https://pdpp.dev/data-access",
+      })
+    }
     const pushed = must(
-      await call(request, "POST", `${origin}/oauth/par`, {
-        authorization_details: [{ access_mode: "continuous", purpose_code: "https://pdpp.dev/purpose/personalization", source: { id: sourceId, kind: "connector" }, streams: step.streams.map(name => ({ name })), type: "https://pdpp.dev/data-access" }],
+      await call(request, "POST", `${stack.baseUrl}/oauth/par`, {
+        authorization_details: details,
         client_id: client.client_id,
       }),
       `The app's request for ${step.source}`,
       "The source id is the manifest's `source.id`; the streams must exist in the manifest"
     )
     requests[step.as] = String(pushed.request_uri)
+    if (step.review) {
+      must(await call(request, "POST", `${stack.baseUrl}/consent/review`, {
+        ...(step.extra ? { approved_source_indexes: details.map((_, index) => index) } : {}),
+        request_uri: pushed.request_uri,
+      }), "Reviewing the staged request", "The same frozen request is kept for each picture")
+    }
     const pending = must(await call(request, "GET", `${stack.asUrl}/_ref/approvals`), "Reading pending approvals", "")
     const list: any[] = pending?.data ?? pending?.approvals ?? []
     const mine = list.find(item => JSON.stringify(item).includes(String(client.client_id))) ?? list[list.length - 1]
     if (mine?.approval_id) approvals[step.as] = String(mine.approval_id)
+  }
+
+  async function pendingPicker(step: Extract<SceneStep, { picker: unknown }>["picker"]) {
+    const client = await registerApprovalApp(step.client)
+    pickerQueries[step.as] = new URLSearchParams({
+      client_id: String(client.client_id),
+      code_challenge: createHash("sha256").update("scene-picker-verifier".repeat(3)).digest("base64url"),
+      code_challenge_method: "S256",
+      redirect_uri: "http://127.0.0.1:9/callback",
+      response_type: "code",
+      scope: "mcp",
+    }).toString()
   }
 
   async function revokeGrant(name: string) {
@@ -449,8 +507,23 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       await mkdir(queueDir(key), { recursive: true })
       await writeFile(join(queueDir(key), "uninstalled"), "")
     }
+    else if ("damageInstalledFiles" in step) {
+      const { connector, version } = step.damageInstalledFiles
+      const key = registryKey(manifestFor(stack, connector))
+      const entrypoint = join(stack.dataDir, "connectors", key, artifactDigest(key, version), "dist", "collection-profile.mjs")
+      await writeFile(entrypoint, "// Damaged scene entrypoint\n", { flag: "r+" })
+    }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
+    else if ("enableDeveloperMode" in step) {
+      const page = await context.newPage()
+      try {
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        await page.getByRole("checkbox", { name: /Experimental data sources/ }).check()
+      } finally {
+        await page.close()
+      }
+    }
     else if ("skipSetup" in step) {
       const page = await context.newPage()
       try {
@@ -462,6 +535,7 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       }
     }
     else if ("request" in step) await pendingRequest(step.request)
+    else if ("picker" in step) await pendingPicker(step.picker)
     else if ("providerApp" in step)
       must(
         await call(request, "POST", `${stack.asUrl}/_ref/provider-app-config`, { identity_group: step.providerApp.group, values: step.providerApp.values }),
@@ -470,6 +544,12 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
       )
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
+    else if ("cancelRun" in step) {
+      const runId = runs[step.cancelRun]
+      if (!runId) throw new SceneError("scene", "No run to stop", "Start a run before stopping it")
+      must(await call(request, "POST", `${stack.asUrl}/_ref/runs/${encodeURIComponent(runId)}/cancel`, {}), "Stopping the run", "")
+      runStatus[step.cancelRun] = await drive(keys[step.cancelRun], runId, { messages: [] })
+    }
     else if ("catalog" in step) {
       if (worldSeams) await installCatalog(step.catalog)
       else await writeFile(join(stack.dataDir, "scene-catalog.json"), JSON.stringify(step.catalog))
@@ -511,7 +591,13 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
     const row = db().prepare("SELECT trace_id FROM grants WHERE grant_id = ?").get(grantId) as { trace_id?: string } | undefined
     if (row?.trace_id) traces[as] = row.trace_id
   }
-  return { approvals, connections, grants, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
+  async function approveRequest(as: string) {
+    const requestUri = requests[as]
+    if (!requestUri) throw new SceneError("scene", `Unknown app request "${as}"`, "Add a request step")
+    const result = await approve(requestUri)
+    return String(result.token)
+  }
+  return { approvals, approveRequest, readAsApp, connections, grants, pickerQueries, requests, runStatus, runs, sceneNow: () => Date.now() + offset, traces }
 }
 
 /** Let held runs finish so shutdown does not leave a connector waiting. */

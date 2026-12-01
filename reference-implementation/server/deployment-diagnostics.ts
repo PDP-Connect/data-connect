@@ -90,6 +90,11 @@ export interface SemanticIndexHealthReport {
   readonly last_reason_at: string | null;
   /** Groups the operator parked. */
   readonly parked_groups: number;
+  readonly source_failures: readonly {
+    readonly connector_id: string;
+    readonly name: string;
+    readonly reason: string | null;
+  }[];
 }
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
@@ -1183,18 +1188,20 @@ function indexHealthReport(
   manifests: readonly DiagnosticsManifestEntry[]
 ): SemanticIndexHealthReport {
   const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
-  const behindSources =
-    health.kind === "behind"
-      ? [
-          ...new Set(
-            health.connector_ids.map((connectorId) =>
-              formatConnectorNameForDisplay({ connectorId, displayName: displayNames.get(connectorId) ?? null })
-            )
-          ),
-        ]
-      : [];
+  const sourceFailures = health.kind === "behind" ? health.source_failures.map((source) => {
+    const reason = source.last_reason ? SEARCH_FAILURE_REASONS[source.last_reason.category] : null;
+    const paused = "Indexing is paused until resumed";
+    return {
+      connector_id: source.connector_id,
+      name: formatConnectorNameForDisplay({
+        connectorId: source.connector_id,
+        displayName: displayNames.get(source.connector_id) ?? null,
+      }),
+      reason: source.parked ? (reason ? `${reason}. ${paused}` : paused) : reason,
+    };
+  }) : [];
   return {
-    behind_sources: behindSources,
+    behind_sources: [...new Set(sourceFailures.map((source) => source.name))],
     cause: health.kind === "broken" ? health.cause : null,
     cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
     failed_groups: health.kind === "behind" ? health.failed_groups : 0,
@@ -1202,6 +1209,7 @@ function indexHealthReport(
     last_reason: health.kind === "behind" && health.last_reason ? SEARCH_FAILURE_REASONS[health.last_reason.category] : null,
     last_reason_at: health.kind === "behind" ? (health.last_reason?.at ?? null) : null,
     parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+    source_failures: sourceFailures,
   };
 }
 

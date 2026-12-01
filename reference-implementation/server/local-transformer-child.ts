@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import readline from "node:readline";
+import { stringifyForJsonl } from "@pdpp/connector-protocol";
 import type { DataType, FeatureExtractionPipeline } from "@huggingface/transformers";
 
 /**
@@ -133,7 +134,7 @@ function telemetry(): TransformerTelemetry {
 }
 
 function send(value: TransformerReply): void {
-  process.stdout.write(`${JSON.stringify(value)}\n`);
+  process.stdout.write(stringifyForJsonl(value));
 }
 
 function rejectJob(job: TransformerJob | null): void {
