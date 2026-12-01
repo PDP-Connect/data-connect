@@ -18,7 +18,7 @@ const longBody = Array.from({ length: 8 }, (_, i) => `${i + 1}. ${paragraph}`).j
 /** Invented mail: one very long message, a search with results and a search with none. */
 export const exploreStateScenes = [defineScene({
   id: "explore-mail-long-message",
-  title: "Explore: a long message at phone size, a search with results and a search with no results",
+  title: "Explore: a long message at phone size, and a search with results",
   steps: [{ connect: "gmail", as: "mail", first: { messages: [
     record("messages", "mail-1", { id: "mail-1", thread_id: "thread-1", received_at: "2026-11-28T12:00:00Z", subject: "Autumn market plan", from: "alex@example.com" }),
     record("message_bodies", "body-1", { id: "body-1", message_id: "mail-1", body_text: longBody, charset: "UTF-8", body_source: "text_plain" }),
@@ -26,7 +26,6 @@ export const exploreStateScenes = [defineScene({
   ] } }],
   pages: [
     { path: "/explore?q=Autumn", name: "search-results", expect: "result" },
-    { path: "/explore?q=zzzznothingmatches", name: "search-none", expect: "Nothing matched" },
     { path: "/sources/{conn:mail}/message_bodies/body-1", name: "long-record", expect: "autumn market stall" },
   ],
 }), defineScene({
@@ -38,4 +37,9 @@ export const exploreStateScenes = [defineScene({
     { path: "/sources/{conn:a}/owned_games", name: "kind-list", expect: "Your owned games" },
     { path: "/sources/{conn:a}/owned_games/health", name: "what-arrived", expect: "Technical details" },
   ],
+}), defineScene({
+  id: "explore-search-nothing",
+  title: "Explore: a search that finds nothing",
+  steps: [{ connect: "gmail", as: "mail", first: { messages: [done(0)] } }],
+  pages: [{ path: "/explore?q=zzzznothingmatches", name: "search-none", expect: "Nothing matched" }],
 })] as const
