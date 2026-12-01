@@ -113,7 +113,7 @@ test("approval and the first positive read update the open page without a refres
   try {
     await act(async () => {
       root.render(React.createElement(LiveProvider, {
-        mint: async () => ({ eventsPath: "/events" }),
+        mintAction: async () => ({ eventsPath: "/events" }),
         children: React.createElement(RefreshConnect, { initial, appId: "chatgpt" }),
       }));
       await Promise.resolve();
