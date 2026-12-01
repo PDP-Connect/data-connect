@@ -3510,13 +3510,8 @@ function StreamStage({
   );
 
   // Input closes on each picture change; the notice appears only after pictures go quiet.
-  const { live: nekoPictureIsLive, quiet: pictureQuiet, unsupported: pictureUnsupported } = usePictureIsLive(status.display === "live", nekoSession);
+  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported } = useStreamPictureState(status.display, nekoSession);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
-  const pictureStalled = pictureIsStalled({
-    streamIsLive: status.display === "live",
-    quiet: pictureQuiet,
-    unsupported: pictureUnsupported,
-  });
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
   const nekoViewportInfo = useStableNekoNativeViewportInfo(!!nekoSession, viewportInfo);
@@ -3604,6 +3599,7 @@ function StreamStage({
         >
           <div className="pdpp-stream-frame relative flex h-full w-full items-center justify-center">
             {previewState ? <p className="text-white">Sample page, not a real sign-in</p> : <SurfacePlaceholder display={status.display} />}
+            {!previewState && <PictureStalledNotice error={null} onRetry={onRetry} onStop={handleCloseRequest} pictureStalled={pictureStalled} pictureUnsupported={pictureUnsupported} />}
           </div>
         </div>
       )}
@@ -4771,7 +4767,7 @@ function NekoSurface({
     presentationMatchesRequestedViewport &&
     localSurfaceCanDisplayPresentation(localSurfaceViewportInfo, presentationViewportInfo);
   const presentationReadyForDisplay = mediaReady && presentationMatchesRequestedViewport && localSurfaceCanDisplay;
-  const showLoadingOverlay = !(error || pictureUnsupported || presentationReadyForDisplay || mediaDisplayable);
+  const showLoadingOverlay = !(error || pictureStalled || pictureUnsupported || presentationReadyForDisplay || mediaDisplayable);
 
   return (
     <div className="flex flex-1 items-center justify-center overflow-hidden">
@@ -5871,10 +5867,16 @@ function visibleStatusLabel(state: ShownState): string {
 /**
  * Whether the picture is really moving while the stream says it is live. A frozen stream sends no event, so one
  * timeout waits for the next frame: each shown frame notes its time, and the timeout fires only when the frames
- * have gone quiet. It is cleared when the stream stops being live or the dot unmounts. Going offline or the
+ * have gone quiet. It starts while connecting and is cleared on trouble or unmount. Going offline or the
  * video track going quiet turns the dot to not-live at once; the next frame turns it back.
  */
-export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionInfo | null): { live: boolean; quiet: boolean; unsupported: boolean } {
+export function useStreamPictureState(display: DisplayState, session: NekoSessionInfo | null) {
+  const { live, quiet, unsupported } = usePictureIsLive(display !== "trouble", session, display === "live");
+  return { pictureIsLive: live, pictureStalled: pictureIsStalled({ streamIsLive: display !== "trouble", quiet, unsupported }), pictureUnsupported: unsupported };
+}
+
+export function usePictureIsLive(connectingOrLive: boolean, session: NekoSessionInfo | null, streamSaysLive = true): { live: boolean; quiet: boolean; unsupported: boolean } {
+  const lastFrameAt = useRef<number | null>(null);
   const [live, setLive] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
@@ -5883,17 +5885,19 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
     setLive(false);
     setQuiet(false);
     setPictureUnsupported(false);
-    if (!streamSaysLive || !session) {
+    if (!connectingOrLive) {
+      lastFrameAt.current = null;
       return;
     }
+    lastFrameAt.current ??= Date.now();
     let active = true;
     const epoch = createPictureFrameEpoch((next) => {
       if (active) {
-        setNekoRemoteInputBlocked(!next);
+        setNekoRemoteInputBlocked(!next || !streamSaysLive);
         setLive(next);
       }
     });
-    let lastFrameAtMs = Date.now();
+    let lastFrameAtMs = lastFrameAt.current;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let unwatch: (() => void) | null = null;
     let watchedElement: HTMLElement | null = null;
@@ -5909,6 +5913,9 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
       timer = setTimeout(checkQuiet, quiet.recheckInMs);
     };
     const watch = () => {
+      if (!session) {
+        return;
+      }
       const element = getPrimaryNekoMediaElement();
       const video = element?.tagName === "VIDEO" ? element as HTMLVideoElement : null;
       const current = getNekoMediaEpoch(element);
@@ -5932,6 +5939,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
         if (signal === "frame") {
           setQuiet(false);
           lastFrameAtMs = Date.now();
+          lastFrameAt.current = lastFrameAtMs;
           if (timer === null) timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
         }
       });
@@ -5943,11 +5951,20 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
       setPictureUnsupported(false);
       watchedSource = null;
       epoch.reset();
-      if (!document.hidden && navigator.onLine) watch();
+      if (session && !document.hidden && navigator.onLine) {
+        watch();
+      }
     };
     const onOffline = () => restart();
-    watch();
-    timer = setTimeout(checkQuiet, FROZEN_AFTER_MS);
+    if (session) {
+      watch();
+    }
+    const initialQuiet = framesGoneQuiet({ lastFrameAtMs, nowMs: Date.now() });
+    if (initialQuiet.quiet) {
+      checkQuiet();
+    } else {
+      timer = setTimeout(checkQuiet, initialQuiet.recheckInMs);
+    }
     window.addEventListener(NEKO_MEDIA_LAYOUT_EVENT, watch);
     window.addEventListener("offline", onOffline);
     window.addEventListener("online", restart);
@@ -5965,7 +5982,7 @@ export function usePictureIsLive(streamSaysLive: boolean, session: NekoSessionIn
       window.removeEventListener("online", restart);
       document.removeEventListener("visibilitychange", restart);
     };
-  }, [streamSaysLive, session]);
+  }, [connectingOrLive, session, streamSaysLive]);
   return { live, quiet, unsupported };
 }
 

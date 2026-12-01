@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import * as React from "react";
-import { pictureIsStalled } from "./stream-liveness.ts";
 
 function must<T>(value: T | null | undefined): T {
 	assert.ok(value != null);
@@ -89,16 +88,13 @@ let root: import("react-dom/client").Root;
 let session = {} as Parameters<
 	typeof import("./stream-viewer.tsx").usePictureIsLive
 >[1];
+let streamLive = true;
 function Notice() {
-	const { quiet, unsupported } = viewer.usePictureIsLive(true, session);
+	const { pictureStalled, pictureUnsupported } = viewer.useStreamPictureState(streamLive ? "live" : "connecting", session);
 	return React.createElement(viewer.PictureStalledNotice, {
 		error: null,
-		pictureStalled: pictureIsStalled({
-			streamIsLive: true,
-			quiet,
-			unsupported,
-		}),
-		pictureUnsupported: unsupported,
+		pictureStalled,
+		pictureUnsupported,
 		onStop() {},
 	});
 }
@@ -145,6 +141,7 @@ test.before(async () => {
 });
 test.beforeEach(async () => {
 	pending = [];
+	streamLive = true;
 	frames.clear();
 	now = 0;
 	sent.length = 0;
@@ -303,7 +300,7 @@ test("a decoded image opens input on its second paint, and a newer source cancel
 test("the notice appears when pictures have been quiet for four seconds", async () => {
 	await advance(80);
 	const clock = mock.timers;
-	clock.enable({ apis: ["setTimeout", "Date"] });
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	try {
 		// Remount so the existing quiet check uses the fake clock.
 		await React.act(async () => {
@@ -324,7 +321,7 @@ test("the notice appears when pictures have been quiet for four seconds", async 
 
 test("the notice appears four seconds after connect even when no first picture arrives", async () => {
 	const clock = mock.timers;
-	clock.enable({ apis: ["setTimeout", "Date"] });
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
 	try {
 		await React.act(async () => {
 			session = {} as typeof session;
@@ -340,4 +337,42 @@ test("the notice appears four seconds after connect even when no first picture a
 	} finally {
 		clock.reset();
 	}
+});
+
+ test("connecting without a session shows the notice after four seconds", async () => {
+  const clock = mock.timers;
+  clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  try {
+    await React.act(async () => {
+      streamLive = false;
+      session = null;
+      root.render(React.createElement(Notice));
+      await flush();
+    });
+    await React.act(async () => { clock.tick(4000); await flush(); });
+    assert.ok(waiting().includes("Reconnecting"));
+  } finally { clock.reset(); }
+});
+
+test("a picture before the connecting deadline keeps the notice hidden", async () => {
+	const clock = mock.timers;
+	clock.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+	try {
+		await React.act(async () => {
+			root.render(null);
+			streamLive = false;
+			session = null;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await React.act(async () => { clock.tick(3000); await flush(); });
+		await React.act(async () => {
+			session = {} as typeof session;
+			root.render(React.createElement(Notice));
+			await flush();
+		});
+		await advance(80);
+		await React.act(async () => { clock.tick(1000); await flush(); });
+		assert.equal(waiting(), "");
+	} finally { clock.reset(); }
 });
