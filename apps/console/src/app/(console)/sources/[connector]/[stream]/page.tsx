@@ -32,7 +32,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
-import { exploreRecordRow } from "../../../explore/explore-presentation.ts";
+import { exploreRecordRow, exploreRecordSecond } from "../../../explore/explore-presentation.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -339,16 +339,24 @@ export default async function StreamPage({
       <div className="rr-g-filters">
         {pageCount ? <p className="rr-g-second">{pageCount}</p> : null}
         <div className="rr-g-buttons">
+          <FilterPill
+            label="Sort"
+            options={(["desc", "asc"] as const).map((direction) => ({
+              href: recordOrderHref(streamPath, currentSearch, direction),
+              label: direction === "desc" ? "Newest first" : "Oldest first",
+              selected: (order ?? "desc") === direction,
+            }))}
+          />
           {tableView ? (
             <Link
-              className={buttonClass({ tone: "outlined" })}
+              className={buttonClass({ tone: "quiet" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order })}
             >
               Show as rows
             </Link>
           ) : (
             <Link
-              className={buttonClass({ tone: "outlined" })}
+              className={buttonClass({ tone: "quiet" })}
               href={hrefFor(streamPath, trail, { columnsParam, exactFilters, order, view: "table" })}
             >
               Show as table
@@ -362,14 +370,6 @@ export default async function StreamPage({
               selectedColumns={columns}
             />
           )}
-          <FilterPill
-            label="Sort"
-            options={(["desc", "asc"] as const).map((direction) => ({
-              href: recordOrderHref(streamPath, currentSearch, direction),
-              label: direction === "desc" ? "Newest first" : "Oldest first",
-              selected: (order ?? "desc") === direction,
-            }))}
-          />
         </div>
       </div>
 
@@ -406,7 +406,7 @@ export default async function StreamPage({
                   <span className="rr-x-row__body">
                     <span className="rr-x-row__title text-[15px]">{row.title}</span>
                     <span className="rr-x-row__meta truncate text-[13px] text-muted-foreground">
-                      {row.source}
+                      {exploreRecordSecond({ connectionDisplayName: sourceLabel, preview: preview ?? undefined, stream: streamName }, { hideKind: true })}
                     </span>
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-4">

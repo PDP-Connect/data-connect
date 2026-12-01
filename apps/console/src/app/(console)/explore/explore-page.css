@@ -434,15 +434,10 @@
   }
 }
 
-/* A kind's name wraps rather than ending in an ellipsis ("Owned games" was cut at 86 px). */
-.explore-page .rr-x-facet__name {
-  overflow: visible;
-  white-space: normal;
-}
-
-.explore-page .rr-x-facet__label {
+/* A kind's name wraps at its words ("Owned games" was cut at 86 px); a data source's name is cut with an ellipsis, never mid-word. */
+.explore-page .rr-x-facet__name:not(.rr-x-facet__name--source),
+.explore-page .rr-x-facet__name:not(.rr-x-facet__name--source) .rr-x-facet__label {
   overflow: visible;
   text-overflow: clip;
   white-space: normal;
-  overflow-wrap: anywhere;
 }

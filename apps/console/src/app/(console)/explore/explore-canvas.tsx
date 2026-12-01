@@ -40,6 +40,7 @@
 "use client";
 
 import { Button } from "../components/button.tsx";
+import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
@@ -64,6 +65,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useCallback,
+  createContext,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -77,6 +80,7 @@ import {
   activeRangeKey,
   buildCompleteStreamHref,
   buildRecordDetailHref,
+  exactRecordMatchHref,
   type ExploreRange,
   resolveRowKeyAction,
   sinceForRange,
@@ -146,6 +150,7 @@ import {
 } from "./explore-saved-views.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
+  exploreAccountLabel,
   exploreCountLine,
   exploreDataSourceRows,
   EXPLORE_EMPTY_MESSAGE,
@@ -353,6 +358,10 @@ interface ExploreCanvasProps {
    * server→client boundary. The page passes `dashboardRoutes.section.explore`.
    */
   explorePath: string;
+  /** How many records the one chosen kind of the one chosen source holds, when the page could read it. */
+  kindTotal?: number | null;
+  /** Minutes east of UTC: the viewer's day cut, the same value Home reads from the day cookie. */
+  dayOffset?: number;
   /** Display sort order (newest|oldest) read from the URL by the page. */
   order?: SortOrder;
   /**
@@ -1060,8 +1069,8 @@ function LoadMoreSkeleton({ label }: { label: string }) {
   );
 }
 
-// What the page is narrowed to, in words, with the one control that undoes it; the exact
-// count joins it when the server gave one. Nothing is drawn (no empty band) when there is neither.
+// What the page is narrowed to, in words, as one chip with the control that undoes it; the exact
+// count sits beside it when one is known. Nothing is drawn (no empty band) when there is neither.
 function ExploreScopeLine({
   countLine,
   onClear,
@@ -1071,19 +1080,10 @@ function ExploreScopeLine({
   onClear: () => void;
   scopeWords: string | null;
 }) {
-  if (!(scopeWords || countLine)) {
-    return null;
+  if (scopeWords) {
+    return <ChosenFilter count={countLine} onClear={onClear} words={scopeWords} />;
   }
-  return (
-    <div className="rr-g-filters">
-      <p className="rr-g-second">{[scopeWords, countLine].filter(Boolean).join(" · ")}</p>
-      {scopeWords ? (
-        <Button onClick={onClear} tone="quiet">
-          Clear filter
-        </Button>
-      ) : null}
-    </div>
-  );
+  return countLine ? <p className="rr-g-second">{countLine}</p> : null;
 }
 
 function ActiveFilterChips({ chips, onClearAll }: { chips: readonly FilterChip[]; onClearAll: () => void }) {
@@ -1458,7 +1458,7 @@ function FeedControls({
 // sample (relevance_bounded — the candidate-window recall case) we offer the
 // honest chronological escape instead: it does not claim to surface ALL matches.
 
-function SearchHeader({
+export function SearchHeader({
   data,
   buildSearchSortHref,
   shown,
@@ -1467,8 +1467,18 @@ function SearchHeader({
   buildSearchSortHref: (searchSort: "relevance" | "recent") => string;
   shown: number;
 }) {
-  // One line: how many results, and the sort. "Newest first" is always reachable: for a bounded
-  // sample it opens the chronological list (an honest escape, never a claim about this sample).
+  // One line: how many results, and the sort. A bounded sample is ordered by relevance only: it is
+  // never offered a "newest first" sort. Its way out is a quiet link to the chronological list.
+  if (data.descriptor.kind === "relevance_bounded") {
+    return (
+      <div className="rr-g-filters">
+        <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
+        <div className="rr-g-links">
+          <a href={buildSearchSortHref("recent")}>Browse matching records, newest first</a>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="rr-g-filters">
       <p className="rr-g-second">{exploreResultsLine(data.descriptor, shown)}</p>
@@ -1573,7 +1583,7 @@ export function FacetRow({
         {/* F8: facet names ellipsis in the 230px rail (…gmail.c…); a native title
             makes the full connection/stream name recoverable on hover. */}
         <span
-          className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : ""].filter(Boolean).join(" ")}
+          className={["rr-x-facet__name", mono ? "rr-x-facet__name--mono" : "", leading ? "rr-x-facet__name--source" : ""].filter(Boolean).join(" ")}
           title={label}
         >
           {leading}
@@ -1723,6 +1733,12 @@ function ConnectionFacets({
 
 // ─── Feed row ─────────────────────────────────────────────────────
 
+/** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
+const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string> }>({
+  kindChosen: false,
+  multiAccountConnectors: new Set(),
+});
+
 function FeedRow({
   connectorIcons,
   entry,
@@ -1742,7 +1758,11 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  return <RecordRow entry={entry} now={useExploreNow()} />;
+  const { kindChosen, multiAccountConnectors } = useContext(ExploreRowContext);
+  const account = multiAccountConnectors.has(entry.connectorId)
+    ? (exploreAccountLabel(entry.connectionDisplayName, entry.connectorId) ?? null)
+    : null;
+  return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />;
 }
 
 // ─── Day feed with burst collapse ─────────────────────────────────
@@ -2265,6 +2285,7 @@ function UpcomingSection({
 function FeedBody({
   connectorIcons,
   data,
+  dayOffset,
   demoState,
   visibleFeed,
   chips,
@@ -2286,6 +2307,8 @@ function FeedBody({
 }: {
   connectorIcons: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
   data: RecordsExplorerData;
+  /** Minutes east of UTC; the day cut Home uses. */
+  dayOffset: number;
   demoState?: ExploreCanvasProps["demoState"];
   /** The CLIENT-FILTERED feed (server slice narrowed by Explore-only operators). */
   visibleFeed: readonly ExplorerFeedEntry[];
@@ -2318,10 +2341,26 @@ function FeedBody({
   // recompute-per-page boundary would skip records crossing it mid-traversal; see
   // docs/research/explore-now-boundary-pinning-prior-art-2026-06-21.md). The future
   // groups are already forward-chronological (soonest first) from the server.
-  const past = useMemo(() => groupFeedWithBursts([...visibleFeed]), [visibleFeed]);
+  // With a kind chosen every row is that kind: no collapsed groups, no group heading, just the days.
+  const kindChosen = data.selectedStreams.length > 0;
+  const now = useExploreNow();
+  const past = useMemo(
+    () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, dayOffset) : groupFeedWithBursts([...visibleFeed], now, dayOffset)),
+    [dayOffset, kindChosen, now, visibleFeed]
+  );
+  const rowContext = useMemo(() => {
+    const perConnector = new Map<string, number>();
+    for (const connection of data.connections) {
+      perConnector.set(connection.connectorId, (perConnector.get(connection.connectorId) ?? 0) + 1);
+    }
+    return {
+      kindChosen,
+      multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
+    };
+  }, [data.connections, kindChosen]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
-  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming]), [data.upcoming]);
+  const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, dayOffset), [dayOffset, data.upcoming, now]);
   const upcomingCount = data.upcomingTotal;
   const loadMoreCursor =
     descriptorHasMore(data.descriptor) && descriptorNextCursor(data.descriptor)
@@ -2345,6 +2384,7 @@ function FeedBody({
     );
   }
   return (
+    <ExploreRowContext.Provider value={rowContext}>
     <div className="rr-x-days">
       {upcomingCount > 0 ? (
         <UpcomingSection
@@ -2440,6 +2480,7 @@ function FeedBody({
         </button>
       ) : null}
     </div>
+    </ExploreRowContext.Provider>
   );
 }
 
@@ -2587,7 +2628,9 @@ export function ExploreCanvas({
   data,
   demoOpen,
   demoState,
+  dayOffset = 0,
   explorePath,
+  kindTotal = null,
   order = "newest",
   peekRelationships = null,
   recordsBasePath,
@@ -3255,6 +3298,8 @@ export function ExploreCanvas({
   // backs `exactTotal` (filtered_exact / exact whole-window) is structurally
   // unreachable for the local-slice case.
   const exactCountIsCurrent = exactTotal !== null && !unsupportedFullStreamState;
+  // The chosen kind's own total (read by the page for one kind of one source) names how many there are.
+  const kindTotalLine = kindTotal !== null && data.query.trim() === "" ? `${kindTotal.toLocaleString()} ${kindTotal === 1 ? "record" : "records"}` : null;
   const serverExactFilters = useMemo(
     () => committedParsed.fields.filter((field) => serverFilterableFields.has(field.key.toLowerCase())),
     [committedParsed.fields, serverFilterableFields]
@@ -3289,15 +3334,15 @@ export function ExploreCanvas({
   }, [data.query, lastRecordIdSearch, visibleFeed]);
 
   // "Jump to record" is offered only for a single exact match: the committed search is an id and
-  // exactly one result is that record.
+  // exactly one record of the whole result set (loaded and upcoming) is that record. A record not
+  // loaded yet is reached by the id search on Enter.
   const exactMatchHref = useMemo(() => {
     const id = detectRecordIdJump(draft);
     if (!id || data.query.trim() !== id) {
       return null;
     }
-    const hits = visibleFeed.filter((entry) => entry.recordId === id);
-    return hits.length === 1 && hits[0] ? buildRecordDetailHref(recordsBasePath, hits[0]) : null;
-  }, [draft, data.query, visibleFeed, recordsBasePath]);
+    return exactRecordMatchHref(recordsBasePath, id, [...data.feed, ...data.upcoming]);
+  }, [draft, data.query, data.feed, data.upcoming, recordsBasePath]);
 
   const buildSearchSortHref = useCallback(
     (searchSort: "relevance" | "recent") =>
@@ -3433,7 +3478,7 @@ export function ExploreCanvas({
             title (the single h1) is the ListPage head around this canvas (page.tsx). */}
         {feedStateOnly ? null : (
           <ExploreScopeLine
-            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : null}
+            countLine={exactCountIsCurrent && exactTotal !== null ? exploreCountLine({ exactTotal, pageCount: visibleFeed.length }) : kindTotalLine}
             onClear={clearScope}
             scopeWords={exploreScopeWords({
               connections: data.connections,
@@ -3536,6 +3581,7 @@ export function ExploreCanvas({
           chips={chips}
           chipsPresent={chips.length > 0}
           connectorIcons={connectorIcons}
+          dayOffset={dayOffset}
           data={data}
           demoState={demoState}
           expandedBursts={expandedBursts}

@@ -157,7 +157,7 @@ function StreamHealthReport({
         ) : (
           <>
             <RowGroup label="What arrived">
-              <Row name={missing.length || absent.length ? "Some details are missing from these records." : "Every record has all of its details."} second="These are the field names the data source sends." />
+              <Row name={missing.length || absent.length ? "The data source did not send some optional details." : "Every record has all of its details."} second={missing.length || absent.length ? "That is normal." : "These are the field names the data source sends."} />
             </RowGroup>
             {missing.length > 0 ? (
               <RowGroup label="Missing from some records">

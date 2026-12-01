@@ -6,12 +6,16 @@ import { exploreRecordRow, exploreRecordSecond } from "../explore/explore-presen
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail }: {
+export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail, account, hideKind }: {
   entry: ExplorerFeedEntry;
   now: number;
   underDayHeading?: boolean;
   clockTime?: string;
   detail?: string | undefined;
+  /** Whose account the record is from: a name, or null when the list says it already (one account). Left out, the source's full name. */
+  account?: string | null | undefined;
+  /** The page already says which kind this is (a kind is chosen), so the second line does not. */
+  hideKind?: boolean;
 }) {
   const row = exploreRecordRow(entry, now);
   const relativeTime = Number.isFinite(Date.parse(entry.displayAt))
@@ -21,7 +25,8 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={detail ?? exploreRecordSecond(entry)}
+      second={detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind })}
+      oneLine
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={

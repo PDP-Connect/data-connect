@@ -120,11 +120,34 @@ export function exploreResultsLine(descriptor: SetDescriptor, shown: number): st
 export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
   return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
-export function exploreRecordSecond(entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined}) {
-  const source = entry.connectionDisplayName ?? "Data source";
+/**
+ * The account part of a source's display name: "Gmail - ada@example.com" is the Gmail connector's
+ * account "ada@example.com". A name that is only the connector's name has no account part.
+ */
+export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
+  const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
+  if (!name) return undefined;
+  const connector = exploreKindLabel(connectorId).toLowerCase();
+  const separated = name.split(/\s+[-–—]\s+/);
+  const rest = separated.length > 1 && separated[0]?.toLowerCase() === connector ? separated.slice(1).join(" - ") : name;
+  return rest.toLowerCase() === connector ? undefined : rest;
+}
+
+/**
+ * A row's one second line. It names the account only when the person has more than one account for
+ * the source (`account`), the kind only when the page does not already say it (`hideKind`), and
+ * otherwise the record's own second fact; nothing when there is none.
+ */
+export function exploreRecordSecond(
+  entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined},
+  options: { account?: string | undefined; hideKind?: boolean } = {}
+): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
   const named = exploreRecordTitle(entry) !== kind;
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  if (named) return secondary ?? `${exploreKindLabel(entry.stream)} · ${source}`;
-  return [source, secondary ?? entry.preview?.author?.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ");
+  const own = secondary ?? (named ? undefined : entry.preview?.author?.replace(/\s+/g, " ").trim());
+  const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
+  if (options.hideKind) return joined([options.account, own]);
+  if (named) return own ? joined([options.account, own]) : joined([kind, options.account]);
+  return joined([options.account, own]);
 }
