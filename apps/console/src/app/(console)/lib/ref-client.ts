@@ -670,7 +670,7 @@ export interface RefCoverageHorizon {
 
 export interface RefConnectorImplementation {
   connector_id: string;
-  state: "built_in" | "installed" | "local_source" | "not_installed" | "unknown";
+  state: "built_in" | "installed" | "local_source" | "not_installed" | "not_published" | "catalog_unavailable" | "unknown";
 }
 
 /** See {@link RefConnectorSummary.coverage_as_of}. */
@@ -2319,6 +2319,7 @@ export interface DeploymentDiagnostics {
         last_reason?: string | null;
         last_reason_at?: string | null;
         parked_groups?: number;
+        source_failures?: readonly { connector_id: string; name: string; reason: string | null }[];
       } | null;
       backfill_progress: {
         active_jobs: number;
@@ -2975,12 +2976,13 @@ export async function listDeviceExporterDiagnostics(): Promise<ListResponse<Devi
   return (await refFetch("/_ref/device-exporters/diagnostics")) as ListResponse<DeviceExporter>;
 }
 
-export async function revokeDeviceExporter(deviceId: string): Promise<{
+export async function revokeDeviceExporter(deviceId: string, onlyUnused = false): Promise<{
   device_id: string;
   object: "device_exporter_revocation";
   revoked_at: string;
 }> {
-  return (await refFetch(`/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`, undefined, {
+  const path = `/_ref/device-exporters/${encodeURIComponent(deviceId)}/revoke`;
+  return (await refFetch(onlyUnused ? `${path}/unused` : path, undefined, {
     method: "POST",
   })) as {
     device_id: string;

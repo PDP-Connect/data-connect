@@ -40,7 +40,7 @@ async function assertReadout(
     assert.deepEqual(await health(), { kind: "catching_up" });
 
     await writeProgress(TWO_HOURS_AGO);
-    assert.deepEqual(await health(), { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0 });
+    assert.deepEqual(await health(), { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [] });
 
     await clearProgress();
     // A group that is only waiting its turn is catching up, not behind.
@@ -48,7 +48,7 @@ async function assertReadout(
     assert.deepEqual(await health(), { kind: "catching_up" });
 
     await park();
-    assert.deepEqual(await health(), { connector_ids: ["slack"], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 1 });
+    assert.deepEqual(await health(), { connector_ids: ["slack"], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 1, source_failures: [{ connector_id: "slack", last_reason: null, parked: true }] });
   } finally {
     configureSemanticBackend(null);
   }

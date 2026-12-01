@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import { test, mock } from "node:test"
 import * as React from "react"
+import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { JSDOM } from "jsdom"
 mock.module("next/navigation", {
@@ -128,8 +129,11 @@ test("every plain setup page practice state renders without folds, raw paths, co
         practice: true,
       })
     )
-    // Each collector is one Row (GRAMMAR.md 3).
-    if (state === "real") assert.equal(doc.querySelectorAll('[data-row="collector"]').length, 14)
+    if (state === "real") {
+      assert.equal(doc.querySelectorAll('[data-row="collector"]').length, 9)
+      assert.match(doc.body.textContent || "", /17 set-ups were never finished/)
+      assert.equal([...doc.querySelectorAll("button")].filter((button) => button.textContent === "Remove all").length, 1)
+    }
   }
   const { WebhookList } =
     await import("../event-subscriptions/webhook-view.tsx")
@@ -143,4 +147,33 @@ test("every plain setup page practice state renders without folds, raw paths, co
         practice: true,
       })
     )
+})
+
+
+test("bulk collector removal confirms only unfinished set-ups and reports partial failure", async () => {
+  const dom = new JSDOM('<div id="collector-root"></div>')
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const { CollectorList } = await import("../device-exporters/collector-list.tsx")
+  const { buildCollectorPractice } = await import("../device-exporters/collector-model.ts")
+  const devices = buildCollectorPractice("real")!
+  const renderRoot = createRoot(dom.window.document.getElementById("collector-root")!)
+  const requests: string[][] = []
+  const removeUnusedAction = async (ids: string[]) => {
+    requests.push(ids)
+    return ["practice-10"]
+  }
+  try {
+    await React.act(async () => renderRoot.render(React.createElement(CollectorList, { devices, removeUnusedAction })))
+    const removeAll = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Remove all")!
+    await React.act(async () => removeAll.click())
+    assert.deepEqual(requests, [])
+    const approval = dom.window.document.querySelector('[role="alertdialog"]')!
+    const confirm = [...approval.querySelectorAll("button")].find((button) => button.textContent === "Remove all")!
+    await React.act(async () => confirm.click())
+    assert.deepEqual(requests, [devices.slice(9, 26).map((device) => device.device_id)])
+    assert.equal(dom.window.document.querySelector('[role="alert"]')?.textContent, "Could not confirm removal of Computer 11.")
+  } finally {
+    await React.act(async () => renderRoot.unmount())
+    dom.window.close()
+  }
 })

@@ -11,6 +11,7 @@ import type { RefConnectorSummary, RefRequiredAction } from "./ref-client.ts";
 import type { StreamManifestEntry } from "@pdpp/display";
 import { sourceRecordLabel, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 
 export type SourceStatusRow =
@@ -103,7 +104,7 @@ function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
 function canStartSync(source: RefConnectorSummary): boolean {
   return source.source_kind !== "local_device" &&
     source.source_kind !== "manual" &&
-    source.connector_implementation?.state !== "not_installed" &&
+    !isConnectorNotInstalled(source) &&
     source.status !== "paused" &&
     source.status !== "revoked" &&
     source.source_visibility !== "setup_failed" &&
@@ -178,9 +179,16 @@ function lifecycleRow(
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
   }
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: "Disconnected. Your records stay.", slot: null }, problem: false };
-  if (source.connector_implementation?.state === "not_installed") {
-    const text = connectorReinstallWords(name);
-    return { row: 4, words: text, tone: "attention", action: action("install", REINSTALL_SOURCE, true) , sentence: { text, slot: null }, problem: true };
+  if (isConnectorNotInstalled(source)) {
+    const state = source.connector_implementation?.state;
+    let text = connectorReinstallWords(name);
+    if (state === "not_published") {
+      text = `${name} can't sync in this version of DataConnect yet. Your records are kept.`;
+    } else if (state === "catalog_unavailable") {
+      text = `${name} can't sync while DataConnect can't check the connector catalog. Your records are kept.`;
+    }
+    const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
+    return { row: 4, words: text, tone: "attention", action: installAction, sentence: { text, slot: null }, problem: true };
   }
 
   switch (source.terminal_setup_disposition) {

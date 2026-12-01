@@ -309,6 +309,10 @@ async function runConformance(
   );
   assert.equal(byOtherInstance.length, 0);
 
+  // A collector can authenticate or ingest after the console listed it for cleanup.
+  assert.equal(await driver.call("revokeDevice", "dev_1", LATER, true), false);
+  assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "active");
+
   await driver.call("revokeDevice", "dev_1", LATER);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "revoked");
   assert.equal(asRecord(await driver.call("findCredentialByTokenHash", "sha256:device-token")).status, "revoked");
