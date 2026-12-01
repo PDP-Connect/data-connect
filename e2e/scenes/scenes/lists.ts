@@ -49,7 +49,7 @@ export const listScenes = [
   defineScene({
     id: "sources-needs-install",
     journey: "data-sources",
-    pages: [{ expect: "Install again", path: "/sources" }],
+    pages: [{ expect: "Reinstall", path: "/sources" }],
     step: 4,
     steps: [steam("a", steamRun(2)), auto("github", "b"), { uninstall: "b" }],
     title: "Data sources: one source needs its program installed again",
@@ -112,7 +112,7 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-same-name",
     journey: "data-sources",
-    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    pages: [{ expect: "Updates available for 1 service", name: "sources", path: "/sources" }],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),
@@ -123,7 +123,7 @@ export const listScenes = [
   defineScene({
     id: "updates-ready-four-sources",
     journey: "data-sources",
-    pages: [{ expect: "Updates are ready", name: "sources", path: "/sources" }],
+    pages: [{ expect: "Updates available for 1 service", name: "sources", path: "/sources" }],
     steps: [
       steam("a", steamRun(2)),
       steam("b", steamRun(2), undefined, "76561190000000002"),

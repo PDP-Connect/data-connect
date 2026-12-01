@@ -32,7 +32,7 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   mark?: ReactNode;
   /**
    * The row is a link: the whole row is the press target, with a chevron unless it shows a time.
-   * A link row takes no `action` or `control`: a button inside a link is two press targets in one.
+   * An independent `action` or `control` sits beside the link as a separate press target.
    */
   href?: string | undefined;
   prefetch?: boolean;
@@ -82,7 +82,8 @@ const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" /
 export function Row(props: RowProps) {
   const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
-  const trail = add ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
+  const independentTrail = pressable && !add && !time ? action ?? control : null;
+  const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
   const common = {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
@@ -128,7 +129,12 @@ export function Row(props: RowProps) {
   }
   return (
     <>
-      {row}
+      {independentTrail ? (
+        <div className="rr-g-row rr-g-row--split" data-mark={mark ? "" : undefined}>
+          {row}
+          <span className="rr-g-row__trail rr-g-row__action">{independentTrail}</span>
+        </div>
+      ) : row}
       {children ? <div className="rr-g-row__more">{children}</div> : null}
     </>
   );
@@ -179,6 +185,58 @@ export function EmptyRows({
     <>
       <p className="rr-g-empty">{note}</p>
       {add ? <Row add href={add.href} label="add" name={add.label} onClick={add.href ? undefined : add.onClick} /> : null}
+    </>
+  );
+}
+
+/** One row of a list, as data: the shared row draws it. No styling inputs; the trailing part is one of time or control. */
+export type ListRowData = {
+  id: string;
+  title: ReactNode;
+  second?: ReactNode;
+  mark?: ReactNode;
+  href?: string | undefined;
+  /** For tests and pictures: what the row is. */
+  label?: string | undefined;
+} & ({ time: ReactNode; control?: never } | { time?: never; control: ReactNode } | { time?: never; control?: never });
+
+/** A group of rows as data: an optional heading with at most one action, and the words shown when it holds no rows. */
+export type ListGroupData = {
+  id: string;
+  heading?: ReactNode;
+  note?: ReactNode;
+  /** One quiet link at the heading's right. */
+  action?: ReactNode;
+  rows: readonly ListRowData[];
+  /** Shown instead of the group when it has no rows; a group without it is left out. */
+  empty?: ReactNode;
+};
+
+/** The rows of one group, drawn with the shared row. */
+export function RowList({ rows }: { rows: readonly ListRowData[] }) {
+  return (
+    <>
+      {rows.map(({ id, title, ...rest }) => (
+        <Row key={id} name={title} {...rest} />
+      ))}
+    </>
+  );
+}
+
+/** Lists take their rows as data and draw them here, with the shared row. */
+export function RowGroups({ groups }: { groups: readonly ListGroupData[] }) {
+  return (
+    <>
+      {groups.map((group) => {
+        if (!group.rows.length && !group.empty) {
+          return null;
+        }
+        return (
+          <RowGroup action={group.action} id={group.id} key={group.id} label={group.heading} note={group.note}>
+            {group.rows.length ? <RowList rows={group.rows} /> : <p className="rr-g-empty">{group.empty}</p>}
+          </RowGroup>
+        );
+      })}
     </>
   );
 }

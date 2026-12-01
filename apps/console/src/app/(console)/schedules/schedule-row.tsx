@@ -275,7 +275,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
         second={<>
-          {[scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary)].filter(Boolean).join(" ")}
+          {[scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(" ")}
           {!localDevice ? <>{" · "}<button aria-expanded={editState === "editing"} aria-label={`Change how often ${displayName} syncs`} className="rr-g-inline" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} type="button">Change</button></> : null}
         </>}
       >

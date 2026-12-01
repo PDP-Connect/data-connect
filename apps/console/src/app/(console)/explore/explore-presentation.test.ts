@@ -101,7 +101,7 @@ test("Explore empty, loading and failed states use one plain sentence each", () 
   assert.equal(EXPLORE_EMPTY_MESSAGE, "No records match this view.");
   assert.equal(EXPLORE_LOADING_MESSAGE, "Loading records.");
   // Explore repair P2: the failed sentence and its Try again action are separate.
-  assert.equal(EXPLORE_FAILED_MESSAGE, "This could not be loaded.");
+  assert.equal(EXPLORE_FAILED_MESSAGE, "Couldn’t load records.");
 });
 
 test("all Explore demo samples keep visible copy free of system words", () => {

@@ -42,7 +42,7 @@ const STATUS_LINKS_FILE = `${HERE}../../connect/status/[connectionId]/connect-st
 // helper names, different file.
 const STATUS_SOURCE_RECORDS_HELPER = /export function sourceRecordsHref[\s\S]*new URLSearchParams\(\{ connection:/;
 const STATUS_SOURCE_DETAIL_HELPER = /export function sourceDetailHref[\s\S]*new URLSearchParams\(\{ connection_id:/;
-// RAISE-RULES.md 2 / setup-pages brief 4: the filled action after success is "Open <Source>".
+// RAISE-RULES.md 2 / setup-pages brief 4: the filled action after verified success is "Open records".
 const CONNECTOR_LEVEL_STATUS_RECORDS_LINK = /href=\{`\/sources\/\$\{encodeURIComponent\(status\.connector_id\)\}`\}/;
 // RAISE-RULES.md 4 bans "coverage" on screen; the receipt stays revisitable through the status page link.
 const COVERAGE_RECEIPT_COPY = /\/connect\/status\/\$\{encodeURIComponent\(connectionId\)\}/;
@@ -98,8 +98,8 @@ test("status page says the outcome and offers the data (design Page 3: worked)",
   assert.match(linksSrc, STATUS_SOURCE_RECORDS_HELPER);
   assert.match(linksSrc, STATUS_SOURCE_DETAIL_HELPER);
   assert.match(outcomeSrc, /sourceRecordsHref\(status\)/);
-  assert.match(outcomeSrc, /See \$\{yourData\(name\)\}/);
-  assert.match(bodySrc, /<LinkButton link=\{outcome\.primary\} primary \/>/);
+  assert.ok(outcomeSrc.includes("label: words.openRecords"));
+  assert.ok(bodySrc.includes("primary={outcome.primary}"));
   assert.doesNotMatch(src + outcomeSrc + bodySrc, CONNECTOR_LEVEL_STATUS_RECORDS_LINK);
 });
 

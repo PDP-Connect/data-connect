@@ -13,18 +13,29 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 
 import {
+  approveGrant,
+  buildPendingConsentRequestUri,
+  denyGrant,
   getRegisteredClient,
   initiateOwnerDeviceAuthorization,
   registerDynamicClient,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
-import { closeDb, initDb } from "../server/db.ts";
-import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
+import {
+  closePostgresStorage,
+  initPostgresStorage,
+  isPostgresStorageBackend,
+  postgresQuery,
+} from "../server/postgres-storage.ts";
+import { mountAsConsent } from "../server/routes/as-consent.ts";
+import { createConsentStore } from "../server/stores/consent-store.ts";
 import { listPendingApprovals, projectRefApprovalClient } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const REDIRECT = "https://app.acme.example/oauth/callback?code=SECRET-CODE&state=SECRET-STATE";
 
@@ -169,3 +180,254 @@ test("only a client that proved its domain gets a verified domain", () => {
     null
   );
 });
+
+// A pending request whose stored payload is damaged must not hide the other waiting requests, must
+// be dismissable, and must never be approvable. PostgreSQL stores the payload as JSONB, so only
+// well-formed JSON of the wrong shape can reach it there.
+const KIND_AND_CLIENT = { client: { client_id: "named_client" }, request_version: "reference.v1" };
+const WRONG_SHAPE_PAYLOADS = [
+  "null",
+  "[]",
+  '"text"',
+  "{}",
+  '{"client":null}',
+  // Right kind and client, but display and deny would reject them.
+  JSON.stringify({ ...KIND_AND_CLIENT, request_kind: "pdpp_selection_request" }),
+  JSON.stringify({ ...KIND_AND_CLIENT, request_kind: "pdpp_selection_request", selection: { streams: "oops" } }),
+  JSON.stringify({ client: KIND_AND_CLIENT.client, request_kind: "pdpp_selection_request_batch", entries: [] }),
+];
+const UNPARSEABLE_PAYLOADS = ["{not json", ""];
+const GOOD_PAYLOAD = JSON.stringify({
+  client: { client_id: "named_client" },
+  request_kind: "pdpp_selection_request",
+  request_version: "reference.v1",
+  selection: {
+    access_mode: "single_use",
+    streams: [{ name: "saved_tracks" }],
+    type: "https://pdpp.dev/data-access",
+  },
+  source_binding: { id: "spotify", kind: "connector" },
+  storage_binding: { connector_id: "spotify" },
+});
+const ROW_DATA = /not json|USER-|dev_|appr_|text/;
+const QUESTION_MARK = /\?/g;
+
+async function sql(statement: string, values: unknown[] = []): Promise<Record<string, unknown>[]> {
+  if (isPostgresStorageBackend()) {
+    let position = 0;
+    const numbered = statement.replace(QUESTION_MARK, () => {
+      position += 1;
+      return `$${String(position)}`;
+    });
+    return (await postgresQuery(numbered, values)).rows;
+  }
+  return getDb()
+    .prepare(statement)
+    .all(...values) as Record<string, unknown>[];
+}
+
+async function insertPendingConsent(id: string, paramsJson: string, createdAt: string): Promise<string> {
+  const expiresAt = new Date(Date.now() + 300_000).toISOString();
+  const columns = "device_code, user_code, params_json, status, created_at, expires_at, approval_id";
+  const payload = isPostgresStorageBackend() ? "?::jsonb" : "?";
+  await sql(`INSERT INTO pending_consents(${columns}) VALUES(?, ?, ${payload}, 'pending', ?, ?, ?) RETURNING device_code`, [
+    `dev_${id}`,
+    `USER-${id}`,
+    paramsJson,
+    createdAt,
+    expiresAt,
+    `appr_${id}`,
+  ]);
+  return `dev_${id}`;
+}
+
+async function count(table: string): Promise<number> {
+  return Number((await sql(`SELECT COUNT(*) AS n FROM ${table}`))[0]?.n);
+}
+
+async function listedApprovals(): Promise<Awaited<ReturnType<typeof listPendingApprovals>>> {
+  return await listPendingApprovals(async () => null);
+}
+
+async function assertDamagedRowDoesNotHideTheQueue(damagedPayloads: string[]): Promise<void> {
+  await insertPendingConsent("good", GOOD_PAYLOAD, "2026-11-29T10:00:00.000Z");
+  await Promise.all(
+    damagedPayloads.map((payload, index) => insertPendingConsent(`bad${String(index)}`, payload, "2026-11-29T09:00:00.000Z"))
+  );
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.join(" "));
+  };
+  try {
+    const approvals = await listedApprovals();
+    assert.equal(approvals.length, damagedPayloads.length + 1, "every waiting request is listed");
+    const byId = new Map(approvals.map((approval) => [approval.approval_id, approval]));
+    assert.equal(byId.get("appr_good")?.client_id, "named_client");
+    assert.equal((byId.get("appr_good") as { damaged?: boolean }).damaged, false);
+    for (const index of damagedPayloads.keys()) {
+      const damaged = byId.get(`appr_bad${String(index)}`) as
+        | { client: unknown; client_id: string | null; damaged?: boolean }
+        | undefined;
+      assert.ok(damaged, `the damaged request ${String(index)} is still listed`);
+      assert.equal(damaged.client_id, null);
+      assert.equal(damaged.client, null);
+      assert.equal(damaged.damaged, true);
+    }
+  } finally {
+    console.warn = warn;
+  }
+  assert.ok(
+    warnings.every((warning) => !ROW_DATA.test(warning)),
+    "a warning carries no row data"
+  );
+}
+
+async function assertDamagedRowCanBeDeniedNotApproved(damagedPayloads: string[]): Promise<void> {
+  const deviceCodes = await Promise.all(
+    damagedPayloads.map((payload, index) => insertPendingConsent(`bad${String(index)}`, payload, "2026-11-29T09:00:00.000Z"))
+  );
+  const issuedBefore = { grants: await count("grants"), tokens: await count("tokens") };
+  for (const [index, deviceCode] of deviceCodes.entries()) {
+    const shape = JSON.stringify(damagedPayloads[index]);
+    await assert.rejects(approveGrant(deviceCode), { code: "invalid_request" }, `approve is refused for ${shape}`);
+    const [row] = await sql("SELECT status, approved_at FROM pending_consents WHERE device_code = ?", [deviceCode]);
+    assert.equal(row?.status, "pending", `approve left ${shape} pending`);
+    assert.equal(row?.approved_at ?? null, null);
+  }
+  assert.deepEqual({ grants: await count("grants"), tokens: await count("tokens") }, issuedBefore, "approve issued nothing");
+  assert.equal((await listedApprovals()).length, deviceCodes.length, "refused approvals leave the requests listed");
+
+  for (const [index, deviceCode] of deviceCodes.entries()) {
+    assert.equal(await denyGrant(deviceCode), true, `deny succeeds for ${JSON.stringify(damagedPayloads[index])}`);
+  }
+  assert.deepEqual(await listedApprovals(), [], "denied damaged requests leave the pending list");
+  assert.deepEqual({ grants: await count("grants"), tokens: await count("tokens") }, issuedBefore, "deny issued nothing");
+  const denied = await sql("SELECT client_id, status FROM spine_events WHERE event_type = 'consent.denied'");
+  assert.equal(denied.length, deviceCodes.length, "each denial is recorded");
+  assert.ok(
+    denied.every((event) => event.client_id === "unknown" && event.status === "denied"),
+    "the record says the client is unknown"
+  );
+  const recorded = await sql("SELECT data_json FROM spine_events WHERE event_type = 'consent.denied'");
+  assert.ok(!JSON.stringify(recorded).includes("USER-"), "the record carries no user code");
+}
+
+function inSqliteAndPostgres(
+  name: string,
+  damagedOnSqlite: string[],
+  damagedOnPostgres: string[],
+  run: (payloads: string[]) => Promise<void>
+): void {
+  test(`${name} (SQLite)`, async () => {
+    initDb(":memory:");
+    try {
+      await run(damagedOnSqlite);
+    } finally {
+      closeDb();
+    }
+  });
+  test(`${name} (PostgreSQL)`, { skip: POSTGRES_SKIP }, async () => {
+    assert.ok(TEST_POSTGRES_URL);
+    const databaseName = `pdpp_test_approval_damaged_${randomBytes(4).toString("hex")}_1`;
+    await withTemporaryPostgresDatabase({ connectionString: TEST_POSTGRES_URL, databaseName }, async (databaseUrl) => {
+      initDb(":memory:");
+      try {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await run(damagedOnPostgres);
+      } finally {
+        await closePostgresStorage();
+        closeDb();
+      }
+    });
+  });
+}
+
+inSqliteAndPostgres(
+  "a damaged pending request is listed as damaged; the other requests still list",
+  [...UNPARSEABLE_PAYLOADS, ...WRONG_SHAPE_PAYLOADS],
+  WRONG_SHAPE_PAYLOADS,
+  assertDamagedRowDoesNotHideTheQueue
+);
+
+inSqliteAndPostgres(
+  "a damaged pending request can be denied and can never be approved",
+  [...UNPARSEABLE_PAYLOADS, ...WRONG_SHAPE_PAYLOADS],
+  WRONG_SHAPE_PAYLOADS,
+  assertDamagedRowCanBeDeniedNotApproved
+);
+
+// The owner's console reaches a damaged request through the consent routes, not the store.
+async function assertConsentRoutesDenyButNeverApprove(damagedPayloads: string[]): Promise<void> {
+  const handlers = new Map<string, (req: unknown, res: unknown) => Promise<void>>();
+  const app = {
+    get: () => app,
+    post: (path: string, ...chain: Array<(req: unknown, res: unknown) => Promise<void>>) => {
+      handlers.set(path, chain.at(-1) as (req: unknown, res: unknown) => Promise<void>);
+      return app;
+    },
+  };
+  const noop = () => "";
+  const ctx = {
+    agentConnectAttemptStore: { complete: async () => undefined, fail: async () => undefined },
+    buildPendingConsentRequestUri,
+    consentStore: createConsentStore(),
+    consentUi: { renderHostedDocument: noop, renderPageIntro: noop, renderResultState: noop, renderSurface: noop },
+    handleError: (_res: unknown, err: unknown) => {
+      throw err;
+    },
+    ownerAuth: {
+      enabled: false,
+      requireCsrf: (_req: unknown, _res: unknown, next: () => void) => next(),
+      requireOwnerSession: (_req: unknown, _res: unknown, next: () => void) => next(),
+      subjectId: "owner_local",
+    },
+    pdppError: (res: { sent?: unknown }, status: number, code: string) => {
+      res.sent = { code, status };
+    },
+    providerName: "PDPP",
+    resolveBaseUrl: () => "https://pdpp.test",
+    setReferenceTraceId: () => undefined,
+  };
+  mountAsConsent(app as never, ctx as never);
+  const routeHandler = (path: string) => {
+    const handler = handlers.get(path);
+    assert.ok(handler, `${path} is mounted`);
+    return handler;
+  };
+  const respond = () => {
+    const res: { sent?: unknown; send: (body: unknown) => void; setHeader: () => void } = {
+      send(body) {
+        res.sent = { body };
+      },
+      setHeader: () => undefined,
+    };
+    return res;
+  };
+
+  await Promise.all(
+    damagedPayloads.map((payload, index) => insertPendingConsent(`bad${String(index)}`, payload, "2026-11-29T09:00:00.000Z"))
+  );
+  const issuedBefore = { grants: await count("grants"), tokens: await count("tokens") };
+  for (const index of damagedPayloads.keys()) {
+    const approvalId = `appr_bad${String(index)}`;
+    const requestUri = buildPendingConsentRequestUri(`dev_bad${String(index)}`);
+    const refused = respond();
+    await assert.rejects(
+      routeHandler("/consent/approve")({ body: { approval_id: approvalId, approval_review_revision: "r1", request_uri: requestUri }, query: {} }, refused),
+      { code: "invalid_request" }
+    );
+    const denied = respond();
+    await routeHandler("/consent/deny")({ body: { approval_id: approvalId }, query: {} }, denied);
+    assert.ok(denied.sent && "body" in (denied.sent as object), `deny answers with the page for ${JSON.stringify(damagedPayloads[index])}`);
+  }
+  assert.deepEqual(await listedApprovals(), [], "every damaged request was dismissed");
+  assert.deepEqual({ grants: await count("grants"), tokens: await count("tokens") }, issuedBefore, "nothing was issued");
+}
+
+inSqliteAndPostgres(
+  "the consent routes deny a damaged request and refuse to approve it",
+  [...UNPARSEABLE_PAYLOADS, ...WRONG_SHAPE_PAYLOADS],
+  WRONG_SHAPE_PAYLOADS,
+  assertConsentRoutesDenyButNeverApprove
+);

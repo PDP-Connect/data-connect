@@ -305,6 +305,7 @@ export interface SchedulerStore {
   listLatestSettledRunHistoryForProductByConnectionIds?: (
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ProductRunHistoryRecord[]> | readonly ProductRunHistoryRecord[];
+  listScheduledFailureStreaks?: (ids: readonly string[]) => Promise<readonly { connectionId: string; failures: number }[]> | readonly { connectionId: string; failures: number }[];
   listRunHistory: (
     limit: number
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
@@ -963,6 +964,19 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
+    listScheduledFailureStreaks(connectorInstanceIds) {
+      const rows: { connectionId: string; failures: number }[] = [];
+      for (const ids of connectionIdChunks(connectorInstanceIds)) {
+        // REVIEWED-DYNAMIC: bound connection IDs scope this history query to the page.
+        const result = iterateDynamicSqlAcknowledged<{ connector_instance_id: string; failures: number }>(`WITH ranked AS (
+              SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+              FROM run_history WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)}) AND scheduler_managed AND status <> 'running'
+            ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, ids);
+        for (const row of result) rows.push({ connectionId: row.connector_instance_id, failures: row.failures });
+      }
+      return rows;
+    },
+
     listRunHistory(limit) {
       return getMany<SchedulerRunHistoryRow>(referenceQueries.controllerListRunHistory, [], {
         limit,
@@ -1571,6 +1585,18 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           left.connectorId.localeCompare(right.connectorId) ||
           (left.connectorInstanceId ?? left.connectorId).localeCompare(right.connectorInstanceId ?? right.connectorId)
       );
+    },
+
+    async listScheduledFailureStreaks(connectorInstanceIds) {
+      const rows: { connectionId: string; failures: number }[] = [];
+      for (const ids of connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE)) {
+        const result = await postgresQuery(`WITH ranked AS (
+          SELECT connector_instance_id, status, SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) OVER (PARTITION BY connector_instance_id ORDER BY completed_at DESC, id DESC ROWS UNBOUNDED PRECEDING) AS successes
+          FROM run_history WHERE connector_instance_id = ANY($1::text[]) AND scheduler_managed AND status <> 'running'
+        ) SELECT connector_instance_id, COUNT(*) AS failures FROM ranked WHERE successes = 0 AND status = 'failed' GROUP BY connector_instance_id`, [ids]);
+        for (const row of result.rows) rows.push({ connectionId: String(row.connector_instance_id), failures: Number(row.failures) });
+      }
+      return rows;
     },
 
     async listRunHistory(limit) {

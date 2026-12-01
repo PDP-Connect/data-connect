@@ -16,26 +16,46 @@ export interface ConnectStatus {
 
 export type ConnectSource = Pick<RefConnectorSummary, "connection_id" | "connector_id" | "stream_records">;
 
-export function connectionApps(status: ConnectStatus, sourceNames: Record<string, string> = {}): AppAccess[] {
-  const assistant = selectedAssistant(status.appId);
-  if (!assistant) {
+/**
+ * Every waiting request and every reading app. The assistant chosen on the page picks instructions only.
+ * `sourceNames` is undefined only when the source inventory was not loaded; a loaded empty inventory is `{}`.
+ */
+export function connectionApps(status: ConnectStatus, sourceNames?: Record<string, string>): AppAccess[] {
+  if (!selectedAssistant(status.appId)) {
     return [];
   }
-  return groupGrantAccessByApp(status.access, Date.now(), status.approvals, new Map(Object.entries(sourceNames)))
+  const inventory = sourceNames ? new Map(Object.entries(sourceNames)) : undefined;
+  return groupGrantAccessByApp(status.access, Date.now(), status.approvals, inventory)
     .map((app) => (app.pendingId ? {
       ...app,
       ...status.approvalClients[app.pendingId],
       name: status.approvalNames[app.pendingId] || app.name,
     } : app))
-    .filter(
-      (app) =>
-        app.name.toLowerCase() === assistant.name.toLowerCase() && (app.state === "reading" || app.state === "waiting")
-    )
+    .filter((app) => app.state === "reading" || app.state === "waiting")
     .sort((a, b) => (b.since || "").localeCompare(a.since || ""));
 }
 
+/** Client ids of every request this page has seen waiting, kept from one poll to the next. */
+export function waitedClientIds(waited: readonly string[], apps: AppAccess[]): string[] {
+  const seen = apps.filter((app) => app.state === "waiting").flatMap((app) => app.clientIds);
+  return [...new Set([...waited, ...seen])];
+}
+
+/**
+ * Apps the person approved from this page's wait: a request that appeared while the page waited,
+ * is no longer pending, and whose client now reads. A name never decides this.
+ */
+export function approvedFromWait(apps: AppAccess[], waited: readonly string[]): AppAccess[] {
+  const stillWaiting = new Set(apps.filter((app) => app.state === "waiting").flatMap((app) => app.clientIds));
+  return apps.filter(
+    (app) =>
+      app.state === "reading" && app.clientIds.some((id) => waited.includes(id) && !stillWaiting.has(id))
+  );
+}
+
+/** Record kinds the first approved app can read, from the apps `approvedFromWait` returns. */
 export function connectedRecordKinds(apps: AppAccess[], sources: ConnectSource[]): string[] {
-  const app = apps.find((item) => item.state === "reading");
+  const app = apps[0];
   const heldKinds = new Set<string>();
   if (!app) {
     return [];

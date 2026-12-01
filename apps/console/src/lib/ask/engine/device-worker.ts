@@ -56,9 +56,13 @@ async function hashFirstFinished(fileNames: string[], id: number) {
 	const root = await navigator.storage.getDirectory();
 	const dir = await root.getDirectoryHandle(ENGINE_STORAGE_DIR);
 	for (const name of fileNames) {
-		const finished = await dir.getFileHandle(`${name}.done`).catch(() => null);
+		const missing = (error: unknown) => {
+			if (error instanceof DOMException && error.name === "NotFoundError") return null;
+			throw error;
+		};
+		const finished = await dir.getFileHandle(`${name}.done`).catch(missing);
 		const handle = finished
-			? await dir.getFileHandle(name).catch(() => null)
+			? await dir.getFileHandle(name).catch(missing)
 			: null;
 		if (!handle) continue;
 		const file = await handle.getFile();

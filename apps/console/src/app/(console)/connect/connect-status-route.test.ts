@@ -6,7 +6,7 @@ import test, { mock } from "node:test";
 mock.module("server-only", { namedExports: {} });
 const calls: string[] = [];
 let sameLabel = false;
-let unverifiedHttps = false;
+let verifiedDomain = false;
 let extraRequests = 0;
 const SESSION_REDIRECT = /NEXT_REDIRECT/;
 let denied = false;
@@ -23,9 +23,10 @@ mock.module("../lib/ref-client.ts", {
       calls.push("approvals");
       return Promise.resolve({
         data: [
-          ...Array.from({ length: extraRequests }, (_, index) => ({ approval_id: `extra-${index}`, client_id: `extra-${index}`, kind: "consent", object: "approval", batch: false, created_at: "2026-11-28" })),
+          ...Array.from({ length: extraRequests }, (_, index) => ({ approval_id: `extra-${index}`, client_id: `extra-${index}`, kind: "consent", object: "approval", batch: false, created_at: `2026-11-${String(index + 1).padStart(2, "0")}` })),
           {
             approval_id: "ours",
+            client: verifiedDomain ? { display_name: "ChatGPT", verified_domain: "real.example", return_host: null, registered_at: null } : null,
             client_id: "a",
             kind: "consent",
             object: "approval",
@@ -49,7 +50,7 @@ mock.module("../lib/ref-client.ts", {
         kind: "consent",
         approval_review: { client: {
           client_id: id === "ours" ? "https://real.example/metadata" : "dynamic-client",
-          registration_mode: id === "ours" && !unverifiedHttps ? "client_id_metadata_document" : "dynamic",
+          registration_mode: id === "ours" ? "client_id_metadata_document" : "dynamic",
           client_display: {
             name: id === "ours" || sameLabel ? "ChatGPT" : "Another app",
             uri: id === "ours" ? "https://marketing.example" : "https://other.example",
@@ -70,7 +71,7 @@ mock.module("../lib/control-flow.ts", {
 });
 const route = import("../../api/connect-status/route.ts");
 
-test("connection status uses only owner-gated access and approval reads and filters the chosen assistant", async () => {
+test("connection status uses only owner-gated access and approval reads and returns every request", async () => {
   const { GET } = await route;
   calls.length = 0;
   const response = await GET(new Request("https://public.example/api/connect-status?app=chatgpt"));
@@ -79,7 +80,7 @@ test("connection status uses only owner-gated access and approval reads and filt
   const status = await response.json();
   assert.deepEqual(
     status.approvals.map((row: { approval_id: string }) => row.approval_id),
-    ["ours"]
+    ["ours", "other"]
   );
   assert.deepEqual(calls, ["access", "approvals", "review:ours", "review:other"]);
 });
@@ -99,7 +100,7 @@ test("unknown assistant requests read no owner data and session redirects are no
   }
 });
 
-test("same-label requests retain separate hosts and verification evidence through status projection", async () => {
+test("same-label requests keep their own names and show no address they have not proved", async () => {
   const { GET } = await route;
   const { connectionApps } = await import("./connect-status.ts");
   sameLabel = true;
@@ -107,41 +108,50 @@ test("same-label requests retain separate hosts and verification evidence throug
     const response = await GET(new Request("https://public.example/api/connect-status?app=chatgpt"));
     const apps = connectionApps(await response.json());
     assert.equal(apps.length, 2);
-    assert.deepEqual(apps.map(app => [app.pendingId, app.place, app.verified]), [
-      ["ours", "real.example", false], ["other", "no address given", false],
+    assert.deepEqual(apps.map(app => [app.pendingId, app.name, app.place, app.verified]), [
+      ["ours", "ChatGPT", "", false], ["other", "ChatGPT", "", false],
     ]);
   } finally {
     sameLabel = false;
   }
 });
 
-test("HTTPS client ids without server domain evidence remain unverified and show their own host", async () => {
+test("a client id's own host is never shown as the request's address", async () => {
   const { GET } = await route;
-  unverifiedHttps = true;
-  try {
-    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
-    assert.deepEqual(status.approvalClients.ours, { place: "real.example", verified: false });
-  } finally { unverifiedHttps = false; }
+  const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
+  assert.deepEqual(status.approvalClients.ours, { place: "", verified: false });
 });
 
-test("matching requests after twelve unrelated requests are found", async () => {
+test("the address this server verified is the one shown", async () => {
   const { GET } = await route;
-  extraRequests = 13;
+  verifiedDomain = true;
   try {
     const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
-    assert.deepEqual(status.approvals.map((row: { approval_id: string }) => row.approval_id), ["ours"]);
-  } finally { extraRequests = 0; }
+    assert.deepEqual(status.approvalClients.ours, { place: "real.example", verified: true });
+  } finally { verifiedDomain = false; }
 });
 
-test("only twelve matching requests are returned with the remaining count", async () => {
+test("only twelve requests are returned with the remaining count", async () => {
   const { GET } = await route;
   extraRequests = 13;
-  sameLabel = true;
   try {
     const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt"))).json();
     assert.equal(status.approvals.length, 12);
     assert.equal(status.moreApprovals, 3);
     assert.equal(Object.keys(status.approvalClients).length, 12);
     assert.equal(Object.keys(status.approvalNames).length, 12);
-  } finally { extraRequests = 0; sameLabel = false; }
+  } finally { extraRequests = 0; }
+});
+
+test("newest requests precede the limit and the requested ID is retained", async () => {
+  const { GET } = await route;
+  extraRequests = 13;
+  try {
+    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt&request=extra-0"))).json();
+    const ids = status.approvals.map((row: { approval_id: string }) => row.approval_id);
+    assert.equal(ids.length, 12);
+    assert.deepEqual(ids.slice(0, 3), ["ours", "other", "extra-12"]);
+    assert.ok(ids.includes("extra-0"));
+    assert.ok(!ids.includes("extra-3"));
+  } finally { extraRequests = 0; }
 });

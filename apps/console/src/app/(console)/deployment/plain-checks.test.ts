@@ -164,6 +164,11 @@ test("search broken keeps the true cause", () => {
   assert.equal(row.status, "warn")
 })
 
+test("a model mismatch says what differs", () => {
+  const row = storageRow({ behind_sources: [], cause: "profile_mismatch", cause_detail: "built with minilm, now using bge-small", kind: "broken" })
+  assert.equal(row.sentence, "The search index needs attention. It was built with minilm, now using bge-small.")
+})
+
 test("search with no search model states that cause and offers no restart that cannot fix it", () => {
   const row = storageRow({ behind_sources: [], cause: "no_backend", kind: "broken" })
   assert.match(row.sentence, /no search model is set up/)
@@ -175,5 +180,54 @@ test("a healthy index keeps a bounded claim and an older server still warns", ()
   assert.equal(storageRow({ behind_sources: [], cause: null, kind: "ok" }, "built").sentence, "Your data is stored. No search-index problems were reported.")
   const model = buildServerPractice("fine")!
   const old = plainServerChecks({ ...model.inputs, vectorIndexState: "stale" }, model.address, model.probe).find((row) => row.name === "Storage")!
-  assert.match(old.sentence, /needs attention/)
+  assert.match(old.sentence, /could not tell why/)
+  assert.equal(old.status, "warn")
+})
+
+// What the owner is told for each state of the search backlog.
+test("search waiting its turn says catching up and never asks for anything", () => {
+  const row = storageRow({ behind_sources: [], cause: null, failed_groups: 0, kind: "catching_up", last_reason: null, parked_groups: 0 })
+  assert.equal(row.sentence, "Search is catching up on new records. Nothing to do.")
+  assert.equal(row.status, "info")
+  assert.doesNotMatch(row.sentence, /needs attention|missing/)
+})
+
+test("each failing data source has its own check and reason", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = {
+    behind_sources: ["Alpha", "Beta", "Parked"],
+    cause: null,
+    failed_groups: 3,
+    kind: "behind" as const,
+    last_reason: "the search model did not respond",
+    parked_groups: 1,
+    source_failures: [
+      { connector_id: "alpha", name: "Alpha", reason: "storage could not be read or written" },
+      { connector_id: "beta", name: "Beta", reason: "the search model did not respond" },
+      { connector_id: "parked", name: "Parked", reason: "Indexing is paused until resumed" },
+    ],
+  }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search could not index recent records. Storage could not be read or written."],
+    ["Beta", "Search could not index recent records. The search model did not respond."],
+    ["Parked", "Search could not index recent records. Indexing is paused until resumed."],
+  ])
+})
+
+test("older servers cannot give a reason for each failing source", () => {
+  const model = buildServerPractice("fine")!
+  const vectorIndexHealth = { behind_sources: ["Alpha", "Beta"], cause: null, failed_groups: 3, kind: "behind" as const, last_reason: "shared reason" }
+  const rows = plainServerChecks({ ...model.inputs, vectorIndexHealth }, model.address, model.probe)
+  assert.deepEqual(rows.filter((row) => row.status === "warn").map(({ name, sentence }) => [name, sentence]), [
+    ["Alpha", "Search is missing recent records. DataConnect could not check why."],
+    ["Beta", "Search is missing recent records. DataConnect could not check why."],
+  ])
+})
+
+test("a search status that could not be read says so and is never ok", () => {
+  const model = buildServerPractice("fine")!
+  const row = plainServerChecks({ ...model.inputs, vectorIndexHealth: null, vectorIndexKind: "sqlite-vec", vectorIndexState: null }, model.address, model.probe).find((r) => r.name === "Storage")!
+  assert.match(row.sentence, /could not check the search index/)
+  assert.equal(row.status, "warn")
 })

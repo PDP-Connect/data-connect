@@ -102,21 +102,27 @@ async function mount(
 	});
 	const input = () =>
 		container.querySelector("textarea[aria-label]") as HTMLTextAreaElement;
+	async function compose(question: string) {
+		await m.React.act(() => {
+			const setter = Object.getOwnPropertyDescriptor(
+				win.HTMLTextAreaElement.prototype,
+				"value",
+			)?.set;
+			setter?.call(input(), question);
+			input().dispatchEvent(new win.Event("input", { bubbles: true }));
+			// Keep act open while the composer effect starts the asynchronous load.
+			return Promise.resolve();
+		});
+	}
 	return {
+		compose,
 		container,
 		input,
 		m,
 		text: () => container.textContent ?? "",
 		/** Sends a question and waits (in 10 ms steps) until the page shows `until`. */
 		async ask(question: string, until: RegExp) {
-			await m.React.act(async () => {
-				const setter = Object.getOwnPropertyDescriptor(
-					win.HTMLTextAreaElement.prototype,
-					"value",
-				)?.set;
-				setter?.call(input(), question);
-				input().dispatchEvent(new win.Event("input", { bubbles: true }));
-			});
+			await compose(question);
 			const send = [...container.querySelectorAll("button")].find(
 				(b) => b.textContent === "Send",
 			);
@@ -145,7 +151,12 @@ async function mount(
  */
 function engineRig(
 	m: Awaited<ReturnType<typeof load>>,
-	options: { onDevice: boolean; webgl2?: boolean },
+	options: {
+		onDevice: boolean;
+		verified?: boolean;
+		webgl2?: boolean;
+		load?: (signal: AbortSignal) => Promise<void>;
+	},
 ) {
 	const [entry] = m.MODELS;
 	assert.ok(entry);
@@ -154,7 +165,16 @@ function engineRig(
 	let progress: (loaded: number, total: number) => void = () => undefined;
 	let finishDownload: () => void = () => undefined;
 	const storage = new Map<string, string>();
+	const settings = m.createSettingsStore({
+		getItem: (k) => storage.get(k) ?? null,
+		setItem: (k, v) => { storage.set(k, v); },
+	});
+	if (options.verified && entry.sha256) {
+		settings.markVerified(entry.id, { bytes: entry.sizeBytes, sha256: entry.sha256 });
+	}
 	const provider = m.createModelManager({
+		checkedWeightCredit: async () => ({ bytes: 0 }),
+		savedWeightBytes: async () => 0,
 		device: {
 			hashFile: async () => ({ bytes: entry.sizeBytes, sha256: entry.sha256 ?? "" }),
 			probe: async () => ({
@@ -211,15 +231,15 @@ function engineRig(
 				});
 			},
 			isDownloaded: async (ref) => present.has(ref),
-			load: async (ref) => void calls.push(`load ${ref}`),
+			load: async (ref, { signal }) => {
+				calls.push(`load ${ref}`);
+				await options.load?.(signal);
+			},
 			remove: async () => undefined,
 			resetConversation: async () => undefined,
 			unload: async () => undefined,
 		},
-		settings: m.createSettingsStore({
-			getItem: (k) => storage.get(k) ?? null,
-			setItem: (k, v) => void storage.set(k, v),
-		}),
+		settings,
 	});
 	return {
 		calls,
@@ -396,7 +416,12 @@ test("Download shows progress, then the waiting question is answered", async () 
 	});
 	assert.match(ui.text(), /500 MB of 1\.05 GB/);
 	assert.match(ui.text(), /Keep this page open/);
-	assert.ok(ui.container.querySelector("[role=progressbar]"));
+	assert.equal(
+		ui.container
+			.querySelector("[role=progressbar]")
+			?.getAttribute("aria-valuenow"),
+		"48",
+	);
 	await ui.m.React.act(async () => {
 		rig?.finishDownload();
 	});
@@ -448,4 +473,121 @@ test("Model settings opens the model list in place of the thread and goes back",
 	await click(ui, "Back to Chat");
 	assert.doesNotMatch(ui.text(), /Nothing downloads until you tap/);
 	await ui.unmount();
+});
+
+const STOP_BUTTON = /Stop/;
+const ANSWER = /You bought two things/;
+const DOWNLOAD_PROMPT = /Download for answers/;
+const GPU_ERROR = /GPU context lost/;
+const LOAD_PROMPT = /Preparing Chat to answer/;
+
+test("composing starts one verified local load that Send joins with Stop available", async () => {
+	let finish!: () => void;
+	const loading = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	let rig!: ReturnType<typeof engineRig>;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		rig = engineRig(m, { onDevice: true, verified: true, load: () => loading });
+		return rig.provider;
+	});
+	try {
+		await ui.compose(" ");
+		assert.deepEqual(rig.calls, [], "opening Chat and whitespace leave the model on disk");
+		await ui.compose("Which");
+		assert.deepEqual(rig.calls, [`load ${rig.entry.engineModel}`]);
+		await ui.ask("Which coffee filters did I buy?", STOP_BUTTON);
+		assert.match(ui.text(), STOP_BUTTON);
+		assert.doesNotMatch(ui.text(), DOWNLOAD_PROMPT);
+		await ui.m.React.act(async () => finish());
+		assert.match(ui.text(), ANSWER);
+		assert.deepEqual(rig.calls, [`load ${rig.entry.engineModel}`]);
+	} finally {
+		await ui.unmount();
+	}
+});
+
+for (const options of [{ verified: false, webgl2: true }, { verified: true, webgl2: false }]) {
+	test(`typing skips the local model with verified=${options.verified}, webgl2=${options.webgl2}`, async () => {
+		let rig!: ReturnType<typeof engineRig>;
+		const ui = await mount((m) => {
+			rig = engineRig(m, { onDevice: true, ...options });
+			return rig.provider;
+		});
+		try {
+			await ui.compose("Which coffee filters?");
+			assert.deepEqual(rig.calls, []);
+			assert.equal(rig.provider.getSnapshot().statuses[rig.entry.id]?.kind, "on-device");
+		} finally {
+			await ui.unmount();
+		}
+	});
+}
+
+test("a failed warm load tells the person why and Send can retry from disk", async () => {
+	let fail!: (reason: Error) => void;
+	let loading: Promise<void> | undefined = new Promise((_, reject) => {
+		fail = reject;
+	});
+	let rig!: ReturnType<typeof engineRig>;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		rig = engineRig(m, { onDevice: true, verified: true, load: async () => loading });
+		return rig.provider;
+	});
+	try {
+		await ui.compose("Which coffee");
+		await ui.ask("Which coffee filters?", STOP_BUTTON);
+		await ui.m.React.act(async () => fail(new Error("GPU context lost")));
+		assert.match(ui.text(), GPU_ERROR);
+		assert.doesNotMatch(ui.text(), DOWNLOAD_PROMPT);
+		assert.equal(rig.calls.length, 1);
+		loading = undefined;
+		await ui.ask("Try those filters again", ANSWER);
+		assert.match(ui.text(), ANSWER);
+		assert.deepEqual(
+			rig.calls.map((c) => c.split(" ")[0]),
+			["load", "load"]
+		);
+	} finally {
+		await ui.unmount();
+	}
+});
+
+test("Stop aborts a load joined by Send and the next question can use the model", async () => {
+	let aborted = false;
+	const ui = await mount((m) => {
+		consoleWorld(m);
+		return engineRig(m, {
+			onDevice: true,
+			verified: true,
+			load: async (signal) => {
+				if (aborted) {
+					return;
+				}
+				await new Promise<void>((_, reject) =>
+					signal.addEventListener(
+						"abort",
+						() => {
+							aborted = true;
+							reject(signal.reason);
+						},
+						{ once: true }
+					)
+				);
+			},
+		}).provider;
+	});
+	try {
+		await ui.ask("Which coffee filters?", LOAD_PROMPT);
+		await click(ui, "Stop");
+		assert.ok(aborted);
+		assert.doesNotMatch(ui.text(), ANSWER);
+		assert.doesNotMatch(ui.text(), DOWNLOAD_PROMPT);
+		await ui.ask("Try again", ANSWER);
+		assert.match(ui.text(), ANSWER);
+	} finally {
+		await ui.unmount();
+	}
 });

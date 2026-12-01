@@ -535,7 +535,7 @@ function DatabaseSection({
   // is already declared `| undefined`.
   retainedBytes?: number | null | undefined;
 }) {
-  const footprint = buildStorageFootprintModel(database, retainedBytes);
+  const footprint = buildStorageFootprintModel(database, retainedBytes, projection);
   const projectionStatus = buildDatasetSummaryProjectionStatusModel(projection);
   return (
     <Section
@@ -546,7 +546,7 @@ function DatabaseSection({
         <Field label="Path" value={database.path} />
         <Field label="Vector index kind" value={indexKind ?? "—"} />
         <Field label="On disk (physical)" value={footprint.physicalLabel} />
-        <Field label="Retained payload (logical)" value={footprint.retainedLabel ?? "—"} />
+        <Field label="Retained payload (logical)" value={footprint.retainedLabel ?? footprint.retainedPlaceholder} />
       </dl>
 
       {footprint.measured ? (
@@ -579,7 +579,7 @@ function DatabaseSection({
 // its one rebuild route) and unrecoverable short of an API client. This
 // renders nothing when the projection is already fresh, so a healthy
 // deployment sees no change.
-function DatasetSummaryProjectionStatus({
+export function DatasetSummaryProjectionStatus({
   notice,
   rebuildAction,
   status,
@@ -593,6 +593,9 @@ function DatasetSummaryProjectionStatus({
   rebuildAction?: (() => Promise<void>) | undefined;
   status: ReturnType<typeof buildDatasetSummaryProjectionStatusModel>;
 }) {
+  if (status.inProgress) {
+    return <Callout className="mt-3" description={status.statusLine} title="Dataset summary" tone="info" />;
+  }
   if (!status.needsAttention) {
     return notice ? <Callout className="mt-3" description={notice} title="Dataset summary" tone="info" /> : null;
   }

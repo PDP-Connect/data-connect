@@ -55,7 +55,7 @@ const BOUNDED_STATE_COPY = /not\s+available/i;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
 const RS_CLIENT_THROWS_TYPED_HTTP_ERROR = /throw\s+new\s+ResourceServerHttpError\(path,\s*res\.status,\s*body\)/;
 const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
-const HUMAN_PAGE_TITLE_RE = /title=\{humanizeFieldLabel\(streamName\)\}/;
+const HUMAN_PAGE_TITLE_RE = /title=\{streamLabel\}/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const DETAILS_WRAP_EVIDENCE_RE = /const evidence = \([\s\S]*?<StreamEvidenceSection[\s\S]*?technicalFold=\{evidence\}/;
 const REMOVED_DUPLICATE_SOURCE_LINK_RE = /value="Open source"/;
@@ -99,6 +99,8 @@ test("the kind page uses a human name in its title and breadcrumb and keeps tech
   // DIRECTION.md, "What must stay true": no raw names; technical facts stay in Details.
   assert.match(src, HUMAN_KIND_RE);
   assert.match(src, HUMAN_PAGE_TITLE_RE);
+  assert.match(src, /sourceRecordLabel\(streamName, connectorManifest\?\.streams/);
+  assert.match(src, /label: streamLabel/);
   // data-pages.md, decision 1: show the data source label instead of its ID.
   assert.match(src, SOURCE_LABEL_BREADCRUMB_RE);
   assert.match(src, DETAILS_WRAP_EVIDENCE_RE);

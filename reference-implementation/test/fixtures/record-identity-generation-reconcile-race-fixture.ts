@@ -29,8 +29,9 @@
 import { closeDb, initDb } from "../../server/db.ts";
 import { reconcilePolyfillManifests } from "../../server/polyfill-manifest-reconcile.ts";
 import { closePostgresStorage, initPostgresStorage } from "../../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
-const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const databaseUrl = configuredPostgresTestUrl;
 const manifestsDir = process.env.RACE_MANIFESTS_DIR;
 const referenceFixturesDir = process.env.RACE_REFERENCE_FIXTURES_DIR;
 const childAttachment = process.env.RACE_CHILD_ATTACHMENT;

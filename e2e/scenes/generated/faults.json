@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T16:59:46.005Z",
+  "generatedAt": "2026-12-01T02:02:54.698Z",
   "inventory": [
     {
       "pages": [
@@ -452,9 +452,27 @@
     {
       "pages": [
         "/consent?request_uri={request:r}",
-        "/grants/approvals/{approval:r}"
+        "/consent?request_uri={request:reviewed}",
+        "/grants/approvals/{approval:reviewed}",
+        "/grants/approvals/{approval:reviewed}?confirm=1"
       ],
       "scene": "routes-app-request"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/consent?request_uri={request:reviewed}"
+      ],
+      "scene": "approval-two-sources"
+    },
+    {
+      "pages": [
+        "/consent?request_uri={request:r}",
+        "/consent?request_uri={request:reviewed}",
+        "/oauth/authorize?{picker:p}",
+        "/oauth/authorize/mcp-package?{picker:p}"
+      ],
+      "scene": "approval-two-accounts"
     },
     {
       "pages": [
@@ -516,7 +534,7 @@
       "pages": [
         "/connect?app=chatgpt"
       ],
-      "scene": "assistant-connected-questions"
+      "scene": "assistant-existing-grant"
     },
     {
       "pages": [
@@ -595,6 +613,48 @@
       "id": "add-source-blocked~catalogue-slow~sources-add-github_browser",
       "page": "/sources/add/github_browser",
       "scene": "add-source-blocked"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-accounts~catalogue-down~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-accounts~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-accounts~catalogue-slow~consent-request_uri-request-r",
+      "page": "/consent?request_uri={request:r}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-accounts~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-accounts"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "approval-two-sources~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-sources"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "approval-two-sources~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "approval-two-sources"
     },
     {
       "dependency": "browser",
@@ -766,9 +826,51 @@
     },
     {
       "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~grants-approvals-approval-reviewed",
+      "page": "/grants/approvals/{approval:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "down",
+      "id": "routes-app-request~catalogue-down~grants-approvals-approval-reviewed-confirm-1",
+      "page": "/grants/approvals/{approval:reviewed}?confirm=1",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
       "dial": "slow",
       "id": "routes-app-request~catalogue-slow~consent-request_uri-request-r",
       "page": "/consent?request_uri={request:r}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~consent-request_uri-request-reviewed",
+      "page": "/consent?request_uri={request:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~grants-approvals-approval-reviewed",
+      "page": "/grants/approvals/{approval:reviewed}",
+      "scene": "routes-app-request"
+    },
+    {
+      "dependency": "catalogue",
+      "dial": "slow",
+      "id": "routes-app-request~catalogue-slow~grants-approvals-approval-reviewed-confirm-1",
+      "page": "/grants/approvals/{approval:reviewed}?confirm=1",
       "scene": "routes-app-request"
     },
     {

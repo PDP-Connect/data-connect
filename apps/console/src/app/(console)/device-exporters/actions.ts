@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { loadLocalCollectorTemplates } from "../lib/load-local-collector-support.ts";
 import { resolveLocalCollectorEnrollmentKey } from "../lib/local-collector-support.ts";
@@ -64,4 +65,20 @@ export async function revokeDeviceExporterAction(formData: FormData): Promise<vo
   }
   await revokeDeviceExporter(deviceId);
   revalidatePath("/device-exporters");
+}
+
+
+export async function revokeUnusedDeviceExportersAction(deviceIds: string[]): Promise<string[]> {
+  const failed: string[] = [];
+  for (const deviceId of new Set(deviceIds)) {
+    try {
+      // One revoke per device, through the server's unused-only precondition.
+      await revokeDeviceExporter(deviceId, true);
+    } catch (error) {
+      unstable_rethrow(error);
+      failed.push(deviceId);
+    }
+  }
+  revalidatePath("/device-exporters");
+  return failed;
 }

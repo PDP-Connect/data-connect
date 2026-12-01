@@ -64,10 +64,11 @@ import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Backend = "postgres" | "sqlite";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const BACKENDS: readonly Backend[] = ["sqlite", "postgres"];
 const CONNECTOR_ID = "claude-code";
 const OWNER_PASSWORD = "local-coverage-revision-atomicity-password";

@@ -17,8 +17,9 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../../server/stores/connector-instance-store.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "../helpers/introspection-test-credentials.ts";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const REDIRECT_URI = "https://client.example/pr89-callback";
 
 interface CloseableServer {
