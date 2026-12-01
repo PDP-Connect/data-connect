@@ -6,10 +6,9 @@ import { isMixedFeedRow } from "../../explore/explore-presentation.ts";
 import { clockLabel, dayLabel, personDay } from "../../history/day-cut.ts";
 import { RecordRow } from "../record-row.tsx";
 import { EmptyRows, RowGroup } from "../row.tsx";
-import { homeMoreRecords } from "./home-copy.ts";
+import { HOME_RECORD_ROW_LIMIT, homeMoreRecords } from "./home-copy.ts";
 
 export const HOME_RECORD_SAMPLE = 32;
-const TOTAL_ROW_LIMIT = 6;
 const SOURCE_DAY_ROW_LIMIT = 2;
 
 function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
@@ -32,7 +31,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
       groups.set(key, group);
     }
     group.total += 1;
-    if (visible.length < TOTAL_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
+    if (visible.length < HOME_RECORD_ROW_LIMIT && group.shown < SOURCE_DAY_ROW_LIMIT) {
       group.shown += 1;
       group.lastShown = entry;
       visible.push({ day, entry, key });
