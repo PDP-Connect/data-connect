@@ -154,7 +154,6 @@ import {
 import { useExploreNow } from "./explore-clock.tsx";
 import "./explore-page.css";
 
-const UNDERSCORE_RE = /_/g;
 const EXPLORE_PATH_RE = /\/explore\/?$/;
 /** Split a query string on whitespace (used by zero-results token removal). */
 const QUERY_WHITESPACE_RE = /\s+/;
@@ -1114,9 +1113,6 @@ function WarningList({ warnings }: { warnings: readonly ExplorerWarning[] }) {
       {dedupeWarnings(warnings).map((w) => (
         <div className="rr-x-warn" key={`${w.code}:${w.message}`}>
           <span className="rr-x-warn__msg">{w.message}</span>
-          <span className="rr-x-warn__line" title={w.code}>
-            {w.code.replace(UNDERSCORE_RE, " ")}
-          </span>
         </div>
       ))}
     </>
@@ -1699,10 +1695,10 @@ function ConnectionFacets({
       <span className="rr-x-facets__label">Data sources</span>
       {connections.length > 10 || kindCount > 8 ? (
         <input
-          aria-label="Filter data sources and kinds"
+          aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
           onChange={(event) => setFilter(event.target.value)}
-          placeholder="Find a data source or kind…"
+          placeholder="Find a data source or type of data…"
           type="search"
           value={filter}
         />
@@ -1721,7 +1717,7 @@ function ConnectionFacets({
               />
               {kinds.length ? (
                 <details className="rr-x-source-group" open={selected.includes(connection.connectionId) || Boolean(query)}>
-                  <summary className="rr-x-source-group__summary">{kinds.length === 1 ? "1 kind" : `${kinds.length} kinds`}</summary>
+                  <summary className="rr-x-source-group__summary">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</summary>
                   <div className="rr-x-source-group__body">
                     {kinds.map((kind) => (
                       <FacetRow
@@ -1739,7 +1735,7 @@ function ConnectionFacets({
               ) : null}
             </div>
         ))}
-        {visibleRows.length === 0 ? <span className="rr-x-facets__note">No data sources or kinds match.</span> : null}
+        {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">No data sources yet.</span> : null}
       </div>
     </div>
@@ -2210,7 +2206,7 @@ function UpcomingSection({
   const visibleDays = showAllDays ? upcoming : upcoming.slice(0, UPCOMING_PREVIEW_DAYS);
   const hiddenDayCount = upcoming.length - visibleDays.length;
   return (
-    <section aria-label={`${label} (scheduled / future-dated)`} className="rr-x-upcoming">
+    <section aria-label={`${label} records`} className="rr-x-upcoming">
       <button
         aria-expanded={expanded}
         className="rr-x-upcoming__toggle"
@@ -2221,7 +2217,6 @@ function UpcomingSection({
           {expanded ? "▾" : "▸"}
         </span>
         <span className="rr-x-upcoming__count">{label}</span>
-        <span className="rr-x-upcoming__hint">scheduled / future-dated</span>
       </button>
       {expanded ? (
         <div className="rr-x-upcoming__body">
@@ -3301,7 +3296,7 @@ export function ExploreCanvas({
       return "Exact record ID is in these results.";
     }
     if (visibleFeed.length === 0) {
-      return "No exact record ID matched in this view. Broaden filters or open the scoped stream.";
+      return "No exact record ID match. Check the ID or clear a filter.";
     }
     return "No exact ID match in this page; showing text matches for that value.";
   }, [data.query, lastRecordIdSearch, visibleFeed]);

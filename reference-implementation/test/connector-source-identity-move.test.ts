@@ -31,6 +31,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { COLLECTION_PROFILE_URI, snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const KEY = "chatgpt";
 const LEGACY_SOURCE = `https://registry.pdpp.dev/connectors/${KEY}`;
@@ -528,9 +529,9 @@ for (const { name, run } of SCENARIOS) {
   });
 
   test(`PostgreSQL: ${name} (skipped: PDPP_TEST_POSTGRES_URL unset)`, {
-    skip: !process.env.PDPP_TEST_POSTGRES_URL,
+    skip: !configuredPostgresTestUrl,
   }, async () => {
-    const url = process.env.PDPP_TEST_POSTGRES_URL;
+    const url = configuredPostgresTestUrl;
     assert.ok(url);
     await withTemporaryPostgresDatabase(
       {

@@ -28,9 +28,10 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
 import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const TEST_KEY = Buffer.from("0123456789abcdef0123456789abcdef");
 const ISSUER = "https://as.example";
 const SECTOR = "https://sector.example/applications.json";

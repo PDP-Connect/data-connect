@@ -25,8 +25,9 @@ import {
   postgresBackend,
 } from "./helpers/legacy-upgrade.ts";
 import { assertSlackPathPreservesOwnerData } from "./helpers/legacy-upgrade-slack.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DATABASE_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DATABASE_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const OWNER_TABLES = "TRUNCATE connectors, connector_instances, grants, records, connector_state CASCADE";
 const SKIP = DATABASE_URL ? false : "dedicated PDPP_TEST_POSTGRES_URL unset";
 

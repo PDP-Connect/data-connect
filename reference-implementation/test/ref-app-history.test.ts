@@ -118,7 +118,8 @@ test("Postgres recent app reads match the owner-scoped SQLite response", { skip:
       pdppError: (_res, status) => assert.fail(`Unexpected status ${status}`),
       handleError: (_res, error) => { throw error; },
     });
-    assert.ok(route);
+    const handleHistoryRecords = route;
+    assert.ok(handleHistoryRecords);
     await checkRecentReads((sql, values) => {
       let index = 0;
       const statement = sql.replaceAll("?", () => {
@@ -129,7 +130,7 @@ test("Postgres recent app reads match the owner-scoped SQLite response", { skip:
     }, async (subject, query) => {
       signedInSubject = subject;
       let response: unknown;
-      await route({ query }, { json: value => { response = value; } });
+      await handleHistoryRecords({ query }, { json: value => { response = value; } });
       return response;
     });
   });

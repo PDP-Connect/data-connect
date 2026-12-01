@@ -36,6 +36,13 @@ export const redesignScenes = [
     pages: assistantPage("Review the request"),
   }),
   defineScene({
+    id: "assistant-existing-grant",
+    title: "An earlier app grant is listed separately",
+    publicOrigin,
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
+    pages: assistantPage("Apps listed as ChatGPT"),
+  }),
+  defineScene({
     id: "assistant-connected-questions",
     title: "An app can read and has a question to copy",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],

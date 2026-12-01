@@ -4731,10 +4731,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       if (device?.status !== "active") {
         return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
       }
-      await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<void>)(
+      const marked = await (exporterStore.markCredentialUsed as (id: unknown, ts: string) => Promise<boolean>)(
         credential.credentialId,
         new Date().toISOString()
       );
+      if (!marked) {
+        return pdppError(res, 401, "authentication_error", "Invalid or revoked device exporter credential");
+      }
       (req as unknown as Record<string, unknown>).deviceExporterCredential = credential;
       (req as unknown as Record<string, unknown>).deviceExporter = device;
       next();

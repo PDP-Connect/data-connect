@@ -19,6 +19,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord, queryRecords as queryRecordsUntyped } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // queryRecords is imported from checkJs:false JS; its `manifest` parameter
 // is inferred as exactly `null` from a `manifest = null` default, which a
@@ -43,7 +44,7 @@ type QueryRecordsFn = (
 
 const queryRecords = queryRecordsUntyped as QueryRecordsFn;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "window_parity_demo";
 const STREAM = "items";

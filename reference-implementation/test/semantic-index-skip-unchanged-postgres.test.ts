@@ -18,8 +18,9 @@ import {
   withPostgresTransaction,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_ID = "semantic-churn-fixture";
 const INSTANCE_ID = "cin_semantic_churn_fixture";
 const STREAM = "messages";
