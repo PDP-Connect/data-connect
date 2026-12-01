@@ -232,6 +232,7 @@ async function capture(
           } else {
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
             status = response?.status() ?? null
+            if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             // Streaming pages can settle the network before their content arrives.
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)
             await delay(300)
@@ -388,10 +389,17 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const browser = await chromium.launch({ executablePath: options.chromium })
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
-  const queue = [...options.scenes]
+  const queue = options.scenes.flatMap(scene => {
+    if (!scene.pages.some(page => page.press)) return [{ scene, options, suffix: "" }]
+    return options.sizes.flatMap(size => options.themes.map(theme => ({
+      scene,
+      options: { ...options, sizes: [size], themes: [theme] },
+      suffix: `--${size}-${theme}`,
+    })))
+  })
   const worker = async () => {
-    for (let scene = queue.shift(); scene; scene = queue.shift()) {
-      const current = scene
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const { scene: current, options: shotOptions, suffix } = job
       const started = Date.now()
       try {
         await runOwnedHarness(
@@ -405,12 +413,12 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
               // A clock step can outlive the owner session; sign in again as the owner would.
               await signIn(owner, stack)
               const observedRows = await observeRows(owner.request, stack.asUrl, seeded.connections, seeded.sceneNow(), stack.codeRoot)
-              const factsFile = `facts/${current.id}.json`
+              const factsFile = `facts/${current.id}${suffix}.json`
               const facts = await worldFacts(stack, owner.request, seeded.connections).catch((error: Error) => ({ error: error.message }))
               await mkdir(join(options.out, "facts"), { recursive: true })
               await writeFile(join(options.out, factsFile), `${JSON.stringify(facts, null, 2)}\n`)
               const dials = readDials(stack.worldDir)
-              const shot = await capture(browser, owner, stack, current, seeded, options, shotsDir)
+              const shot = await capture(browser, owner, stack, current, seeded, shotOptions, shotsDir)
               for (const record of shot) Object.assign(record, { consoleDecided: { SourceStatusRow: observedRows }, dials, facts: factsFile })
               records.push(...shot)
               const declared = options.states[current.id]?.SourceStatusRow
@@ -445,7 +453,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
           // Five minutes per size and theme, doubled when opening what pages hide: a large world needs it.
           { timeoutMs: 300_000 * options.sizes.length * options.themes.length * (options.reveal ? 2 : 1) }
         )
-        options.log(`${current.id}: ${((Date.now() - started) / 1000).toFixed(1)}s`)
+        options.log(`${current.id}${suffix}: ${((Date.now() - started) / 1000).toFixed(1)}s`)
       } catch (error) {
         const known = error instanceof SceneError
         failures.push({
@@ -454,7 +462,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
           message: (error as Error).message.slice(0, 1200),
           scene: current.id,
         })
-        options.log(`${current.id}: FAILED ${(error as Error).message.split("\n")[0]}`)
+        options.log(`${current.id}${suffix}: FAILED ${(error as Error).message.split("\n")[0]}`)
       }
     }
   }

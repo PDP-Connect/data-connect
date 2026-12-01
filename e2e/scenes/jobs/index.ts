@@ -101,7 +101,7 @@ export const jobs: readonly Job[] = [
     pathVerified: true,
     kind: "change",
     knows: "Your Amazon account is already connected.",
-    note: "The feature file starts at /sources/add; Add a data source does not offer Update. Update is on the source's own page, on Data sources (Show them, Update all) and in Settings, Data source updates.",
+    note: "The feature file starts at /sources/add; Add a data source does not offer Update. Update is on the source's own page and in Settings, Data source updates.",
     outcome: updatedOnly("amazon"),
     sentence: "I want the newest version of the piece that brings in my Amazon account. Only Amazon's.",
     shortestPath: ["Amazon", "Update"],
@@ -113,7 +113,7 @@ export const jobs: readonly Job[] = [
   {
     id: "update-all",
     kind: "change",
-    note: "Not in the feature file; Data sources offers \"Update all\" when updates are ready.",
+    note: "Data sources links to Settings, where Update all is available for several services.",
     outcome: checked((before, after) => {
       const was = connectors(before).filter(item => install(before, item.connector))
       precondition(was.some(item => install(before, item.connector)!.digest !== latestOf(before, item.connector)?.digest), "at least one connector behind")
@@ -123,11 +123,11 @@ export const jobs: readonly Job[] = [
       return behind.length ? failed(`still behind: ${behind.join(", ")}`) : pass(`all ${was.length} installed connectors are at the catalogue's latest`)
     }),
     sentence: "I want every piece that brings in my accounts to be up to date.",
-    shortestPath: ["Open navigation", "Data sources", "Update all"],
+    shortestPath: ["Open navigation", "Data sources", "View updates", "Update all"],
     start: "/",
     uses: ["catalogue"],
     validFirstSteps: ["Open navigation", "Data sources"],
-    worlds: ["packages-mixed"],
+    worlds: ["packages-batch"],
   },
   {
     id: "remove-tool",
