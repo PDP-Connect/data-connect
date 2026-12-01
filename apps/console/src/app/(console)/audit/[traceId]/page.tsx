@@ -17,11 +17,9 @@
 
 import { navTrail } from "../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../components/page-kinds.tsx";
-import Link from "next/link";
 import {
   Band,
   BandCell,
-  Body,
   Caption,
   CopyMono,
   Endorse,
@@ -47,6 +45,9 @@ import { OpenExternalLink } from "@/app/(console)/components/open-external-link.
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { formatRelative } from "@pdpp/display";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
+import { isManagedDesktopHost } from "../../settings/settings-host.ts";
+import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
+import { getProductIdentity } from "../../lib/product-identity.ts";
 import { getTraceTimeline, refSearch, type SpineEvent, type TimelineEnvelope, type TraceSummary } from "../../lib/ref-client.ts";
 import { eventEndorseStatus, traceOverall } from "../trace-timeline-status.ts";
 import { traceAppName, traceEntryReadFacts, traceEntryTitle } from "../trace-entry-title.ts";
@@ -111,33 +112,6 @@ function collectPivotIds(envelope: TimelineEnvelope, key: "grant_id" | "run_id")
 }
 
 // ─── Surface: server unreachable ──────────────────────────────────────────────
-
-function TraceServerUnreachable({ rsUrl }: { rsUrl: string }) {
-  return (
-    <Sheet>
-      <SheetHead>
-        <SheetTitle as="h2">Reference server unreachable</SheetTitle>
-      </SheetHead>
-      <SheetBody>
-        <Body>
-          The dashboard could not reach its PDPP authorization server at <Typed as="code">{rsUrl}</Typed>. It recovers
-          as soon as the server responds again.
-        </Body>
-        <ul className="pdpp-caption mt-3 grid gap-1" style={{ color: "var(--color-muted-foreground)" }}>
-          <li>Confirm the PDPP service is running in your deployment.</li>
-          <li>Check deployment logs for a startup error, then restart the PDPP service.</li>
-          <li>
-            Open{" "}
-            <a className="underline underline-offset-2" href="/deployment" style={{ color: "var(--color-foreground)" }}>
-              Deployment readiness
-            </a>{" "}
-            once the server is reachable.
-          </li>
-        </ul>
-      </SheetBody>
-    </Sheet>
-  );
-}
 
 // ─── Timeline Table ───────────────────────────────────────────────────────────
 //
@@ -305,7 +279,12 @@ export default async function TraceDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TraceServerUnreachable rsUrl={getAsInternalUrl()} />
+          <ServerUnreachableView
+            appVersion={getProductIdentity().version}
+            desktop={isManagedDesktopHost(null)}
+            launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
+            url={getAsInternalUrl()}
+          />
         </RecordroomShellWithPalette>
       );
     }
