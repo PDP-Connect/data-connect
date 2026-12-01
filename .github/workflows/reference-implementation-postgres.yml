@@ -7,11 +7,14 @@ name: reference-implementation postgres
 # than a per-PR check because it takes far longer than the PR gate. It also runs
 # on PRs that change the lane itself.
 #
-# PRs that change People code (owner auth, invite and People routes and stores,
-# the people-*.test.ts files, their helpers and fixtures) run only the
+# Every PR into feat/people or a feat/people-* branch, and every PR that touches
+# People code (owner auth, invite and People routes and stores, the
+# people-*.test.ts files, their helpers and fixtures) or the reference server or
+# shared library code (reference-implementation/server/** and lib/**), runs the
 # people-*.test.ts files against PostgreSQL. The PR gate runs them on SQLite
 # alone, so this step is the only per-PR PostgreSQL check for invite redemption
-# races and expiry. The `scope` step decides which of the two runs.
+# races and expiry. The `scope` job decides which of the two runs, and whether
+# the lane runs at all.
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
@@ -34,18 +37,9 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    paths:
-      - ".github/workflows/reference-implementation-postgres.yml"
-      - "reference-implementation/scripts/test-postgres-private.sh"
-      - "reference-implementation/scripts/test-sandboxed.sh"
-      - "scripts/test-sandbox/**"
-      - "reference-implementation/server/people-*.ts"
-      - "reference-implementation/server/owner-auth.ts"
-      - "reference-implementation/server/owner-people-routes.ts"
-      - "reference-implementation/server/stores/people-*.ts"
-      - "reference-implementation/test/people-*.test.ts"
-      - "reference-implementation/test/helpers/people/**"
-      - "reference-implementation/test/fixtures/people/**"
+    # No paths filter: the base branch (feat/people*) cannot be expressed as a
+    # path, so the `scope` job decides per PR. A PR that matches none of the
+    # conditions costs one checkout and skips the lane.
 
 concurrency:
   group: reference-implementation-postgres-${{ github.ref }}
@@ -55,8 +49,79 @@ permissions:
   contents: read
 
 jobs:
+  # Decides what this run tests. Scheduled and manual runs, and PRs that change
+  # the lane itself, run the full suite. Otherwise `people` is set for a PR into
+  # feat/people or feat/people-*, or one that changes People code or the
+  # reference server or lib code. Any other PR skips the lane (`run` is false).
+  scope:
+    name: decide PostgreSQL scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+      full: ${{ steps.scope.outputs.full }}
+      people: ${{ steps.scope.outputs.people }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scope PostgreSQL tests
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+            {
+              echo "run=true"
+              echo "full=true"
+              echo "people=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only "${BASE_SHA}...${HEAD_SHA}" > "$RUNNER_TEMP/changed-files.txt"
+          full=false
+          people=false
+          # Every People PR runs the People files, whatever else it changes.
+          case "${BASE_REF}" in
+            feat/people|feat/people-*) people=true ;;
+          esac
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/reference-implementation-postgres.yml|\
+              reference-implementation/scripts/test-postgres-private.sh|\
+              reference-implementation/scripts/test-sandboxed.sh|\
+              scripts/test-sandbox/*)
+                full=true
+                ;;
+              reference-implementation/server/*|\
+              reference-implementation/lib/*|\
+              reference-implementation/test/people-*.test.ts|\
+              reference-implementation/test/helpers/people/*|\
+              reference-implementation/test/fixtures/people/*)
+                people=true
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed-files.txt"
+          run=false
+          if [[ "${full}" == "true" || "${people}" == "true" ]]; then run=true; fi
+          {
+            echo "run=${run}"
+            echo "full=${full}"
+            echo "people=${people}"
+          } >> "$GITHUB_OUTPUT"
+          echo "run=${run} full=${full} people=${people} base=${BASE_REF}"
+
   test-postgres:
     name: test reference implementation (postgres)
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     # Pinned to 24.04: Patchright publishes no Chromium build for 26.04, which
     # ubuntu-latest now resolves to. Return to ubuntu-latest once it does.
     runs-on: ubuntu-24.04
@@ -85,48 +150,6 @@ jobs:
           dpkg-query -W "postgresql-${major}" "postgresql-${major}-pgvector"
           echo "TEST_SANDBOX_PG=${major}" >> "$GITHUB_ENV"
 
-      # Decides what this run tests. Scheduled and manual runs, and PRs that
-      # change the lane, run the full suite. A PR that changes People code and
-      # nothing else in the lane runs only the people-*.test.ts files.
-      - name: Scope PostgreSQL tests
-        id: scope
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
-            echo "full=true" >> "$GITHUB_OUTPUT"
-            echo "people=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git diff --name-only "${BASE_SHA}...${HEAD_SHA}" > "$RUNNER_TEMP/changed-files.txt"
-          full=false
-          people=false
-          while IFS= read -r path; do
-            case "$path" in
-              .github/workflows/reference-implementation-postgres.yml|\
-              reference-implementation/scripts/test-postgres-private.sh|\
-              reference-implementation/scripts/test-sandboxed.sh|\
-              scripts/test-sandbox/*)
-                full=true
-                ;;
-              reference-implementation/server/people-*.ts|\
-              reference-implementation/server/owner-auth.ts|\
-              reference-implementation/server/owner-people-routes.ts|\
-              reference-implementation/server/stores/people-*.ts|\
-              reference-implementation/test/people-*.test.ts|\
-              reference-implementation/test/helpers/people/*|\
-              reference-implementation/test/fixtures/people/*)
-                people=true
-                ;;
-            esac
-          done < "$RUNNER_TEMP/changed-files.txt"
-          echo "full=${full}" >> "$GITHUB_OUTPUT"
-          echo "people=${people}" >> "$GITHUB_OUTPUT"
-          echo "full=${full} people=${people}"
-
       - name: Install dependencies
         run: npm ci
 
@@ -146,7 +169,7 @@ jobs:
         run: npm --prefix apps/console run build
 
       - name: Test reference implementation (postgres)
-        if: steps.scope.outputs.full == 'true'
+        if: needs.scope.outputs.full == 'true'
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
           TEST_SANDBOX_PG_UNSAFE_HOST: "1"
@@ -159,7 +182,7 @@ jobs:
       # Only when the full suite above is skipped. Runs every people-*.test.ts
       # file against PostgreSQL through the same runner and cluster.
       - name: Test People files (postgres)
-        if: steps.scope.outputs.full != 'true' && steps.scope.outputs.people == 'true'
+        if: needs.scope.outputs.full != 'true' && needs.scope.outputs.people == 'true'
         env:
           PDPP_OWNER_PASSWORD: reference-implementation-ci
           TEST_SANDBOX_PG_UNSAFE_HOST: "1"
