@@ -59,7 +59,7 @@ test("a truncated inventory discloses missing accounts even when none were disco
   const dom = new JSDOM(renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList(read), query: "" })));
   try {
     assert.ok(dom.window.document.querySelector('[role="status"]'));
-    assert.match(dom.window.document.body.textContent ?? "", /Some connected sources could not be checked/);
-    assert.equal(dom.window.document.querySelector('a[href="/sources"]')?.textContent, "View Sources");
+    assert.match(dom.window.document.body.textContent ?? "", /Couldn.t check your existing accounts/);
+    assert.ok(dom.window.document.querySelector('[data-testid="add-source-row-amazon"]'));
   } finally { dom.window.close(); }
 });
