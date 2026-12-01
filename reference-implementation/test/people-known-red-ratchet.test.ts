@@ -98,7 +98,7 @@ test("the shipped manifest is well formed", () => {
 	const manifest = loadPeopleTestManifest();
 	assert.ok(Object.keys(manifest).length >= 10, "ten risks plus guards");
 	for (const [id, entry] of Object.entries(manifest)) {
-		assert.match(entry.slice, /^S[0-6]$/, `${id}: slice`);
+		assert.match(entry.slice, /^S[0-6](?: lane [1-4])?$/, `${id}: slice`);
 		assert.ok(entry.reason.length > 20, `${id}: reason`);
 		assert.ok(entry.file.endsWith(".test.ts"), `${id}: file`);
 		if (entry.status === "known_red") {
@@ -115,6 +115,7 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"review-10-live-token-belongs-to-its-active-maker",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 	"review-8-uninstall-does-not-disclose-foreign-run",
 	"review-8-uninstall-does-not-disclose-source-count",

@@ -59,6 +59,36 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const minted = await a.as("/_ref/owner-live/sessions", { method: "POST" });
+	assert.equal(minted.status, 201, "control: A can mint a live token");
+	const path = (minted.body as { events_path: string }).events_path;
+	assert.ok(path.startsWith("/_ref/owner-live/"));
+	const attach = async (cookie: string) => {
+		const response = await fetch(`${world.asUrl}${path}`, {
+			headers: { Accept: "text/event-stream", Cookie: cookie },
+			signal: AbortSignal.timeout(5000),
+		});
+		await response.body?.cancel();
+		return response.status;
+	};
+	assert.equal(await attach(A().sessionCookie), 200, "control: A can attach their own token");
+	const foreignStatus = await attach(B().sessionCookie);
+	let removedStatus: number;
+	await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
+	try {
+		removedStatus = await attach(B().sessionCookie);
+	} finally {
+		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
+	}
+	assert.deepEqual(
+		[foreignStatus, removedStatus].filter((status) => status === 200),
+		[],
+		"live attach token is usable by another person or after its owner was removed",
+	);
+});
+
 test("an owner can inspect, answer and cancel a just-started run before its first spine event", async () => {
 	const controller = world.server.controller as unknown as {
 		getActiveRunOwnerSubjectId: (id: string) => string | null;

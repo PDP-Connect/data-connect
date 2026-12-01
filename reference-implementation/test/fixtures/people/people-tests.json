@@ -1,5 +1,12 @@
 {
 	"tests": {
+		"review-10-live-token-belongs-to-its-active-maker": {
+			"failsWith": "live attach token is usable by another person or after its owner was removed",
+			"file": "people-risks.test.ts",
+			"reason": "An issued live-channel token is not bound to its maker, so another signed-in person can attach even after the maker is removed.",
+			"slice": "S2 lane 2",
+			"status": "known_red"
+		},
 		"review-12-saved-explore-views-do-not-survive-sign-out": {
 			"failsWith": "B sees A's saved Explore view after sign-out",
 			"file": "people-risks.test.ts",
