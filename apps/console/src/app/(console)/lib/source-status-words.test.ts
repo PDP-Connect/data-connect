@@ -800,3 +800,50 @@ test("stalled local work and partial scope never offer a remote sync", () => {
   });
   assert.equal(sourceAnswer(partial, { now: NOW }).action, null);
 });
+
+function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary {
+  const entry = {
+    checkpoint: "committed",
+    collected: 2,
+    considered: "unknown",
+    coverage_condition: retry === "pending" ? "retryable_gap" : "terminal_gap",
+    forward_disposition: retry === "pending" ? "resumable" : "terminal",
+    pending_detail_gaps: retry === "pending" ? 1 : 0,
+    detail_gap_retry: retry,
+    skipped: null,
+    stream: "mail_stream",
+  } as const;
+  const schedule = fixture(12).schedule;
+  assert.ok(schedule);
+  return source({
+    schedule: { ...schedule, scheduler_backoff: null, next_due_at: "2026-11-24T12:10:00.000Z" },
+    owner_state: { ...healthyState, resolver: retry === "pending" ? "system_degraded" : "blocked_maintainer" },
+    rendered_verdict: verdict("Missing data", retry === "pending"
+      ? [requiredAction({ audience: "none", kind: "wait", surface: { kind: "none" }, satisfied_when: { kind: "none" } })]
+      : [requiredAction({ audience: "maintainer", kind: "code_fix", affects: [entry.stream], surface: { kind: "maintainer" }, satisfied_when: { kind: "none" }, terminal: true })]),
+    collection_report: [entry],
+    last_run: partialRun([], "succeeded"),
+    last_successful_run: partialRun([], "succeeded"),
+  });
+}
+
+test("an older gap with a scheduled retry stays out of Needs you", () => {
+  const value = sourceWithOlderGap("pending");
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.words, "Up to date. A few older items are still being copied.");
+  assert.equal(answer.sentence.text, answer.words);
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+  assert.notEqual(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).words, answer.words);
+});
+
+test("an older quarantined gap offers Try again and needs the person", () => {
+  const streams = [{ name: "mail_stream", display: { label: "Messages" } }];
+  const answer = sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW, streams });
+  assert.equal(answer.words, "Some older messages could not be copied.");
+  assert.equal(answer.sentence.text, answer.words);
+  assert.deepEqual(answer.action, { kind: "sync_now", label: "Try again", filled: true, retryOlderItems: true });
+  assert.equal(answer.needsYou, true);
+  assert.equal(sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW }).words, "Some older items could not be copied.");
+});

@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
-import type { RunNowResult } from "./actions.ts";
+import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
 import { buildDuplicateSourceReview, collapseSetupFailedSources, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
@@ -42,7 +42,7 @@ type ToastState =
   | { kind: "error"; message: string };
 
 type FormAction = (formData: FormData) => void | Promise<void>;
-type RunNowAction = (connectorId: string, connectionId?: string | null) => Promise<RunNowResult>;
+type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
 export function SourcesView({
   instances,
@@ -188,12 +188,13 @@ function SourceRow({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
-  const startSync = useCallback((reprocess = false) => {
+  const startSync = useCallback((reprocess = false, retryOlderItems?: true) => {
     setToast({ kind: "none" });
     startTransition(async () => {
       const result = await runNowAction(
         instance.connectorId,
-        instance.connectionId ?? instance.connectorInstanceId ?? null
+        instance.connectionId ?? instance.connectorInstanceId ?? null,
+        retryOlderItems ? { retryOlderItems } : undefined
       );
       if (result.ok) {
         setToast({
@@ -223,7 +224,7 @@ function SourceRow({
         instance={instance}
         interactive={interactive}
         pending={pending}
-        onSync={() => startSync()}
+        onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
         resumeSetupAction={resumeSetupAction}

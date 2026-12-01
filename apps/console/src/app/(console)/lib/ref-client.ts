@@ -603,6 +603,8 @@ export interface RefCollectionReportEntry {
     | "scheduled_window"
     | "source_reported_as_of"
     | null;
+  /** Current durable retry state for older items, when measured. */
+  detail_gap_retry?: "pending" | "exhausted";
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */

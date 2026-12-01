@@ -50,6 +50,11 @@ import type { RunAdmission } from "../../runtime/controller.ts";
 import { measureContinuation, type WireRequest } from "../continuation-budget.ts";
 import type { FleetHealthVerdict } from "../fleet-health.ts";
 import type { CredentialStateChange } from "../stores/connector-instance-credential-store.ts";
+import {
+  getDefaultConnectorDetailGapStore,
+  type createPostgresConnectorDetailGapStore,
+  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+} from "../stores/connector-detail-gap-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { assertRemoteControlSupported } from "./_route-contract.ts";
 
@@ -911,6 +916,7 @@ async function executeRunNow(
     ownerSubjectId: string | null;
     runAdmission: RunAdmission;
     tombstoneCleared?: boolean;
+    retryOlderItems?: boolean;
   }
 ): Promise<void> {
   assertRemoteControlSupported(namespace);
@@ -919,6 +925,22 @@ async function executeRunNow(
   // the console surface and the owner-bearer surface agree on what the flag
   // means. Strict `=== true`, so an ordinary run is unaffected.
   const fullRefresh = (req.body as Record<string, unknown> | null | undefined)?.full_refresh === true;
+  if (audit.retryOlderItems) {
+    const store = getDefaultConnectorDetailGapStore() as ReturnType<typeof createPostgresConnectorDetailGapStore>;
+    try {
+      for (const reason of TERMINAL_REQUEUE_REASON_ALLOWLIST) {
+        // biome-ignore lint/performance/noAwaitInLoops: complete each scoped write before starting the next, including on partial failure.
+        await store.requeueQuarantinedTerminalGapsForConnectorInstance(
+          namespace.connectorId,
+          namespace.connectorInstanceId,
+          { reason }
+        );
+      }
+    } finally {
+      // The requeue is durable even if a concurrent run wins run admission.
+      ctx.invalidateConnectorSummariesCache?.();
+    }
+  }
   const started = await ctx.runNow(namespace.connectorId, {
     connectorInstanceId: namespace.connectorInstanceId,
     force: audit.force,
@@ -1049,6 +1071,7 @@ export function mountRefConnectionRun(app: AppLike, ctx: MountRefConnectorsConte
           force,
           ownerSubjectId,
           runAdmission,
+          retryOlderItems: (req.body as Record<string, unknown> | null | undefined)?.retry_older_items === true,
         });
       } catch (err) {
         await emitConnectionControlAudit(ctx, res, {
