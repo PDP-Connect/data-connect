@@ -9,7 +9,7 @@ import { isSetupFailedSource } from "@pdpp/display";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { profilePurgeSentence } from "../../lib/connection-control-result.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
-import { deleteRefusal } from "../../lib/delete-confirmation.ts";
+import { connectionForRemoval, deleteRefusal } from "../../lib/delete-confirmation.ts";
 import { deleteConnectionWithRunCancel } from "../../lib/delete-connection-with-run-cancel.ts";
 import { listConnectorSummaries } from "../../lib/ref-client.ts";
 import {
@@ -516,7 +516,7 @@ export async function deleteConnectionAction(formData: FormData) {
   const summaries = await listConnectorSummaries({ connectionRouteId: connectionId, sourcesVisibility: true }).catch(
     (err: unknown) => redirect(dangerZoneHref(routeId, undefined, errorMessage(err)))
   );
-  const summary = summaries.data.find((item) => item.connection_id === connectionId);
+  const summary = connectionForRemoval(summaries.data, connectionId);
   const refusal = deleteRefusal({
     choice: asString(formData.get("remove_choice")),
     typedName: asString(formData.get("typed_name")),

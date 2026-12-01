@@ -23,3 +23,15 @@ export function deleteRefusal(input: {
   }
   return null;
 }
+
+/**
+ * The connection a remove form names, found by its one canonical `connection_id`.
+ * The remove forms post that id and nothing else, so an instance alias never
+ * matches here: there is no second id to fall back to.
+ */
+export function connectionForRemoval<T extends { connection_id: string }>(
+  summaries: readonly T[],
+  connectionId: string
+): T | null {
+  return summaries.find((item) => item.connection_id === connectionId) ?? null;
+}

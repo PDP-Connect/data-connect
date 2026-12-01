@@ -999,7 +999,7 @@ export function ConnectorPageView({
             section="remove"
             connectorNotInstalled={connectorNotInstalled}
             activeRunId={dangerActiveRunId ?? scheduleActiveRunId}
-            connectionId={connectorInstanceId ?? connectionId}
+            connectionId={connectionId}
             displayName={displayName}
             serviceName={serviceName}
             credentialKind={manifestCredentialKind(manifest)}

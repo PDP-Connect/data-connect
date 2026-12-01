@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { deleteRefusal, ERASE_CHOICE } from "./delete-confirmation.ts";
+import { connectionForRemoval, deleteRefusal, ERASE_CHOICE } from "./delete-confirmation.ts";
 
 test("a delete without the erase choice is refused", () => {
   assert.match(deleteRefusal({ choice: "", typedName: "Steam", resolvedName: "Steam" }) ?? "", /Nothing was erased/);
@@ -30,4 +30,28 @@ test("the delete action asks the guard before it erases, with the name the serve
   assert.match(action, /formData\.get\("remove_choice"\)/);
   assert.match(action, /formData\.get\("typed_name"\)/);
   assert.match(action, /connectionDisplayName\(summary\.display_name, summary\.connector_display_name, summary\.connector_id\)/);
+});
+
+test("a connection whose instance id differs from its connection id is found by its connection id only", () => {
+  const summaries = [{ connection_id: "cin_canonical", connector_instance_id: "inst_alias" }, { connection_id: "cin_other", connector_instance_id: "inst_other" }];
+  assert.equal(connectionForRemoval(summaries, "cin_canonical"), summaries[0]);
+  assert.equal(connectionForRemoval(summaries, "inst_alias"), null);
+});
+
+test("with differing ids the erase choice and the right name delete, and nothing else does", () => {
+  const summaries = [{ connection_id: "cin_canonical", connector_instance_id: "inst_alias", name: "Steam" }];
+  const found = connectionForRemoval(summaries, "cin_canonical");
+  assert.ok(found);
+  assert.equal(deleteRefusal({ choice: ERASE_CHOICE, typedName: "Steam", resolvedName: found.name }), null);
+  assert.notEqual(deleteRefusal({ choice: "", typedName: "Steam", resolvedName: found.name }), null);
+  assert.notEqual(deleteRefusal({ choice: ERASE_CHOICE, typedName: "Stem", resolvedName: found.name }), null);
+});
+
+test("the remove forms post the canonical connection id, and the action looks it up with that one id", async () => {
+  const dir = fileURLToPath(new URL("../sources/[connector]/", import.meta.url));
+  const page = await readFile(`${dir}source-page.tsx`, "utf8");
+  const remove = page.slice(page.indexOf('section="remove"'));
+  assert.match(remove.slice(0, remove.indexOf("/>")), /connectionId=\{connectionId\}/);
+  const actions = await readFile(`${dir}actions.ts`, "utf8");
+  assert.match(actions, /connectionForRemoval\(summaries\.data, connectionId\)/);
 });
