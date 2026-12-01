@@ -50,4 +50,4 @@ PDPP_CORE_CHECKOUT="$PWD" pnpm test:scratch -- node --import tsx \
   ' "$dataconnect_checkout/reference-implementation/examples/core-conformance-client.mjs"
 ```
 
-Set the same `PDPP_DATACONNECT_CHECKOUT` override for the pinned comparison. Each row reports the response field, the field observed on the outgoing request, the tool's success flag, and whether the tool handed out the fixture record.
+Set the same `PDPP_DATACONNECT_CHECKOUT` override for the pinned comparison. Each row reports the response field, the field observed on the outgoing request, the tool's success flag, and whether the tool handed out that response's unique fixture record. The diagnostic stops if any trial produces anything other than one new GET to the fixture stream.

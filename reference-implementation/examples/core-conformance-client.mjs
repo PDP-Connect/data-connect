@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readVersionObservations } from "./core-conformance-read-version.mjs";
 
 const suiteRoot = process.env.PDPP_CORE_CHECKOUT;
 if (!suiteRoot) {
@@ -131,21 +132,7 @@ export async function observeReadVersion() {
   let reader;
   try {
     reader = await startReader(fixture);
-    const record = { id: "version-fixture", instance_id: "synthetic-instance", data: { title: "Notebook" } };
-    const observations = [];
-    for (const version of ["0.1", null, "0.1.0", ["0.1", "0.1"]]) {
-      fixture.configure({ kind: "page", version, records: [record] });
-      // biome-ignore lint/performance/noAwaitInLoops: one fixture serves each response in sequence.
-      const result = await reader.read("fixture_stream");
-      const request = fixture.requestLog().at(-1);
-      observations.push({
-        providedVersion: version,
-        requestedVersion: request?.headers["pdpp-version"] ?? null,
-        accepted: result.isError !== true,
-        handedOutRecord: result.structuredContent?.data?.data?.some((row) => row.id === record.id) ?? false,
-      });
-    }
-    return observations;
+    return await readVersionObservations(fixture, reader.read);
   } finally {
     try {
       await reader?.close();
