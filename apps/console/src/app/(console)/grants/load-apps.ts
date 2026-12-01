@@ -30,6 +30,7 @@ export async function loadApps(demo?: string) {
       const manifest = manifests.find(
         (item) => canonicalConnectorKey(item.connector_id) === canonicalConnectorKey(connector)
       );
+      row.declaredSourceId = manifest?.source?.id;
       if (!row.source.connection_id && manifest) {
         const service = connectionDisplayName(null, manifest.display_name || manifest.name, manifest.connector_id);
         row.name = row.all_accounts ? `All ${service} accounts` : service;

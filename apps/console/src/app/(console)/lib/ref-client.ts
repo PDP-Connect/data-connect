@@ -3763,6 +3763,9 @@ export async function listSyncHistory(input: import("pdpp-reference-implementati
 export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
   return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
 }
+export async function listRecentAppRecords(input: import("pdpp-reference-implementation/app-history").AppReadScope): Promise<import("pdpp-reference-implementation/app-history").RecentAppRecords> {
+  return await refFetch(`/_ref/app-history/records?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").RecentAppRecords;
+}
 function historyQuery(input: object): string {
   const params = new URLSearchParams();
   for (const [key,value] of Object.entries(input)) {

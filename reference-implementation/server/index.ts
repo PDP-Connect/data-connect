@@ -5249,7 +5249,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
 
-  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req), pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
+  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
   mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
@@ -7533,6 +7533,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     decorateRecordBlobRefs,
     emitQueryReceived,
     emitSpineEvent,
+    notifyAppRead: () => resolveOwnerLive(opts).bump("app-reads"),
     ensureRequestId,
     finalizeCanonicalEnvelope,
     getConnectorFreshnessEvidence,
