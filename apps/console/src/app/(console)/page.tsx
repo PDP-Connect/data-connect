@@ -196,10 +196,10 @@ export default async function DashboardPage({
     const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
     return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
   }, []);
-  const hiddenTodayKinds = setup ? [] : await listHiddenTodayKinds().catch(() => []);
+  const todayChoices = setup ? { issue: null, value: [] } : await safeRead("today_choices", () => listHiddenTodayKinds(), []);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} hiddenTodayKinds={hiddenTodayKinds} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null || todayChoices.issue !== null} hiddenTodayKinds={todayChoices.value} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }

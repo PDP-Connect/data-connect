@@ -317,6 +317,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Owner session records are durable bearer inventory and revocation state until expiry.",
   },
+  owner_show_on_today_preferences: {
+    classification: "backup_required",
+    reason: "Per-owner Today visibility choices are user-set preferences that must survive restore.",
+  },
   pending_consents: {
     classification: "backup_required",
     reason: "Pending consent transactions must not be silently dropped by a coherent restore.",

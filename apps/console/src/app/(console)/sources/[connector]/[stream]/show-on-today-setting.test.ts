@@ -12,7 +12,7 @@ mock.module(new URL("./today-preference-action.ts", import.meta.url).href, {
 
 test("kind preference presents an enabled switch and keeps app access separate", () => {
   return import("./show-on-today-setting.tsx").then(({ ShowOnTodaySetting }) => {
-  const html = renderToStaticMarkup(createElement(ShowOnTodaySetting, { connectionId: "connection", stream: "messages", initialShow: true }))
+  const html = renderToStaticMarkup(createElement(ShowOnTodaySetting, { connectionId: "connection", streamName: "messages", initialShow: true }))
   assert.match(html, /aria-checked="true"/)
   assert.match(html, /role="switch"/)
   assert.match(html, /Show on Today/)

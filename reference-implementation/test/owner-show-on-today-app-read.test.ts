@@ -7,6 +7,7 @@ import test from "node:test"
 import { configureNativeManifest, registerConnector } from "../server/auth.ts"
 import { closeDb } from "../server/db.ts"
 import { startServer } from "../server/index.ts"
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts"
 import { closePostgresStorage } from "../server/postgres-storage.ts"
 import { ingestRecord } from "../server/records.ts"
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
@@ -15,13 +16,6 @@ import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts"
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts"
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts"
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts"
-
-interface TestServer {
-  asPort: number
-  asServer: import("node:http").Server
-  rsPort: number
-  rsServer: import("node:http").Server
-}
 
 interface Backend { databaseUrl?: string; name: "postgres" | "sqlite" }
 interface JsonObject { [key: string]: any }
@@ -70,16 +64,6 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<{ body
   const response = await fetch(url, options)
   const text = await response.text()
   return { body: text ? JSON.parse(text) as JsonObject : {}, status: response.status }
-}
-
-async function closeServer(server: TestServer | null): Promise<void> {
-  if (!server) return
-  server.asServer.closeAllConnections()
-  server.rsServer.closeAllConnections()
-  await Promise.allSettled([
-    new Promise<void>(resolve => server.asServer.close(() => resolve())),
-    new Promise<void>(resolve => server.rsServer.close(() => resolve())),
-  ])
 }
 
 async function readAfterHiding(backend: Backend): Promise<void> {
@@ -163,7 +147,7 @@ async function readAfterHiding(backend: Backend): Promise<void> {
     assert.equal(records.status, 200, JSON.stringify(records.body))
     assert.deepEqual(records.body.data.map((row: JsonObject) => row.data), [{ id: `item-${suffix}`, label: "still readable" }])
   } finally {
-    await closeServer(server)
+    if (server) await closeTestServer(server)
     configureNativeManifest(null)
     await closePostgresStorage()
     closeDb()

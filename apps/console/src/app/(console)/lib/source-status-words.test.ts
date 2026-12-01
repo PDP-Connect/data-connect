@@ -557,6 +557,20 @@ test("a service that was unavailable is not a wait on the maintainers", () => {
   assert.deepEqual(manual.action, { kind: "sync_now", label: "Try again", filled: true });
 });
 
+test("a scheduled retry keeps the cause of an unavailable service", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const base = fixture(12);
+  const value = source({
+    ...base,
+    connector_display_name: "Steam",
+    last_run: failedRun({ code: "upstream_unavailable", message: "Steam answered 503", retryable: true }),
+    schedule: { ...base.schedule!, scheduler_backoff: { ...base.schedule!.scheduler_backoff!, next_run_at: next } },
+  });
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.match(answer.words, /Steam was not available/);
+  assert.equal(answer.sentence.text, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+});
+
 test("a stale schedule cannot promise a retry after the schedule read failed", () => {
   const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
   const value = source({
@@ -714,8 +728,58 @@ test("a slow-down without a confirmed retry still gives the person a next step",
   const result = sourceStatusWords(slow, { now: NOW });
   assert.match(result.words, /^Not copied: friends\. Steam asked DataConnect to slow down\./);
   assert.equal(result.action?.label, "Try again");
-  assert.equal(result.needsYou, true);
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
   assert.ok(!sourceStateSentence(slow, { now: NOW, name: "Steam" }).text.includes("will try again"));
+});
+
+// Rule (sync-cause.ts): a slow-down does not require the person. Its retry is optional and never counts in Needs you.
+test("a rate-limited partial result without automatic retry does not count in Needs you", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    schedule: automaticSchedule,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.action?.filled, false);
+  assert.equal(result.needsYou, false);
+});
+
+test("a rate-limited failed run without automatic retry shows the unfilled retry and does not count in Needs you", () => {
+  const rateLimited = { code: "rate_limited", message: "Steam asked to slow down", origin: null, retryable: true };
+  const failed = source({ connector_display_name: "Steam", schedule: automaticSchedule, last_run: failedRun(rateLimited) });
+  const result = sourceStatusWords(failed, { now: NOW });
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
+});
+
+test("a partial outage with an automatic retry scheduled keeps the outage cause in the words", () => {
+  const next = new Date(NOW.getTime() + 20 * 60 * 1000).toISOString();
+  const outage = source({
+    connector_display_name: "Steam",
+    owner_state: healthyState,
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "upstream_unavailable" }]),
+    schedule: Object.assign({}, automaticSchedule, { scheduler_backoff: { backoff_applied: true, consecutive_failures: 1, next_run_at: next, reason_class: "upstream_unavailable", recommended_health_state: "cooling_off" } }) as never,
+  });
+  const result = sourceStatusWords(outage, { now: NOW });
+  assert.equal(result.words, "Steam was not available. DataConnect will try again on its own in 20 minutes.");
+  assert.equal(result.needsYou, false);
+});
+
+test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
+  const slow = source({
+    connector_display_name: "Steam",
+    owner_state: { ...healthyState, resolver: "system_degraded" as const },
+    collection_report: [{ stream: "friends", coverage_condition: "retryable_gap", collected: 0 }] as never,
+    last_run: partialRun([{ kind: "skip_result", stream: "friends", reason: "rate_limited" }]),
+    schedule: automaticSchedule,
+  });
+  const result = sourceStatusWords(slow, { now: NOW });
+  assert.equal(result.words, "Not copied: friends. Steam asked DataConnect to slow down.");
+  assert.deepEqual(result.action, { kind: "sync_now", label: "Try again", filled: false });
+  assert.equal(result.needsYou, false);
 });
 
 // Round 8 B3: "needs the owner" is its own fact; a device state with no local step still needs them.
