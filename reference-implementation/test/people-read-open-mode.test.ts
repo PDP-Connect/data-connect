@@ -25,7 +25,7 @@ import {
 	initPostgresStorage,
 } from "../server/postgres-storage.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import {
 	closeTestServer,
 	type TestServer,
@@ -120,6 +120,14 @@ test("owner auth off: one person reads; two people make connection routes refuse
 			"the only person reads their own",
 		);
 		assert.equal((await enrollCode(server)).status, 201);
+		const mintLive = () => fetch(`http://localhost:${server.asPort}/_ref/owner-live/sessions`, { method: "POST" });
+		assert.equal((await mintLive()).status, 201, "one person can mint a live session");
+		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, FIRST]);
+		try {
+			assert.equal((await mintLive()).status, 401, "no active person cannot mint a live session");
+		} finally {
+			await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [FIRST]);
+		}
 
 		await createPeopleStore().createPerson({
 			isAdmin: false,
@@ -131,6 +139,7 @@ test("owner auth off: one person reads; two people make connection routes refuse
 			),
 		});
 		await connectionFor(SECOND, "cin_open_second");
+		assert.equal((await mintLive()).status, 401, "two people cannot mint a live session without sign-in");
 		const both = await list(server);
 		const enrollment = await enrollCode(server);
 		assert.equal(enrollment.status, 401);

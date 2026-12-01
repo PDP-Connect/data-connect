@@ -5803,6 +5803,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     pingIntervalMs: opts.ownerLivePingIntervalMs,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountOwnerLiveAs>[1]);
 
   // Operator-only stream-playground route. Lazy-launches a long-lived patchright

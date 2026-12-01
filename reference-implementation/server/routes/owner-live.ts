@@ -69,6 +69,7 @@ export interface MountOwnerLiveAsContext {
   pdppError: PdppError
   pingIntervalMs?: number
   requireOwnerSession: MiddlewareHandler
+  requireReadAuthority: MiddlewareHandler
 }
 
 export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): void {
@@ -79,7 +80,7 @@ export function mountOwnerLiveAs(app: AppLike, ctx: MountOwnerLiveAsContext): vo
   // a new one.
   const tokens = new Map<string, number>()
 
-  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/owner-live/sessions", ctx.requireOwnerSession, ctx.requireReadAuthority, (_req: RouteRequest, res: RouteResponse) => {
     const issuedAt = now()
     for (const [token, expiresAt] of tokens) {
       if (expiresAt <= issuedAt) tokens.delete(token)
