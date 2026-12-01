@@ -3,13 +3,8 @@
 
 import { createHash } from "node:crypto";
 import type { EmittedMessage, RecordData } from "@pdpp/connector-protocol";
-
-// Private source-only reference contract: the copied module is byte-checked
-// against reference-implementation/vendor by local-device-envelope.test.ts.
-import {
-  canonicalTerminalRunCommitEnvelope as canonicalEnvelope,
-  type TerminalRunCommitEnvelopeInput,
-} from "./terminal-run-commit.ts";
+import type { TerminalRunCommitEnvelopeInput } from "./terminal-run-commit.ts";
+import { canonicalTerminalRunCommitEnvelope as canonicalEnvelope } from "./terminal-run-commit.ts";
 
 export interface LocalDeviceRecordEnvelope {
   batch_id: string;

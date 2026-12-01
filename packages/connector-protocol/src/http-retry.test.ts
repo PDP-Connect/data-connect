@@ -264,7 +264,7 @@ test("retryHttp: shouldKeepRetrying can stop early before exhausting the budget"
         429,
         "cause is the offending response, same as budget exhaustion"
       );
-      assert.match(err.message, /source-pressure policy stopped retrying/);
+      assert.match(err.message, /source-pressure policy stopped retrying/u);
       return true;
     }
   );
@@ -323,8 +323,8 @@ test("describeThrownTransportError: unwraps fetch's contentless TypeError to the
     code: "ECONNRESET",
   });
   const described = describeThrownTransportError(err);
-  assert.match(described, /fetch failed/, "the outer message is kept for continuity");
-  assert.match(described, /ECONNRESET/, "the real transport fault must survive — it is the whole diagnostic");
+  assert.match(described, /fetch failed/u, "the outer message is kept for continuity");
+  assert.match(described, /ECONNRESET/u, "the real transport fault must survive — it is the whole diagnostic");
 });
 
 test("describeThrownTransportError: appends a cause code the message does not already state", () => {
@@ -337,7 +337,7 @@ test("describeThrownTransportError: appends a cause code the message does not al
   timeout.cause = Object.assign(new Error("Headers Timeout Error"), {
     code: "UND_ERR_HEADERS_TIMEOUT",
   });
-  assert.match(describeThrownTransportError(timeout), /UND_ERR_HEADERS_TIMEOUT/);
+  assert.match(describeThrownTransportError(timeout), /UND_ERR_HEADERS_TIMEOUT/u);
 });
 
 test("describeThrownTransportError: bounds a pathological cause and passes non-Errors through", () => {
@@ -345,7 +345,7 @@ test("describeThrownTransportError: bounds a pathological cause and passes non-E
   err.cause = new Error("x".repeat(5000));
   const described = describeThrownTransportError(err);
   assert.ok(described.length < 200, `expected a bounded description, got ${described.length}`);
-  assert.match(described, /…/);
+  assert.match(described, /…/u);
   assert.equal(describeThrownTransportError("raw string throw"), "raw string throw");
 });
 
@@ -371,12 +371,12 @@ test("retryHttp: a thrown transport error carries its cause into the exhaustion 
     }),
     (err: unknown) => {
       assert.ok(err instanceof RetryExhaustedError);
-      assert.match(err.message, /ECONNRESET/, "the terminal message must name the transport fault");
+      assert.match(err.message, /ECONNRESET/u, "the terminal message must name the transport fault");
       assert.equal(err.originalCause, boom, "the original error is still reachable for callers that want it");
       // Load-bearing beyond legibility: connectors declare a retryablePattern
       // over transport vocabulary and the runtime tests it against THIS message.
       assert.equal(
-        /ECONN|ETIMEDOUT|fetch failed/i.test(err.message),
+        /ECONN|ETIMEDOUT|fetch failed/iu.test(err.message),
         true,
         "a transport fault must remain classifiable as retryable"
       );
@@ -399,26 +399,26 @@ test("redactTransportDetail: a URL's userinfo, path, and query-string secret can
   const redacted = redactTransportDetail(
     "connect ECONNREFUSED to https://user:pass@example.com/path?access_token=SECRETVALUE now"
   );
-  assert.doesNotMatch(redacted, /SECRETVALUE/, "a query-string token must not survive");
-  assert.doesNotMatch(redacted, /user:pass/, "URL userinfo must not survive");
-  assert.doesNotMatch(redacted, /example\.com/, "the host and path must not survive");
-  assert.doesNotMatch(redacted, /access_token/);
-  assert.match(redacted, /\[redacted-url]/);
+  assert.doesNotMatch(redacted, /SECRETVALUE/u, "a query-string token must not survive");
+  assert.doesNotMatch(redacted, /user:pass/u, "URL userinfo must not survive");
+  assert.doesNotMatch(redacted, /example\.com/u, "the host and path must not survive");
+  assert.doesNotMatch(redacted, /access_token/u);
+  assert.match(redacted, /\[redacted-url\]/u);
   // The whole point of keeping the link: the transport class must stay legible.
-  assert.match(redacted, /ECONNREFUSED/, "the safe transport class must remain visible");
+  assert.match(redacted, /ECONNREFUSED/u, "the safe transport class must remain visible");
 });
 
 test("redactTransportDetail: Authorization headers and bare auth schemes cannot survive", () => {
   const header = redactTransportDetail("request failed (Authorization: Bearer abc123SECRETVALUE) ECONNRESET");
-  assert.doesNotMatch(header, /abc123SECRETVALUE/);
-  assert.match(header, /\[redacted-authorization]/);
-  assert.match(header, /ECONNRESET/, "the safe transport code must remain visible");
+  assert.doesNotMatch(header, /abc123SECRETVALUE/u);
+  assert.match(header, /\[redacted-authorization\]/u);
+  assert.match(header, /ECONNRESET/u, "the safe transport code must remain visible");
 
   const bare = redactTransportDetail("upstream said Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig then ETIMEDOUT");
-  assert.doesNotMatch(bare, /eyJhbGciOiJIUzI1NiJ9/);
-  assert.doesNotMatch(bare, /Bearer\s+\S/i, "no bare bearer token may remain");
-  assert.match(bare, /\[redacted-authorization]/);
-  assert.match(bare, /ETIMEDOUT/);
+  assert.doesNotMatch(bare, /eyJhbGciOiJIUzI1NiJ9/u);
+  assert.doesNotMatch(bare, /Bearer\s+\S/iu, "no bare bearer token may remain");
+  assert.match(bare, /\[redacted-authorization\]/u);
+  assert.match(bare, /ETIMEDOUT/u);
 });
 
 test("redactTransportDetail: loose secret key-value forms and emails cannot survive", () => {
@@ -426,14 +426,14 @@ test("redactTransportDetail: loose secret key-value forms and emails cannot surv
     'ENOTFOUND api_key=AKIAsecretvalue, password: "hunter2", cookie=session=abc, token=t0kenvalue'
   );
   for (const leak of ["AKIAsecretvalue", "hunter2", "t0kenvalue"]) {
-    assert.doesNotMatch(secrets, new RegExp(leak), `${leak} must not survive`);
+    assert.doesNotMatch(secrets, new RegExp(leak, "u"), `${leak} must not survive`);
   }
-  assert.match(secrets, /ENOTFOUND/, "the safe transport class must remain visible");
+  assert.match(secrets, /ENOTFOUND/u, "the safe transport class must remain visible");
 
   const email = redactTransportDetail("auth failed for owner@example.com UND_ERR_HEADERS_TIMEOUT");
-  assert.doesNotMatch(email, /owner@example\.com/);
-  assert.match(email, /\[redacted-email]/);
-  assert.match(email, /UND_ERR_HEADERS_TIMEOUT/, "the safe transport code must remain visible");
+  assert.doesNotMatch(email, /owner@example\.com/u);
+  assert.match(email, /\[redacted-email\]/u);
+  assert.match(email, /UND_ERR_HEADERS_TIMEOUT/u, "the safe transport code must remain visible");
 });
 
 test("redactTransportDetail: control characters and newlines collapse to one legible line", () => {
@@ -442,8 +442,8 @@ test("redactTransportDetail: control characters and newlines collapse to one leg
   // (correctly) bans control characters inside a regex literal.
   const controlCodePoints = [...messy].map((ch) => ch.codePointAt(0) ?? 0).filter((cp) => cp < 0x20 || cp === 0x7f);
   assert.deepEqual(controlCodePoints, [], "no control chars — including newline and tab — reach the DB row");
-  assert.doesNotMatch(messy, / {2}/, "runs of whitespace collapse to one space");
-  assert.match(messy, /ECONNRESET/);
+  assert.doesNotMatch(messy, / {2}/u, "runs of whitespace collapse to one space");
+  assert.match(messy, /ECONNRESET/u);
 });
 
 test("describeThrownTransportError: redacts BEFORE bounding, so no secret survives as a truncated fragment", () => {
@@ -455,11 +455,11 @@ test("describeThrownTransportError: redacts BEFORE bounding, so no secret surviv
     { code: "ECONNRESET" }
   );
   const described = describeThrownTransportError(err);
-  assert.doesNotMatch(described, /SUPERSECRETVALUE/, "no whole secret");
-  assert.doesNotMatch(described, /SUPER/, "not even a truncated fragment of the secret");
-  assert.doesNotMatch(described, /user:pass/);
-  assert.doesNotMatch(described, /example\.com/);
-  assert.match(described, /ECONNRESET/, "the transport code still classifies the fault");
+  assert.doesNotMatch(described, /SUPERSECRETVALUE/u, "no whole secret");
+  assert.doesNotMatch(described, /SUPER/u, "not even a truncated fragment of the secret");
+  assert.doesNotMatch(described, /user:pass/u);
+  assert.doesNotMatch(described, /example\.com/u);
+  assert.match(described, /ECONNRESET/u, "the transport code still classifies the fault");
   // Bounded chain behavior is preserved.
   assert.ok(described.length < 300, `expected a bounded description, got ${described.length}`);
 });
@@ -470,7 +470,7 @@ test("describeThrownTransportError: a redacted-to-empty link is dropped rather t
     code: "ECONNRESET",
   });
   const described = describeThrownTransportError(err);
-  assert.doesNotMatch(described, /example\.com/);
-  assert.doesNotMatch(described, /::/, "no empty segments left behind by redaction");
-  assert.match(described, /ECONNRESET/);
+  assert.doesNotMatch(described, /example\.com/u);
+  assert.doesNotMatch(described, /::/u, "no empty segments left behind by redaction");
+  assert.match(described, /ECONNRESET/u);
 });

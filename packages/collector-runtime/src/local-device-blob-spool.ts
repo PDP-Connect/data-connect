@@ -134,7 +134,7 @@ export class LocalDeviceBlobSpoolMissingError extends Error {
   }
 }
 
-const SHA256_HEX = /^[0-9a-f]{64}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
 
 /**
  * Whether a file's mtime is at least `ageMs` old, compared at whole-millisecond
@@ -158,6 +158,31 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
  */
 function isOlderThan(mtimeMs: number, ageMs: number, now: number): boolean {
   return Math.floor(mtimeMs) <= now - ageMs;
+}
+
+/**
+ * Flush a directory entry so the name of a just-renamed file is durable.
+ *
+ * Content `fsync` makes the bytes survive; it does not make the link that
+ * reaches them survive. Both are needed for power-loss durability. A failure
+ * here is surfaced by the caller rather than swallowed: an unsyncable
+ * directory means the commit cannot be claimed as durable.
+ */
+function syncDir(path: string): void {
+  const fd = openSync(path, "r");
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function discardTemp(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // Preserve the original failure that triggered the discard.
+  }
 }
 
 function assertSha256(sha256: string): void {
@@ -266,7 +291,7 @@ export class LocalDeviceBlobSpool {
    *
    *  1. `flush: true` on the write stream fsyncs the temp file's CONTENT
    *     before close resolves.
-   *  2. After the rename, {@link #syncDir} fsyncs the SHARD directory so the
+   *  2. After the rename, {@link syncDir} fsyncs the SHARD directory so the
    *     name that makes those bytes reachable is itself durable.
    *
    * **Scope of that guarantee.** It covers the content and the shard's own
@@ -320,7 +345,7 @@ export class LocalDeviceBlobSpool {
       // The sink's open() may still be in flight: an unlink that runs before it
       // lands finds nothing, and the file then appears with nothing to remove it.
       await waitForClose(sink);
-      this.#discardTemp(tempPath);
+      discardTemp(tempPath);
       throw error;
     }
     const sha256 = hash.digest("hex");
@@ -332,9 +357,9 @@ export class LocalDeviceBlobSpool {
       // The content is already durable; make the shard's entry for it durable
       // too. This does NOT sync the shard's own entry in `objects/` when the
       // mkdir above just created it — see the qualification on `put`.
-      this.#syncDir(shardDir);
+      syncDir(shardDir);
     } catch (error) {
-      this.#discardTemp(tempPath);
+      discardTemp(tempPath);
       throw error;
     }
     return { sha256, sizeBytes };
@@ -568,31 +593,6 @@ export class LocalDeviceBlobSpool {
       }
     }
     return swept;
-  }
-
-  /**
-   * Flush a directory entry so the name of a just-renamed file is durable.
-   *
-   * Content `fsync` makes the bytes survive; it does not make the link that
-   * reaches them survive. Both are needed for power-loss durability. A failure
-   * here is surfaced by the caller rather than swallowed: an unsyncable
-   * directory means the commit cannot be claimed as durable.
-   */
-  #syncDir(path: string): void {
-    const fd = openSync(path, "r");
-    try {
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-  }
-
-  #discardTemp(path: string): void {
-    try {
-      rmSync(path, { force: true });
-    } catch {
-      // Preserve the original failure that triggered the discard.
-    }
   }
 
   #objectsDir(): string {

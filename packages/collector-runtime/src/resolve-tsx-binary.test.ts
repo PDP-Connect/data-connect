@@ -48,8 +48,8 @@ test("resolveConnectorCommand throws a named error instead of spawning a bare ts
     (error: unknown) => {
       assert.ok(error instanceof Error);
       assert.equal(error.message, TSX_MISSING_MESSAGE);
-      assert.match(error.message, /tsx/, "the error must name the missing binary");
-      assert.doesNotMatch(error.message, /ENOENT/, "must not surface a bare spawn ENOENT");
+      assert.match(error.message, /tsx/u, "the error must name the missing binary");
+      assert.doesNotMatch(error.message, /ENOENT/u, "must not surface a bare spawn ENOENT");
       return true;
     }
   );

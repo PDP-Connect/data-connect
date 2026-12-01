@@ -30,6 +30,18 @@
         // is installed and fails loudly the moment Biome stops reproducing
         // it — that is the re-enable signal.
         "noUnnecessaryConditions": "off"
+      },
+      "style": {
+        // Typed error classes live beside the code that throws them
+        // (collector-runner.ts, local-device-client.ts, ...). Ultracite 8.3
+        // turned the default limit of one class per file on; splitting a
+        // two-line error subclass into its own file adds indirection, not
+        // clarity. The cap is the current maximum, so a new class-heavy file
+        // still fails.
+        "noExcessiveClassesPerFile": {
+          "level": "error",
+          "options": { "maxClasses": 4 }
+        }
       }
     }
   },

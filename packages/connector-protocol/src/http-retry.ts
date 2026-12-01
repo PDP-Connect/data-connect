@@ -131,19 +131,19 @@ const THROWN_CAUSE_DETAIL_MAX = 120;
 
 /** `scheme://…` up to the first whitespace, quote, or closing bracket. Covers
  *  userinfo, query strings, and signed-URL signatures in one bite. */
-const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>)\]}]+/gi;
+const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>)\]}]+/giu;
 /** `Authorization: <scheme> <token>` — the scheme AND its token, since a rule
  *  that stopped at the first space would redact the word "Bearer" and leave the
  *  credential itself in the clear. Also bare `Bearer <token>` with no header. */
-const AUTH_HEADER = /\bauthorization\s*[:=]\s*(?:[a-z]+\s+)?[^\s,;)\]}]+/gi;
-const AUTH_SCHEME = /\b(?:bearer|basic|digest)\s+[^\s,;)\]}]+/gi;
+const AUTH_HEADER = /\bauthorization\s*[:=]\s*(?:[a-z]+\s+)?[^\s,;)\]}]+/giu;
+const AUTH_SCHEME = /\b(?:bearer|basic|digest)\s+[^\s,;)\]}]+/giu;
 /** `key=value` / `key: value` for secret-bearing key names, quoted or not. */
 const SECRET_KEY_VALUE =
-  /\b(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|token|password|passwd|pwd|secret|cookie|set-cookie|session|auth)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)/gi;
-const EMAIL_ADDRESS = /\b[^\s@,;:<>()[\]]+@[a-z0-9.-]+\.[a-z]{2,}\b/gi;
+  /\b(?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|token|password|passwd|pwd|secret|cookie|set-cookie|session|auth)\b\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&)]+)/giu;
+const EMAIL_ADDRESS = /\b[^\s@,;:<>()[\]]+@[a-z0-9.-]+\.[a-z]{2,}\b/giu;
 /** Any run of whitespace (incl. the \t\n\r that control-stripping keeps) → one
  *  space, so a multi-line transport dump stays one legible DB row. */
-const WHITESPACE_RUN = /\s+/g;
+const WHITESPACE_RUN = /\s+/gu;
 
 /**
  * Redact credential-bearing and identifying text out of one third-party cause

@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { compareStrings } from "./compare-strings.ts";
+
 export interface CanonicalTerminalFactInput {
   readonly coverage_statuses: readonly string[];
   readonly scoped?: boolean;
@@ -44,7 +46,7 @@ export function canonicalTerminalRunCommitEnvelope(input: TerminalRunCommitEnvel
     state_delta: input.state_delta,
     terminal_facts: input.terminal_facts
       .map((fact) => ({
-        coverage_statuses: [...new Set(fact.coverage_statuses)].sort(),
+        coverage_statuses: [...new Set(fact.coverage_statuses)].sort(compareStrings),
         ...(typeof fact.scoped === "boolean" ? { scoped: fact.scoped } : {}),
         stream: fact.stream,
       }))

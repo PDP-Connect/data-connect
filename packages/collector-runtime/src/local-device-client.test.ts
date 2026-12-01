@@ -2,17 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { test } from "node:test";
 import { COLLECTOR_PROTOCOL_VERSION } from "./collector-protocol.ts";
+import type { TerminalRunCommitRequest } from "./local-device-client.ts";
 import {
   LOCAL_DEVICE_ENDPOINTS,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
-  type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
 import { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } from "./local-device-envelope.ts";
 
@@ -342,10 +343,10 @@ test("LocalDeviceHttpError surfaces a typed PDPP code from the response envelope
           assert.equal(err.code, "collector_protocol_mismatch");
           assert.equal(err.param, "connector_id");
           assert.equal(err.envelopeMessage, "connector_id does not match source_instance_id");
-          assert.match(err.message, /409/);
-          assert.match(err.message, /collector_protocol_mismatch/);
-          assert.match(err.message, /param=connector_id/);
-          assert.match(err.message, /message=connector_id does not match source_instance_id/);
+          assert.match(err.message, /409/u);
+          assert.match(err.message, /collector_protocol_mismatch/u);
+          assert.match(err.message, /param=connector_id/u);
+          assert.match(err.message, /message=connector_id does not match source_instance_id/u);
         }
         return true;
       }
@@ -495,7 +496,7 @@ test("LocalDeviceClient aborts a stalled request with LocalDeviceRequestTimeoutE
         assert.ok(err instanceof LocalDeviceRequestTimeoutError, `expected timeout error, got ${String(err)}`);
         if (err instanceof LocalDeviceRequestTimeoutError) {
           assert.equal(err.timeoutMs, 150);
-          assert.match(err.message, /timed out after 150ms/);
+          assert.match(err.message, /timed out after 150ms/u);
         }
         return true;
       }

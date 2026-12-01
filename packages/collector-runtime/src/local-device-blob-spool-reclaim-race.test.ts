@@ -27,13 +27,8 @@ import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-
-import {
-  type CollectorOutboxPolicy,
-  DEFAULT_COLLECTOR_OUTBOX_POLICY,
-  type DrainBlobUploadFn,
-  drainCollectorOutbox,
-} from "./collector-runner.ts";
+import type { CollectorOutboxPolicy, DrainBlobUploadFn } from "./collector-runner.ts";
+import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "./collector-runner.ts";
 import { captureBlobArtifact } from "./local-device-blob-capture.ts";
 import { assertSpoolReferenceAuthorityIsComplete, LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
@@ -299,7 +294,7 @@ describe("spool reclamation is disabled because it races capture", () => {
             reclaimUnreferencedUnsafe: (input: unknown) => Promise<unknown>;
           }
         ).reclaimUnreferencedUnsafe({ outstandingDigests: new Set<string>() }),
-      /acknowledgeUnsafe/,
+      /acknowledgeUnsafe/u,
       "no caller reaches this sweep without naming the hazard"
     );
     h.outbox.close();
@@ -319,7 +314,7 @@ describe("spool reference authority", () => {
           consultedQueuePaths: [sharing[0] as string],
           sharingQueuePaths: sharing,
         }),
-      /incomplete/,
+      /incomplete/u,
       "one drain's outbox is not the reference authority for a shared spool"
     );
   });

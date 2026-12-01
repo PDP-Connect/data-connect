@@ -163,7 +163,7 @@ test("terminal fixture requires a source identity before canonicalization", () =
           ...input,
           source_instance_id: invalid as string,
         }),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
   }
 });
@@ -192,14 +192,14 @@ test("local-device builders require a nonblank source instance identity", () => 
         buildLocalDeviceRecordEnvelope({ ...envelopeFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceRecordEnvelope
         >[0]),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
     assert.throws(
       () =>
         buildLocalDeviceIngestBatchRequest({ ...batchFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceIngestBatchRequest
         >[0]),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
   }
 });
@@ -216,7 +216,7 @@ test("local-device batch identity agrees with every envelope", () => {
   for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
     assert.throws(
       () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
-      /batch (batchId|batchSeq) must match every record envelope/
+      /batch (?:batchId|batchSeq) must match every record envelope/u
     );
   }
   assert.equal(valid.body_hash, hashCanonicalJson([first]));
@@ -226,7 +226,7 @@ test("local-device batch identity agrees with every envelope", () => {
         ...batch,
         records: [first, { ...first, source_instance_id: "fixture-other-source" }],
       }),
-    /batch sourceInstanceId must match every record envelope/
+    /batch sourceInstanceId must match every record envelope/u
   );
 });
 

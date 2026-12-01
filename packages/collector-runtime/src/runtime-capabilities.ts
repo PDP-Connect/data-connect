@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ConnectorProtocolCapability } from "@pdpp/connector-protocol";
 import {
   CONNECTOR_PROTOCOL_VERSION,
-  type ConnectorProtocolCapability,
   isConnectorProtocolCapabilityArray,
   unsupportedRequiredProtocolCapabilities,
 } from "@pdpp/connector-protocol";

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { LocalDeviceBlobSpool, LocalDeviceBlobSpoolContent } from "./local-device-blob-spool.ts";
-import { buildLocalDeviceOutboxId, type LocalDeviceOutbox } from "./local-device-outbox.ts";
+import type { LocalDeviceOutbox } from "./local-device-outbox.ts";
+import { buildLocalDeviceOutboxId } from "./local-device-outbox.ts";
 
 /**
  * Durable payload of a `blob_upload` outbox row.
@@ -107,8 +108,8 @@ export async function captureBlobArtifact(input: CaptureBlobArtifactInput): Prom
 }
 
 // RFC 6901 JSON Pointer: empty, or `/`-separated tokens whose `~` is `~0` or `~1`.
-const JSON_POINTER_PATTERN = /^(?:\/(?:[^~/]|~[01])*)*$/;
-const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/i;
+const JSON_POINTER_PATTERN = /^(?:\/(?:[^~/]|~[01])*)*$/u;
+const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/iu;
 
 export function isOptionalBlobJsonPointer(value: unknown): boolean {
   return value === undefined || (typeof value === "string" && JSON_POINTER_PATTERN.test(value));

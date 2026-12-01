@@ -4,10 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CONNECTOR_PROTOCOL_VERSION } from "@pdpp/connector-protocol";
+import type { ConnectorPlacementInput } from "./runtime-capabilities.ts";
 import {
   assertPlacementOrThrow,
   COLLECTOR_RUNTIME_CAPABILITIES,
-  type ConnectorPlacementInput,
   diffRequiredBindings,
   diffRequiredProtocolCapabilities,
   evaluatePlacement,
@@ -93,7 +93,7 @@ test("directional compatibility: old fail-closed runtime rejects a STREAM_EVIDEN
       assert.ok(error instanceof RuntimeCapabilityMismatchError);
       if (error instanceof RuntimeCapabilityMismatchError) {
         assert.deepEqual(error.missing, ["STREAM_EVIDENCE"]);
-        assert.match(error.message, /missing capabilities \[STREAM_EVIDENCE\]/);
+        assert.match(error.message, /missing capabilities \[STREAM_EVIDENCE\]/u);
       }
       return true;
     }
@@ -264,8 +264,8 @@ test("assertPlacementOrThrow throws RuntimeCapabilityMismatchError with stable c
         assert.equal(err.connectorId, "usaa");
         // Diagnostic must not leak credentials or owner data — the
         // message references the binding name and runtime id only.
-        assert.match(err.message, /browser/);
-        assert.match(err.message, /collector/i);
+        assert.match(err.message, /browser/u);
+        assert.match(err.message, /collector/iu);
       }
       return true;
     }
@@ -432,8 +432,8 @@ test("assertPlacementOrThrow throws RuntimeCapabilityUndeclaredError with stable
         assert.equal(err.code, RUNTIME_CAPABILITY_UNDECLARED_CODE);
         assert.equal(err.connectorId, "forgot-to-declare");
         assert.equal(err.runtime, "collector");
-        assert.match(err.message, /protocol_capabilities/);
-        assert.doesNotMatch(err.message, /protocol_contract_version/);
+        assert.match(err.message, /protocol_capabilities/u);
+        assert.doesNotMatch(err.message, /protocol_contract_version/u);
       }
       return true;
     }

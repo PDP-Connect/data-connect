@@ -37,7 +37,7 @@ test("LocalDeviceOutbox persists ready work and reopens from disk", async (t) =>
     assert.equal(items[0]?.id, "src-1:record_batch:1");
     assert.equal(items[0]?.status, "ready");
     assert.deepEqual(items[0]?.payload, { records: [{ key: "m-1" }] });
-    assert.match(items[0]?.body_hash ?? "", /^[a-f0-9]{64}$/);
+    assert.match(items[0]?.body_hash ?? "", /^[a-f0-9]{64}$/u);
   } finally {
     reopened.close();
   }
@@ -73,7 +73,7 @@ test("LocalDeviceOutbox supports deterministic ids and idempotent enqueue", () =
           payload: { records: [{ key: "different" }] },
           sourceInstanceId: "src-1",
         }),
-      /id collision/
+      /id collision/u
     );
   } finally {
     outbox.close();
@@ -179,7 +179,7 @@ test("an old v2 binary uses the production version fence to refuse a v3 outbox",
     const version = db.prepare("PRAGMA user_version").get() as {
       user_version: number;
     };
-    assert.throws(() => assertSupportedOutboxSchemaVersion(version.user_version, 2), /newer than supported version 2/);
+    assert.throws(() => assertSupportedOutboxSchemaVersion(version.user_version, 2), /newer than supported version 2/u);
   } finally {
     db.close();
   }
@@ -190,7 +190,7 @@ test("current binary refuses a future v5 outbox before applying schema", async (
   const db = new DatabaseSync(path);
   db.exec("PRAGMA user_version = 5");
   db.close();
-  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 4/);
+  assert.throws(() => new LocalDeviceOutbox({ path }), /newer than supported version 4/u);
 });
 
 test("schema v3 migration failure rolls back, closes, and reopens with v2 bytes and metadata intact", async (t) => {
@@ -231,7 +231,7 @@ test("schema v3 migration failure rolls back, closes, and reopens with v2 bytes 
   __setOutboxMigrationV3FaultHookForTest(() => {
     throw new Error("injected migration failure");
   });
-  assert.throws(() => new LocalDeviceOutbox({ path }), /injected migration failure/);
+  assert.throws(() => new LocalDeviceOutbox({ path }), /injected migration failure/u);
   __setOutboxMigrationV3FaultHookForTest(null);
 
   const unchanged = new DatabaseSync(path, { readOnly: true });
@@ -377,7 +377,7 @@ test("LocalDeviceOutbox recovers expired leases and fences stale acknowledgement
           id: "src-1:record_batch:1",
           leaseEpoch: 1,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     outbox.acknowledge({
@@ -571,7 +571,7 @@ test("LocalDeviceOutbox only retires rejected terminal evidence after an accepte
           replacementId,
           sourceInstanceId: "src-terminal",
         }),
-      /not acknowledged/
+      /not acknowledged/u
     );
     assert.equal(outbox.isTerminalCommitSuperseded(oldId), false);
     assert.equal(outbox.summary({ sourceInstanceId: "src-terminal" }).deadLetter, 1);
@@ -641,7 +641,7 @@ test("LocalDeviceOutbox requeues dead letters by redacted error class", () => {
     }
 
     const transientClassPattern =
-      /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b)/i;
+      /^(?:local device request failed: (?:408|429|5\d\d)(?:\b|$)|local device request timed out after\b)/iu;
 
     assert.deepEqual(
       outbox.requeueDeadLetters({
@@ -731,7 +731,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           id: claim.id,
           leaseEpoch: claim.lease_epoch,
         }),
-      /lease not current/
+      /lease not current/u
     );
     assert.throws(
       () =>
@@ -742,7 +742,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           leaseEpoch: claim.lease_epoch,
           retryBackoffMs: 1000,
         }),
-      /lease not current/
+      /lease not current/u
     );
     assert.throws(
       () =>
@@ -752,7 +752,7 @@ test("LocalDeviceOutbox rejects lease transitions after expiry even before recov
           id: claim.id,
           leaseEpoch: claim.lease_epoch,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     assert.equal(outbox.recoverExpiredLeases({ sourceInstanceId: "src-1" }), 1);
@@ -792,7 +792,7 @@ test("LocalDeviceOutbox renews only the current unexpired lease holder", () => {
           leaseEpoch: claim.lease_epoch,
           leaseMs: 60_000,
         }),
-      /lease not current/
+      /lease not current/u
     );
 
     now = new Date("2026-05-19T12:01:01.000Z");
@@ -804,7 +804,7 @@ test("LocalDeviceOutbox renews only the current unexpired lease holder", () => {
           leaseEpoch: claim.lease_epoch,
           leaseMs: 60_000,
         }),
-      /lease not current/
+      /lease not current/u
     );
   } finally {
     outbox.close();

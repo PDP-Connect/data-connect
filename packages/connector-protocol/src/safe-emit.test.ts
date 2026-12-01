@@ -34,7 +34,7 @@ test("JSONL rejects when an accepted write later fails its callback", async () =
 
 test("JSONL rejects on close before completion without waiting for drain", async () => {
   const fake = heldSink(false);
-  const pending = assert.rejects(emitToStdout({ type: "fixture" }, fake.sink), /closed before JSONL write completed/);
+  const pending = assert.rejects(emitToStdout({ type: "fixture" }, fake.sink), /closed before JSONL write completed/u);
   fake.sink.emit("close");
   await pending;
   assert.equal(fake.sink.listenerCount("error"), 0);

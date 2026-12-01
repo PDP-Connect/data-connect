@@ -1719,13 +1719,13 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 const DEAD_LETTER_SECRET_RE =
-  /\b(authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/gi;
-const DEAD_LETTER_OTP_RE = /\b\d{6}\b/g;
-const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/g;
-const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/g;
-const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/gi;
-const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/gi;
-const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/g;
+  /\b(?:authorization|bearer|token|password|passwd|cookie|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+/giu;
+const DEAD_LETTER_OTP_RE = /\b\d{6}\b/gu;
+const DEAD_LETTER_LONG_OPAQUE_RE = /\b[A-Za-z0-9_-]{24,}\b/gu;
+const DEAD_LETTER_PATH_RE = /(?:\/home|\/Users|\/root)\/[^\s"',)]+|[A-Za-z]:\\Users\\[^\s"',)]+/gu;
+const DEAD_LETTER_URL_RE = /https?:\/\/[^\s"',)]+/giu;
+const DEAD_LETTER_HEX_ID_RE = /\b[0-9a-f]{8,}\b/giu;
+const DEAD_LETTER_NUMBER_RE = /\b\d{4,}\b/gu;
 const DEAD_LETTER_MAX_LENGTH = 160;
 
 /**
@@ -1746,7 +1746,7 @@ export function classifyDeadLetterError(raw: string): string {
   s = s.replace(DEAD_LETTER_LONG_OPAQUE_RE, "[REDACTED]");
   s = s.replace(DEAD_LETTER_HEX_ID_RE, "[ID]");
   s = s.replace(DEAD_LETTER_NUMBER_RE, "[N]");
-  s = s.replace(/\s+/g, " ").trim();
+  s = s.replace(/\s+/gu, " ").trim();
   if (s === "") {
     return "(unclassified)";
   }
