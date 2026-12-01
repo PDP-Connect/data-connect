@@ -28,6 +28,40 @@ const NOW = "2026-05-18T12:00:00.000Z";
 const GMAIL = "gmail-acceptance";
 const LOCAL = "local-collector-acceptance";
 
+for (const multiplePeople of [false, true]) test(`legacy state backfill with ${multiplePeople ? "two people" : "one person"}`, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pdpp-legacy-people-"));
+  const dbPath = join(dir, "reference.sqlite");
+  const instanceId = makeDefaultAccountConnectorInstanceId("owner_local", GMAIL);
+  try {
+    initDb(dbPath);
+    await registerConnector(manifest(GMAIL));
+    await createSqliteConnectorInstanceStore().upsert({
+      connectorId: GMAIL, connectorInstanceId: instanceId, createdAt: NOW,
+      displayName: "A", ownerSubjectId: "owner_local", sourceBinding: {},
+      sourceBindingKey: "a", sourceKind: "account", updatedAt: NOW,
+    });
+    const db = getDb();
+    db.prepare("INSERT INTO people(person_id, subject_id, name, created_at) VALUES (?, ?, ?, ?)").run("a", "owner_local", "A", 1);
+    if (multiplePeople) {
+      db.prepare("INSERT INTO people(person_id, subject_id, name, created_at) VALUES (?, ?, ?, ?)").run("b", "person_b", "B", 1);
+    }
+    db.exec(`DROP TABLE connector_state;
+      CREATE TABLE connector_state (connector_id TEXT NOT NULL, stream TEXT NOT NULL, state_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(connector_id, stream));
+      INSERT INTO connector_state VALUES ('${GMAIL}', 'messages', '{"cursor":"person-b"}', '${NOW}');`);
+    closeDb();
+    initDb(dbPath);
+    const row = getDb().prepare("SELECT connector_instance_id FROM connector_state WHERE connector_id = ?").get(GMAIL) as { connector_instance_id: string };
+    if (multiplePeople) {
+      assert.notEqual(row.connector_instance_id, instanceId);
+    } else {
+      assert.equal(row.connector_instance_id, instanceId);
+    }
+  } finally {
+    closeDb();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 function manifest(connectorId: string, stream = "messages") {
   return withFixtureSourceDeclaration(
     {

@@ -3898,8 +3898,13 @@ function defaultConnectorInstanceIdForBackfill(raw: SqliteDatabase, connectorId:
       ORDER BY connector_instance_id`
     )
     .all<ConnectorInstanceIdRow>(connectorId);
-  if (rows.length === 1) {
+  const peopleTable = raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").get();
+  const multiplePeople = peopleTable && raw.prepare("SELECT 1 FROM people LIMIT 1 OFFSET 1").get();
+  if (rows.length === 1 && !multiplePeople) {
     return rows[0]?.connector_instance_id as string;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${createHash("sha256").update(connectorId).digest("hex").slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }

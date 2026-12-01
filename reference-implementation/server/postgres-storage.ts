@@ -5178,8 +5178,13 @@ async function defaultConnectorInstanceIdForBackfill(client: PoolClient, connect
       ORDER BY connector_instance_id`,
     [connectorId]
   );
-  if (result.rows.length === 1) {
+  const multiplePeople = (await hasPostgresTable(client, "people")) &&
+    (await client.query("SELECT 1 FROM people LIMIT 1 OFFSET 1")).rows.length > 0;
+  if (result.rows.length === 1 && !multiplePeople) {
     return result.rows[0].connector_instance_id;
+  }
+  if (multiplePeople) {
+    return `cin_unattributed_${hashKey(connectorId).slice(0, 24)}`;
   }
   return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
 }
