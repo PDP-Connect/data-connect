@@ -259,6 +259,17 @@ for (const [count, expected] of [
   });
 }
 
+test("listed and recently approved grants show the same capped source summary", () => {
+  const app = { ...access, name: "ChatGPT", hrefId: "grant-summary", place: "example.com", verified: false,
+    sources: ["Steam", "Gmail", "Calendar", "Photos"] };
+  const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
+  for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
+    assert.ok(html.includes("Steam, Gmail and 2 more data sources"));
+    assert.ok(!html.includes("Calendar, Photos"));
+    assert.ok(html.includes('href="/grants/grant-summary"'));
+  }
+});
+
 test("Connect keeps the first-read count and links to Activity when record lookups fail", () => {
   const html = render({
     ...approvedProps,
@@ -281,23 +292,21 @@ test("Connect keeps previously loaded rows and reports a failed refresh", () => 
   assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
 });
 
-test("an app verified at the assistant's address names the assistant and the types of data it can read", () => {
+test("an app verified at the assistant's address names the assistant and the sources it can read", () => {
   const assistant = assistants.find((entry) => entry.id === "claude");
   const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
   assert.ok(assistant?.url && readingApp);
-  const [access] = readingApp.sourceAccess;
-  assert.ok(access);
   const app = {
     ...readingApp,
     name: assistant.name,
     place: new URL(assistant.url).hostname,
     clientIds: [`${assistant.url}/client-metadata`],
     verified: true,
-    sourceAccess: [{ ...access, in_force: true, name: "Steam", kindNames: ["Owned games"] }],
+    sources: ["Steam"],
   };
   const html = render({ origin: "https://data.example", apps: [app], appId: assistant.id });
   assert.ok(html.includes(`>${assistant.name} can already read<`));
-  assert.ok(html.includes("Steam: Owned games"));
+  assert.ok(html.includes("Steam"));
   assert.ok(!html.includes("Identity not verified"));
 });
 
