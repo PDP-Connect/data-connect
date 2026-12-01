@@ -59,8 +59,9 @@ import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/post
 import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } from "../server/source-declaration-legacy-collection.ts";
 import { ingestRecord as ingestRecordUntyped } from "../server/records.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const DEFAULT_VALUE_ZERO_RE = /0/;
 
 interface Manifest {

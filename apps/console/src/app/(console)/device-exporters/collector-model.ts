@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { classifyHeartbeatFreshness } from "./render.ts"
-export function collectorGroups(devices: DeviceExporter[]) {
+export function collectorGroups(devices: DeviceExporter[], now = Date.now()) {
   const active = devices.filter(device => device.status !== "revoked")
   return [
     {
       title: "Sending data",
       devices: active.filter(
         device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale) ===
+          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
           "fresh"
       ),
     },
@@ -17,7 +17,7 @@ export function collectorGroups(devices: DeviceExporter[]) {
       title: "Not heard from lately",
       devices: active.filter(
         device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale) ===
+          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
           "stale"
       ),
     },
@@ -25,7 +25,7 @@ export function collectorGroups(devices: DeviceExporter[]) {
       title: "Set up but never sent anything",
       devices: active.filter(
         device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale) ===
+          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
           "never"
       ),
     },

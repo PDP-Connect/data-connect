@@ -44,10 +44,11 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import Database from "./helpers/sqlite-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const SOURCE_ID = "https://test.pdpp.dev/connectors/semantic-surface";
 const SEMANTIC_CONNECTOR = "semantic-surface";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 const SEMANTIC_MANIFEST = withFixtureSourceDeclaration(
   {

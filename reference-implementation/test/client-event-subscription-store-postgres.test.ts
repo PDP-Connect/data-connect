@@ -38,13 +38,14 @@ import {
   listAttemptsForQueue,
   updateQueueAttempt,
 } from "../server/stores/client-event-subscription-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ClientEventSubscriptionStore = ReturnType<typeof getDefaultClientEventSubscriptionStore>;
 
-const SHOULD_SKIP = !process.env.PDPP_TEST_POSTGRES_URL;
+const SHOULD_SKIP = !configuredPostgresTestUrl;
 
 function postgresStorageConfig(): { backend: "postgres"; databaseUrl: string } {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres test requires PDPP_TEST_POSTGRES_URL");
   return { backend: "postgres", databaseUrl };
 }

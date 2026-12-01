@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
 import { type AppAccess, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
@@ -209,4 +210,18 @@ test("an app's access names each account once when its permissions overlap", () 
   const [app] = groupGrantAccessByApp([row], Date.now(), [], names);
   assert.deepEqual(app?.sources, ["USAA - Household", "USAA - Savings"]);
   assert.equal(app?.sourceAccess[0]?.source.connection_id, null, "removing service-wide access keeps its existing scope");
+});
+
+test("the legacy owner key stays in Activity and is excluded from app access", () => {
+  const label = "PDPP Polyfill Owner Bootstrap";
+  const owner = registration("pdpp-polyfill-owner-bootstrap", { client_name: label, return_host: null });
+  const app = registration("unrelated-app", { client_name: label, return_host: null });
+  assert.deepEqual(groupGrantAccessByApp([owner, app]).map(({ clientIds }) => clientIds), [["unrelated-app"]]);
+  const activity = groupGrantAccessByApp([owner, app], undefined, [], undefined, { includeOwnerKey: true });
+  const reads = [owner, app].map(({ client_id }) => ({
+    client_id, day: "2026-01-01", reads: 1, across_sources: 1, sources: [], last_at: null, permission_refusals: 0,
+  }));
+  const named = groupAppHistory(reads, activity);
+  assert.equal(named.find((row) => row.client_id === owner.client_id)?.app.name, "You (owner key)");
+  assert.equal(named.find((row) => row.client_id === app.client_id)?.app.name, label);
 });
