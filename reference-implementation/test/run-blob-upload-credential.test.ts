@@ -237,7 +237,7 @@ test("run credential uploads blobs for its own connector instance only, and is r
       `${rsUrl}/v1/schema`,
       `${rsUrl}/v1/streams`,
       `${rsUrl}/v1/streams/top_artists/records?connector_id=${encodeURIComponent(canonicalId)}&connector_instance_id=cin_spotify_work`,
-      `${rsUrl}/v1/blobs/${encodeURIComponent(okBody.blob_id)}?connector_id=${encodeURIComponent(canonicalId)}&connector_instance_id=cin_spotify_work`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(okBody.blob_id)}?connector_id=${encodeURIComponent(canonicalId)}&instance_id=inst_v1_run_credential_probe`,
       `${rsUrl}/v1/state/${encodeURIComponent(canonicalId)}?connector_instance_id=cin_spotify_work`,
       `${rsUrl}/v1/owner/connections`,
     ];

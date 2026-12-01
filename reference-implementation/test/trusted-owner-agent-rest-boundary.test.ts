@@ -13,6 +13,8 @@ import { startServer } from "../server/index.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
@@ -269,6 +271,7 @@ test("trusted owner-agent bearer reaches connector-scoped blob read surface", as
     dbPath: ":memory:",
     quiet: true,
     rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
   });
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -389,8 +392,9 @@ test("trusted owner-agent bearer reaches connector-scoped blob read surface", as
     const search = await fetchJson(`${rsUrl}/v1/search?q=owner-agent&limit=1`, { headers: authHeaders });
     assert.equal(search.status, 200);
 
+    const handle = await instanceHandle(asUrl, ownerToken);
     const blobRead = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(upload.body.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(upload.body.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}&instance_id=${encodeURIComponent(handle)}`,
       {
         headers: authHeaders,
       }

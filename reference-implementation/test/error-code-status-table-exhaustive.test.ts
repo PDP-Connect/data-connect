@@ -45,6 +45,10 @@ const EXPECTED_CODE_TO_STATUS = {
   // and an `api_error` would tell the caller a retry is pointless. Emitted from
   // both race windows in `server/postgres-records.ts` with `statusCode: 409`.
   blob_publication_conflict: 409,
+  // The blob reference scan ran out of its time or size budget before it could prove
+  // whether a record names the blob. Running out of budget is not absence, so the
+  // caller gets a retryable 503 rather than a 404.
+  blob_validation_unavailable: 503,
   browser_enrollment_shell_required: 400,
   connection_is_grouping_canonical: 409,
   connection_not_found: 404,

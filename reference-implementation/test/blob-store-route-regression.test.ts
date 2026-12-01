@@ -22,6 +22,8 @@ const TOP_LEVEL_REGEX_1 = /^blob_sha256_/;
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
@@ -96,6 +98,7 @@ async function withHarness(fn: (urls: { asUrl: string; rsUrl: string }) => Promi
     dbPath: ":memory:",
     quiet: true,
     rsPort: 0,
+    ...TEST_INTROSPECTION_SERVER_OPTS,
   })) as TestServer;
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -173,9 +176,10 @@ test("GET /v1/blobs/:blob_id returns 404 blob_not_found for unknown blob_id", as
     await registerConnector(asUrl, manifest);
     await seedActiveInstance(manifest);
     const ownerToken = await issueOwnerToken(asUrl);
+    const handle = await instanceHandle(asUrl, ownerToken);
 
     const resp = await fetch(
-      `${rsUrl}/v1/blobs/blob_sha256_${"0".repeat(64)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/blob_sha256_${"0".repeat(64)}?connector_id=${encodeURIComponent(manifest.connector_id)}&instance_id=${encodeURIComponent(handle)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(resp.status, 404);
@@ -263,6 +267,7 @@ test("GET /v1/blobs/:blob_id returns 404 when blob exists but no visible record 
     await registerConnector(asUrl, manifest);
     await seedActiveInstance(manifest);
     const ownerToken = await issueOwnerToken(asUrl);
+    const handle = await instanceHandle(asUrl, ownerToken);
 
     // Upload a blob without a corresponding record. The blob row + binding
     // exist, but no record references it via blob_ref, so the visibility
@@ -288,7 +293,7 @@ test("GET /v1/blobs/:blob_id returns 404 when blob exists but no visible record 
     // Read the blob: visibility must fail because no record exposes
     // blob_ref.blob_id pointing at this upload.
     const readResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}&instance_id=${encodeURIComponent(handle)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(readResp.status, 404);
@@ -303,6 +308,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
     await registerConnector(asUrl, manifest);
     await seedActiveInstance(manifest);
     const ownerToken = await issueOwnerToken(asUrl);
+    const handle = await instanceHandle(asUrl, ownerToken);
 
     const bytes = Buffer.from("hello-world", "utf8");
     const uploadParams = new URLSearchParams({
@@ -358,7 +364,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
 
     // Read the blob: success, with correct headers and bytes.
     const readResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}&instance_id=${encodeURIComponent(handle)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }
     );
     assert.equal(readResp.status, 200);
@@ -369,7 +375,7 @@ test("GET /v1/blobs/:blob_id returns 200 with bytes when a visible record refere
     assert.deepEqual(buf, bytes);
 
     const headResp = await fetch(
-      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}`,
+      `${rsUrl}/v1/blobs/${encodeURIComponent(uploadBody.blob_id)}?connector_id=${encodeURIComponent(manifest.connector_id)}&instance_id=${encodeURIComponent(handle)}`,
       { headers: { Authorization: `Bearer ${ownerToken}` }, method: "HEAD" }
     );
     assert.equal(headResp.status, 200);
