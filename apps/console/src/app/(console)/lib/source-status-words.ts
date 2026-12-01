@@ -36,6 +36,7 @@ export interface SourceStatusAction {
   kind: SourceStatusActionKind;
   label: string;
   filled: boolean;
+  retryOlderItems?: true;
 }
 
 export interface SourceStatusWords {
@@ -48,6 +49,7 @@ export interface SourceStatusWords {
 }
 
 const FINAL_STOP = /\.$/;
+const POSSESSIVE_LABEL_PREFIX = /^your\s+/i;
 const BROWSER_SIGN_IN_SUFFIX = / \(Browser Sign-In\)$/i;
 type MatchedStatus = Omit<SourceStatusWords, "needsYou"> & { sentence: SourceStateSentence; problem: boolean; /** The owner must act, whether or not this page has an action to offer for it. */ needsOwner?: boolean };
 
@@ -60,7 +62,7 @@ export interface SourceStateSentence {
 }
 
 export interface SourceStatusOptions {
-  /** A failed fresh schedule read invalidates cadence promises from older snapshots. */
+  /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
   /**
@@ -235,8 +237,14 @@ function lifecycleRow(
         : action("resume", "Resume", false);
     return { row: 10, words: "Paused", tone: "faint", action: pausedAction , sentence: { text: source.source_kind === "local_device" ? `Paused on ${source.local_device_progress?.device_name ?? "the computer that holds this data"}. Resume it there.` : source.status === "paused" ? `Paused. Your records${options.signInRepairAvailable ? ` and ${keptSecretWord(options.credentialKind)}` : ""} are kept.${when ? ` Last synced ${when}.` : ""}` : `Automatic sync is off.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: false };
   }
+  const requiredAction = ownerAction(source);
+  if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
+    const olderItems = olderItemsStatus(source, options, name);
+    if (olderItems && (olderItems.problem || automaticRetry(source, options.now))) {
+      return olderItems;
+    }
+  }
   if (resolver === "needs_owner") {
-    const requiredAction = ownerAction(source);
     const surface = requiredAction?.surface?.kind;
     // A collector on another computer owns this data: its answer is the
     // device sentence and next step even when the server names no owner step.
@@ -343,18 +351,27 @@ function savedKeyRejected(source: RefConnectorSummary, options: SourceStatusOpti
   return cause.credentialRejected === true && source.source_binding_kind === "static_secret" && options.credentialKind !== "username_password";
 }
 
-/** An enabled schedule is intent. A cooling-off decision is evidence of an automatic retry. */
-function automaticRetry(source: RefConnectorSummary): boolean {
+/** A schedule is intent. Older items also need a dispatch time still in the future. */
+function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boolean {
   const { schedule } = source;
-  return schedule?.enabled === true &&
-    schedule.effective_mode === "automatic" &&
-    !schedule.human_attention_needed &&
-    !schedule.ineligibility_reason &&
-    schedule.scheduler_backoff?.backoff_applied === true &&
-    schedule.scheduler_backoff.recommended_health_state === "cooling_off";
+  if (schedule?.enabled !== true || schedule.effective_mode !== "automatic" ||
+      schedule.human_attention_needed || schedule.ineligibility_reason) {
+    return false;
+  }
+  const backoff = schedule.scheduler_backoff;
+  if (olderItemsAt) {
+    const nextRun = backoff?.next_run_at ?? schedule.next_due_at;
+    return backoff?.recommended_health_state !== "blocked" &&
+      Date.parse(nextRun ?? "") > olderItemsAt.getTime();
+  }
+  return backoff?.backoff_applied === true && backoff.recommended_health_state === "cooling_off";
 }
 
-function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus {
+function retryingStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string, olderItems = false): MatchedStatus {
+  if (olderItems) {
+    const words = "Up to date. A few older items are still being copied.";
+    return { row: 12, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+  }
   const when = formatWhen(lastSuccessfulSync(source), options.now, options.offset);
   const words = when ? `Trying again on its own · last synced ${when}` : "Trying again on its own";
   return { row: 12, words, tone: "plain", action: null, sentence: { text: backoffSentence(source, options, name), slot: null }, problem: true };
@@ -416,6 +433,44 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   return { row: 16, words, tone: "plain", action: retryAfterFailure(source), sentence: { text: words, slot: null }, problem: true };
 }
 
+function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOptions, name: string): MatchedStatus | null {
+  if (!canStartSync(source) || source.last_run?.status === "failed") {
+    return null;
+  }
+  const gaps = (source.collection_report ?? []).filter(entry => GAP_CONDITIONS.includes(entry.coverage_condition));
+  const exhausted = gaps.filter(entry => entry.detail_gap_retry === "exhausted");
+  if (exhausted.length > 0) {
+    const maintainerAction = source.rendered_verdict?.required_actions.find(item => item.kind === "code_fix");
+    if (maintainerAction && (
+      maintainerAction.affects.length === 0 ||
+      maintainerAction.affects.some(stream => !exhausted.some(entry => entry.stream === stream))
+    )) {
+      return null;
+    }
+    const nouns = exhausted.map(({ stream }) => {
+      const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
+      const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
+      return noun.charAt(0).toLowerCase() + noun.slice(1);
+    });
+    const noun = nouns.every(Boolean) ? joinNames([...new Set(nouns)]) : "items";
+    const words = `Some older ${noun} could not be copied.`;
+    return {
+      row: 16, words, tone: "plain", problem: true,
+      action: { ...action("sync_now", RETRY_AFTER_FAILURE_LABEL, true), retryOlderItems: true },
+      sentence: { text: words, slot: null },
+    };
+  }
+  if (gaps.length > 0 && gaps.every(entry => entry.coverage_condition === "retryable_gap" && entry.detail_gap_retry === "pending")) {
+    const lateness = source.connection_health.lateness?.state;
+    if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
+      return retryingStatus(source, options, name, true);
+    }
+    const words = "A few older items have not been copied yet.";
+    return { row: 16, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
+  }
+  return null;
+}
+
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
   const name = (source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id)).replace(BROWSER_SIGN_IN_SUFFIX, "");
   const projection = projectSourceActionability(source);
@@ -448,6 +503,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     if (known) {
       return known;
     }
+    const olderItems = olderItemsStatus(source, options, name);
+    if (olderItems?.action?.retryOlderItems) {
+      return olderItems;
+    }
     if (source.last_run?.status === "failed" && automaticRetry(source)) {
       return retryingStatus(source, options, name);
     }
@@ -461,6 +520,10 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   const gap = didNotComeRow(source, options, name);
   if (gap?.needsOwner) {
     return gap;
+  }
+  const olderItems = olderItemsStatus(source, options, name);
+  if (olderItems) {
+    return olderItems;
   }
   if (automaticRetry(source)) {
     return retryingStatus(source, options, name);

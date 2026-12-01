@@ -1302,6 +1302,7 @@ function ConnectorPrimaryHeaderAction({
         displayName={displayName}
         installPromptShown={installPromptShown}
         idleLabel={statusAction.label}
+        retryOlderItems={statusAction.retryOlderItems}
         initialRunning={running}
         variant={statusAction.filled ? "default" : "outline"}
       />

@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
-import type { RunNowResult } from "./actions.ts";
+import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
 import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
@@ -43,7 +43,7 @@ type ToastState =
   | { kind: "error"; message: string; setupHref?: string };
 
 type FormAction = (formData: FormData) => void | Promise<void>;
-type RunNowAction = (connectorId: string, connectionId?: string | null) => Promise<RunNowResult>;
+type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
 export function SourcesView({
   instances,
@@ -183,12 +183,13 @@ function SourceRow({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
-  const startSync = useCallback((reprocess = false) => {
+  const startSync = useCallback((reprocess = false, retryOlderItems?: true) => {
     setToast({ kind: "none" });
     startTransition(async () => {
       const result = await runNowAction(
         instance.connectorId,
-        instance.connectionId ?? instance.connectorInstanceId ?? null
+        instance.connectionId ?? instance.connectorInstanceId ?? null,
+        retryOlderItems ? { retryOlderItems } : undefined
       );
       if (result.ok) {
         setToast({
@@ -218,7 +219,7 @@ function SourceRow({
         instance={instance}
         interactive={interactive}
         pending={pending}
-        onSync={() => startSync()}
+        onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
         resumeSetupAction={resumeSetupAction}
