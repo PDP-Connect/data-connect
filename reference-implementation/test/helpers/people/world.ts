@@ -110,6 +110,7 @@ export interface Person {
 export interface PeopleWorld {
 	readonly asUrl: string;
 	readonly backend: "postgres" | "sqlite";
+	readonly dbPath: string;
 	close: () => Promise<void>;
 	readonly people: Record<PersonId, Person>;
 	readonly rsUrl: string;
@@ -699,6 +700,7 @@ export async function startPeopleWorld(
 			return {
 				asUrl,
 				backend: postgresUrl ? "postgres" : "sqlite",
+				dbPath,
 				close,
 				people: { A },
 				rsUrl,
@@ -713,6 +715,7 @@ export async function startPeopleWorld(
 		return {
 			asUrl,
 			backend: postgresUrl ? "postgres" : "sqlite",
+			dbPath,
 			close,
 			people: { A, B },
 			rsUrl,

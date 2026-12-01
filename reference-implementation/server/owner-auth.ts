@@ -162,6 +162,8 @@ interface SignedInPageOptions {
 export type OwnerCredentialSource = "app" | "env" | "desktop" | "disabled";
 
 export interface OwnerAuthPlaceholderOptions {
+  hasOtherPersonPassword?: boolean;
+  onPersonAccessChanged?: (subjectId: string, action: import("./stores/people-store.ts").PersonAccessAction) => void;
   /**
    * When owner auth is DISABLED (no password), this controls whether
    * `requireOwnerSession` falls through to the open local-dev behavior
@@ -1323,10 +1325,12 @@ export function createOwnerAuthPlaceholder({
   loginRateLimit = {},
   resolvePublicOrigin,
   hasOutsideAddress = false,
+  hasOtherPersonPassword = false,
   instanceIdentity,
   sessionStore,
   passwordVerifierStore,
   peopleStore,
+  onPersonAccessChanged,
 }: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
@@ -1336,6 +1340,7 @@ export function createOwnerAuthPlaceholder({
   const hasPasswordCredential =
     (typeof password === "string" && password.length > 0) ||
     passwordVerifier != null ||
+    hasOtherPersonPassword ||
     !allowUnauthenticatedWhenDisabled;
   const sessionController = createOwnerSessionController({
     enabled: hasPasswordCredential,
@@ -1517,7 +1522,7 @@ export function createOwnerAuthPlaceholder({
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null ? found : null;
+    return found && found.removedAt === null && found.pausedAt === null ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1614,15 +1619,20 @@ export function createOwnerAuthPlaceholder({
       rotateCsrfCookie,
       session,
     };
+    const needsSetup = () =>
+      !allowUnauthenticatedWhenDisabled &&
+      !(typeof password === "string" && password) &&
+      !activePasswordVerifier &&
+      !hasOtherPersonPassword;
     app.get("/owner/login", async (req, res) => {
-      if (!allowUnauthenticatedWhenDisabled && !(typeof password === "string" && password) && !activePasswordVerifier) {
+      if (needsSetup()) {
         res.redirect("/setup");
         return;
       }
       await handleOwnerLoginGet(req, res, context);
     });
     app.post("/owner/login", async (req, res) => {
-      if (!allowUnauthenticatedWhenDisabled && !(typeof password === "string" && password) && !activePasswordVerifier) {
+      if (needsSetup()) {
         res.redirect("/setup");
         return;
       }
@@ -1854,6 +1864,7 @@ export function createOwnerAuthPlaceholder({
       hasOutsideAddress,
       loginRateLimiter,
       passwordMatches,
+      ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),
       people,
       providerName,
       readSession: session.readSession,

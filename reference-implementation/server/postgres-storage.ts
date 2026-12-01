@@ -2663,8 +2663,12 @@ async function bootstrapPostgresSchemaOnce({
         is_admin SMALLINT NOT NULL DEFAULT 0,
         created_at BIGINT NOT NULL,
         last_signed_in_at BIGINT,
-        removed_at BIGINT
+        removed_at BIGINT,
+        paused_at BIGINT,
+        purged_at BIGINT
       );
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
