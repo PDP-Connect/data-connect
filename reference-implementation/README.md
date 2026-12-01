@@ -827,6 +827,11 @@ generic OAuth authorization-code redirect client. It has no PKCE, no
 `/callback`, and no code exchange. It only exercises the endpoints the
 reference currently advertises.
 
+### PDPP client conformance
+
+[Run the PDPP client checks](../docs/261201-pdpp-client-conformance.md) against
+the DataConnect MCP executable using synthetic records and a local resource server.
+
 ## Published generated artifacts
 
 The reference publishes generated machine-readable and human-readable contract
