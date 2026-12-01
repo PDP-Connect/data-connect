@@ -72,7 +72,7 @@ for (const [page, Boundary] of pages) {
       await act(() => {
         renderError(rejection, catches);
       });
-      assert.ok(container.querySelector('[role="alert"]'));
+      assert.equal(container.querySelector("h1")?.textContent, "Data sources couldn't load.");
       assert.equal(container.querySelector('[aria-busy="true"]'), null);
       await act(() => t.mock.timers.tick(300));
       assert.equal(reset.mock.callCount(), 0, "a deterministic request rejection skips quiet retry");
@@ -87,7 +87,7 @@ for (const [page, Boundary] of pages) {
       await act(() => t.mock.timers.tick(delay));
     }
 
-    assert.equal(container.querySelector("h1")?.textContent, `${page} couldn't be loaded.`);
+    assert.equal(container.querySelector("h1")?.textContent, `${page} couldn't load.`);
     assert.equal(container.querySelector('[aria-busy="true"]'), null);
     assert.equal(reset.mock.callCount(), 4);
     await act(() => t.mock.timers.tick(30_000));
@@ -139,7 +139,7 @@ test("a read failure after a minute of recovery gets the full quiet retry window
     await act(() => t.mock.timers.tick(delay));
   }
   assert.equal(failures, 5);
-  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't load.");
 
   await act(() => root.render("Read recovered"));
   t.mock.timers.tick(61_000);
@@ -151,5 +151,5 @@ test("a read failure after a minute of recovery gets the full quiet retry window
     await act(() => t.mock.timers.tick(delay));
   }
   assert.equal(failures, 10);
-  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't be loaded.");
+  assert.equal(container.querySelector("h1")?.textContent, "Test page couldn't load.");
 });

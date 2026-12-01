@@ -9,7 +9,7 @@ import { ErrorFrame, ErrorPage } from "../components/error-frame.tsx";
 export default function GrantsError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
     <ErrorFrame>
-      <ErrorPage details={[error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")} onRetry={reset} title="Apps could not be loaded." />
+      <ErrorPage error={error} onRetry={reset} pageName="Apps" />
     </ErrorFrame>
   );
 }

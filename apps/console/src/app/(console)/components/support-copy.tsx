@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
 import { Button } from "./button.tsx";
-export function SupportCopy({ details }: { details: string }) {
+export function SupportCopy({ details, tone = "outlined" }: { details: string; tone?: "outlined" | "quiet" }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {
     try { await navigator.clipboard.writeText(JSON.stringify({ details, time: new Date().toISOString(), page: window.location.pathname })); setState("copied"); }
     catch { setState("failed"); }
   }
-  return <div className="grid justify-items-start gap-1"><Button tone="outlined" onClick={copy}>{state === "copied" ? "Copied" : "Copy details for support"}</Button>{state === "failed" ? <p role="status">Copying did not work. Allow clipboard access and try again.</p> : null}</div>;
+  return <div className="grid justify-items-start gap-1"><Button tone={tone} onClick={copy}>{state === "copied" ? "Copied" : "Copy details for support"}</Button>{state === "failed" ? <p role="status">Copying did not work. Allow clipboard access and try again.</p> : null}</div>;
 }

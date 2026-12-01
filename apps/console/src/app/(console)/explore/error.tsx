@@ -28,7 +28,7 @@ export default function ExploreError({ error, reset }: { error: Error & { digest
 
   return (
     <ErrorFrame>
-      <ErrorPage description={EXPLORE_FAILED_MESSAGE} details={[error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")} onRetry={reset} title="Explore could not be loaded." />
+      <ErrorPage description={EXPLORE_FAILED_MESSAGE} error={error} onRetry={reset} pageName="Explore" />
     </ErrorFrame>
   );
 }

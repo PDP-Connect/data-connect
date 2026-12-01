@@ -92,13 +92,13 @@ export default function SettingsError({ error, reset }: { error: Error & { diges
     <ErrorFrame>
       <ErrorPage
         description="Your settings are unchanged. This is a display failure, not a change."
-        details={[error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")}
+        error={error}
         onRetry={() => {
           retryCounter.attempts = 0;
           setGaveUp(false);
           reset();
         }}
-        title="Settings could not be loaded."
+        pageName="Settings"
       />
     </ErrorFrame>
   );

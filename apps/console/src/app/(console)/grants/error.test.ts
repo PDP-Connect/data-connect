@@ -12,7 +12,7 @@ import GrantsError from "./error.tsx";
 
 test("failed Apps read gives one sentence and a Try again button", () => {
   const html = renderToStaticMarkup(React.createElement(CommandPaletteProvider, { children: React.createElement(GrantsError, { error: new Error("private server text"), reset() {} }) }));
-  assert.match(html, /Apps could not be loaded\./);
+  assert.match(html, /Apps couldn(?:'|&#x27;)t load\./);
   assert.match(html, />Try again<\/button>/);
   assert.doesNotMatch(html, /private server text|setTimeout|grants-read-recovering/);
 });

@@ -18,9 +18,6 @@ export type ReadErrorProps = {
 type ReadErrorOptions = {
   loading: ReactNode;
   description?: string;
-  heading?: string;
-  secondaryAction?: ReactNode;
-  showDetails?: boolean;
 };
 
 /**
@@ -70,23 +67,17 @@ export function createReadErrorBoundary(pageName: string, options: ReadErrorOpti
       return <ErrorFrame>{options.loading}</ErrorFrame>;
     }
 
-    // The raw message and digest go to support on request; they are not shown.
-    const details = options.showDetails
-      ? [error.message, error.digest ? `Digest: ${error.digest}` : null].filter(Boolean).join("\n")
-      : null;
-
     return (
       <ErrorFrame>
         <ErrorPage
           description={options.description}
-          details={details}
+          error={error}
           onRetry={() => {
             retryCounter.attempts = 0;
             setGaveUp(false);
             reset();
           }}
-          secondaryAction={options.secondaryAction}
-          title={options.heading ?? `${pageName} couldn't be loaded.`}
+          pageName={pageName}
         />
       </ErrorFrame>
     );

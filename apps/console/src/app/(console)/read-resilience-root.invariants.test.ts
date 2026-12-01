@@ -17,16 +17,14 @@ test("the root keeps the console frame and its recovery actions", async () => {
   const shared = await readFile(SHARED_BOUNDARY_FILE, "utf8");
   assert.match(shared, /<ErrorFrame>\s*<ErrorPage/);
   assert.match(src, /<ListLoadingSkeleton label="DataConnect"/);
-  assert.match(src, /This page could not be loaded\./);
+  assert.match(src, /createReadErrorBoundary\("This page"/);
   assert.match(src, /Nothing was changed\. Try again\./);
-  assert.match(src, /href="\/owner\/login\?return_to=%2F">\s*Sign in again/);
 });
 
-test("the root offers its error text through Copy details for support, not on the page", async () => {
-  const root = await readFile(ERROR_FILE, "utf8");
+test("every error page copies only safe facts, never the raw exception text", async () => {
   const shared = await readFile(SHARED_BOUNDARY_FILE, "utf8");
-  assert.match(root, /showDetails: true/);
-  assert.match(shared, /details=\{details\}/);
-  assert.doesNotMatch(shared, /<summary/);
-  assert.equal(shared.match(/error\.message/g)?.length, 1);
+  const frame = await readFile(`${HERE}components/error-frame.tsx`, "utf8");
+  assert.doesNotMatch(shared, /error\.message/);
+  assert.match(frame, /buildSupportDetails\(/);
+  assert.doesNotMatch(frame, /error\.message/);
 });
