@@ -16,7 +16,7 @@ export const browseScenes = [
       { expect: "Portal 1", name: "stream-records", path: "/sources/{conn:a}/owned_games" },
       { expect: "Portal 1", name: "one-record", path: `/sources/{conn:a}/owned_games/${game1}` },
       { expect: "Portal", name: "search", path: "/search?q=Portal" },
-      { expect: "Steam", name: "explore", path: "/explore" },
+      { expect: "Portal 2", name: "explore", path: "/explore" },
       { expect: "Steam", name: "schedules", path: "/schedules" },
       { expect: "No app has read your data yet", name: "audit", path: "/audit" },
     ],
