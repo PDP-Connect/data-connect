@@ -156,7 +156,7 @@ export function OwnerPasswordSetting({
             command-line tokens and restarts the server.
           </p>
         ) : null}
-        {canReveal ? <OwnerCredentialSetting revealPeopleAllowed={credentialRevealPeopleAllowed} /> : null}
+        {canReveal || !credentialRevealPeopleAllowed ? <OwnerCredentialSetting revealPeopleAllowed={credentialRevealPeopleAllowed} /> : null}
         {message ? (
           <p className="pdpp-caption text-muted-foreground" role="status">
             {message}

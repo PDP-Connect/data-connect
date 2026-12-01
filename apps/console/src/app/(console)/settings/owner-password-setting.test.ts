@@ -80,6 +80,18 @@ test("a multi-person desktop shows only the per-person password sentence", async
   assert.match(html, />Change password</)
 })
 
+test("a multi-person desktop says each person has their own password even where reveal is unavailable", async () => {
+  const html = await render({
+    canReveal: false,
+    credentialRevealPeopleAllowed: false,
+    source: "desktop",
+  })
+  assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
+  assert.doesNotMatch(html, /stores this password on this computer/)
+  assert.doesNotMatch(html, /Reveal password/)
+  assert.match(html, />Change password</)
+})
+
 test("the desktop copy omits the Linux OS prompt message and change stays available", async () => {
   const html = await render({
     canReveal: true,
