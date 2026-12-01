@@ -74,6 +74,7 @@ test("one search filters unused, stopped and waiting apps", () => {
   const stopped = { ...apps[0]!, name: "Stopped practice", hrefId: "stopped", state: "stopped" as const };
   const view = render(
     React.createElement(AppsGroups, {
+      now: Date.now(),
       apps: [...apps, stopped],
       waiting: [
         { name: "Waiting practice", place: "waiting.example", node: React.createElement("p", {}, "Waiting practice") },
@@ -87,7 +88,7 @@ test("one search filters unused, stopped and waiting apps", () => {
 });
 test("bulk removal starts empty and names exactly the chosen apps", async () => {
   const { apps } = buildAppPractice("forty-eight");
-  const view = render(React.createElement(AppsGroups, { apps }));
+  const view = render(React.createElement(AppsGroups, { now: Date.now(), apps }));
   fireEvent.click(view.getByRole("button", { name: "Choose apps to remove" }));
   const ticks = view.getAllByRole("checkbox");
   assert.ok(ticks.every(tick => !(tick as HTMLInputElement).checked));
@@ -124,7 +125,7 @@ test("merged waiting requests put Cancel and every request in the same question"
 
 test("partial failure names remaining access and retry always reopens the named question",async()=>{
   const {apps}=buildAppPractice("forty-eight");
-  const view=render(React.createElement(AppsGroups,{apps}));
+  const view=render(React.createElement(AppsGroups,{ now: Date.now(), apps}));
   fireEvent.click(view.getByRole("button",{name:"Choose apps to remove"}));
   const ticks=view.getAllByRole("checkbox");
   fireEvent.click(ticks[0]!);fireEvent.click(ticks[1]!);

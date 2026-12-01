@@ -26,14 +26,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { previewFacts, previewStatus } from "./flow-preview.ts";
+import { firstSyncOutcome } from "./status/[connectionId]/first-sync-outcome.ts";
 
 const STATUS_PAGE_FILE = fileURLToPath(new URL("./status/[connectionId]/first-sync-outcome.ts", import.meta.url));
 
 // The claim that must never return: any assertion that the login itself
 // succeeded, in any of the phrasings that read as a completed sign-in.
 const LOGIN_COMPLETE_CLAIM = /Login is complete|You(?:'re| are) (?:signed|logged) in|Already (?:signed|logged) in/i;
-const RUNNING_HEADLINE = /runningHeadline: \(name: string\) => `Copying \$\{yourData\(name\)\}`/;
-const NEEDS_YOU_HEADLINE = /needsYouHeadline: \(name: string\) =>\s*`\$\{atStart\(name\)\} needs you to finish signing in\.`/;
 
 function readStatusPage(): Promise<string> {
   return readFile(STATUS_PAGE_FILE, "utf8");
@@ -49,8 +49,14 @@ test("the status outcome never claims the login completed", async () => {
   );
 });
 
-test("a running or unfinished sign-in is worded as syncing or needing the person (design Page 3)", async () => {
-  const src = await readStatusPage();
-  assert.match(src, RUNNING_HEADLINE);
-  assert.match(src, NEEDS_YOU_HEADLINE);
+test("a browser run in progress without sign-in evidence only says it is getting ready", () => {
+  const status = previewStatus("copying");
+  const facts = { ...previewFacts("copying"), signedIn: false };
+  const waiting = firstSyncOutcome(status, "Northwind", facts);
+  assert.equal(waiting.title, "Getting ready to copy Northwind records.");
+  assert.equal(waiting.progress?.signedIn, false);
+  assert.equal(waiting.note, null);
+  const pending = firstSyncOutcome(status, "Northwind", { ...facts, pendingSignIn: "browser" });
+  assert.equal(pending.title, "Finish signing in to Northwind");
+  assert.deepEqual(pending.primary, { href: "/syncs/sample-copy/stream", label: "Continue sign-in" });
 });

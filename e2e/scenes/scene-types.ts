@@ -57,8 +57,10 @@ export type SceneStep =
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
    */
   | { readonly uninstall: string }
+  /** Damage the installed entrypoint for a service in a preceding catalog step. */
+  | { readonly damageInstalledFiles: { readonly connector: string; readonly version: string } }
   /**
-   * Installed and newer-available versions for these connectors, so "Updates are ready" shows.
+   * Installed and newer-available versions for these connectors, so the console offers updates.
    * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
    * With world seams (world/registry.ts), the world's registry publishes both versions and the owner
    * install route installs `installed` through the server's own install service; scene-catalog.ts
@@ -70,16 +72,21 @@ export type SceneStep =
    * dependency answering; the scene's `dials` apply once the steps are done.
    */
   | { readonly dial: string }
+  /** Turn on the experimental data source setting in this browser. */
+  | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
+  /** Stop an ongoing run through the owner route. */
+  | { readonly cancelRun: string }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */
   | { readonly run: string; readonly via: "owner" | "schedule"; readonly script: Script }
   /**
    * An app gets access to a source's streams through the server's real grant flow, with a scripted
    * client: dynamic registration, pushed request, the owner's review and approval. No row is written.
-   * `as` names the grant for a later `revokeGrant`.
+   * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
+   * accounts of this service added earlier in the scene.
    */
-  | { readonly grant: { readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
@@ -128,6 +135,12 @@ export interface ScenePage {
   readonly path: string
   /** Visible text that proves the page shows the scene's state. */
   readonly expect: string
+  /** Fail this reference-server read with HTTP 503 while photographing the page. */
+  readonly failRead?: string
+  /** Press this button before the shot. Each size and theme starts with a fresh world. */
+  readonly press?: string
+  /** Approve while the Connect page is open, then optionally read as the app. */
+  readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
@@ -180,5 +193,5 @@ export function done(records: number): SceneMessage {
 
 export function seededBy(scene: Scene): "runtime" | "store" {
   // A `catalog` step installs through the owner install route now: a runtime path, not a direct write.
-  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
+  return scene.steps.some(step => "store" in step || "uninstall" in step || "damageInstalledFiles" in step) ? "store" : "runtime"
 }

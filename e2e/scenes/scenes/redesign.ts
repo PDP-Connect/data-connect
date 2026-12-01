@@ -7,7 +7,8 @@ import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
 const publicOrigin = "https://data.scene.example"
-const assistantPage = (expect: string) => [{ path: "/connect?app=chatgpt", expect }]
+const assistantPath = "/connect?app=chatgpt"
+const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
 
 export const redesignScenes = [
   defineScene({
@@ -35,11 +36,29 @@ export const redesignScenes = [
     pages: assistantPage("Review the request"),
   }),
   defineScene({
-    id: "assistant-connected-questions",
-    title: "ChatGPT is connected: a question about the games it may read",
+    id: "assistant-existing-grant",
+    title: "An earlier app grant is listed separately",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("Which of my games have I never played?"),
+    pages: assistantPage("Apps listed as ChatGPT"),
+  }),
+  defineScene({
+    id: "assistant-connected-questions",
+    title: "An app can read and has a question to copy",
+    steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", approveRequest: { as: "r" } }],
+  }),
+  defineScene({
+    id: "assistant-first-read",
+    title: "The Connect page shows the first records an app read",
+    steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
+    pages: [{ path: assistantPath, expect: "Field Journal Assistant just read your data", approveRequest: { as: "r", readStream: "owned_games" } }],
+  }),
+  defineScene({
+    id: "app-latest-records",
+    title: "The app page shows recent records above its daily reading activity",
+    steps: [steam("a", steamRun(8)), { grant: { as: "g", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], readStream: "owned_games" } }],
+    pages: [{ path: "/grants/{grant:g}", expect: "Latest records it read" }],
   }),
   defineScene({
     id: "home-today-three-sources",

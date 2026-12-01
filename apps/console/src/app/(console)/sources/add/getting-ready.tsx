@@ -5,65 +5,49 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "../../components/button.tsx";
+import { addSourceHref } from "./add-source-list-model.ts";
 import { gettingReadyCopy } from "./connect-copy.ts";
 import { installConnectorAction } from "./connector-install-actions.ts";
-import { type GettingReadyOutcome, getServiceReady } from "./getting-ready.ts";
+import { type GettingReadyOutcome, getServiceReady, type InstallTarget } from "./getting-ready.ts";
 import { serviceReadinessAction } from "./service-ready-actions.ts";
-import { WentWrong } from "./connect-parts.tsx";
-import { Button } from "../../components/button.tsx";
 
 export type GettingReadyView =
-  | { readonly kind: "waiting" }
-  | { readonly detail: string; readonly kind: "failed" };
+  | { readonly kind: "installing" | "checking" }
+  | Exclude<GettingReadyOutcome, { kind: "ready" | "blocked" }>;
 
-/** What the person sees. Pure, so every state can be rendered in a test. */
-export function GettingReadyBody({
-  name,
-  onRetry,
-  view,
-}: {
+export function GettingReadyBody({ name, onRetry, view }: {
   name: string;
   onRetry: () => void;
   view: GettingReadyView;
 }) {
-  if (view.kind === "failed") {
+  if (view.kind === "download-failed" || view.kind === "unconfirmed") {
+    const downloadFailed = view.kind === "download-failed";
     return (
       <div className="grid max-w-xl gap-3" data-testid="getting-ready-failed" role="alert">
-        <p className="text-foreground">{gettingReadyCopy.failed(name)}</p>
+        <p className="text-foreground">{downloadFailed ? gettingReadyCopy.downloadFailed(name) : gettingReadyCopy.unconfirmed(name)}</p>
         <div>
           <Button tone="filled" onClick={onRetry} type="button">
-            {gettingReadyCopy.retry}
+            {downloadFailed ? gettingReadyCopy.retry : gettingReadyCopy.checkAgain}
           </Button>
         </div>
-        <WentWrong message={view.detail} />
       </div>
     );
   }
   return (
-    <div className="grid max-w-xl gap-1" data-testid="getting-ready" role="status">
-      <p className="text-foreground">{gettingReadyCopy.heading(name)}</p>
-      <p className="pdpp-caption text-muted-foreground">{gettingReadyCopy.wait}</p>
+    <div data-testid="getting-ready" role="status">
+      <p className="text-foreground">{view.kind === "installing" ? gettingReadyCopy.installing(name) : gettingReadyCopy.checking(name)}</p>
     </div>
   );
 }
 
-/**
- * Gets the service ready without a click: calls the install action when the
- * service is not on this computer yet, waits until the server reports it ready,
- * then opens its connect form.
- */
-export function GettingReady({
-  connectorKey,
-  install,
-  name,
-}: {
+export function GettingReady({ connectorKey, install, name }: {
   connectorKey: string;
-  /** Present only when the service has not been used on this computer yet. */
-  install: { connectorId: string; digest: string } | null;
+  install: InstallTarget | null;
   name: string;
 }) {
   const router = useRouter();
-  const [view, setView] = useState<GettingReadyView>({ kind: "waiting" });
+  const [view, setView] = useState<GettingReadyView>({ kind: install ? "installing" : "checking" });
   const [attempt, setAttempt] = useState(0);
   const started = useRef<number | null>(null);
 
@@ -71,14 +55,24 @@ export function GettingReady({
     // One run per attempt; strict mode mounts twice and must not install twice.
     if (started.current === attempt) return;
     started.current = attempt;
-    setView({ kind: "waiting" });
+    setView({ kind: install && attempt === 0 ? "installing" : "checking" });
     void getServiceReady({
       check: () => serviceReadinessAction(connectorKey),
-      install: () => (install ? installConnectorAction(install.connectorId, install.digest) : Promise.resolve({ ok: true as const })),
+      checkFirst: attempt > 0,
+      install: (latestTarget) => {
+        const target = latestTarget ?? install;
+        if (!target) return Promise.resolve({ ok: false });
+        setView({ kind: "installing" });
+        return installConnectorAction(target.connectorId, target.digest);
+      },
       needsInstall: install !== null,
+      onChecking: () => setView({ kind: "checking" }),
     }).then((outcome: GettingReadyOutcome) => {
-      if (outcome.kind === "ready") router.replace(outcome.href);
-      else setView(outcome);
+      if (outcome.kind === "blocked") router.refresh();
+      else if (outcome.kind === "ready") {
+        if (outcome.href === addSourceHref(connectorKey)) router.refresh();
+        else router.replace(outcome.href);
+      } else setView(outcome);
     });
   }, [attempt, connectorKey, install, router]);
 

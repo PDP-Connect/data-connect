@@ -152,7 +152,7 @@ test("View this device links to the data source page when the list has no device
 test("source row success toast links to the concrete sync page", async () => {
   const src = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
   assert.match(src, /syncHref: result\.run_id \? `\/syncs\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
-  assert.match(src, /<Link href=\{toast\.syncHref\}>See this sync<\/Link>/);
+  assert.match(src, /<Link href=\{toast\.syncHref\}>\{VIEW_SYNC_LABEL\}<\/Link>/);
 });
 
 // DIRECTION.md, “Data sources /sources”: an already-running response keeps the server message and active sync link.
@@ -190,7 +190,6 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
           reactivateAction: noopFormAction,
           resumeAction: noopFormAction,
           resumeScheduleAction: noopFormAction,
-          resumeSetupAction: noopFormAction,
           revokeAction: noopFormAction,
           runNowAction: noopRunNowAction,
         })
@@ -228,7 +227,6 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        resumeSetupAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
       })
@@ -365,6 +363,13 @@ test("archived and unfinished setups do not trigger the duplicate-label notice",
   assert.match(renderSourcesView(live), /sources-duplicate-review/);
 });
 
+test("unfinished setup is not shown in data sources", () => {
+  const [base] = seededViews("mixed").instances;
+  assert.ok(base);
+  const html = renderSourcesView([{ ...base, archived: false, revoked: false, setupFailed: true, setupAttemptVisibility: "hide" }]);
+  assert.doesNotMatch(html, /Setup unfinished|No records were collected\./);
+});
+
 test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
@@ -422,4 +427,27 @@ test("a short page with a continuation keeps its local filter", () => {
   const html = renderSourcesView(instances.slice(0, 1), true);
   assert.match(html, /id="sources-filter"/);
   assert.match(html, /Filtering the 1 data sources on this page/);
+});
+
+test("Data sources leaves out retired setup attempts and still opens live sources", () => {
+  const [example] = buildSourcesDemoSummaries("mixed");
+  assert.ok(example);
+  const live = {
+    ...example,
+    connection_id: "live-source",
+    connector_instance_id: "live-source",
+    revoked_at: null,
+    source_visibility: "active" as const,
+    status: "active",
+  };
+  const retired = {
+    ...live,
+    connection_id: "retired-attempt",
+    connector_instance_id: "retired-attempt",
+    source_visibility: "setup_failed" as const,
+    status: "revoked",
+  };
+  const html = renderSourcesView(toSourcesView([retired, live], { now: NOW }));
+  assert.ok(!html.includes('href="/sources/retired-attempt"'), "retired setup attempt has a source detail link");
+  assert.ok(html.includes(`href="/sources/${live.connection_id}"`));
 });

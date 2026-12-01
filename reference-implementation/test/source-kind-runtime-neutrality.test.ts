@@ -15,6 +15,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type SourceKind = "connector" | "provider_native";
 
@@ -34,7 +35,7 @@ interface TestServer {
   rsServer: import("node:http").Server;
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_ID = "owner_local";
 

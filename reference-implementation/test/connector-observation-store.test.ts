@@ -43,8 +43,9 @@ import {
 } from "../server/stores/connector-observation-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { CONNECTOR_ID_RENAME_MIGRATION_ID } from "../server/connector-id-rename-migration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-11-02T00:00:00.000Z";
 const CAP = CONNECTOR_OBSERVATION_RUNS_PER_CONNECTOR;
 const PRUNE_FAULT = /seeded prune fault/;

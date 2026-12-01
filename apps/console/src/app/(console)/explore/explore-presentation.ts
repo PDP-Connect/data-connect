@@ -8,7 +8,7 @@ import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
-export const EXPLORE_FAILED_MESSAGE = "This could not be loaded.";
+export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
 /** A declared readable title, then the authored singular or human kind. */
 export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {
@@ -76,7 +76,8 @@ export function exploreCountLine(args: {
 }
 
 /** Choosing a kind always keeps it reachable; placement only narrows mixed feeds. */
-export function isMixedFeedRow(entry: {feedRole?: string | undefined}, selectedStreams: readonly string[] = []) {
+export function isMixedFeedRow(entry: {feedRole?: string | undefined; sensitive?: boolean | undefined; stream?: string | undefined}, selectedStreams: readonly string[] = []) {
+  if (entry.sensitive && !(entry.stream && selectedStreams.includes(entry.stream))) return false;
   return selectedStreams.length > 0 || !entry.feedRole || entry.feedRole === "row";
 }
 export function exploreRecordSecond(entry: Pick<ExplorerFeedEntry, "stream" | "preview" | "recordLabel" | "connectionDisplayName"> & {snippet?: string | undefined}) {

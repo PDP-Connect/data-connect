@@ -4,8 +4,11 @@
 import Link from "next/link";
 import { getOwnerLoginPath } from "../lib/owner-token.ts";
 
-// biome-ignore lint/performance/noBarrelFile: Keep the existing shell entry point for the shared callout.
 export { ServerUnreachable } from "./server-unreachable.tsx";
+
+// ──────────────────────────────────────────────────────────────────────────
+// Selective callouts — the few places where a real boundary deserves a box.
+// ──────────────────────────────────────────────────────────────────────────
 
 export function OwnerTokenRequired() {
   return (

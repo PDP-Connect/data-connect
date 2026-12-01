@@ -6,20 +6,28 @@ import { exploreRecordRow, exploreRecordSecond } from "../explore/explore-presen
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
-export function RecordRow({ entry, now, underDayHeading = false }: { entry: ExplorerFeedEntry; now: number; underDayHeading?: boolean }) {
+export function RecordRow({ entry, now, underDayHeading = false, clockTime, detail }: {
+  entry: ExplorerFeedEntry;
+  now: number;
+  underDayHeading?: boolean;
+  clockTime?: string;
+  detail?: string | undefined;
+}) {
   const row = exploreRecordRow(entry, now);
+  const relativeTime = Number.isFinite(Date.parse(entry.displayAt))
+    ? formatRelative(new Date(entry.displayAt), now)
+    : "Unknown time";
+  const time = underDayHeading ? null : relativeTime;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={exploreRecordSecond(entry)}
+      second={detail ?? exploreRecordSecond(entry)}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {underDayHeading ? null : Number.isFinite(Date.parse(entry.displayAt))
-            ? formatRelative(new Date(entry.displayAt), now)
-            : "Unknown time"}
+          {clockTime ?? time}
         </span>
       }
     />

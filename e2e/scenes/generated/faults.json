@@ -516,7 +516,7 @@
       "pages": [
         "/connect?app=chatgpt"
       ],
-      "scene": "assistant-connected-questions"
+      "scene": "assistant-existing-grant"
     },
     {
       "pages": [

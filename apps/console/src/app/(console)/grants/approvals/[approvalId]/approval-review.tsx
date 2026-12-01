@@ -7,8 +7,9 @@ import { humanizeFieldLabel } from "@pdpp/display";
 import Link from "next/link";
 import { Fragment } from "react";
 import { Check } from "lucide-react";
-import { appSourceName } from "../../app-access.ts";
+import { appSourceName, type AppSourceNamer } from "../../app-access.ts";
 import { pendingClientLine } from "../../app-access-words.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { buttonClass } from "../../../components/button.tsx";
 import { TaskPage } from "@/app/(console)/components/page-kinds.tsx";
@@ -39,6 +40,10 @@ function listLabel(values: readonly string[] | null | undefined, empty: string):
 
 function claimsLabel(claims: { commitments: string[] } | null): string {
   return claims ? claims.commitments.join("; ") : "None";
+}
+
+export function hostedApprovalHref(approvalId: string): string {
+  return `/consent?approval_id=${encodeURIComponent(approvalId)}`;
 }
 
 function safeHref(value: string | null | undefined): string | null {
@@ -124,7 +129,7 @@ function StreamFacts({ streams }: { streams: readonly ReviewedStreamArtifact[] }
 
 type ConnectorIconMap = Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
 
-function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleConsentApprovalArtifact; connectorIcons: ConnectorIconMap }) {
+function SingleArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact: SingleConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
   const display = artifact.client.client_display ?? {};
   return (
     <>
@@ -152,10 +157,10 @@ function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleCon
                 spacing="after"
                 sourceId={artifact.source.id}
                 icon={connectorIcons[artifact.source.id]}
-                name={appSourceName(artifact.source) ?? artifact.source.id}
+                name={nameSource(artifact.source) ?? artifact.source.id}
               />
             ) : null}
-            {appSourceName(artifact.source) ?? "Data source not available"}
+            {nameSource(artifact.source) ?? "Data source not available"}
           </dd>
           <dt className="text-muted-foreground">Source declaration</dt>
           <dd>{sourceDeclarationEvidenceLabel(artifact.source_declaration)}</dd>
@@ -183,7 +188,7 @@ function SingleArtifactFacts({ artifact, connectorIcons }: { artifact: SingleCon
   );
 }
 
-function BatchArtifactFacts({ artifact, connectorIcons }: { artifact: BatchConsentApprovalArtifact; connectorIcons: ConnectorIconMap }) {
+function BatchArtifactFacts({ artifact, connectorIcons, nameSource }: { artifact: BatchConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
   return (
     <>
       <section aria-labelledby="batch-authority" className="mb-8">
@@ -218,10 +223,10 @@ function BatchArtifactFacts({ artifact, connectorIcons }: { artifact: BatchConse
                   spacing="after"
                   sourceId={source.source.id}
                   icon={connectorIcons[source.source.id]}
-                  name={appSourceName(source.source) ?? source.source.id}
+                  name={nameSource(source.source) ?? source.source.id}
                 />
               ) : null}
-              {appSourceName(source.source) ?? "Data source not available"}
+              {nameSource(source.source) ?? "Data source not available"}
             </dd>
             <dt className="text-muted-foreground">Source declaration</dt>
             <dd>{sourceDeclarationEvidenceLabel(source.source_declaration)}</dd>
@@ -243,11 +248,11 @@ function BatchArtifactFacts({ artifact, connectorIcons }: { artifact: BatchConse
   );
 }
 
-function ConsentFacts({ artifact, connectorIcons }: { artifact: ConsentApprovalArtifact; connectorIcons: ConnectorIconMap }) {
+function ConsentFacts({ artifact, connectorIcons, nameSource }: { artifact: ConsentApprovalArtifact; connectorIcons: ConnectorIconMap; nameSource: AppSourceNamer }) {
   if (artifact.version === "reference.batch-approval-review.v1") {
-    return <BatchArtifactFacts artifact={artifact} connectorIcons={connectorIcons} />;
+    return <BatchArtifactFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} />;
   }
-  return <SingleArtifactFacts artifact={artifact} connectorIcons={connectorIcons} />;
+  return <SingleArtifactFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} />;
 }
 
 function ExactArtifactJson({ artifact }: { artifact: ConsentApprovalArtifact }) {
@@ -271,7 +276,9 @@ export function ApprovalReview({
   error,
   client,
   clientUnreadable = false,
+  connectorDetailsUnavailable = false,
   connectorIcons = {},
+  nameSource = appSourceName,
 }: {
   approveAction: (formData: FormData) => void | Promise<void>;
   confirm: boolean;
@@ -282,23 +289,20 @@ export function ApprovalReview({
   client?: PendingApprovalClient | null;
   /** True when the approvals list could not be read, as opposed to the request not being on it. */
   clientUnreadable?: boolean;
+  connectorDetailsUnavailable?: boolean;
   connectorIcons?: ConnectorIconMap;
+  nameSource?: AppSourceNamer;
 }) {
   const reviewHref = `/grants/approvals/${encodeURIComponent(detail.approval_id)}`;
   const artifact = detail.kind === "consent" ? detail.approval_review : undefined;
   const isBatch = artifact?.version === "reference.batch-approval-review.v1";
   const appName = detail.kind === "consent" ? detail.approval_review.client.client_display?.name?.trim() || "This app" : "This app";
-  const sourceNames = artifact
-    ? artifact.version === "reference.batch-approval-review.v1"
-      ? artifact.sources.flatMap((source) => appSourceName(source.source) ?? [])
-      : [appSourceName(artifact.source) ?? ""].filter(Boolean)
-    : [];
-  const what = sourceNames.length ? sourceNames.join(", ") : "your data";
   const sources = artifact
     ? artifact.version === "reference.batch-approval-review.v1"
       ? artifact.sources.map((source) => ({ key: String(source.index), source: source.source, streams: source.resolved_streams }))
       : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
     : [];
+  const what = sources.flatMap(({ source }) => nameSource(source) ?? []).join(", ") || "your data";
   const site = safeHref(artifact?.client.client_display?.uri);
   // What the request itself carries, in the words the app's own page uses after approval
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
@@ -366,11 +370,8 @@ export function ApprovalReview({
     decisionControl = (
       <>
         <p>Open this request in the hosted approval page to choose which data sources to share.</p>
-        <a
-          className={buttonClass({ tone: "outlined" })}
-          href={`/consent?approval_id=${encodeURIComponent(detail.approval_id)}`}
-        >
-          Open approval
+        <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
+          Review what to share
         </a>
       </>
     );
@@ -379,7 +380,7 @@ export function ApprovalReview({
   return (
     <TaskPage
       submit={decisionControl}
-      technicalFold={artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} /><ExactArtifactJson artifact={artifact} /></> : undefined}
+      technicalFold={artifact ? <><ConsentFacts artifact={artifact} connectorIcons={connectorIcons} nameSource={nameSource} /><ExactArtifactJson artifact={artifact} /></> : undefined}
       title={detail.kind === "consent" ? `${appName} wants to read ${what}` : `${appName} wants control of this device`}
     >
       {error ? (
@@ -387,6 +388,7 @@ export function ApprovalReview({
           <StateMark tone="attention">This request could not be updated. Review it again before trying.</StateMark>
         </p>
       ) : null}
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
       {artifact ? (
         <div>
           <RowGroup label="Who is asking">
@@ -397,8 +399,8 @@ export function ApprovalReview({
             {sources.map(({ key, source, streams }) => (
               <Fragment key={key}>
                 <Row
-                  mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={appSourceName(source) ?? source.id} /> : undefined}
-                  name={appSourceName(source) ?? "Data source not available"}
+                  mark={source.kind === "connector" ? <ConnectorMark sourceId={source.id} icon={connectorIcons[source.id]} name={nameSource(source) ?? source.id} /> : undefined}
+                  name={nameSource(source) ?? "Data source not available"}
                 />
                 {streams.map(stream => <Row key={stream.name} mark={<Check aria-hidden="true" className="rr-g-icon" />} name={humanizeFieldLabel(stream.name)} />)}
               </Fragment>

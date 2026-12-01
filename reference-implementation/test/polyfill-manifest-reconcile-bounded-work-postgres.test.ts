@@ -53,8 +53,9 @@ import {
   initPostgresStorage,
   postgresQuery,
 } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   const CONNECTOR_ID = "amazon";

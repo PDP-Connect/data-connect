@@ -8,6 +8,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import AuditError from "./audit/error.tsx";
+import { CommandPaletteProvider } from "./components/command-palette.tsx";
 import { createReadErrorBoundary } from "./components/read-error-boundary.tsx";
 import DeploymentError from "./deployment/error.tsx";
 import DeviceExportersError from "./device-exporters/error.tsx";
@@ -29,7 +30,18 @@ const pages = [
 for (const [page, Boundary] of pages) {
   test(`${page} reports a persistent failure and lets the owner retry`, async (t) => {
     const { window } = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
-    Object.assign(globalThis, { React, window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const globals = {
+      Element: window.Element,
+      HTMLElement: window.HTMLElement,
+      IS_REACT_ACT_ENVIRONMENT: true,
+      MutationObserver: window.MutationObserver,
+      Node: window.Node,
+      React,
+      document: window.document,
+      self: window,
+      window,
+    };
+    Object.assign(globalThis, globals);
     t.mock.method(console, "error", () => {});
     t.mock.timers.enable({ apis: ["setTimeout"] });
 
@@ -39,22 +51,26 @@ for (const [page, Boundary] of pages) {
     t.after(async () => {
       await act(() => root.unmount());
       window.close();
-      for (const name of ["React", "window", "document", "IS_REACT_ACT_ENVIRONMENT"]) {
+      for (const name of Object.keys(globals)) {
         Reflect.deleteProperty(globalThis, name);
       }
     });
 
+    const renderError = (error: Error, key: number) => {
+      const boundary = createElement(Boundary, { error, key, reset });
+      root.render(page === "Data sources" ? createElement(CommandPaletteProvider, { children: boundary }) : boundary);
+    };
     let catches = 0;
     const reset = t.mock.fn(() => {
       // Next remounts the fallback when its reset encounters another error.
       catches += 1;
-      root.render(createElement(Boundary, { error: new Error("Read failed"), key: catches, reset }));
+      renderError(new Error("Read failed"), catches);
     });
 
     if (page === "Data sources") {
       const rejection = Object.assign(new Error("Invalid request"), { status: 400 });
       await act(() => {
-        root.render(createElement(Boundary, { error: rejection, reset }));
+        renderError(rejection, catches);
       });
       assert.ok(container.querySelector('[role="alert"]'));
       assert.equal(container.querySelector('[aria-busy="true"]'), null);
@@ -63,7 +79,7 @@ for (const [page, Boundary] of pages) {
     }
 
     await act(() => {
-      root.render(createElement(Boundary, { error: new Error("Read failed"), key: catches, reset }));
+      renderError(new Error("Read failed"), catches);
     });
     for (const delay of [300, 600, 1200, 2400, 4800]) {
       assert.ok(container.querySelector('[aria-busy="true"]'), "quiet retries show loading placeholders");
@@ -80,7 +96,7 @@ for (const [page, Boundary] of pages) {
     if (page === "Data sources") {
       assert.equal(container.querySelector('a[href="/deployment"]')?.textContent, "Server checks");
     }
-    const button = container.querySelector("button");
+    const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
     assert.equal(button?.textContent, "Try again");
     assert.ok(button);
     await act(() => button.click());

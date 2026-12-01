@@ -60,6 +60,7 @@ import {
 } from "./core-source-authorization.ts";
 import { getDb, runWithSqliteBusyRetry } from "./db.ts";
 import {
+  classifyGrantDeadline,
   derivePackageLifecycle,
   hasLivePackageMember,
   deriveGrantLifecycle,
@@ -11189,6 +11190,14 @@ function hasRefreshAuthorizationBinding(row: RefreshTokenRow): boolean {
   return isNonEmptyString(row.package_id) !== isNonEmptyString(row.grant_id);
 }
 
+class RefreshGrantExpiredError extends Error {
+  readonly code = "invalid_grant";
+
+  constructor() {
+    super("Refresh token grant has expired");
+  }
+}
+
 function refreshGrantUnavailable(message: string): AuthError {
   return buildOAuthRefreshTokenError("invalid_grant", message);
 }
@@ -11256,10 +11265,14 @@ function requireRefreshGrantRow(
   candidate: GrantIssuanceRow | null | undefined,
   refreshRow: RefreshTokenRow
 ): GrantIssuanceRow {
-  if (
-    !refreshAuthorizationRowMatches(candidate, refreshRow) ||
-    !isGrantLive(candidate.status, candidate.grant_expires_at, Date.now())
-  ) {
+  if (!refreshAuthorizationRowMatches(candidate, refreshRow)) {
+    throw refreshGrantUnavailable("Refresh token grant is no longer active");
+  }
+  const lifecycle = deriveGrantLifecycle(candidate.status, candidate.grant_expires_at, Date.now());
+  if (lifecycle === "expired") {
+    throw new RefreshGrantExpiredError();
+  }
+  if (lifecycle !== "active") {
     throw refreshGrantUnavailable("Refresh token grant is no longer active");
   }
   return candidate;
@@ -11591,7 +11604,7 @@ async function rotatePostgresOAuthRefreshToken({
     try {
       accessToken = await issuePostgresOAuthRefreshAccessToken(client, row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       await client.query(
@@ -11675,7 +11688,7 @@ function rotateSqliteOAuthRefreshToken({
     try {
       accessToken = issueSqliteOAuthRefreshAccessToken(row, accessTokenExpiresAt);
     } catch (error: unknown) {
-      if (!(isAuthError(error) && error.code === "invalid_grant")) {
+      if (error instanceof RefreshGrantExpiredError || !isAuthError(error) || error.code !== "invalid_grant") {
         throw error;
       }
       exec(referenceQueries.authOauthRefreshTokensRevokeFamily, [rotatedAt, row.family_id]);
@@ -11809,11 +11822,12 @@ interface BoundConsentExchangeRow extends ConsentExchangeRow {
 // A persisted token expiry is TEXT on both backends. Anything that is not a
 // parseable timestamp, including "", fails closed instead of comparing as NaN.
 function tokenExpiryIsActive(expiresAt: string | null): boolean {
+  // One end-time rule for grants and tokens: valid strictly before expires_at.
+  // An unreadable or empty value is not active.
   if (expiresAt === null) {
     return true;
   }
-  const expiresAtMs = Date.parse(expiresAt);
-  return Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+  return expiresAt !== "" && classifyGrantDeadline(expiresAt, Date.now()) === "active";
 }
 
 function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: DbRow): DbRow | null {
@@ -11837,12 +11851,19 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   }
 }
 
-function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+/**
+ * `grants.expires_at` is TEXT on both backends, so the pg codec and SQLite both
+ * hand back a string (or null). Any other type is a schema drift: refuse to
+ * guess. Reading it as "" would mean "no end date" and keep the grant live.
+ */
+export function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
   const status = typeof grantRow.status === "string" ? grantRow.status : "";
-  const expiresAt =
-    typeof grantRow.grant_expires_at === "string" || grantRow.grant_expires_at === null
-      ? grantRow.grant_expires_at
-      : "";
+  const expiresAt = grantRow.grant_expires_at;
+  if (typeof expiresAt !== "string" && expiresAt !== null && expiresAt !== undefined) {
+    throw new TypeError(
+      `grants.expires_at must be text or null, got ${expiresAt instanceof Date ? "Date" : typeof expiresAt}`
+    );
+  }
   return isGrantLive(status, expiresAt, Date.now());
 }
 
@@ -13210,53 +13231,6 @@ interface GrantRevocationContext {
   trace_id?: string | null;
 }
 
-const REVOCATION_INVALID_GRANT_ERROR_CODES = new Set<string | undefined>([
-  "authorization_state.unsupported_legacy_shape",
-  "grant_invalid",
-]);
-
-async function requireRevocablePersistedGrant(
-  row: GrantRevocationRow,
-  grantId: string,
-  context: GrantRevocationContext
-): Promise<DbRow> {
-  try {
-    const { grant } = requirePersistedGrantState(row);
-    return grant;
-  } catch (err: unknown) {
-    if (!(isAuthError(err) && REVOCATION_INVALID_GRANT_ERROR_CODES.has(err.code))) {
-      throw err;
-    }
-    const sourceDescriptor = describePersistedGrantSource(row);
-    await emitSpineEvent({
-      actor_id: "pdpp_as",
-      actor_type: "authorization_server",
-      client_id: row.client_id,
-      data: {
-        ...(sourceDescriptor ? { source: sourceDescriptor } : {}),
-        error: {
-          code: "grant_invalid",
-          message: "Grant is malformed or no longer valid",
-        },
-      },
-      event_type: "grant.revoke_rejected",
-      grant_id: grantId,
-      object_id: grantId,
-      object_type: "grant",
-      request_id: context.request_id || undefined,
-      scenario_id: row.scenario_id || undefined,
-      status: "rejected",
-      subject_id: row.subject_id,
-      subject_type: "subject",
-      trace_id: row.trace_id || undefined,
-    });
-    throw buildGrantInvalidError({
-      ...(context.request_id === undefined ? {} : { request_id: context.request_id }),
-      ...(row.trace_id === undefined ? {} : { trace_id: row.trace_id }),
-    });
-  }
-}
-
 async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
@@ -13282,7 +13256,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
 
 async function emitGrantRevoked(
   row: GrantRevocationRow,
-  parsedGrant: DbRow,
+  source: SourceBinding | null,
   grantId: string,
   context: GrantRevocationContext
 ): Promise<void> {
@@ -13291,7 +13265,7 @@ async function emitGrantRevoked(
     actor_type: "authorization_server",
     client_id: row.client_id,
     data: {
-      source: describeGrantSource(parsedGrant),
+      source,
     },
     event_type: "grant.revoked",
     grant_id: grantId,
@@ -13325,10 +13299,9 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
-  const parsedGrant = row0 ? await requireRevocablePersistedGrant(row0, grantId, context) : null;
   await revokeGrantStorage(grantId);
-  if (row0 && parsedGrant) {
-    await emitGrantRevoked(row0, parsedGrant, grantId, context);
+  if (row0) {
+    await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }
 
   return {

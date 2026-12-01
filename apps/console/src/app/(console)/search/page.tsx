@@ -128,7 +128,11 @@ function SearchPageView({ data, query }: { data: SearchResult | null; query: str
   } else if (query && data) {
     statusMessage = (
       <p className="pdpp-caption mb-5 text-muted-foreground">
-        Nothing found for <span className="text-foreground">{query}</span>.
+        No match for <span className="text-foreground">{query}</span>. Try another ID, or{" "}
+        <Link className="underline underline-offset-2 hover:text-foreground" href={dashboardRoutes.section.explore}>
+          search record text in Explore
+        </Link>
+        .
       </p>
     );
   } else if (!query) {

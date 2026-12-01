@@ -6,6 +6,7 @@ import { EmptyRows, RowGroup } from "../components/row.tsx";
 import Link from "next/link";
 import { AppendHistory, type HistoryPageChunk } from "../history/append-history.tsx";
 import { HistoryFilters } from "../history/history-filters.tsx";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 import type { ReactNode } from "react";
 import type { AccessChange } from "../lib/ref-client.ts";
 import type { AppAccess } from "../grants/app-access.ts";
@@ -16,8 +17,20 @@ import type { NamedAppDay } from "../history/history-apps.ts";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
   return historyHref("/audit/day",{}, { app: row.app.hrefId, day: row.day, ...(connection ? {connection_id:connection} : {}), ...(demo ? { demo: demo==="seven-fifty"?"seven-fifty":"history-reads",fixture:demo } : {}) });
 }
-export function ReadDayLines({ row, sources, linked=false, demo }: { row: NamedAppDay; sources: HistorySource[]; linked?:boolean;demo?:string }) {
-  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceName(sources,source.connection_id ?? source.source_id,source.source_id)} · ${source.reads.toLocaleString("en-US")} time${source.reads===1?"":"s"}${source.records === null ? "" : ` · ${source.records.toLocaleString("en-US")} record${source.records===1?"":"s"}`}` }));
+export function ReadDayLines({
+  row,
+  sources,
+  linked = false,
+  demo,
+  sourceLabel = (source) => sourceName(sources, source.connection_id ?? source.source_id, source.source_id),
+}: {
+  row: NamedAppDay;
+  sources: HistorySource[];
+  linked?: boolean;
+  demo?: string;
+  sourceLabel?: (source: NamedAppDay["sources"][number]) => string;
+}) {
+  const ranked = row.sources.map(source => ({ reads: source.reads, href:appDayHref(row,demo,source.connection_id ?? source.source_id), text: `${sourceLabel(source)} · ${source.reads.toLocaleString("en-US")} time${source.reads===1?"":"s"}${source.records === null ? "" : ` · ${source.records.toLocaleString("en-US")} record${source.records===1?"":"s"}`}` }));
   if (row.across_sources) { ranked.push({ reads: row.across_sources, href:appDayHref(row,demo), text: `Searched across your data sources · ${row.across_sources.toLocaleString("en-US")} time${row.across_sources===1?"":"s"}` }); }
   const lines = ranked.sort((a,b)=>b.reads-a.reads).map(line=>line);
   return <div className="mt-1 text-[13px] text-muted-foreground">{lines.slice(0,4).map(line => <p key={line.text}>{linked ? <Link className="text-primary hover:underline" href={line.href}>{line.text}</Link> : line.text}</p>)}{lines.length > 4 ? <p>and {lines.length-4} more</p> : null}</div>;
@@ -57,8 +70,9 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   }
   return `You allowed ${app.name} to read ${knownSource ?? "your data"}.`;
 }
+function isOwnerKey(id: string): boolean { return id === LEGACY_POLYFILL_OWNER_CLIENT_ID; }
 export function accessChangeHref(app: AppAccess): string | null {
-  return app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
+  return !app.clientIds.some(isOwnerKey) && app.grantIds.length ? `/grants/${encodeURIComponent(app.hrefId)}` : null;
 }
 function ChangeTarget({app,children}: {app:AppAccess;children:ReactNode}) {
   const href=accessChangeHref(app);
@@ -93,10 +107,19 @@ export function ActivityView({ rows, changes, apps, sources, offset, days = 7, p
   rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
+  const hasConnectedApp = apps.some((app) =>
+    app.state === "reading" && app.clientIds.some((id) => !OWN_SYNC_CLIENT_IDS.has(id) && !isOwnerKey(id)));
   return <ListPage intro="What apps read, and when. DataConnect records what an app read, not what it asked for." title="Activity">
     {hasItems ? <HistoryFilters path="/audit">{demo ? <input type="hidden" name="demo" value={demo} /> : null}<select aria-label="App" className="rr-g-select" name="app" defaultValue={params.app ?? ""}><option value="">All apps</option>{apps.filter(app=>app.state==="reading" || rows.some(row=>row.app===app && row.reads>0)).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => <option key={app.hrefId} value={app.hrefId}>{app.name}{apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}</option>)}</select><select aria-label="Data source" className="rr-g-select" name="connection_id" defaultValue={params.connection_id ?? ""}><option value="">All data sources</option>{sources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select><label className="rr-g-filter"><input name="only_access" type="checkbox" value="true" defaultChecked={params.only_access === "true"} />Only changes to access</label></HistoryFilters> : null}
     {!hasItems && (params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={{ href: "/audit", label: "Show everything" }} note="Nothing matches." /></RowGroup> : null}
-    {!(hasItems || params.app || params.connection_id || params.only_access) ? <RowGroup><EmptyRows add={apps.length ? undefined : { href: "/connect", label: "Connect an app" }} note="No app has read your data yet. When an app reads, it shows here." /></RowGroup> : null}
+    {hasItems || params.app || params.connection_id || params.only_access ? null : (
+      <RowGroup>
+        <EmptyRows
+          add={hasConnectedApp ? undefined : { href: "/connect", label: "Connect an app" }}
+          note="No app has read your data yet. When an app reads, it shows here."
+        />
+      </RowGroup>
+    )}
     <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }

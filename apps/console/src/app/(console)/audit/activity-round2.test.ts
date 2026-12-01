@@ -6,6 +6,7 @@ import {buildAppPractice} from "../grants/app-practice.ts";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {ActivityView,changeSentence, accessChangeHref} from "./activity-view.tsx";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 Object.assign(globalThis,{React});
 test("an event-only identity never links to a missing app page",()=>{
  const app={...buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>,grantIds:[]};
@@ -83,4 +84,21 @@ test("the empty Activity links to the Connect page that exists", () => {
   // GRAMMAR.md 8: the empty list ends in the add row, "+ Connect an app".
   assert.match(html, /href="\/connect"[^>]*>(?:<[^>]+>)*\+ Connect an app/);
   assert.doesNotMatch(html, /connect-ai/);
+});
+
+test("empty Activity offers to connect an app only when no external app can read", () => {
+  const [base] = buildAppPractice("one").apps;
+  assert.ok(base);
+  const ownSync = { ...base, clientIds: ["dataconnect-connector-runtime"] };
+  const props = { rows: [], changes: [], sources: [], offset: 0 };
+  const note = "No app has read your data yet. When an app reads, it shows here.";
+  const link = 'href="/connect"';
+  for (const apps of [[], [ownSync], [{ ...base, clientIds: [LEGACY_POLYFILL_OWNER_CLIENT_ID] }], [{ ...base, state: "stopped" as const }], [{ ...base, state: "waiting" as const }]]) {
+    const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps }));
+    assert.ok(html.includes(note));
+    assert.ok(html.includes(link));
+  }
+  const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps: [base] }));
+  assert.ok(html.includes(note));
+  assert.ok(!html.includes(link));
 });

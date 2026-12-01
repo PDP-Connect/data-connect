@@ -390,8 +390,8 @@ mod tests {
             }
         }
         assert!(
-            sites >= 3,
-            "expected the known keyring call sites, found {sites}"
+            sites >= 2,
+            "expected the owner and attach keyring call sites, found {sites}"
         );
     }
 

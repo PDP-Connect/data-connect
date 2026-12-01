@@ -3,6 +3,8 @@ import { optionalServerData } from "../../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
+
 import { buttonClass } from "../../../components/button.tsx";
 import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
@@ -23,7 +25,7 @@ import { ThingPage } from "../../../components/page-kinds.tsx";
 import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { Fragment } from "react";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
@@ -40,8 +42,8 @@ import {
   type ConnectorManifest,
   deriveAllColumns,
   getStreamMetadata,
-  listConnectorManifests,
   queryRecords,
+  readConnectorManifests,
   type RecordsPage,
   resolveSelectedColumns,
   type StreamManifest,
@@ -149,10 +151,12 @@ export default async function StreamPage({
   let connectorId = routeId;
   let connectionId = routeId;
   let sourceLabel = routeId;
+  let streamLabel = sourceRecordLabel(streamName);
   let connectorInstanceId: string | null = null;
 
   let page: RecordsPage;
   let streamManifest: StreamManifest | null = null;
+  let manifestUnavailable = false;
   let streamRecordTotal: number | null = null;
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
@@ -175,10 +179,7 @@ export default async function StreamPage({
     streamCollectionFacts = collectionFactsForStream(connection.collection_report, streamName);
     const sourceStreamRecordTotal =
       connection.stream_records?.find((row) => row.stream === streamName)?.record_count ?? null;
-    const manifestsPromise = listConnectorManifests().catch(
-      () => [] as Awaited<ReturnType<typeof listConnectorManifests>>
-    );
-    const [pageResult, manifests, streamMetadata] = await Promise.all([
+    const [pageResult, manifestRead, streamMetadata] = await Promise.all([
       queryRecords(connectorId, streamName, {
         connectionId,
         connectorInstanceId,
@@ -188,7 +189,10 @@ export default async function StreamPage({
         limit: PAGE_SIZE,
         order,
       }),
-      manifestsPromise,
+      readConnectorManifests().catch((error: unknown) => {
+        unstable_rethrow(error);
+        return null;
+      }),
       // Declared presentation types for THIS stream's fields, so currency
       // minor-unit cells render as money (chase `amount` → `$30.00`). Soft:
       // a metadata read failure leaves cells on plain stringification.
@@ -204,8 +208,10 @@ export default async function StreamPage({
       type: typeof capability.type === "string" ? capability.type : undefined,
     }));
     listStreamMetadata = listStreamMetadataFrom(streamMetadata);
-    const connectorManifest = findManifestForConnectorId(manifests, connectorId);
+    manifestUnavailable = manifestRead === null || manifestRead.unreadableConnectorIds.includes(connectorId);
+    const connectorManifest = manifestRead && findManifestForConnectorId(manifestRead.manifests, connectorId);
     connectorIcon = connectorManifest?.icon ?? null;
+    streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
     streamRecordTotal =
@@ -229,7 +235,7 @@ export default async function StreamPage({
       // honest state instead of crashing to the segment error boundary.
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })}>
+          <ThingPage title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
               This kind of record is not available for {sourceLabel}.
@@ -311,7 +317,7 @@ export default async function StreamPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={humanizeFieldLabel(streamName)} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) })} intro={
+      <ThingPage state={<Link className={buttonClass({ tone: "outlined" })} href={`${streamPath}/health`}>What arrived →</Link>} title={streamLabel} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
             <span>
@@ -354,6 +360,12 @@ export default async function StreamPage({
       </div>
 
       {partialReadMessage ? <p className="rr-g-second">{partialReadMessage}</p> : null}
+      {manifestUnavailable ? (
+        <p className="rr-g-second">
+          Record display details are unavailable.{" "}
+          <a className="underline underline-offset-2" href={hrefFor(streamPath, trail, hrefState)}>Try again</a>
+        </p>
+      ) : null}
       {page.data.length === 0 ? (
         <EmptyRows note="No records." />
       ) : (

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { buttonClass } from "../components/button.tsx";
 import { createReadErrorBoundary, type ReadErrorProps } from "../components/read-error-boundary.tsx";
+import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx";
 import { ListLoadingSkeleton } from "../components/route-loading.tsx";
 import { readLastRecordsReadAt } from "./last-known-read.ts";
 import { shouldRetrySourcesReadError } from "./read-error-classification.ts";
@@ -67,7 +68,15 @@ const SourcesReadError = createReadErrorBoundary("Data sources", {
   secondaryAction: serverChecks,
 });
 
-export default function SourcesError({ error, reset }: ReadErrorProps) {
+export default function SourcesError(props: ReadErrorProps) {
+  return (
+    <RecordroomShellWithPalette>
+      <SourcesErrorContent {...props} />
+    </RecordroomShellWithPalette>
+  );
+}
+
+function SourcesErrorContent({ error, reset }: ReadErrorProps) {
   const shouldRetry = shouldRetrySourcesReadError(error);
 
   useEffect(() => {

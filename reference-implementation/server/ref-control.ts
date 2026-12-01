@@ -126,6 +126,7 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
   manualUploadSetupFromManifest,
@@ -150,7 +151,6 @@ import {
   hasTerminalKnownGap,
   isRetryableKnownGap,
   isStreamFullyUnfillableAccounted,
-  type TerminalGapProofRow,
 } from "./connector-gap-classification.ts";
 import {
   loadOwnerConnectorInstanceGroupsPostgres,
@@ -159,6 +159,7 @@ import {
 } from "./connector-instance-canonicalization.ts";
 import { isLocalDeviceConnection, LOCAL_DEVICE_ACTOR_TYPE } from "./connector-instance-placement.ts";
 import { resolveClientTrust } from "./client-trust-registry.ts";
+import { currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
   type HeartbeatRow,
@@ -214,7 +215,7 @@ import {
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
-import { getDefaultConnectorDetailGapStore } from "./stores/connector-detail-gap-store.ts";
+import { getDefaultConnectorDetailGapStore, TERMINAL_REQUEUE_REASON_ALLOWLIST } from "./stores/connector-detail-gap-store.ts";
 import {
   type CredentialStateChange,
   createPostgresConnectorInstanceCredentialStore,
@@ -700,6 +701,11 @@ export interface PendingDetailGapSummary {
   readonly updated_at?: unknown;
 }
 
+interface TerminalGapStreamEvidence {
+  readonly unfillableAccounted: boolean;
+  readonly retryExhausted: boolean;
+}
+
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
   /**
@@ -723,17 +729,8 @@ interface DetailGapProjection {
    */
   readonly terminal: number | null;
   readonly terminalByStream: ReadonlyMap<string, number> | null;
-  /**
-   * Per-stream unfillable-accounted verdict (§10-A / `unfillableAccounted`):
-   * `true` only when the stream has at least one terminal gap AND every
-   * terminal gap in it carries durable per-item proof of impossibility
-   * ({@link isStreamFullyUnfillableAccounted}). A stream absent from the map,
-   * or explicitly `false`, must NOT be treated as accounted — absence means
-   * "not computed" (store does not implement the terminal-gap read) just as
-   * much as it means "not proven"; either way `unfillableAccounted` stays
-   * unset for that stream, preserving the pre-existing blocking behavior.
-   */
-  readonly unfillableAccountedByStream: ReadonlyMap<string, boolean> | null;
+  /** Durable terminal-row evidence, or null when the read was unavailable. */
+  readonly terminalGapEvidence: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly unreliable: boolean;
 }
 
@@ -2024,7 +2021,7 @@ async function getConnectorDetailGapProjection(
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
       terminalByStream: await getTerminalGapCountsByStream(store, connectorId, connectorInstanceId),
-      unfillableAccountedByStream: await getUnfillableAccountedByStream(store, connectorId, connectorInstanceId),
+      terminalGapEvidence: await getTerminalGapEvidence(store, connectorId, connectorInstanceId),
       unreliable: false,
     };
   } catch {
@@ -2034,7 +2031,7 @@ async function getConnectorDetailGapProjection(
       recovered: null,
       terminal: null,
       terminalByStream: null,
-      unfillableAccountedByStream: null,
+      terminalGapEvidence: null,
       unreliable: true,
     };
   }
@@ -2152,16 +2149,16 @@ async function getTerminalGapCountsByStream(
  * accounted the moment one is not. Fleet-wide terminal-gap volume at the time
  * of writing is order-10s, far under the bound.
  */
-async function getUnfillableAccountedByStream(
+async function getTerminalGapEvidence(
   store: ConnectorDetailGapStoreLike,
   connectorId: string,
   connectorInstanceId?: string
-): Promise<ReadonlyMap<string, boolean> | null> {
+): Promise<ReadonlyMap<string, TerminalGapStreamEvidence> | null> {
   if (typeof store.listTerminalGapsForConnector !== "function") {
     return null;
   }
   try {
-    return unfillableAccountedByStreamFromRows(
+    return terminalGapEvidenceFromRows(
       await Promise.resolve(
         store.listTerminalGapsForConnector(connectorId, {
           connectorInstanceId: connectorInstanceId ?? null,
@@ -2177,7 +2174,7 @@ async function getUnfillableAccountedByStream(
  * Group one connection's terminal-gap rows by stream and run
  * {@link isStreamFullyUnfillableAccounted} over each group. Shared verbatim by
  * the single-connection reader above and the batch list-page reader
- * ({@link getUnfillableAccountedByStreamForInstanceIds}) so the two paths
+ * ({@link getTerminalGapEvidenceForInstanceIds}) so the two paths
  * cannot drift into disagreeing verdicts for the same rows — the defect this
  * seam was extracted to fix was exactly that: the list page skipped the read
  * and reported `false` where the detail page reported `true`.
@@ -2187,20 +2184,26 @@ async function getUnfillableAccountedByStream(
  * proven-only prefix claim `true` for a stream whose unproven row was past the
  * cap, so both callers must refuse to call it on a partial read.
  */
-function unfillableAccountedByStreamFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, boolean> {
-  const byStream = new Map<string, TerminalGapProofRow[]>();
+function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): ReadonlyMap<string, TerminalGapStreamEvidence> {
+  const byStream = new Map<string, PendingDetailGapSummary[]>();
   for (const row of rows) {
     const stream = typeof row?.stream === "string" ? row.stream : "";
     if (!stream) {
       continue;
     }
     const group = byStream.get(stream) ?? [];
-    group.push({ last_error: row.last_error, status: row.status });
+    group.push(row);
     byStream.set(stream, group);
   }
-  const result = new Map<string, boolean>();
+  const result = new Map<string, TerminalGapStreamEvidence>();
   for (const [stream, group] of byStream) {
-    result.set(stream, isStreamFullyUnfillableAccounted(group));
+    result.set(stream, {
+      unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      retryExhausted: group.some(row =>
+        row.status === "terminal" && typeof row.reason === "string" &&
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false
+      ),
+    });
   }
   return result;
 }
@@ -2226,23 +2229,23 @@ function unfillableAccountedByStreamFromRows(rows: readonly PendingDetailGapSumm
  * reads `false` (not accounted), so truncation degrades to the pre-existing
  * blocking behavior rather than to a fabricated green.
  */
-export async function getUnfillableAccountedByStreamForInstanceIds(
+export async function getTerminalGapEvidenceForInstanceIds(
   store: ConnectorDetailGapStoreLike,
   connectorInstanceIds: readonly string[]
-): Promise<ReadonlyMap<string, ReadonlyMap<string, boolean>> | null> {
+): Promise<ReadonlyMap<string, ReadonlyMap<string, TerminalGapStreamEvidence>> | null> {
   if (typeof store.listTerminalGapsByConnectorInstanceIds !== "function") {
     return null;
   }
   try {
     const read = await Promise.resolve(store.listTerminalGapsByConnectorInstanceIds(connectorInstanceIds));
-    const byInstanceId = new Map<string, ReadonlyMap<string, boolean>>();
+    const byInstanceId = new Map<string, ReadonlyMap<string, TerminalGapStreamEvidence>>();
     for (const [connectorInstanceId, rows] of read.gapsByConnectorInstanceId) {
       // Defense in depth: the store already withholds truncated instances'
       // rows, but never classify a set this side has been told is partial.
       if (read.truncatedConnectorInstanceIds.has(connectorInstanceId)) {
         continue;
       }
-      byInstanceId.set(connectorInstanceId, unfillableAccountedByStreamFromRows(rows));
+      byInstanceId.set(connectorInstanceId, terminalGapEvidenceFromRows(rows));
     }
     return byInstanceId;
   } catch {
@@ -2297,6 +2300,38 @@ export async function listRegisteredConnectorRows(): Promise<readonly ConnectorR
   }
   // REVIEWED-BOUNDED: connectors table is O(registered providers); whole-table scan is acceptable.
   return allowUnboundedReadAcknowledged<ConnectorRow>(referenceQueries.listRegisteredConnectors);
+}
+
+/** Installed connector declarations in the catalog's stable order. */
+export async function listRegisteredConnectorManifests(): Promise<{
+  data: ConnectorManifest[];
+  unreadable_connector_ids: string[];
+}> {
+  const rows = await listRegisteredConnectorRows();
+  const dataDir = connectorLifecycleDataDir();
+  const data: ConnectorManifest[] = [];
+  const unreadableConnectorIds: string[] = [];
+  for (const row of rows) {
+    // Uninstall retains the declaration in the registration catalog.
+    if (isConnectorLifecycleUninstalled(dataDir, row.connector_id)) {
+      continue;
+    }
+    const { declarationState, manifest } = resolveSummaryManifest(row.manifest);
+    if (
+      declarationState !== "current" ||
+      typeof manifest.connector_id !== "string" ||
+      !manifest.connector_id ||
+      !Array.isArray(manifest.streams)
+    ) {
+      unreadableConnectorIds.push(row.connector_id);
+      continue;
+    }
+    // Enrollment can write a catalog placeholder before a connector is installed.
+    if (manifest.streams.length > 0) {
+      data.push(manifest);
+    }
+  }
+  return { data, unreadable_connector_ids: unreadableConnectorIds };
 }
 
 // Exported for the run-history backfill stage's legacy connector-wide
@@ -3590,6 +3625,8 @@ export interface CollectionReportEntry {
   readonly forward_disposition: ForwardDisposition;
   /** Manifest-declared freshness proof strategy, or `null` when not yet instrumented. */
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
+  /** Current retry state from the durable gap store. Absent when no such state was observed. */
+  readonly detail_gap_retry?: "pending" | "exhausted";
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4069,6 +4106,9 @@ function buildCollectionReportEntry(input: {
     coverage_condition: coverageCondition,
     coverage_strategy: readCoverageEvidenceStrategy(manifestStream),
     coverage_unfillable_accounted: unfillableAccounted,
+    ...(coverageCondition === "retryable_gap" && input.pendingGapCountByStream.has(input.stream)
+      ? { detail_gap_retry: "pending" }
+      : {}),
     covered: effectiveFact.covered === null ? "unknown" : effectiveFact.covered,
     evidence_as_of: effective?.evidenceAsOf ?? null,
     forward_disposition: forwardDisposition,
@@ -4250,6 +4290,7 @@ export function projectCollectionReport(input: {
   readonly pendingDetailGapsReadLimit?: number | null;
   readonly terminalDetailGapsByStream?: ReadonlyMap<string, number> | null;
   readonly unfillableAccountedByStream?: ReadonlyMap<string, boolean> | null;
+  readonly terminalGapEvidence?: ReadonlyMap<string, TerminalGapStreamEvidence> | null;
   readonly refreshPolicy: unknown;
   readonly schedule?: { readonly enabled: boolean } | null;
   /**
@@ -4268,7 +4309,7 @@ export function projectCollectionReport(input: {
     latestSettledRun: input.latestSettledRun ?? null,
     localDeviceBacked: input.localDeviceBacked === true,
   });
-  return buildCollectionReport({
+  const report = buildCollectionReport({
     attentionOpen: input.connectionHealth.axes.attention !== "none",
     collectionFacts: classifyingRun?.collection_facts ?? null,
     collectionFactsAsOf: classifyingRun ? classifyingRun.last_at : null,
@@ -4285,7 +4326,15 @@ export function projectCollectionReport(input: {
         "false",
     schedule: input.schedule ?? null,
     terminalDetailGapsByStream: input.terminalDetailGapsByStream ?? null,
-    unfillableAccountedByStream: input.unfillableAccountedByStream ?? null,
+    unfillableAccountedByStream: input.terminalGapEvidence
+      ? new Map([...input.terminalGapEvidence].map(([stream, evidence]) => [stream, evidence.unfillableAccounted]))
+      : input.unfillableAccountedByStream ?? null,
+  });
+  return report.map(entry => {
+    if (entry.coverage_condition === "terminal_gap" && input.terminalGapEvidence?.get(entry.stream)?.retryExhausted) {
+      return { ...entry, detail_gap_retry: "exhausted" };
+    }
+    return entry;
   });
 }
 
@@ -4842,7 +4891,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
     acquisition,
     credentials,
     heartbeats,
-    unfillableAccounted,
+    terminalGapEvidence,
     coverageHorizons,
     revisionFences,
   ] = await Promise.all([
@@ -4871,7 +4920,7 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
       .getMetadataByInstanceIds(ids)
       .catch(() => null),
     listSourceInstanceHeartbeatsByConnectionIds(ids).catch(() => null),
-    getUnfillableAccountedByStreamForInstanceIds(detailStore, ids),
+    getTerminalGapEvidenceForInstanceIds(detailStore, ids),
     getDefaultConnectorCoverageHorizonStore()
       .getCurrentCoverageHorizonsByInstanceIds(ids)
       .catch(() => null),
@@ -4907,13 +4956,13 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
               //
               // `null` survives as the honest unmeasured signal in exactly two
               // cases, both decided upstream in
-              // `getUnfillableAccountedByStreamForInstanceIds`: the whole read
+              // `getTerminalGapEvidenceForInstanceIds`: the whole read
               // was unavailable (store lacks the method, or it threw), or THIS
               // instance's read was truncated by the store's per-instance cap.
               // A truncated read is a partial row set and partial proof is not
               // proof, so it must never yield a verdict. Never derived from
               // counts.
-              unfillableAccountedByStream: unfillableAccounted?.get(id) ?? null,
+              terminalGapEvidence: terminalGapEvidence?.get(id) ?? null,
               unreliable: false,
             } satisfies DetailGapProjection,
           ])
@@ -6887,7 +6936,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     }),
     schedule: localDeviceBacked ? null : normalizeScheduleEvidence(schedule),
     terminalDetailGapsByStream: detailGaps.terminalByStream,
-    unfillableAccountedByStream: detailGaps.unfillableAccountedByStream,
+    terminalGapEvidence: detailGaps.terminalGapEvidence,
   });
   const collectionReport = terminalCoverage
     ? baseCollectionReport.map((entry) => {
@@ -7701,7 +7750,7 @@ function connectorImplementationForSummary(
     return null;
   }
   const state = states === "failed" ? undefined : states.get(connectorId);
-  return { connector_id: connectorId, state: state ?? "unknown" };
+  return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
 // Project one configured connection into its summary, or `null` when the
@@ -7838,7 +7887,7 @@ async function projectConnectorSummaryForInstance(
             recovered: null,
             terminal: null,
             terminalByStream: null,
-            unfillableAccountedByStream: null,
+            terminalGapEvidence: null,
             unreliable: true,
           }
         )
