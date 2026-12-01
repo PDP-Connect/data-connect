@@ -1182,10 +1182,12 @@ test("app read stores a bounded reference sample, omits search text and advances
       connection_id: record.connection_id, stream: record.stream, record_id: record.record_key,
     })));
     assert.ok(["clover", "report payload", "2026-04-09"].every(value => !stored.includes(value)));
-    assert.notEqual((await ownerLive.snapshot())["app-reads"], before);
+    const afterSample = (await ownerLive.snapshot())["app-reads"];
+    assert.notEqual(afterSample, before);
     const empty = await search(approved.token, "q=unmatched");
     assert.deepEqual(empty.body?.data, []);
     assert.equal("records_sample" in JSON.parse(event().data_json), false);
+    assert.equal((await ownerLive.snapshot())["app-reads"], afterSample, "a stored read without records does not advance the topic");
   });
 });
 

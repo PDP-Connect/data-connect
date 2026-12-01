@@ -93,6 +93,7 @@ import {
   readableFieldNames,
 } from "../readable-fields.ts";
 import { withTokenKindRecordShape } from "../record-wire-shape.ts";
+import { CONSOLE_OWNER_CLIENT_ID } from "../reference-local-defaults.ts";
 import type { MiddlewareHandler, RouteArg } from "./_route-contract.ts";
 
 /** The client's grant stream when it froze filter capability at approval (a 0.2.0 grant). */
@@ -711,12 +712,14 @@ async function emitDisclosureServed(
   }
 ): Promise<unknown> {
   const { tokenInfo } = args;
-  const appRead = tokenInfo.pdpp_token_kind !== "owner" && Boolean(tokenInfo.client_id && tokenInfo.grant_id);
+  const appRead = tokenInfo.pdpp_token_kind !== "owner" && tokenInfo.client_id !== CONSOLE_OWNER_CLIENT_ID &&
+    Boolean(tokenInfo.client_id && tokenInfo.grant_id);
+  const sample = appRead && args.returnedRecords ? sampleReadRecords(args.returnedRecords) : undefined;
   const event: Record<string, unknown> = {
     actor_id: args.actorId,
     actor_type: args.actorType,
     client_id: tokenInfo.client_id || null,
-    data: appRead && args.returnedRecords ? { ...args.data, ...sampleReadRecords(args.returnedRecords) } : args.data,
+    data: sample ? { ...args.data, ...sample } : args.data,
     event_type: "disclosure.served",
     grant_id: tokenInfo.grant_id || null,
     object_id: args.queryId,
@@ -732,7 +735,7 @@ async function emitDisclosureServed(
     event.stream_id = args.streamId;
   }
   const stored = await ctx.emitSpineEvent(event);
-  if (appRead && stored) {
+  if (stored && sample?.records_sample?.length) {
     ctx.notifyAppRead?.();
   }
   return stored;
