@@ -136,7 +136,15 @@ export function AddSourceList({
               {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
             </ul>
           ) : null}
-          {ownComputerRows.length ? (
+          {ownComputerRows.length && !mainRows.length ? (
+            <>
+              <p className="rr-g-second">{ADD_SOURCE_COPY.otherComputerNote}</p>
+              <ul className={LIST_COLUMNS} data-testid="add-source-list">
+                {ownComputerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              </ul>
+            </>
+          ) : null}
+          {ownComputerRows.length && mainRows.length ? (
             <RowGroup label={ADD_SOURCE_COPY.otherComputer} note={ADD_SOURCE_COPY.otherComputerNote}>
               <ul className={LIST_COLUMNS} data-testid="add-source-other-computer">
                 {ownComputerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}

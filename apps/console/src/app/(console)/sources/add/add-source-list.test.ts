@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { amazon, chase, installed } from "./add-flow-fixtures.ts";
+import { amazon, chase, claudeCode, installed } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
 import { AddSourceList } from "./add-source-list.tsx";
 
@@ -82,4 +82,19 @@ test("a catalog of blocked services shows their reasons and available actions", 
   assert.ok(search.includes("Sign-in for Amazon needs to be set up on this server"));
   assert.match(search, SIGN_IN_SETTINGS_LINK);
   assert.doesNotMatch(search, /data-testid="add-source-empty"|open the browser Chase needs/);
+});
+
+test("a server with only other-computer services still draws the list, with no heading over nothing", () => {
+  const onlyOtherComputer = buildAddSourceList({
+    catalog: [claudeCode],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: onlyOtherComputer, query: "" }));
+  assert.match(html, /data-testid="add-source-list"/);
+  assert.match(html, /Claude Code/);
+  assert.match(html, /run a short command on the computer that has the data/);
+  assert.equal(html.includes("On another computer"), false);
 });
