@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { JSDOM } from "jsdom";
+import { CookieJar, JSDOM } from "jsdom";
 import { test } from "node:test";
 
 const MARKER_KEY = "pdpp-server-unreachable-launch-v1";
@@ -46,11 +46,11 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
   }
 }
 
-async function mount(options: { desktop: boolean; launchId: string; marker?: string | null; onCopy?: (text: string) => void; url?: string }) {
+async function mount(options: { desktop: boolean; launchId: string; marker?: string | null; onCopy?: (text: string) => void; clipboardError?: boolean; url?: string }) {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
-  if (options.onCopy) {
+  if (options.onCopy || options.clipboardError) {
     Object.defineProperties(dom.window.navigator, {
-      clipboard: { configurable: true, value: { writeText: async (text: string) => options.onCopy?.(text) } },
+      clipboard: { configurable: true, value: { writeText: async (text: string) => { if (options.clipboardError) throw new Error("denied"); options.onCopy?.(text); } } },
       platform: { configurable: true, value: "MacIntel" },
     });
   }
@@ -64,7 +64,7 @@ async function mount(options: { desktop: boolean; launchId: string; marker?: str
   })) {
     Object.defineProperty(globalThis, key, { configurable: true, value });
   }
-  if (options.marker !== undefined && options.marker !== null) dom.window.localStorage.setItem(MARKER_KEY, options.marker);
+  if (options.marker !== undefined && options.marker !== null) dom.window.document.cookie = `${MARKER_KEY}=${options.marker}; Path=/; SameSite=Lax`;
   const { ServerUnreachableView } = await import("./server-unreachable-view.tsx");
   const root = createRoot(dom.window.document.getElementById("root")!);
   await act(async () => root.render(createElement(ServerUnreachableView, {
@@ -82,7 +82,7 @@ test("desktop unreachable copy is plain and never shows deployment advice or a s
   assert.match(text(), /Part of the app stopped running in the background\. Quit DataConnect and open it again\./);
   assert.doesNotMatch(text(), /http:\/\/rs\.internal|deployment|Docker|logs|Reference server/);
   assert.equal(dom.window.document.querySelector("button"), null, "there is no restart bridge");
-  assert.equal(dom.window.localStorage.getItem(MARKER_KEY), "launch-a");
+  assert.equal(dom.window.document.cookie, `${MARKER_KEY}=launch-a`);
   await act(async () => root.unmount());
 });
 
@@ -102,6 +102,7 @@ test("self-hosted unreachable copy keeps the URL and deployment steps", async ()
   assert.match(text(), /http:\/\/rs\.internal/);
   assert.match(text(), /Confirm the PDPP service is running in your deployment/);
   assert.match(text(), /Check the deployment logs/);
+  assert.match(text(), /Once the server responds, try again\./);
   await act(async () => root.unmount());
 });
 
@@ -118,11 +119,13 @@ test("a new launch that is still unreachable shows the report action", async () 
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a", onCopy: (report) => copied.push(report) });
   assert.match(text(), /DataConnect still can't start/);
   assert.match(text(), /Copy report/);
+  assert.match(text(), /Part of DataConnect isn.t responding\./);
   assert.doesNotMatch(text(), /<details|Details/);
   await act(async () => dom.window.document.querySelector("button")?.click());
   assert.match(copied[0] ?? "", /What failed: Part of the app stopped responding\./);
+  assert.match(text(), /Part of DataConnect isn.t responding\./);
   assert.match(copied[0] ?? "", /App version: 0\.7\.63-test/);
-  assert.match(copied[0] ?? "", /OS: MacIntel/);
+  assert.match(copied[0] ?? "", /OS: macOS/);
   assert.match(text(), /Copied/);
   await act(async () => root.unmount());
 });
@@ -132,13 +135,33 @@ test("recovery clears the stored desktop launch marker", async () => {
   assert.match(text(), /DataConnect still can't start/);
   const { clearUnreachableMarker } = await import("./server-unreachable-state.ts");
   await act(async () => clearUnreachableMarker());
-  assert.equal(dom.window.localStorage.getItem(MARKER_KEY), null);
+  assert.equal(dom.window.document.cookie, "");
   assert.match(text(), /DataConnect needs to restart/);
   await act(async () => root.unmount());
   dom.window.close();
 });
 
+test("a launch marker survives a port change on the same loopback host", () => {
+  const cookieJar = new CookieJar();
+  const firstPort = new JSDOM("", { url: "http://127.0.0.1:4200", cookieJar });
+  firstPort.window.document.cookie = `${MARKER_KEY}=launch-a; Path=/; SameSite=Lax`;
+  const nextPort = new JSDOM("", { url: "http://127.0.0.1:5300", cookieJar });
+  assert.equal(nextPort.window.document.cookie, `${MARKER_KEY}=launch-a`);
+  firstPort.window.close();
+  nextPort.window.close();
+});
+
+test("copy failure shows a selectable report", async () => {
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a", clipboardError: true });
+  assert.match(text(), /Copy report/);
+  await act(async () => dom.window.document.querySelector("button")?.click());
+  assert.match(text(), /Couldn’t copy\. Select the report below and copy it\./);
+  assert.match(dom.window.document.querySelector("pre")?.textContent ?? "", /App version: 0\.7\.63-test/);
+  assert.equal(dom.window.document.querySelector("pre")?.className.includes("select-text"), true);
+  await act(async () => root.unmount());
+});
+
 test("the copied report includes what failed, the app version, and the operating system", async () => {
   const { unreachableReport } = await import("./server-unreachable-copy.ts");
-  assert.equal(unreachableReport("0.7.63-test", "MacIntel"), "What failed: Part of the app stopped responding.\nApp version: 0.7.63-test\nOS: MacIntel");
+  assert.equal(unreachableReport("0.7.63-test", "macOS"), "What failed: Part of the app stopped responding.\nApp version: 0.7.63-test\nOS: macOS");
 });

@@ -6,8 +6,22 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CopyReportButton } from "@/components/copy-report-button.tsx";
-import { unreachableDesktopBody, unreachableReport, unreachableTitle, type UnreachableState } from "./server-unreachable-copy.ts";
-import { stateAfterLaunchChange, UNREACHABLE_MARKER_KEY } from "./server-unreachable-state.ts";
+import {
+  unreachableDesktopBody,
+  unreachableReport,
+  unreachableTitle,
+  type UnreachableState,
+} from "./server-unreachable-copy.ts";
+import { markerFromCookie, stateAfterLaunchChange, UNREACHABLE_MARKER_KEY } from "./server-unreachable-state.ts";
+
+function operatingSystem(): string {
+  const platform = navigator.platform || "";
+  const userAgent = navigator.userAgent || "";
+  if (/mac|iphone|ipad/i.test(platform) || /mac os|iphone|ipad/i.test(userAgent)) return "macOS";
+  if (/win/i.test(platform) || /windows/i.test(userAgent)) return "Windows";
+  if (/linux|x11/i.test(platform) || /linux/i.test(userAgent)) return "Linux";
+  return "unknown";
+}
 
 function subscribeToStorage(onChange: () => void): () => void {
   window.addEventListener("storage", onChange);
@@ -17,7 +31,7 @@ function subscribeToStorage(onChange: () => void): () => void {
 function readUnreachableState(desktop: boolean, launchId: string): UnreachableState {
   if (!desktop || !launchId) return "first";
   try {
-    return stateAfterLaunchChange(window.localStorage.getItem(UNREACHABLE_MARKER_KEY), launchId);
+    return stateAfterLaunchChange(markerFromCookie(window.document.cookie), launchId);
   } catch {
     return "first";
   }
@@ -43,9 +57,13 @@ export function ServerUnreachableView({
   useEffect(() => {
     if (!desktop || !launchId) return;
     try {
-      const previousLaunch = window.localStorage.getItem(UNREACHABLE_MARKER_KEY);
-      if (!previousLaunch) window.localStorage.setItem(UNREACHABLE_MARKER_KEY, launchId);
-    } catch { /* Restricted storage does not block this screen. */ }
+      const previousLaunch = markerFromCookie(window.document.cookie);
+      if (!previousLaunch) {
+        window.document.cookie = `${UNREACHABLE_MARKER_KEY}=${encodeURIComponent(launchId)}; Path=/; SameSite=Lax`;
+      }
+    } catch {
+      // Restricted cookies do not block this screen.
+    }
   }, [desktop, launchId]);
 
   const title = unreachableTitle(desktop, state);
@@ -60,7 +78,7 @@ export function ServerUnreachableView({
           <>
             This dashboard could not reach its PDPP authorization/resource server at{" "}
             <code className="pdpp-caption font-mono text-foreground">{url}</code>. The reference server runs
-            alongside this console in your deployment; the dashboard recovers as soon as it responds again.
+            alongside this console in your deployment. Once the server responds, try again.
           </>
         )}
       </p>
@@ -81,7 +99,7 @@ export function ServerUnreachableView({
         <div>
           <CopyReportButton
             className="underline underline-offset-2"
-            report={() => unreachableReport(appVersion, navigator.platform || navigator.userAgent || "unknown")}
+            report={() => unreachableReport(appVersion, operatingSystem())}
           />
         </div>
       ) : null}
