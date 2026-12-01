@@ -123,7 +123,7 @@ function hostileSearchFixture() {
               id: "slack-metadata",
               stream: "messages",
               record_key: "m-meta",
-              connection_id: "cin_slack",
+              instance_id: "cin_slack",
               connector_key: "slack",
               display_name: "Acme Slack",
               title: "Slack metadata hit",
@@ -168,7 +168,7 @@ function hostileSearchFixture() {
               stream: "messages",
               record_key: "m1",
               connector_id: "slack",
-              connection_id: "cin_slack",
+              instance_id: "cin_slack",
               connector_instance_id: "cin_slack",
               display_name: "Acme Slack",
               snippet: { field: "text", text: "<mark>Hyperlane</mark>" },
@@ -186,7 +186,7 @@ function hostileSearchFixture() {
                     stream: "messages",
                     record_id: "m1",
                     field: "text",
-                    connection_id: "cin_slack",
+                    instance_id: "cin_slack",
                   },
                 },
               ],
@@ -203,7 +203,7 @@ function hostileSearchFixture() {
             id: "slack-msg-1",
             stream: "messages",
             record_key: "m1",
-            connection_id: "cin_slack",
+            instance_id: "cin_slack",
             connector_key: "slack",
             display_name: "Acme Slack",
             match_windows: [
@@ -217,7 +217,7 @@ function hostileSearchFixture() {
                 read: {
                   tool: "read_record_field",
                   args: {
-                    connection_id: "cin_slack",
+                    instance_id: "cin_slack",
                     stream: "messages",
                     record_id: "m1",
                     field_path: "text",
@@ -240,7 +240,7 @@ function hostileSearchFixture() {
         title: "Acme Slack / messages / m1",
         text: messageText,
         metadata: {
-          connection_id: "cin_slack",
+          instance_id: "cin_slack",
           connector_key: "slack",
           stream: "messages",
           record_id: "m1",
@@ -253,7 +253,7 @@ function hostileSearchFixture() {
         object: "field_window",
         stream: "messages",
         record_id: "m1",
-        connection_id: "cin_slack",
+        instance_id: "cin_slack",
         field: { path: url.searchParams.get("field") ?? "text", type: "string" },
         window: {
           text: messageText.slice(37),
@@ -294,7 +294,7 @@ function hostileContinuationFixture() {
         object: "field_window",
         stream: "messages",
         record_id: "m-large",
-        connection_id: "cin_slack",
+        instance_id: "cin_slack",
         field: { path: url.searchParams.get("field") ?? "text", type: "string" },
         window: {
           text: "middle field window",
@@ -328,7 +328,7 @@ test("hostile content-only search exposes proven matched text and tool continuat
     arguments: {
       q: "hyperlane",
       streams: ["messages"],
-      connection_id: "cin_slack",
+      instance_id: "cin_slack",
       limit: 1,
     },
   });
@@ -358,7 +358,7 @@ test("hostile content-only search exposes proven matched text and tool continuat
   const readArgs = textFieldWindow.read?.args;
   assert.ok(readArgs, "text field window must carry read args");
   assert.equal(readArgs.id, "cin_slack/messages:m1");
-  assert.equal(readArgs.connection_id, undefined);
+  assert.equal(readArgs.instance_id, undefined);
   assert.equal(readArgs.stream, undefined);
   assert.equal(readArgs.record_id, undefined);
   assert.equal(readArgs.field_path, "text");
@@ -381,7 +381,7 @@ test("metadata-only search hit does not invent a body match", async () => {
     arguments: {
       q: "metadata-only",
       streams: ["messages"],
-      connection_id: "cin_slack",
+      instance_id: "cin_slack",
       limit: 1,
     },
   });
@@ -505,7 +505,7 @@ test("read_record_field accepts visible record_uri handles", async () => {
     calls.some(
       (call) =>
         call.url.includes("/v1/streams/messages/records/m1/field-window") &&
-        call.url.includes("connection_id=cin_slack")
+        call.url.includes("instance_id=cin_slack")
     ),
     true,
     "visible pdpp://record handle must route to the bounded field read"
@@ -538,7 +538,7 @@ function realEnvelopeSearchFixture() {
             id: "slack-msg-1",
             stream: "messages",
             record_key: "m1",
-            connection_id: "cin_slack",
+            instance_id: "cin_slack",
             connector_key: "slack",
             display_name: "Acme Slack",
             snippet: { field: "text", text: "…using <mark>Hyperlane</mark> or LayerZero?…" },
@@ -560,7 +560,7 @@ function realEnvelopeSearchFixture() {
         object: "field_window",
         stream: "messages",
         record_id: "m1",
-        connection_id: "cin_slack",
+        instance_id: "cin_slack",
         field: { path: url.searchParams.get("field") ?? "text", type: "string" },
         window: {
           text: messageText,
@@ -621,7 +621,7 @@ test("search-visible record_uri is normalized to a self-contained callable tool 
   assert.equal(searchStructured.results?.[0]?.id, "cin_slack/messages:m1");
   assert.equal(
     searchStructured.results?.[0]?.url,
-    "https://provider.test/v1/streams/messages/records/m1?connection_id=cin_slack"
+    "https://provider.test/v1/streams/messages/records/m1?instance_id=cin_slack"
   );
   assert.doesNotMatch(JSON.stringify(searchStructured.results), PDPP_RECORD);
   assert.doesNotMatch(JSON.stringify(searchStructured.content_ladder), PDPP_RECORD);
@@ -645,7 +645,7 @@ test("search-visible record_uri is normalized to a self-contained callable tool 
     calls.some(
       (call) =>
         call.url.includes("/v1/streams/messages/records/m1/field-window") &&
-        call.url.includes("connection_id=cin_slack")
+        call.url.includes("instance_id=cin_slack")
     ),
     true,
     "search-visible self-contained handle must route to bounded field read"
@@ -740,7 +740,7 @@ function largeDataRecordFixture() {
     object: "record",
     id: "rec_big",
     stream: "orders",
-    connection_id: "conn_orders",
+    instance_id: "conn_orders",
     record_key: "o9",
     data: {
       id: "o9",

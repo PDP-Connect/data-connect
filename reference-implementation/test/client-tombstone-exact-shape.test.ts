@@ -18,6 +18,7 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { instanceHandle } from "./helpers/instance-handle.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -191,21 +192,24 @@ test("served client tombstone is exactly Core; the owner tombstone also describe
     assert.ok(ownerTombstone, `owner delta has repo-1: ${JSON.stringify(ownerDelta.body)}`);
 
     // (a) the client tombstone is exactly the Core member set, with
-    // instance_id equal to the instance in the client's grant (the default
-    // account instance seeded for this owner/connector).
+    // instance_id equal to the client's handle for the instance in its grant
+    // (the default account instance seeded for this owner/connector).
     const expectedInstanceId = makeDefaultAccountConnectorInstanceId(
       OWNER_SUBJECT,
       canonicalConnectorKey(CONNECTOR_ID) ?? CONNECTOR_ID
     );
+    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
     assert.deepEqual(clientTombstone, {
       deleted: true,
       id: "repo-1",
-      instance_id: expectedInstanceId,
+      instance_id: clientHandle,
       object: "record",
       stream: STREAM,
     });
-    // (b) the client instance_id names the same binding the owner sees.
-    assert.equal(clientTombstone.instance_id, ownerTombstone.connector_instance_id);
+    // (b) the client instance_id is the handle for the binding the owner sees by its stored id;
+    // the stored id never reaches the client.
+    assert.notEqual(clientHandle, ownerTombstone.connector_instance_id);
+    assert.equal(JSON.stringify(clientTombstone).includes(expectedInstanceId), false);
     // (c) the leaking members are absent.
     for (const key of CLIENT_TOMBSTONE_FORBIDDEN) {
       assert.equal(key in clientTombstone, false, `client tombstone must not carry "${key}"`);

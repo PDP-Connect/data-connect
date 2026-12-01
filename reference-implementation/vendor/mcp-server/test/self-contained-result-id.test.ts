@@ -12,7 +12,7 @@ import { createPdppMcpServer } from "../src/server.ts";
 const FIRST_FETCH_ID_CIN_AAA = /first_fetch_id=cin_aaa\/orders:o1/;
 const ID_CIN_AAA_ORDERS_O = /id=cin_aaa\/orders:o1/;
 const ID_CIN_BBB_ORDERS_O = /id=cin_bbb\/orders:o9/;
-const CONNECTION_ID = /connection_id=/;
+const CONNECTION_ID = /instance_id=/;
 const FIRST_FETCH_ID_S = /first_fetch_id=([^\s]+)/;
 const FIRST_FETCH_ID = /first_fetch_id=/;
 const CIN_AAA = /cin_aaa/;
@@ -30,11 +30,11 @@ function firstText(result: { [key: string]: unknown; content?: readonly unknown[
   return first?.text ?? "";
 }
 
-// Self-contained search-result ids (`{connection_id}/{stream}:{record_id}`).
+// Self-contained search-result ids (`{instance_id}/{stream}:{record_id}`).
 //
 // Live finding (2026-06-09 ChatGPT retest of the 5-tool surface): search hits
-// carried `id` = `stream:record_id` PLUS a separate `connection_id` field; on a
-// multi-source hosted package, `fetch(id)` without `connection_id` returned a
+// carried `id` = `stream:record_id` PLUS a separate `instance_id` field; on a
+// multi-source hosted package, `fetch(id)` without `instance_id` returned a
 // typed 409 `ambiguous_connection`. ChatGPT's rendered envelope buried the
 // second field and its model never completed a fetch. OpenAI's search/fetch
 // contract treats ids as single opaque handles — so the id must be
@@ -51,18 +51,18 @@ const AMBIGUOUS_RECORD_ERROR = {
     code: "ambiguous_connection",
     message: "Record id 'o1' resolves to more than one connection under the caller's grant.",
     available_connections: [
-      { connection_id: "cin_aaa", display_name: "laptop Amazon" },
-      { connection_id: "cin_bbb", display_name: "example org Amazon" },
+      { instance_id: "cin_aaa", display_name: "laptop Amazon" },
+      { instance_id: "cin_bbb", display_name: "example org Amazon" },
     ],
     retry_with: {
-      field: "connection_id",
-      guidance: "Retry with one of the listed connection_id values.",
+      field: "instance_id",
+      guidance: "Retry with one of the listed instance_id values.",
     },
   },
 };
 
 // A fake multi-source RS: the same stream/record-key shape exists under two
-// connections, and record fetches WITHOUT `connection_id` are ambiguous.
+// connections, and record fetches WITHOUT `instance_id` are ambiguous.
 function makeMultiSourceFetch() {
   const calls: FetchCall[] = [];
   // biome-ignore lint/suspicious/useAwait: async required to satisfy the Promise<Response>-returning fetch/getJson contract this fixture implements; a synchronous return type is not assignable to the caller's injected dependency.
@@ -87,8 +87,8 @@ function makeMultiSourceFetch() {
         meta: {
           package: {
             source_mix: [
-              { connection_id: "cin_aaa", connector_key: "amazon", display_name: "laptop Amazon", count: 1 },
-              { connection_id: "cin_bbb", connector_key: "amazon", display_name: "example org Amazon", count: 1 },
+              { instance_id: "cin_aaa", connector_key: "amazon", display_name: "laptop Amazon", count: 1 },
+              { instance_id: "cin_bbb", connector_key: "amazon", display_name: "example org Amazon", count: 1 },
             ],
           },
         },
@@ -97,7 +97,7 @@ function makeMultiSourceFetch() {
             stream: "orders",
             id: "o1",
             title: "Order o1 (laptop)",
-            connection_id: "cin_aaa",
+            instance_id: "cin_aaa",
             connector_key: "amazon",
             display_name: "laptop Amazon",
             snippet: { text: "Pasta maker, $89." },
@@ -106,7 +106,7 @@ function makeMultiSourceFetch() {
             stream: "orders",
             id: "o9",
             title: "Order o9 (example org)",
-            connection_id: "cin_bbb",
+            instance_id: "cin_bbb",
             connector_key: "amazon",
             display_name: "example org Amazon",
             snippet: { text: "Pasta drying rack, $19." },
@@ -115,7 +115,7 @@ function makeMultiSourceFetch() {
       });
     }
     if (url.pathname === "/v1/streams/orders/records/o1") {
-      const conn = url.searchParams.get("connection_id");
+      const conn = url.searchParams.get("instance_id");
       if (!conn) {
         return new Response(JSON.stringify(AMBIGUOUS_RECORD_ERROR), {
           status: 409,
@@ -127,7 +127,7 @@ function makeMultiSourceFetch() {
         stream: "orders",
         title: "Order o1 (laptop)",
         text: "Pasta maker, $89.",
-        connection_id: conn,
+        instance_id: conn,
         connector_key: "amazon",
       });
     }
@@ -165,14 +165,14 @@ test("multi-source search returns self-contained ids in structured results and c
   const result = await client.callTool({ name: "search", arguments: { q: "pasta" } });
   assert.equal(result.isError, undefined);
 
-  const structuredContent = result.structuredContent as { results: Array<{ connection_id?: string; id: string }> };
+  const structuredContent = result.structuredContent as { results: Array<{ instance_id?: string; id: string }> };
   const [first, second] = structuredContent.results;
   assert.ok(first && second, "search must return two results");
   assert.equal(first.id, "cin_aaa/orders:o1");
   assert.equal(second.id, "cin_bbb/orders:o9");
   // Machine envelope still carries the discrete source handles.
-  assert.equal(first.connection_id, "cin_aaa");
-  assert.equal(second.connection_id, "cin_bbb");
+  assert.equal(first.instance_id, "cin_aaa");
+  assert.equal(second.instance_id, "cin_bbb");
 
   // Model-visible text carries the complete handles, untruncated.
   const text = firstText(result);
@@ -202,7 +202,7 @@ test("search to fetch journey completes from content[] text alone with ONE handl
   const id = FIRST_FETCH_ID_S.exec(searchText)?.[1];
   assert.equal(id, "cin_aaa/orders:o1");
 
-  // ONE opaque handle, no connection_id argument — the exact call shape the
+  // ONE opaque handle, no instance_id argument — the exact call shape the
   // live ChatGPT model produced when it failed against the old contract.
   const fetchResult = await client.callTool({ name: "fetch", arguments: { id } });
   assert.equal(
@@ -215,7 +215,7 @@ test("search to fetch journey completes from content[] text alone with ONE handl
   assert.equal(document.id, "cin_aaa/orders:o1", "document id must echo the self-contained handle");
   assert.equal(document.title, "Order o1 (laptop)");
   assert.equal(document.text, "Pasta maker, $89.");
-  assert.equal(document.metadata.connection_id, "cin_aaa");
+  assert.equal(document.metadata.instance_id, "cin_aaa");
 
   // The embedded connection reached the RS as the canonical query param, so
   // the ambiguous_connection branch never fired.
@@ -223,7 +223,7 @@ test("search to fetch journey completes from content[] text alone with ONE handl
   assert.equal(recordCalls.length, 1);
   const [recordCall] = recordCalls;
   assert.ok(recordCall, "record fetch must be recorded");
-  assert.equal(new URL(recordCall.url).searchParams.get("connection_id"), "cin_aaa");
+  assert.equal(new URL(recordCall.url).searchParams.get("instance_id"), "cin_aaa");
 
   await client.close();
   await server.close();
@@ -243,7 +243,7 @@ test("zero-hit search does not invent a first fetch handle", async () => {
   await server.close();
 });
 
-test("legacy stream:record_id ids keep their semantics: unscoped 409s, explicit connection_id scopes (backcompat)", async () => {
+test("legacy stream:record_id ids keep their semantics: unscoped 409s, explicit instance_id scopes (backcompat)", async () => {
   const { fetch, calls } = makeMultiSourceFetch();
   const { client, server } = await connectClient(fetch);
 
@@ -253,35 +253,35 @@ test("legacy stream:record_id ids keep their semantics: unscoped 409s, explicit 
   const ambiguousError = ambiguous.structuredContent as { error?: { code?: string } };
   assert.equal(ambiguousError.error?.code, "ambiguous_connection");
 
-  // Legacy id + explicit connection_id argument is unchanged.
+  // Legacy id + explicit instance_id argument is unchanged.
   const scoped = await client.callTool({
     name: "fetch",
-    arguments: { id: "orders:o1", connection_id: "cin_aaa" },
+    arguments: { id: "orders:o1", instance_id: "cin_aaa" },
   });
   assert.equal(scoped.isError, undefined);
   const scopedContent = scoped.structuredContent as { id?: string };
   assert.equal(scopedContent.id, "orders:o1", "legacy requests echo the legacy id");
   const scopedCall = calls
     .map((entry) => new URL(entry.url))
-    .find((u) => u.pathname === "/v1/streams/orders/records/o1" && u.searchParams.get("connection_id") === "cin_aaa");
-  assert.ok(scopedCall, "explicit connection_id must reach the RS");
+    .find((u) => u.pathname === "/v1/streams/orders/records/o1" && u.searchParams.get("instance_id") === "cin_aaa");
+  assert.ok(scopedCall, "explicit instance_id must reach the RS");
 
   await client.close();
   await server.close();
 });
 
-test("self-contained id plus matching connection_id argument is accepted", async () => {
+test("self-contained id plus matching instance_id argument is accepted", async () => {
   const { fetch, calls } = makeMultiSourceFetch();
   const { client, server } = await connectClient(fetch);
 
   const result = await client.callTool({
     name: "fetch",
-    arguments: { id: "cin_aaa/orders:o1", connection_id: "cin_aaa" },
+    arguments: { id: "cin_aaa/orders:o1", instance_id: "cin_aaa" },
   });
   assert.equal(result.isError, undefined);
   const call = calls.map((entry) => new URL(entry.url)).find((u) => u.pathname === "/v1/streams/orders/records/o1");
   assert.ok(call, "expected a matching call to RS");
-  assert.equal(call.searchParams.get("connection_id"), "cin_aaa");
+  assert.equal(call.searchParams.get("instance_id"), "cin_aaa");
 
   await client.close();
   await server.close();
@@ -293,11 +293,11 @@ test("conflicting embedded and explicit connection ids are rejected with a typed
 
   const result = await client.callTool({
     name: "fetch",
-    arguments: { id: "cin_aaa/orders:o1", connection_id: "cin_bbb" },
+    arguments: { id: "cin_aaa/orders:o1", instance_id: "cin_bbb" },
   });
   assert.equal(result.isError, true);
   const structuredContent = result.structuredContent as { error?: { code?: string; message?: string } };
-  assert.equal(structuredContent.error?.code, "conflicting_connection_id");
+  assert.equal(structuredContent.error?.code, "conflicting_instance_id");
   assert.match(structuredContent.error?.message ?? "", CIN_AAA);
   assert.match(structuredContent.error?.message ?? "", CIN_BBB);
   assert.equal(

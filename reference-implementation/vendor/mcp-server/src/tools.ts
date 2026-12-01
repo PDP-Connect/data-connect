@@ -3,7 +3,7 @@
 
 import { buildRecordContentLadder as buildSharedRecordContentLadder, summarizeRecordEvidence } from "@pdpp/read-core";
 import { z } from "zod";
-import type { QueryParams, RsClient, RsErrorResponse, RsResponse } from "./rs-client.ts";
+import type { QueryParams, RsClient, RsErrorEnvelope, RsErrorResponse, RsResponse } from "./rs-client.ts";
 
 // `@pdpp/read-core` has no published type declarations; its exports are
 // implicitly `any`. Every call site below assigns the result through one of
@@ -91,12 +91,12 @@ interface ResourceTemplateDefinition {
 // structural match even through a `type` intersection.
 // biome-ignore lint/style/useConsistentTypeDefinitions: see comment above.
 type RecordRef = {
-  connectionId: string | null;
+  instanceId: string | null;
   recordId: string;
   stream: string;
 };
 type FieldWindowRef = RecordRef & {
-  connectionId: string;
+  instanceId: string;
   field_path: string;
   cursor?: string;
   offset_chars?: number;
@@ -106,6 +106,9 @@ type FieldWindowRef = RecordRef & {
   after_chars?: number;
 };
 
+// A resource handle names its record as `{ id, instance_id, stream }`. Handles minted before the
+// public-handle change used `record_id` and `connection_id`; they still parse, and the resource
+// server then refuses a stored id with its own message.
 type ResourceHandlePayload = JsonObject & { v: number; kind: string };
 
 interface MatchWindow {
@@ -119,6 +122,7 @@ interface MatchWindow {
 
 interface SearchResult {
   connection_id?: string;
+  instance_id?: string;
   connector_key?: string;
   display_name?: string;
   evidence_excerpts?: JsonObject[];
@@ -189,9 +193,9 @@ const SUPPORTED_QUERY_KEYS = new Set([
   "changes_since",
   // Optional public connection identity. Forwarded verbatim to the RS so
   // the resource server enforces grant scope; the MCP layer never invents
-  // or rewrites a connection_id. See:
+  // or rewrites a instance_id. See:
   //   openspec/changes/expose-connection-identity-on-public-read
-  "connection_id",
+  "instance_id",
 ]);
 
 // Mirror of the REST aggregate query-param vocabulary
@@ -208,11 +212,11 @@ const SUPPORTED_AGGREGATE_QUERY_KEYS = new Set([
   "time_zone",
   "limit",
   "filter",
-  "connection_id",
+  "instance_id",
 ]);
 
-const CONNECTION_ID_DESCRIPTION =
-  "Optional connection scope. Omit to fan in across granted connections. Get it from `schema` or typed 409 `available_connections` entries with `connector_key` and `connection_id`; persist `connection_id`, not `grant_id`, across reconnects.";
+const INSTANCE_ID_DESCRIPTION =
+  "Use `instance_id` from `schema` or `available_connections` (`connector_key`, `instance_id`). Omit to use all granted connections.";
 
 const LIMIT_DESCRIPTION =
   "Records per page. Omit for the default page of 25; the maximum is 100 (the spec-core §8 contract). Values above 100 are rejected here rather than silently clamped, so the page size you request is always the page size you get. Page forward with the returned `cursor` instead of asking for a larger page.";
@@ -327,17 +331,17 @@ class UnadvertisedExpandError extends Error {
 // Fetch the compact schema for `stream` and throw UnadvertisedExpandError when
 // no expand_capabilities are advertised. Called only when the caller has
 // already supplied an `expand` argument, so the extra RS round-trip is bounded
-// to expand-using calls. The connection_id is forwarded so multi-source grants
+// to expand-using calls. The instance_id is forwarded so multi-source grants
 // resolve cleanly.
 async function assertExpandCapabilities(
   rs: RsClient,
   stream: string,
   relations: readonly string[],
-  connectionId: string | null | undefined
+  instanceId: string | null | undefined
 ): Promise<void> {
   const schemaQuery: QueryParams = { view: "compact", stream };
-  if (connectionId) {
-    schemaQuery.connection_id = connectionId;
+  if (instanceId) {
+    schemaQuery.instance_id = instanceId;
   }
   const schemaResp = await rs.getJson("/v1/schema", { query: schemaQuery });
   if (!schemaResp.ok) {
@@ -363,18 +367,16 @@ async function assertExpandCapabilities(
 }
 
 // Thrown when a self-contained fetch id embeds one connection while the
-// explicit `connection_id` argument names another. Silently preferring either
+// explicit `instance_id` argument names another. Silently preferring either
 // handle could read the wrong source, so the disagreement is rejected with a
 // typed, actionable error (`server.js` `toolHandlerError` reads `.code`).
-class ConflictingConnectionIdError extends Error {
+class ConflictingInstanceIdError extends Error {
   code: string;
 
-  constructor(embedded: string, explicit: string) {
-    super(
-      `id embeds connection_id '${embedded}' but the connection_id argument is '${explicit}'; pass the self-contained id alone, or make both handles agree`
-    );
-    this.name = "ConflictingConnectionIdError";
-    this.code = "conflicting_connection_id";
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictingInstanceIdError";
+    this.code = "conflicting_instance_id";
   }
 }
 
@@ -495,16 +497,34 @@ function applyExpandLimitToQuery(
   return query;
 }
 
-const ConnectionIdInputShape = {
-  connection_id: z.string().min(1).describe(CONNECTION_ID_DESCRIPTION).optional(),
+const DEPRECATED_CONNECTION_ID_DESCRIPTION =
+  "Deprecated alias of `instance_id`. Use the public handle.";
+
+const InstanceIdInputShape = {
+  instance_id: z.string().min(1).describe(INSTANCE_ID_DESCRIPTION).optional(),
+  connection_id: z.string().min(1).describe(DEPRECATED_CONNECTION_ID_DESCRIPTION).optional(),
 };
+
+/** `instance_id` is the public name; its deprecated alias `connection_id` must carry the same handle. */
+function withSingleInstanceArg(args: JsonObject): JsonObject {
+  const { connection_id: alias, ...rest } = args;
+  if (alias === undefined) {
+    return args;
+  }
+  if (rest.instance_id !== undefined && rest.instance_id !== alias) {
+    throw new ConflictingInstanceIdError(
+      `instance_id '${String(rest.instance_id)}' and connection_id '${String(alias)}' differ; send instance_id alone`
+    );
+  }
+  return { ...rest, instance_id: alias };
+}
 
 // Canonical envelope summary referenced from tool descriptions. Kept terse to
 // stay within MCP token-budget norms; the authoritative schema vocabulary
 // lives at `GET /v1/schema` and in the OpenAPI artifacts published by the
 // reference-contract package.
 const CANONICAL_SCHEMA_HINT =
-  "Use `GET /v1/schema` first for per-stream filter, sort, expand, projection, search, count, `connection_id`, and `connector_key` capabilities.";
+  "Use `GET /v1/schema` first for per-stream filter, sort, expand, projection, search, count, `instance_id`, and `connector_key` capabilities.";
 
 // outputSchema describes the MCP wrapper around the RS response body. We do
 // NOT bake the RS body shape into the outputSchema because the canonical
@@ -515,7 +535,7 @@ const READ_OUTPUT_SCHEMA_SHAPE = {
   data: z
     .union([z.record(z.string(), z.unknown()), z.array(z.unknown())])
     .describe(
-      "Canonical RS response body. Follows the public read envelope advertised by `GET /v1/schema` plus operation-specific extensions; source metadata uses canonical `connector_key` and concrete `connection_id` values when present."
+      "Canonical RS response body. Follows the public read envelope advertised by `GET /v1/schema` plus operation-specific extensions; source metadata uses canonical `connector_key` and concrete `instance_id` values when present."
     ),
   content_ladder: z.unknown().optional(),
   provider_url: z.string().describe("RS base URL the MCP server was configured with."),
@@ -535,7 +555,7 @@ const SEARCH_OUTPUT_SCHEMA_SHAPE = {
         .passthrough()
     )
     .describe(
-      "ChatGPT-compatible flattened search results. Each entry carries `id` (a self-contained fetch handle, `connection_id/stream:record_id` when the hit has a connection), `title`, `url`, and available source handles such as `connection_id`. Use `data` for compact envelope metadata."
+      "ChatGPT-compatible flattened search results. Each entry carries `id` (a self-contained fetch handle, `instance_id/stream:record_id` when the hit has a connection), `title`, `url`, and available source handles such as `instance_id`. Use `data` for compact envelope metadata."
     ),
 };
 
@@ -552,6 +572,7 @@ const READ_RECORD_FIELD_OUTPUT_SCHEMA_SHAPE = {
   record: z
     .object({
       id: z.string(),
+      instance_id: z.string().nullable(),
       connection_id: z.string().nullable(),
       stream: z.string(),
       record_id: z.string(),
@@ -602,22 +623,22 @@ const FIELD_CAPABILITY_FLAG_LEGEND = {
 // grant-scoped schema can exceed 2 MB once every connector advertises
 // per-field JSON Schema, so returning it verbatim as the default agent-facing
 // payload blows the context budget. The compact projection keeps the discovery
-// path `schema -> schema(stream) -> schema(stream, connection_id) -> query_records`
+// path `schema -> schema(stream) -> schema(stream, instance_id) -> query_records`
 // cheap by dropping the heavy per-field JSON Schema blobs while preserving the
 // capability flags, connection identity, and connector metadata an agent needs
 // to build a query.
 // Exhaustive JSON remains available for one source via
-// `schema(stream, connection_id, detail: "full")`. See:
+// `schema(stream, instance_id, detail: "full")`. See:
 //   openspec/changes/expose-connection-identity-on-public-read/tasks.md (§7
 //   MCP discovery/schema token-efficiency target).
 const SCHEMA_DETAIL_DESCRIPTION =
-  "Response detail grade for `structuredContent.data`. `compact` (default) returns a token-efficient projection: per-stream field names with capability flags, expandable relation names, connection identities, and connector metadata, with the heavy per-field JSON Schema blobs dropped. `full` returns deduped exhaustive schema for one source, preserving raw per-field JSON Schema while removing duplicate top-level stream arrays; it requires `stream`, and `connection_id` when that stream name is shared. The concise `content[]` text summary is identical for both grades.";
+  "Response detail grade for `structuredContent.data`. `compact` (default) returns a token-efficient projection: per-stream field names with capability flags, expandable relation names, connection identities, and connector metadata, with the heavy per-field JSON Schema blobs dropped. `full` returns deduped exhaustive schema for one source, preserving raw per-field JSON Schema while removing duplicate top-level stream arrays; it requires `stream`, and `instance_id` when that stream name is shared. The concise `content[]` text summary is identical for both grades.";
 
 const SCHEMA_STREAM_DESCRIPTION =
-  "Optional stream name from the compact `schema` stream list. Omit to describe every granted stream. Stream names are not globally unique; pair with `connection_id` when you need one configured source.";
+  "Optional stream name from the compact `schema` stream list. Omit to describe every granted stream. Stream names are not globally unique; pair with `instance_id` when you need one configured source.";
 
-const SCHEMA_CONNECTION_ID_DESCRIPTION =
-  "Optional. Scope schema detail to one configured connection when a stream name is shared by multiple connectors or connections. Obtain from schema results or typed ambiguity errors. This is source identity, not a profile selector.";
+const SCHEMA_INSTANCE_ID_DESCRIPTION =
+  "Connection handle from schema or ambiguity errors. Use it to select one connection for a shared stream.";
 
 /**
  * Resolve the `schema` tool `detail` grade defensively. Absent → the compact
@@ -638,9 +659,9 @@ function resolveSchemaDetail(value: unknown): "compact" | "full" {
 // literal so `buildTools` itself stays under the cognitive-complexity budget.
 async function handleSchemaTool(rs: RsClient, providerUrl: string, args: JsonObject): Promise<McpToolResult> {
   const stream = typeof args.stream === "string" && args.stream ? requireSafeName(args.stream, "stream") : null;
-  const connectionId =
-    typeof args.connection_id === "string" && args.connection_id
-      ? requireSafeName(args.connection_id, "connection_id")
+  const instanceId =
+    typeof args.instance_id === "string" && args.instance_id
+      ? requireSafeName(args.instance_id, "instance_id")
       : null;
   // `detail` is normally constrained by the Zod enum to `compact|full`, so a
   // direct MCP call can only land here with `'compact'`, `'full'`, or
@@ -654,29 +675,29 @@ async function handleSchemaTool(rs: RsClient, providerUrl: string, args: JsonObj
       query: {
         view: "compact",
         ...(stream ? { stream } : {}),
-        ...(connectionId ? { connection_id: connectionId } : {}),
+        ...(instanceId ? { instance_id: instanceId } : {}),
       },
     });
     if (compactResponse.ok) {
       return toSchemaToolResult(compactResponse, providerUrl, {
         detail,
         stream,
-        connectionId,
+        instanceId,
         alreadyCompact: isCompactSchemaBody(compactResponse.body),
       });
     }
     if (!shouldFallbackFromCompactSchemaRequest(compactResponse)) {
-      return toSchemaToolResult(compactResponse, providerUrl, { detail, stream, connectionId });
+      return toSchemaToolResult(compactResponse, providerUrl, { detail, stream, instanceId });
     }
   }
   const response = await rs.getJson("/v1/schema", {
     query: {
       ...(detail === "full" ? { detail: "full" } : {}),
       ...(stream ? { stream } : {}),
-      ...(connectionId ? { connection_id: connectionId } : {}),
+      ...(instanceId ? { instance_id: instanceId } : {}),
     },
   });
-  return toSchemaToolResult(response, providerUrl, { detail, stream, connectionId });
+  return toSchemaToolResult(response, providerUrl, { detail, stream, instanceId });
 }
 
 /**
@@ -690,13 +711,14 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "schema",
       title: "Get PDPP schema",
       description:
-        'Return the grant-scoped PDPP schema document from `GET /v1/schema`. This is the canonical capability source: streams, canonical connector-type metadata (`connector_key`), per-field filter operators (`field_capabilities`), expandable relations (`expand_capabilities`), projection support, search modes, pagination support, count support, and granted connection identities (`connection_id`, `display_name`). Defaults to a compact, token-efficient projection (`detail: "compact"`) so the `schema -> schema(stream) -> schema(stream, connection_id) -> query_records` discovery path stays cheap. Stream names are not globally unique; add `connection_id` to narrow a shared stream to one configured source. `detail: "full"` is allowed only with `stream` and returns deduped exhaustive schema for matching stream rows, preserving raw per-field JSON Schema without duplicate stream arrays. Call this before issuing other tools to discover valid filter, sort, expand, fields, count, aggregate, stream, and connection-disambiguation arguments. Read-only.',
+        'Return the grant-scoped PDPP schema document from `GET /v1/schema`. This is the canonical capability source: streams, canonical connector-type metadata (`connector_key`), per-field filter operators (`field_capabilities`), expandable relations (`expand_capabilities`), projection support, search modes, pagination support, count support, and granted connection identities (`instance_id`, `display_name`). Defaults to a compact, token-efficient projection (`detail: "compact"`) so the `schema -> schema(stream) -> schema(stream, instance_id) -> query_records` discovery path stays cheap. Stream names are not globally unique; add `instance_id` to narrow a shared stream to one configured source. `detail: "full"` is allowed only with `stream` and returns deduped exhaustive schema for matching stream rows, preserving raw per-field JSON Schema without duplicate stream arrays. Call this before issuing other tools to discover valid filter, sort, expand, fields, count, aggregate, stream, and connection-disambiguation arguments. Read-only.',
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
           detail: z.enum(["compact", "full"]).optional().describe(SCHEMA_DETAIL_DESCRIPTION),
           stream: z.string().min(1).optional().describe(SCHEMA_STREAM_DESCRIPTION),
-          connection_id: z.string().min(1).optional().describe(SCHEMA_CONNECTION_ID_DESCRIPTION),
+          instance_id: z.string().min(1).optional().describe(SCHEMA_INSTANCE_ID_DESCRIPTION),
+          connection_id: z.string().min(1).optional().describe(DEPRECATED_CONNECTION_ID_DESCRIPTION),
         })
         .strict(),
       outputSchema: z.object(READ_OUTPUT_SCHEMA_SHAPE),
@@ -724,16 +746,16 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
           expand: z.array(z.string()).optional().describe(EXPAND_DESCRIPTION),
           expand_limit: z.record(z.string(), z.number().int().positive()).optional().describe(EXPAND_LIMIT_DESCRIPTION),
           changes_since: z.string().optional().describe(CHANGES_SINCE_DESCRIPTION),
-          ...ConnectionIdInputShape,
+          ...InstanceIdInputShape,
         })
         .strict(),
       outputSchema: z.object(READ_OUTPUT_SCHEMA_SHAPE),
       handler: async (args: JsonObject) => {
         const stream = requireSafeName(args.stream, "stream");
         const expand = Array.isArray(args.expand) ? (args.expand as string[]) : undefined;
-        const connectionId = typeof args.connection_id === "string" ? args.connection_id : undefined;
+        const instanceId = typeof args.instance_id === "string" ? args.instance_id : undefined;
         if (expand && expand.length > 0) {
-          await assertExpandCapabilities(rs, stream, expand, connectionId);
+          await assertExpandCapabilities(rs, stream, expand, instanceId);
         }
         const query = applyExpandLimitToQuery(
           applyFilterToQuery(pickQuery(args, SUPPORTED_QUERY_KEYS), args.filter as FilterInput | undefined),
@@ -745,7 +767,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
         return toToolResult(response, providerUrl, `records from stream "${stream}"`, {
           previewRecords: true,
           contentLadderStream: stream,
-          contentLadderConnectionId: connectionId,
+          contentLadderInstanceId: instanceId,
         });
       },
     },
@@ -801,7 +823,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
             .optional()
             .describe("Maximum number of group buckets (1-100). Only valid with `group_by` or `group_by_time`."),
           filter: TypedFilterInput.optional().describe(FILTER_DESCRIPTION),
-          ...ConnectionIdInputShape,
+          ...InstanceIdInputShape,
         })
         .strict(),
       outputSchema: z.object(READ_OUTPUT_SCHEMA_SHAPE),
@@ -821,7 +843,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "search",
       title: "Search PDPP records",
       description:
-        "Search records via `GET /v1/search` (lexical), `/v1/search/semantic`, or `/v1/search/hybrid` per `mode`. Use lexical for exact known terms; semantic is approximate retrieval for conceptual matches. `structuredContent.results` carries the flattened page; `structuredContent.data` carries compact envelope metadata, not a duplicate hit array. Hit ids are self-contained `fetch` handles (the connection is encoded in the id); hits also carry `connection_id` and `connector_key`. Pass `connection_id` to scope, omit to fan in. Page default is 25 hits; `limit` is capped at 100 (enforced at input, and fan-in packages apply it globally). Page forward with `cursor` (lexical/semantic; hybrid does not page). Per-mode capability support is advertised by `GET /v1/schema`. Read-only.",
+        "Search records via `GET /v1/search` (lexical), `/v1/search/semantic`, or `/v1/search/hybrid` per `mode`. Use lexical for exact known terms; semantic is approximate retrieval for conceptual matches. `structuredContent.results` carries the flattened page; `structuredContent.data` carries compact envelope metadata, not a duplicate hit array. Hit ids are self-contained `fetch` handles (the connection is encoded in the id); hits also carry `instance_id` and `connector_key`. Pass `instance_id` to scope, omit to fan in. Page default is 25 hits; `limit` is capped at 100 (enforced at input, and fan-in packages apply it globally). Page forward with `cursor` (lexical/semantic; hybrid does not page). Per-mode capability support is advertised by `GET /v1/schema`. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
@@ -831,7 +853,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
           cursor: z.string().optional(),
           mode: z.enum(["lexical", "semantic", "hybrid"]).optional(),
           filter: TypedFilterInput.optional().describe(FILTER_DESCRIPTION),
-          ...ConnectionIdInputShape,
+          ...InstanceIdInputShape,
         })
         .strict(),
       outputSchema: z.object(SEARCH_OUTPUT_SCHEMA_SHAPE),
@@ -843,7 +865,7 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
             streams: args.streams as string[] | undefined,
             limit: args.limit as number | undefined,
             cursor: args.cursor as string | undefined,
-            connection_id: args.connection_id as string | undefined,
+            instance_id: args.instance_id as string | undefined,
           },
           args.filter as FilterInput | undefined
         );
@@ -858,30 +880,41 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       name: "fetch",
       title: "Fetch PDPP search result",
       description:
-        "Fetch a single OpenAI-compatible document by a result id from `search`. Id formats: self-contained `connection_id/stream:record_id` (pass it unchanged — no other argument is needed) or legacy `stream:record_id` plus an optional `connection_id` argument. Both resolve to `GET /v1/streams/{stream}/records/{record_id}`. Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `connection_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `connection_id` from `available_connections` in the error and retry. Read-only.",
+        "Fetch a single OpenAI-compatible document by a result id from `search`. Id formats: self-contained `instance_id/stream:record_id` (pass it unchanged — no other argument is needed) or legacy `stream:record_id` plus an optional `instance_id` argument. Both resolve to `GET /v1/streams/{stream}/records/{record_id}`. Returns document fields only (`id`, `title`, `text`, `url`, `metadata`); use `query_records` for canonical PDPP record envelopes. Use `fields` to project the source record before rendering document text/metadata; if the projection excludes every text-like field (`text`, `content`, `body`, `summary`), `text` contains compact JSON for the projected record rather than the full document body. Operational source handles (`id`, stream, `instance_id`, `connector_key`) remain available in `metadata`. On `ambiguous_connection` (409), pick a `instance_id` from `available_connections` in the error and retry. Read-only.",
       annotations: READ_ONLY_ANNOTATIONS,
       inputSchema: z
         .object({
           id: z
             .string()
             .min(1)
-            .describe("ID: `connection_id/stream:record_id`, `stream:record_id`, or `pdpp://record/...` URI."),
+            .describe("ID: `instance_id/stream:record_id`, `stream:record_id`, or `pdpp://record/...` URI."),
           expand: z.array(z.string()).optional().describe(EXPAND_DESCRIPTION),
           expand_limit: z.record(z.string(), z.number().int().positive()).optional().describe(EXPAND_LIMIT_DESCRIPTION),
           fields: z.array(z.string()).optional().describe(FIELDS_DESCRIPTION),
-          ...ConnectionIdInputShape,
+          stream: z.string().min(1).optional().describe("With `instance_id`: `id` is then the record key."),
+          ...InstanceIdInputShape,
         })
         .strict(),
       outputSchema: z.object(FETCH_OUTPUT_SCHEMA_SHAPE),
       handler: async (args: JsonObject) => {
-        const requestedId = typeof args.id === "string" ? args.id : "";
-        const ref = parseRecordResultId(requestedId);
-        if (ref.connectionId && typeof args.connection_id === "string" && args.connection_id !== ref.connectionId) {
-          throw new ConflictingConnectionIdError(ref.connectionId, args.connection_id);
+        // `stream` + `instance_id` is the tuple form a content ladder hands out: `id` is then the record key.
+        const tuple = typeof args.stream === "string" && typeof args.instance_id === "string";
+        const ref: RecordRef = tuple
+          ? {
+              instanceId: requireSafeName(args.instance_id, "instance_id"),
+              stream: requireSafeName(args.stream, "stream"),
+              recordId: requireSafeName(args.id, "id"),
+            }
+          : parseRecordResultId(typeof args.id === "string" ? args.id : "");
+        const requestedId = tuple ? selfContainedRecordId(ref) : String(args.id ?? "");
+        if (ref.instanceId && typeof args.instance_id === "string" && args.instance_id !== ref.instanceId) {
+          throw new ConflictingInstanceIdError(
+            `id embeds instance_id '${ref.instanceId}' but the instance_id argument is '${args.instance_id}'; pass the self-contained id alone, or make both handles agree`
+          );
         }
         const expand = Array.isArray(args.expand) ? (args.expand as string[]) : undefined;
         if (expand && expand.length > 0) {
-          const connId = (typeof args.connection_id === "string" ? args.connection_id : null) ?? ref.connectionId;
+          const connId = (typeof args.instance_id === "string" ? args.instance_id : null) ?? ref.instanceId;
           await assertExpandCapabilities(rs, ref.stream, expand, connId);
         }
         const query = applyExpandLimitToQuery(
@@ -890,8 +923,8 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
         );
         // A self-contained id carries its own connection scope; forward it so a
         // multi-source grant resolves without a second model-carried handle.
-        if (ref.connectionId && query.connection_id === undefined) {
-          query.connection_id = ref.connectionId;
+        if (ref.instanceId && query.instance_id === undefined) {
+          query.instance_id = ref.instanceId;
         }
         const response = await rs.getJson(
           `/v1/streams/${encodeURIComponent(ref.stream)}/records/${encodeURIComponent(ref.recordId)}`,
@@ -911,8 +944,9 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
             .string()
             .min(1)
             .optional()
-            .describe("ID: `connection_id/stream:record_id`, `stream:record_id`, or `pdpp://record/...` URI."),
-          connection_id: z.string().min(1).optional(),
+            .describe("ID: `instance_id/stream:record_id`, `stream:record_id`, or `pdpp://record/...` URI."),
+          instance_id: z.string().min(1).optional(),
+          connection_id: z.string().min(1).optional().describe(DEPRECATED_CONNECTION_ID_DESCRIPTION),
           stream: z.string().min(1).optional(),
           record_id: z.string().min(1).optional(),
           field_path: z.string().min(1),
@@ -928,13 +962,13 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
       handler: async (args: JsonObject) => {
         const ref = resolveReadRecordFieldRef(args);
         const fieldPath = requireSafeName(args.field_path, "field_path");
-        const query = readRecordFieldQuery(args, ref.connectionId, fieldPath);
+        const query = readRecordFieldQuery(args, ref.instanceId, fieldPath);
         const response = await rs.getJson(
           `/v1/streams/${encodeURIComponent(ref.stream)}/records/${encodeURIComponent(ref.recordId)}/field-window`,
           { query }
         );
         return toReadRecordFieldToolResult(response, providerUrl, {
-          connectionId: ref.connectionId,
+          instanceId: ref.instanceId,
           stream: ref.stream,
           recordId: ref.recordId,
           fieldPath,
@@ -943,7 +977,10 @@ export function buildTools({ rs, providerUrl }: { rs: RsClient; providerUrl: str
     },
   ];
 
-  return selectNormalTools(tools);
+  return selectNormalTools(tools).map((tool) => ({
+    ...tool,
+    handler: (args: JsonObject) => tool.handler(withSingleInstanceArg(args)),
+  }));
 }
 
 function searchPathForMode(mode: unknown): string {
@@ -957,41 +994,44 @@ function searchPathForMode(mode: unknown): string {
 }
 
 interface ReadRecordFieldRef {
-  connectionId: string;
+  instanceId: string;
   recordId: string;
   stream: string;
 }
 
 function resolveReadRecordFieldRef(args: JsonObject): ReadRecordFieldRef {
   const hasId = typeof args.id === "string" && args.id.length > 0;
-  const hasExplicit = args.connection_id !== undefined || args.stream !== undefined || args.record_id !== undefined;
-  if (hasId && hasExplicit) {
+  const hasExplicit = args.instance_id !== undefined || args.stream !== undefined || args.record_id !== undefined;
+  // `id` + `instance_id` + `stream` is the tuple a content ladder hands out: `id` is then the record key.
+  const isLadderTuple = hasId && args.instance_id !== undefined && args.stream !== undefined && args.record_id === undefined;
+  if (hasId && hasExplicit && !isLadderTuple) {
     throw new InvalidReadRecordFieldSelectorError(
-      "`id` is exclusive with explicit `connection_id`, `stream`, and `record_id`; pass one record identity form"
+      "`id` is exclusive with explicit `instance_id`, `stream`, and `record_id`; pass one record identity form"
     );
   }
-  if (hasId) {
+  if (hasId && !isLadderTuple) {
     const ref = parseRecordResultId(args.id as string);
-    if (!ref.connectionId) {
+    if (!ref.instanceId) {
       throw new InvalidReadRecordFieldSelectorError(
-        "`id` for read_record_field must include connection_id (`connection_id/stream:record_id`) or use explicit connection_id + stream + record_id"
+        "`id` for read_record_field must include instance_id (`instance_id/stream:record_id`) or use explicit instance_id + stream + record_id"
       );
     }
-    return { connectionId: ref.connectionId, stream: ref.stream, recordId: ref.recordId };
+    return { instanceId: ref.instanceId, stream: ref.stream, recordId: ref.recordId };
   }
-  if (!(args.connection_id && args.stream && args.record_id)) {
+  const recordKey = isLadderTuple ? args.id : args.record_id;
+  if (!(args.instance_id && args.stream && recordKey)) {
     throw new InvalidReadRecordFieldSelectorError(
-      "read_record_field requires either `id` + `field_path` or `connection_id` + `stream` + `record_id` + `field_path`"
+      "read_record_field requires either `id` + `field_path` or `instance_id` + `stream` + `record_id` + `field_path`"
     );
   }
   return {
-    connectionId: requireSafeName(args.connection_id, "connection_id"),
+    instanceId: requireSafeName(args.instance_id, "instance_id"),
     stream: requireSafeName(args.stream, "stream"),
-    recordId: requireSafeName(args.record_id, "record_id"),
+    recordId: requireSafeName(recordKey, "record_id"),
   };
 }
 
-function readRecordFieldQuery(args: JsonObject, connectionId: string, fieldPath: string): QueryParams {
+function readRecordFieldQuery(args: JsonObject, instanceId: string, fieldPath: string): QueryParams {
   if (args.cursor !== undefined && args.offset_chars !== undefined) {
     throw new InvalidReadRecordFieldSelectorError("`cursor` is exclusive with `offset_chars`");
   }
@@ -1002,7 +1042,7 @@ function readRecordFieldQuery(args: JsonObject, connectionId: string, fieldPath:
     throw new InvalidReadRecordFieldSelectorError("`before_chars` and `after_chars` require `q`");
   }
   const query: QueryParams = {
-    connection_id: connectionId,
+    instance_id: instanceId,
     field: fieldPath,
   };
   if (args.cursor !== undefined) {
@@ -1064,8 +1104,8 @@ function buildRecordResourceTemplate({
     read: async (uri, variables) => {
       const ref = resolveRecordResourceRef(uri, variables);
       const query: QueryParams = {};
-      if (ref.connectionId) {
-        query.connection_id = ref.connectionId;
+      if (ref.instanceId) {
+        query.instance_id = ref.instanceId;
       }
       const response = await rs.getJson(
         `/v1/streams/${encodeURIComponent(ref.stream)}/records/${encodeURIComponent(ref.recordId)}`,
@@ -1102,7 +1142,7 @@ function buildRecordFieldResourceTemplate({
     mimeType: "text/plain",
     read: async (uri, variables) => {
       const ref = resolveFieldWindowResourceRef(uri, variables);
-      const query = readRecordFieldQuery(ref, ref.connectionId, ref.field_path);
+      const query = readRecordFieldQuery(ref, ref.instanceId, ref.field_path);
       const response = await rs.getJson(
         `/v1/streams/${encodeURIComponent(ref.stream)}/records/${encodeURIComponent(ref.recordId)}/field-window`,
         { query }
@@ -1111,7 +1151,7 @@ function buildRecordFieldResourceTemplate({
         return resourceErrorContents(uri, response, providerUrl);
       }
       const result = toReadRecordFieldToolResult(response, providerUrl, {
-        connectionId: ref.connectionId,
+        instanceId: ref.instanceId,
         stream: ref.stream,
         recordId: ref.recordId,
         fieldPath: ref.field_path,
@@ -1172,7 +1212,9 @@ export function buildStreamResourceTemplate({
 }
 
 function resourceErrorContents(uri: string, response: RsResponse, providerUrl: string): ResourceReadResult {
-  const error = response.ok ? { type: "rs_error", code: "unknown", message: "Unknown RS error" } : response.error;
+  const error = response.ok
+    ? { type: "rs_error", code: "unknown", message: "Unknown RS error" }
+    : withInstanceHint(response.error);
   return {
     contents: [
       {
@@ -1191,21 +1233,21 @@ function resolveRecordResourceRef(uri: string, variables: Record<string, string 
     payload = decodeResourceHandle(handle, "record");
   } catch {
     const ref = parseRecordResultId(decodeURIComponent(handle));
-    return { connectionId: ref.connectionId, stream: ref.stream, recordId: ref.recordId };
+    return { instanceId: ref.instanceId, stream: ref.stream, recordId: ref.recordId };
   }
   return {
-    connectionId: requireSafeName(payload.connection_id, "connection_id"),
+    instanceId: requireSafeName(payload.instance_id ?? payload.connection_id, "instance_id"),
     stream: requireSafeName(payload.stream, "stream"),
-    recordId: requireSafeName(payload.record_id, "record_id"),
+    recordId: requireSafeName(payload.id ?? payload.record_id, "record_id"),
   };
 }
 
 function resolveFieldWindowResourceRef(uri: string, variables: Record<string, string | string[]>): FieldWindowRef {
   const payload = decodeResourceHandle(resolveResourceHandle(uri, variables, "field-window"), "field-window");
   const ref: FieldWindowRef = {
-    connectionId: requireSafeName(payload.connection_id, "connection_id"),
+    instanceId: requireSafeName(payload.instance_id ?? payload.connection_id, "instance_id"),
     stream: requireSafeName(payload.stream, "stream"),
-    recordId: requireSafeName(payload.record_id, "record_id"),
+    recordId: requireSafeName(payload.id ?? payload.record_id, "record_id"),
     field_path: requireSafeName(payload.field_path, "field_path"),
   };
   if (payload.cursor !== undefined) {
@@ -1338,7 +1380,7 @@ function pickQuery(args: unknown, supportedKeys: ReadonlySet<string>): QueryPara
 }
 
 interface ToToolResultOptions {
-  contentLadderConnectionId?: string | undefined;
+  contentLadderInstanceId?: string | undefined;
   contentLadderStream?: string | undefined;
   previewRecords?: boolean;
 }
@@ -1377,7 +1419,7 @@ function toToolResult(
 
 interface SchemaToolResultOptions {
   alreadyCompact?: boolean;
-  connectionId?: string | null;
+  instanceId?: string | null;
   detail?: "compact" | "full";
   stream?: string | null;
 }
@@ -1385,13 +1427,13 @@ interface SchemaToolResultOptions {
 // Build the `schema` tool result. The text summary is always the compact,
 // parseable discovery line. The `structuredContent.data` payload is a compact
 // projection by default and the verbatim RS body only when `detail === "full"`.
-// When `stream`/`connection_id` are supplied, both the summary and the
+// When `stream`/`instance_id` are supplied, both the summary and the
 // structured payload are scoped so an agent can fetch one source's capabilities
 // without pulling the whole document.
 function toSchemaToolResult(
   response: RsResponse,
   providerUrl: string,
-  { detail = "compact", stream = null, connectionId = null }: SchemaToolResultOptions = {}
+  { detail = "compact", stream = null, instanceId = null }: SchemaToolResultOptions = {}
 ): McpToolResult {
   if (!response.ok) {
     return errorToolResult(response, providerUrl);
@@ -1407,7 +1449,7 @@ function toSchemaToolResult(
         type: "text",
         text: summarizeSchemaDiscovery(schemaDocument, "PDPP schema", {
           includeFieldDetail: Boolean(stream),
-          ...(connectionId ? { connectionId } : {}),
+          ...(instanceId ? { instanceId } : {}),
         }),
       },
     ],
@@ -1432,7 +1474,7 @@ function shouldFallbackFromCompactSchemaRequest(response: RsResponse): boolean {
 // Schema (`field_capabilities.*.schema`) and any other verbose nested blobs,
 // keeping the field name, declared type, grant flag, and usable capability
 // flags an agent needs to build filter/sort/expand/fields/count arguments.
-// Connection identity (`connection_id`, `display_name`) and canonical connector
+// Connection identity (`instance_id`, `display_name`) and canonical connector
 // metadata (`connector_key`) are preserved. Deprecated REST aliases are omitted
 // from this default MCP projection. The envelope shape (top-level `data` wrapper,
 // `connectors[]` grouping) is preserved so the payload is structurally a
@@ -1528,7 +1570,7 @@ function compactSchemaStream(
     "connector_display_name",
     "display_name",
     "connection_display_name",
-    "connection_id",
+    "instance_id",
     "record_count",
     "granted",
     "primary_key",
@@ -1623,7 +1665,7 @@ function grantedConnectionsKey(value: Json): string {
     if (!entryObject) {
       return JSON.stringify(entry);
     }
-    const id = typeof entryObject.connection_id === "string" ? entryObject.connection_id : "";
+    const id = typeof entryObject.instance_id === "string" ? entryObject.instance_id : "";
     const label = typeof entryObject.display_name === "string" ? entryObject.display_name : "";
     return JSON.stringify([id, label]);
   });
@@ -1718,7 +1760,7 @@ function toSearchToolResult(
 }
 
 interface ReadRecordFieldIdentity {
-  connectionId: string | null;
+  instanceId: string | null;
   fieldPath: string;
   recordId: string;
   stream: string;
@@ -1789,11 +1831,12 @@ function toReadRecordFieldToolResult(
   const rawWindow = objectValue(body.window) || {};
   const stream = firstString(body.stream, identity.stream);
   const recordId = firstString(body.record_id, identity.recordId);
-  const connectionId =
-    firstString(body.connection_id, body.connector_instance_id, identity.connectionId ?? undefined) || null;
+  const instanceId =
+    firstString(body.instance_id, identity.instanceId ?? undefined) || null;
   const record = {
-    id: connectionId ? `${connectionId}/${stream}:${recordId}` : `${stream}:${recordId}`,
-    connection_id: connectionId,
+    id: instanceId ? `${instanceId}/${stream}:${recordId}` : `${stream}:${recordId}`,
+    instance_id: instanceId,
+    connection_id: instanceId,
     stream,
     record_id: recordId,
   };
@@ -1839,7 +1882,7 @@ const CONTENT_LADDER_WINDOW_LIMIT_CHARS = 4096;
 const CONTENT_LADDER_BINARY_FIELD_LIMIT = 5;
 
 interface ContentLadderOptions {
-  contentLadderConnectionId?: string | undefined;
+  contentLadderInstanceId?: string | undefined;
   contentLadderStream?: string | undefined;
 }
 type RecordLadder = JsonObject & { id?: string; field_windows?: unknown };
@@ -1849,7 +1892,7 @@ function buildResponseContentLadder(body: Json, options: ContentLadderOptions = 
     .map((record) =>
       buildRecordContentLadder(record, {
         stream: options.contentLadderStream,
-        connectionId: options.contentLadderConnectionId,
+        instanceId: options.contentLadderInstanceId,
       })
     )
     .filter((record): record is RecordLadder => record !== null)
@@ -1870,7 +1913,7 @@ function buildSearchContentLadder(results: SearchResult[]): JsonObject | null {
       const record = buildRecordContentLadder(result as Json, {
         stream: result.stream,
         recordId: result.record_key,
-        connectionId: result.connection_id,
+        instanceId: result.instance_id,
       });
       if (!(record && Array.isArray(result.match_windows)) || result.match_windows.length === 0) {
         return record;
@@ -1987,10 +2030,7 @@ function searchMatchWindowReadArgs(
   if (firstString(rawArgs.id as string | undefined, rawArgs.record_uri as string | undefined)) {
     return rawArgs;
   }
-  const connectionId = firstString(
-    rawArgs.connection_id as string | undefined,
-    rawArgs.connector_instance_id as string | undefined
-  );
+  const instanceId = firstString(rawArgs.instance_id as string | undefined);
   const stream = firstString(rawArgs.stream as string | undefined);
   const rawRecordId = firstString(
     rawArgs.record_id as string | undefined,
@@ -1999,7 +2039,7 @@ function searchMatchWindowReadArgs(
     rawArgs.recordKey as string | undefined
   );
   const id =
-    connectionId && stream && rawRecordId ? selfContainedResultId(`${stream}:${rawRecordId}`, connectionId) : recordId;
+    instanceId && stream && rawRecordId ? selfContainedResultId(`${stream}:${rawRecordId}`, instanceId) : recordId;
   return {
     id,
     field_path:
@@ -2044,7 +2084,7 @@ function hideModelVisibleResourceUris(record: RecordLadder | null): RecordLadder
 function buildFetchContentLadder(recordBody: Json, document: FetchedDocument): JsonObject | null {
   const record = buildRecordContentLadder(recordBody, {
     id: document.id,
-    connectionId: objectValue(document.metadata as Json)?.connection_id as string | undefined,
+    instanceId: objectValue(document.metadata as Json)?.instance_id as string | undefined,
   });
   if (!record) {
     return null;
@@ -2246,12 +2286,12 @@ function summarizeStreamsDiscovery(body: Json, label: string): string {
 // (`fields=...`) per stream dominates the text summary and pushes it into tens
 // of KB — the same token-budget problem the structured compaction solves. Field
 // flags are emitted in the text only when the document is scoped to a stream
-// (the `schema(stream, connection_id?)` discovery middle step). For multi-stream package
+// (the `schema(stream, instance_id?)` discovery middle step). For multi-stream package
 // summaries the text lists streams + connection + connector_key and points the
-// agent at `schema(stream, connection_id?)` for per-field capability flags.
+// agent at `schema(stream, instance_id?)` for per-field capability flags.
 // Callers can force inclusion via `includeFieldDetail`.
 interface SummarizeSchemaDiscoveryOptions {
-  connectionId?: string;
+  instanceId?: string;
   includeFieldDetail?: boolean;
 }
 interface StreamRef {
@@ -2262,7 +2302,7 @@ interface StreamRef {
 function summarizeSchemaDiscovery(
   body: Json,
   label: string,
-  { includeFieldDetail, connectionId }: SummarizeSchemaDiscoveryOptions = {}
+  { includeFieldDetail, instanceId }: SummarizeSchemaDiscoveryOptions = {}
 ): string {
   const schema = unwrapSchemaBody(body);
   const streamRefs = extractSchemaStreamRefs(schema);
@@ -2282,7 +2322,7 @@ function summarizeSchemaDiscovery(
   const withFields = includeFieldDetail ?? streamRefs.length <= 1;
   const indexLines = streamRefs.length > DISCOVERY_STREAM_SUMMARY_LIMIT ? formatSchemaStreamIndex(streamRefs) : [];
   const legendLines = withFields ? [formatFieldCapabilityLegend()] : [];
-  const scopedLines = connectionId ? [`schema_scope connection_id=${formatScalar(connectionId)}`] : [];
+  const scopedLines = instanceId ? [`schema_scope instance_id=${formatScalar(instanceId)}`] : [];
   const lines = streamRefs
     .slice(0, DISCOVERY_STREAM_SUMMARY_LIMIT)
     .map(({ stream, connector }) => formatSchemaStreamSummary(stream, connector, { includeFieldDetail: withFields }));
@@ -2291,7 +2331,7 @@ function summarizeSchemaDiscovery(
   }
   const hint = withFields
     ? ""
-    : "\ncall schema(stream, connection_id?) for per-field capability flags (filter/sort/expand/fields/count/aggregate)";
+    : "\ncall schema(stream, instance_id?) for per-field capability flags (filter/sort/expand/fields/count/aggregate)";
   return `${label}: connectors=${connectorCount} streams=${streamRefs.length}\n${[
     ...legendLines,
     ...scopedLines,
@@ -2396,10 +2436,9 @@ function formatStreamListSummary(stream: Json): string {
   const streamObject = objectValue(stream);
   const source = objectValue(streamObject?.source);
   const name = streamName(stream) || "unknown";
-  const connectionId = firstString(
-    streamObject?.connection_id,
-    streamObject?.connector_instance_id,
-    source?.connection_id
+  const instanceId = firstString(
+    streamObject?.instance_id,
+    source?.instance_id
   );
   const connectorKey = connectorKeyFor(stream, null);
   const displayName = firstString(
@@ -2410,7 +2449,7 @@ function formatStreamListSummary(stream: Json): string {
   );
   const parts = [
     `stream name=${formatScalar(name)}`,
-    `connection_id=${formatScalar(connectionId)}`,
+    `instance_id=${formatScalar(instanceId)}`,
     `connector_key=${formatScalar(connectorKey)}`,
     `display_name=${formatScalar(displayName)}`,
   ];
@@ -2503,17 +2542,16 @@ function grantedConnectionsFor(stream: Json, connector: Json): JsonObject[] {
   }
 
   const source = objectValue(streamObject?.source);
-  const connectionId = firstString(
-    streamObject?.connection_id,
-    streamObject?.connector_instance_id,
-    source?.connection_id
+  const instanceId = firstString(
+    streamObject?.instance_id,
+    source?.instance_id
   );
-  if (!connectionId) {
+  if (!instanceId) {
     return [];
   }
   return [
     {
-      connection_id: connectionId,
+      instance_id: instanceId,
       display_name: firstString(streamObject?.display_name, source?.display_name),
       connector_key: connectorKeyFor(stream, null),
     },
@@ -2525,14 +2563,14 @@ function formatConnections(connections: JsonObject[]): string {
     return "none";
   }
   const rendered = connections.slice(0, DISCOVERY_CONNECTION_SUMMARY_LIMIT).map((connection) => {
-    const id = firstString(connection?.connection_id, connection?.connector_instance_id);
+    const id = firstString(connection?.instance_id);
     const displayName = firstString(connection?.display_name, connection?.name);
     const connectorKey = firstString(
       connection?.connector_key,
       connection?.connector_id,
       objectValue(connection?.source)?.connector_key
     );
-    const parts = [`connection_id:${formatInlineValue(id)}`];
+    const parts = [`instance_id:${formatInlineValue(id)}`];
     if (displayName) {
       parts.push(`display_name:${formatInlineValue(displayName)}`);
     }
@@ -2786,7 +2824,7 @@ const SEARCH_TEXT_PREVIEW_LIMIT = 3;
 const SEARCH_TEXT_SNIPPET_CHAR_LIMIT = 96;
 const SEARCH_RESULT_SNIPPET_CHAR_LIMIT = 320;
 // A truncated id is a dead fetch handle, so the preview id bound must
-// comfortably exceed realistic `{connection_id}/{stream}:{record_id}` handles;
+// comfortably exceed realistic `{instance_id}/{stream}:{record_id}` handles;
 // it exists only to keep pathological record keys from blowing the text budget.
 const SEARCH_TEXT_ID_CHAR_LIMIT = 200;
 
@@ -2805,7 +2843,7 @@ function summarizeSearch(body: Json, results: SearchResult[]): string {
   const previewText = previews.length > 0 ? `\nTop results:\n${previews.join("\n")}` : "";
   const fetchHint =
     previews.length > 0
-      ? "\nFetch a hit with `fetch` using the shown id as-is; ids are self-contained. Pass connection_id only when shown separately."
+      ? "\nFetch a hit with `fetch` using the shown id as-is; ids are self-contained. Pass instance_id only when shown separately."
       : "";
   return `search: ${results.length} hit(s).${hasMore}${cursorText}${firstFetchText}${sourceMixText}${recallText}${matchPreviewText}${previewText}${fetchHint} Search envelope metadata: structuredContent.data; flattened results: structuredContent.results.`;
 }
@@ -2876,7 +2914,7 @@ function formatSearchSourceMix(body: Json): string {
   const rendered = sourceMix.slice(0, 8).map((entry: Json) => {
     const entryObject = objectValue(entry);
     const parts = [
-      `connection_id:${formatInlineValue(entryObject?.connection_id)}`,
+      `instance_id:${formatInlineValue(entryObject?.instance_id)}`,
       `connector_key:${formatInlineValue(entryObject?.connector_key)}`,
       `count:${formatInlineValue(entryObject?.count)}`,
     ];
@@ -2895,8 +2933,8 @@ function formatSearchPreviewLine(result: SearchResult, index: number): string {
   const parts = [`${index + 1}. id=${formatInlineValue(truncateText(result.id, SEARCH_TEXT_ID_CHAR_LIMIT))}`];
   // The connection is normally embedded in the self-contained id; repeat it as
   // a separate handle only when the id could not encode it.
-  if (result.connection_id && !String(result.id).startsWith(`${result.connection_id}/`)) {
-    parts.push(`connection_id=${formatInlineValue(truncateText(result.connection_id, 80))}`);
+  if (result.instance_id && !String(result.id).startsWith(`${result.instance_id}/`)) {
+    parts.push(`instance_id=${formatInlineValue(truncateText(result.instance_id, 80))}`);
   }
   if (result.connector_key) {
     parts.push(`connector_key=${formatInlineValue(truncateText(result.connector_key, 60))}`);
@@ -2943,16 +2981,15 @@ function normalizeSearchResults(body: Json, options: NormalizeSearchResultsOptio
     const recordUriRef = recordUriRefForHit(hit);
     const stream = firstString(streamForHit(hit), recordUriRef?.stream);
     const recordKey = firstString(recordKeyForHit(hit), recordUriRef?.recordId);
-    const connectionId = firstString(
-      hitObject?.connection_id,
-      hitObject?.connector_instance_id,
-      source.connection_id,
-      recordUriRef?.connectionId
+    const instanceId = firstString(
+      hitObject?.instance_id,
+      source.instance_id,
+      recordUriRef?.instanceId
     );
     // The id is the single opaque handle a model carries into `fetch`; encode
     // the hit's connection so multi-source grants resolve without a second
-    // model-carried `connection_id` field.
-    const id = selfContainedResultId(resultIdForHit(hit, index, { stream, recordKey }), connectionId);
+    // model-carried `instance_id` field.
+    const id = selfContainedResultId(resultIdForHit(hit, index, { stream, recordKey }), instanceId);
     const displayName = firstString(hitObject?.display_name, source.display_name);
     const connectorKey = firstString(
       hitObject?.connector_key,
@@ -2965,7 +3002,7 @@ function normalizeSearchResults(body: Json, options: NormalizeSearchResultsOptio
     const evidenceExcerpts = searchEvidenceExcerpts(matchWindows, id);
     const normalized: SearchResult = {
       id,
-      title: titleForSearchHit(hit, id, { stream, recordKey, connectionId, displayName, connectorKey }),
+      title: titleForSearchHit(hit, id, { stream, recordKey, instanceId, displayName, connectorKey }),
       url: urlForRecord(hit, id, options.providerUrl),
     };
     if (stream) {
@@ -2974,8 +3011,9 @@ function normalizeSearchResults(body: Json, options: NormalizeSearchResultsOptio
     if (recordKey) {
       normalized.record_key = recordKey;
     }
-    if (connectionId) {
-      normalized.connection_id = connectionId;
+    if (instanceId) {
+      normalized.instance_id = instanceId;
+      normalized.connection_id = instanceId;
     }
     if (displayName) {
       normalized.display_name = displayName;
@@ -3220,7 +3258,7 @@ function recordUriRefForHit(hit: Json): RecordRef | null {
 }
 
 function selfContainedRecordId(ref: RecordRef): string {
-  return ref.connectionId ? `${ref.connectionId}/${ref.stream}:${ref.recordId}` : `${ref.stream}:${ref.recordId}`;
+  return ref.instanceId ? `${ref.instanceId}/${ref.stream}:${ref.recordId}` : `${ref.stream}:${ref.recordId}`;
 }
 
 function streamForHit(hit: Json): string | undefined {
@@ -3252,7 +3290,7 @@ function snippetForSearchHit(hit: Json): string | undefined {
 }
 
 // Result-id grammar. Two forms round-trip through `search` -> `fetch`:
-//   self-contained: `{connection_id}/{stream}:{record_id}`
+//   self-contained: `{instance_id}/{stream}:{record_id}`
 //   legacy:         `{stream}:{record_id}`
 // `/` is the connection separator because `requireSafeName` guarantees it can
 // never appear inside a connection id, stream name, or record id — so a `/`
@@ -3268,14 +3306,14 @@ function parseRecordResultId(id: string): RecordRef {
     // The canonical record_uri the model sees in content ladders and resource
     // templates is `pdpp://record/{base64url-JSON}`. Accept that first so a
     // visible handle is never a dead fetch/read_record_field id; fall back to
-    // the human-readable `connection_id/stream:record_id` form for legacy/test
+    // the human-readable `instance_id/stream:record_id` form for legacy/test
     // URIs that embed the self-contained grammar directly.
     try {
       const payload = decodeResourceHandle(handle, "record");
       return {
-        connectionId: requireSafeName(payload.connection_id, "connection_id"),
+        instanceId: requireSafeName(payload.instance_id ?? payload.connection_id, "instance_id"),
         stream: requireSafeName(payload.stream, "stream"),
-        recordId: requireSafeName(payload.record_id, "record_id"),
+        recordId: requireSafeName(payload.id ?? payload.record_id, "record_id"),
       };
     } catch (error) {
       if (error instanceof InvalidResourceUriError) {
@@ -3286,12 +3324,12 @@ function parseRecordResultId(id: string): RecordRef {
   }
   const connectionSeparator = id.indexOf("/");
   if (connectionSeparator === -1) {
-    return { ...parseStreamRecordId(id), connectionId: null };
+    return { ...parseStreamRecordId(id), instanceId: null };
   }
-  const connectionId = requireSafeName(id.slice(0, connectionSeparator), "connection_id");
+  const instanceId = requireSafeName(id.slice(0, connectionSeparator), "instance_id");
   return {
     ...parseStreamRecordId(id.slice(connectionSeparator + 1)),
-    connectionId,
+    instanceId,
   };
 }
 
@@ -3299,7 +3337,7 @@ function parseStreamRecordId(id: string): { stream: string; recordId: string } {
   const value = requireSafeName(id, "id");
   const separator = value.indexOf(":");
   if (separator <= 0 || separator === value.length - 1) {
-    throw new Error("id must use connection_id/stream:record_id or stream:record_id format");
+    throw new Error("id must use instance_id/stream:record_id or stream:record_id format");
   }
   return {
     stream: requireSafeName(value.slice(0, separator), "stream"),
@@ -3312,14 +3350,14 @@ function parseStreamRecordId(id: string): { stream: string; recordId: string } {
 // `result:N`) and ids that already carry a connection segment pass through —
 // and connection ids that could not survive the grammar (`/` or `:` inside)
 // never produce a malformed handle.
-function selfContainedResultId<T extends string | undefined>(baseId: T, connectionId: string | null | undefined): T {
+function selfContainedResultId<T extends string | undefined>(baseId: T, instanceId: string | null | undefined): T {
   if (typeof baseId !== "string" || baseId.length === 0) {
     return baseId;
   }
-  if (typeof connectionId !== "string" || connectionId.length === 0) {
+  if (typeof instanceId !== "string" || instanceId.length === 0) {
     return baseId;
   }
-  if (connectionId.includes("/") || connectionId.includes(":")) {
+  if (instanceId.includes("/") || instanceId.includes(":")) {
     return baseId;
   }
   if (baseId.includes("/")) {
@@ -3328,7 +3366,7 @@ function selfContainedResultId<T extends string | undefined>(baseId: T, connecti
   if (!parseRecordResultIdOrNull(baseId)) {
     return baseId;
   }
-  return `${connectionId}/${baseId}` as T;
+  return `${instanceId}/${baseId}` as T;
 }
 
 function normalizeFetchedDocument(record: Json, requestedId: string, providerUrl: string): FetchedDocument {
@@ -3346,6 +3384,9 @@ function normalizeFetchedDocument(record: Json, requestedId: string, providerUrl
   const text = textForFetchedRecord(record, payload);
   const url = urlForFetchedRecord(record, payload, resultId, providerUrl);
   const metadata = metadataForRecord(record, { id: resultId, title, url });
+  if (typeof metadata.instance_id === "string") {
+    metadata.connection_id = metadata.instance_id;
+  }
   return { id: resultId, title, text, url, metadata };
 }
 
@@ -3366,7 +3407,7 @@ function titleForRecord(record: Json, fallbackId: string): string {
 }
 
 interface SearchHitSource {
-  connectionId?: string | undefined;
+  instanceId?: string | undefined;
   connectorKey?: string | undefined;
   displayName?: string | undefined;
   recordKey?: string | undefined;
@@ -3379,7 +3420,7 @@ function titleForSearchHit(record: Json, fallbackId: string, source: SearchHitSo
     return explicit;
   }
   const timestamp = titleTimestampForRecord(record);
-  const label = source.displayName || source.connectorKey || source.connectionId;
+  const label = source.displayName || source.connectorKey || source.instanceId;
   const parts = [label, source.stream, timestamp].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? parts.join(" / ") : fallbackId;
 }
@@ -3397,7 +3438,7 @@ function titleFromSourceIdentity(record: Json, payload: JsonObject | null, fallb
     source.display_name,
     source.connector_key,
     source.connector_id,
-    source.connection_id
+    source.instance_id
   );
   const stream = firstString(
     recordObject?.stream,
@@ -3542,8 +3583,8 @@ function urlForRecord(record: Json, fallbackId: string, providerUrl: string | un
     if (recordRef) {
       const base = providerUrl.replace(TRAILING_SLASH_PATTERN, "");
       const recordUrl = `${base}/v1/streams/${encodeURIComponent(recordRef.stream)}/records/${encodeURIComponent(recordRef.recordId)}`;
-      return recordRef.connectionId
-        ? `${recordUrl}?connection_id=${encodeURIComponent(recordRef.connectionId)}`
+      return recordRef.instanceId
+        ? `${recordUrl}?instance_id=${encodeURIComponent(recordRef.instanceId)}`
         : recordUrl;
     }
   }
@@ -3571,7 +3612,7 @@ const FETCH_METADATA_PAYLOAD_BACKFILL_KEYS = [
   "stream",
   "stream_name",
   "streamName",
-  "connection_id",
+  "instance_id",
   "connector_key",
   "connector_id",
   "display_name",
@@ -3654,7 +3695,7 @@ const FETCH_METADATA_RECORD_KEYS = new Set([
   "stream",
   "stream_name",
   "streamName",
-  "connection_id",
+  "instance_id",
   "connector_key",
   "connector_id",
   "display_name",
@@ -3676,8 +3717,16 @@ function stringValue(value: Json): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+const STALE_INSTANCE_HINT =
+  "instance_id is the handle search or schema returned for your own instance. A stored id, or an id saved from an earlier session or from before handles were issued, is not accepted: search again and use the handle it returns.";
+
+/** Tell a caller who sent a refused `instance_id` what to send instead. */
+function withInstanceHint(error: RsErrorEnvelope): RsErrorEnvelope {
+  return error.param === "instance_id" ? { ...error, hint: STALE_INSTANCE_HINT } : error;
+}
+
 function errorToolResult(response: RsErrorResponse, providerUrl: string): McpToolResult {
-  const { error } = response;
+  const error = withInstanceHint(response.error);
   return {
     isError: true,
     content: [

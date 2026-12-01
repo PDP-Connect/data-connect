@@ -729,3 +729,87 @@ export function clientGrantForPairwiseDetail(
 		}),
 	};
 }
+
+const STORED_INSTANCE_KEYS = new Set(["connection_id", "connector_instance_id"]);
+
+/**
+ * Show the caller's public `instance_id` wherever a response names a stored connector-instance id
+ * (search hits, schema connection entries), from the same bindings the detail, field-window and
+ * blob reads resolve against. A client token never sees the stored id: it is dropped (also from
+ * `instance_ids` lists and from the text of warnings), and an instance the bindings do not cover
+ * gets no handle at all. An owner token keeps the stored id
+ * next to the handle, because the owner console matches hits to sources by it.
+ */
+export function withPublicInstanceHandles<T>(
+	body: T,
+	handlesByStoredId: ReadonlyMap<string, string>,
+	options: { readonly keepStoredId: boolean },
+): T {
+	const quoteHandles = (text: string): string => {
+		let quoted = text;
+		for (const [stored, handle] of handlesByStoredId) quoted = quoted.replaceAll(stored, handle);
+		return quoted;
+	};
+	const publish = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(publish);
+		if (!value || typeof value !== "object") return value;
+		const out: Record<string, unknown> = {};
+		let storedId: string | undefined;
+		for (const [key, child] of Object.entries(value)) {
+			if (STORED_INSTANCE_KEYS.has(key) && typeof child === "string") {
+				storedId ??= child;
+				if (options.keepStoredId) out[key] = child;
+				continue;
+			}
+			if (key === "instance_ids" && Array.isArray(child) && !options.keepStoredId) {
+				out[key] = child.flatMap((id) => {
+					const handle = typeof id === "string" ? handlesByStoredId.get(id) : undefined;
+					return handle === undefined ? [] : [handle];
+				});
+				continue;
+			}
+			// Warnings quote the connection they concern; a client reads its handle there too.
+			out[key] = key === "message" && typeof child === "string" && !options.keepStoredId ? quoteHandles(child) : publish(child);
+		}
+		const handle = storedId === undefined ? undefined : handlesByStoredId.get(storedId);
+		if (handle !== undefined) out.instance_id = handle;
+		return out;
+	};
+	return publish(body) as T;
+}
+
+/**
+ * Turn the public handle in a list-class request's `instance_id` into the stored id the read layer
+ * narrows by. `connection_id` is left alone: these routes have always read it as the caller's own
+ * stored id, so a handle there is not an instance of the caller's grant.
+ */
+export function narrowQueryByPublicHandle(
+	query: Readonly<Record<string, unknown>>,
+	byHandle: ReadonlyMap<string, string>,
+): Readonly<Record<string, unknown>> {
+	const { instance_id: handle, ...rest } = query;
+	if (handle === undefined) return query;
+	if (typeof handle !== "string" || !handle.trim()) {
+		throw identityError(
+			"invalid_request",
+			"Instance selector must be supplied once as a non-empty string",
+			"instance_id",
+		);
+	}
+	const stored = byHandle.get(handle);
+	if (stored === undefined) {
+		throw identityError(
+			"not_found",
+			"Instance is not available under this authorization",
+			"instance_id",
+		);
+	}
+	if (rest.connection_id !== undefined && rest.connection_id !== handle) {
+		throw identityError(
+			"invalid_request",
+			"Instance selectors must use the same public handle",
+			"instance_id",
+		);
+	}
+	return { ...rest, connection_id: stored };
+}

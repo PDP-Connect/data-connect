@@ -9,7 +9,7 @@
  * - tools/list exposes the exact profile-free normal read surface
  * - tools/list serialized size stays below its budget
  * - filter remains object-shaped for query_records, aggregate, and search
- * - connection_id recovery paragraph is not duplicated verbatim across tool schemas
+ * - instance_id recovery paragraph is not duplicated verbatim across tool schemas
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -132,10 +132,10 @@ test("initialize includes server instructions", async () => {
   assert.equal(instructions, PDPP_MCP_INSTRUCTIONS, "initialize must expose server instructions");
 });
 
-test("instructions first 512 chars mention schema-first, connection_id, typed filters, paging", () => {
+test("instructions first 512 chars mention schema-first, instance_id, typed filters, paging", () => {
   const first512 = PDPP_MCP_INSTRUCTIONS.slice(0, 512);
   assert.ok(first512.includes("schema"), "first 512 chars must mention schema-first discovery");
-  assert.ok(first512.includes("connection_id"), "first 512 chars must mention connection_id");
+  assert.ok(first512.includes("instance_id"), "first 512 chars must mention instance_id");
   assert.ok(FILTER.test(first512) || TYPED.test(first512), "first 512 chars must mention typed filters");
   assert.ok(LIMIT_PAGE_NARROW_CURSOR.test(first512), "first 512 chars must mention paging/narrowing");
 });
@@ -288,7 +288,7 @@ test("compact filter descriptions retain typed encoding and schema-first guidanc
   }
 });
 
-test("long connection_id recovery paragraph is not repeated across tools", async () => {
+test("long instance_id recovery paragraph is not repeated across tools", async () => {
   const { client } = await connectClient();
   const result = await client.listTools();
 
@@ -299,6 +299,6 @@ test("long connection_id recovery paragraph is not repeated across tools", async
   assert.equal(
     toolsWithLongPhrase.length,
     0,
-    `Long connection_id recovery text ("${longPhraseFragment}") must not appear in any tool description`
+    `Long instance_id recovery text ("${longPhraseFragment}") must not appear in any tool description`
   );
 });

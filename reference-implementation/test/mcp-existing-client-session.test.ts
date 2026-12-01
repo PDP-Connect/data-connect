@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { replay, startPermanentAudienceFixture } from "./helpers/mcp-existing-client-session.ts";
+import { handleOf, replay, startPermanentAudienceFixture, storedOf } from "./helpers/mcp-existing-client-session.ts";
 import { replayStoredSession } from "./mcp-stored-id-resolution.test.ts";
 
 type JsonObject = Record<string, any>;
@@ -57,11 +57,12 @@ function controlSession(
       }
       if (options.grants && ["query_records", "read_record_field"].includes(params.name)) {
         const connection =
+          args.instance_id ??
           args.connection_id ??
           (typeof args.id === "string" && args.id.startsWith("pdpp://")
             ? JSON.parse(Buffer.from(String(args.id.split("/").at(-1)), "base64url").toString()).connection_id
             : String(args.id).split("/")[0]);
-        assert.equal(args.grant_id, `grant-${connection}`, `${params.name} must retain producing grant`);
+        assert.equal(args.grant_id, `grant-${storedOf(connection)}`, `${params.name} must retain producing grant`);
       }
       if (params.name === "search" && args.q === "pasta") {
         if (args.cursor) {
@@ -78,7 +79,7 @@ function controlSession(
         const structured = object(result.structuredContent);
         const hits = [...structured.results] as JsonObject[];
         hits.sort((left, right) => {
-          const first = options.bFirst ? B : A;
+          const first = handleOf(options.bFirst ? B : A);
           return (
             Number(right.connection_id === first) - Number(left.connection_id === first) ||
             String(left.id).localeCompare(String(right.id))
@@ -155,7 +156,7 @@ test("stored session replay preserves captured IDs when the same search records 
     assert(originalOrder && replayOrder);
     assert.deepEqual([...originalOrder].sort(), [...replayOrder].sort());
     assert.notEqual(originalOrder[0], replayOrder[0]);
-    assert.equal(object(second.session).fetchMetadataConnectionId, B);
+    assert.equal(object(second.session).fetchMetadataConnectionId, handleOf(B));
     const fetches = control.calls.filter((call) => call.name === "fetch");
     assert.deepEqual(
       fetches.slice(0, -2).map((call) => call.arguments.id),
@@ -184,12 +185,12 @@ test("B-first search retains the query connection and grant through pagination",
   try {
     const control = controlSession(t, { bFirst: true, grants: true });
     const result = await replay(fixture.rsUrl, fixture.package, "package");
-    assert.equal(object(result.session).queryRecordConnectionId, B);
+    assert.equal(object(result.session).queryRecordConnectionId, handleOf(B));
     const queries = control.calls.filter((call) => call.name === "query_records" && call.arguments.cursor);
     assert.equal(queries.length, 1);
     const [continuation] = queries;
     assert(continuation);
-    assert.equal(continuation.arguments.connection_id, B);
+    assert.equal(continuation.arguments.connection_id, handleOf(B));
     assert.equal(continuation.arguments.grant_id, `grant-${B}`);
   } finally {
     await fixture.close();
@@ -201,7 +202,7 @@ test("saved B field handles retain their grant through continuation when scoped 
   try {
     const control = controlSession(t, { grants: true });
     const saved = object(object(await replay(fixture.rsUrl, fixture.package, "package")).session).storedIds;
-    saved.readIds = [`${B}/documents:record-2`];
+    saved.readIds = [`${handleOf(B)}/documents:record-2`];
     control.calls.length = 0;
     await replay(fixture.rsUrl, fixture.package, "package", saved);
     const continuations = control.calls.filter(

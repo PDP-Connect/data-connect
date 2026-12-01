@@ -296,7 +296,7 @@ test("schema scoped to connection_id calls only that child and forwards the inst
     if (req.token === "tok_B") {
       return jsonResponse(200, {
         data: {
-          granted_connections: [{ connection_id: "slack_main" }],
+          granted_connections: [{ instance_id: "slack_main" }],
           streams: [{ name: "messages" }],
         },
       });
@@ -311,7 +311,7 @@ test("schema scoped to connection_id calls only that child and forwards the inst
   const body = out.body as { data: { streams: { name: string; source?: { connection_id?: string } }[] } };
   assert.equal(body.data.streams.length, 1);
   assert.equal(body.data.streams[0]?.name, "messages");
-  assert.equal(body.data.streams[0]?.source?.connection_id, "slack_main");
+  assert.equal(body.data.streams[0]?.source?.connection_id, undefined, "stream source tag no longer carries the stored id");
   assert.deepEqual(calls, [{ path: "/v1/schema", query: "connection_id=slack_main&stream=messages", token: "tok_B" }]);
 });
 
@@ -375,9 +375,9 @@ test("schema detail=full rejects shared stream names before package full-schema 
   const error = out.error as PackageRsErrorEnvelope;
   assert.equal(error.code, "ambiguous_schema_detail");
   assert.equal(error.retry_with, "connection_id");
-  assert.deepEqual((error.available_connections ?? []).map((entry) => entry.connection_id).sort(), [
-    "gh_main",
-    "slack_main",
+  assert.deepEqual((error.available_connections ?? []).map((entry) => entry.connector_key).sort(), [
+    "github",
+    "slack",
   ]);
   assert.deepEqual(
     // biome-ignore lint/suspicious/useArraySortCompare: localized test assertion preserves its explicit contract.
@@ -573,8 +573,8 @@ test("search fan-out applies limit globally and exposes source mix", async () =>
       return jsonResponse(200, {
         data: {
           results: [
-            { id: "repo:1", stream: "repos", title: "Repo One" },
-            { id: "repo:2", stream: "repos", title: "Repo Two" },
+            { id: "repo:1", instance_id: "gh_main", stream: "repos", title: "Repo One" },
+            { id: "repo:2", instance_id: "gh_main", stream: "repos", title: "Repo Two" },
           ],
         },
       });
@@ -583,8 +583,8 @@ test("search fan-out applies limit globally and exposes source mix", async () =>
       return jsonResponse(200, {
         data: {
           results: [
-            { id: "msg:1", stream: "messages", title: "Msg One" },
-            { id: "msg:2", stream: "messages", title: "Msg Two" },
+            { id: "msg:1", instance_id: "slack_main", stream: "messages", title: "Msg One" },
+            { id: "msg:2", instance_id: "slack_main", stream: "messages", title: "Msg Two" },
           ],
         },
       });
@@ -596,19 +596,19 @@ test("search fan-out applies limit globally and exposes source mix", async () =>
 
   assert.equal(out.ok, true);
   const body = out.body as {
-    data: { results: { connection_id?: string }[] };
+    data: { results: { instance_id?: string }[] };
     has_more: boolean;
     meta: { package: { source_mix: unknown[] } };
   };
   assert.equal(body.data.results.length, 3, "limit must apply to merged fan-in result, not per child");
   assert.equal(body.has_more, true, "truncated merged fan-in result must advertise has_more");
   assert.deepEqual(
-    body.data.results.map((hit) => hit.connection_id),
+    body.data.results.map((hit) => hit.instance_id),
     ["gh_main", "gh_main", "slack_main"]
   );
   assert.deepEqual(body.meta.package.source_mix, [
-    { connection_id: "gh_main", connector_key: "github", count: 2 },
-    { connection_id: "slack_main", connector_key: "slack", count: 1 },
+    { instance_id: "gh_main", connector_key: "github", count: 2 },
+    { instance_id: "slack_main", connector_key: "slack", count: 1 },
   ]);
 });
 
@@ -617,13 +617,13 @@ test("search fan-out merges canonical list-envelope data arrays across children"
   const fetch = makeRouter(async (req) => {
     if (req.token === "tok_A") {
       return jsonResponse(200, {
-        data: [{ connection_id: "gh_main", object: "search_result", record_key: "a" }],
+        data: [{ instance_id: "gh_main", object: "search_result", record_key: "a" }],
         object: "list",
       });
     }
     if (req.token === "tok_B") {
       return jsonResponse(200, {
-        data: [{ connection_id: "slack_main", object: "search_result", record_key: "b" }],
+        data: [{ instance_id: "slack_main", object: "search_result", record_key: "b" }],
         object: "list",
       });
     }
@@ -972,8 +972,8 @@ test("query_records ambiguity is fast and does not probe child health", async ()
   const error = out.error as PackageRsErrorEnvelope;
   assert.equal(error.code, "ambiguous_connection");
   assert.deepEqual(
-    (error.available_connections ?? []).map((entry) => entry.connection_id),
-    ["gh_main", "slack_main"]
+    (error.available_connections ?? []).map((entry) => entry.connector_key),
+    ["github", "slack"]
   );
   assert.equal(error.unavailable_connections, undefined);
 });
@@ -1175,15 +1175,15 @@ test("ambiguous_connection error envelope includes grant_id and connector_key (n
   for (const entry of conns) {
     assert.ok("grant_id" in entry, "available_connections entry must carry grant_id");
     assert.ok("connector_key" in entry, "available_connections entry must carry connector_key (not connector_id)");
-    assert.ok("connection_id" in entry, "available_connections entry must carry connection_id");
+    assert.ok(!("connection_id" in entry), "available_connections entry must not advertise the stored connection id");
     assert.ok(!("connector_id" in entry), "available_connections entry must NOT advertise connector_id");
   }
   assert.equal(conns[0]?.grant_id, "grant_A");
   assert.equal(conns[0]?.connector_key, "github");
-  assert.equal(conns[0]?.connection_id, "gh_main");
+
   assert.equal(conns[1]?.grant_id, "grant_B");
   assert.equal(conns[1]?.connector_key, "slack");
-  assert.equal(conns[1]?.connection_id, "slack_main");
+
 });
 
 test("ambiguous_connection caps large packages and points callers at schema for the full index", async () => {

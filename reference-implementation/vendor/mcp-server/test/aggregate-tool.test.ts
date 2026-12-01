@@ -48,7 +48,7 @@ function textContent(result: { [key: string]: unknown; content?: readonly unknow
 // MCP aggregate tool mirrors the canonical aggregate read contract from
 //   openspec/changes/add-aggregate-time-buckets-and-distinct
 // It forwards metric/field/group_by/group_by_time/granularity/time_zone/
-// limit/filter/connection_id verbatim to /v1/streams/{stream}/aggregate and
+// limit/filter/instance_id verbatim to /v1/streams/{stream}/aggregate and
 // mirrors the RS body into structuredContent. It must not silently drop a
 // parameter the RS would reject.
 
@@ -63,7 +63,7 @@ function recordingFetch() {
     "time_zone",
     "limit",
     "filter",
-    "connection_id",
+    "instance_id",
   ]);
   // biome-ignore lint/suspicious/useAwait: async required to satisfy the Promise<Response>-returning fetch/getJson contract this fixture implements; a synchronous return type is not assignable to the caller's injected dependency.
   const fetch = async (urlInput: string | Request | URL, init: RequestInit = {}) => {

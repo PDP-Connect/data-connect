@@ -13,7 +13,7 @@ test("pickQuery drops route and nested query objects while keeping supported sca
     expand_limit: { line_items: 2 },
     cursor: "cur_1",
     limit: 5,
-    connection_id: "cin_a",
+    instance_id: "cin_a",
   };
   const supportedKeys = new Set(Object.keys(args));
 
@@ -22,7 +22,7 @@ test("pickQuery drops route and nested query objects while keeping supported sca
   assert.deepEqual(query, {
     cursor: "cur_1",
     limit: 5,
-    connection_id: "cin_a",
+    instance_id: "cin_a",
   });
   assert.equal("stream" in query, false);
   assert.equal("filter" in query, false);

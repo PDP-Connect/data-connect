@@ -17,13 +17,13 @@ import { createPdppMcpServer } from "../src/server.ts";
 // 5.3 content[] is a concise summary, not a JSON contract dump
 // 5.4 unsupported args that REST would reject are not silently dropped
 const V_SCHEMA = /\/v1\/schema/;
-const CONNECTION_ID = /connection_id/;
+const CONNECTION_ID = /instance_id/;
 const CONNECTOR_KEY = /connector_key/;
 const HTTPS_REGISTRY_PDPP_ORG = /https:\/\/registry\.pdpp\.org/;
 const BEGINNING = /beginning/;
 const NEXT_CHANGES_SINCE = /next_changes_since/;
 const DO_NOT_PASS_AN_ISO = /Do not pass an ISO timestamp/;
-const AVAILABLE_CONNECTIONS_CONNECTOR_KEY_CONNECTION = /available_connections.*connector_key.*connection_id/s;
+const AVAILABLE_CONNECTIONS_CONNECTOR_KEY_CONNECTION = /available_connections.*connector_key.*instance_id/s;
 const RECORD = /record\[0\]/;
 const VALIDATION_TOO_BIG_LESS_THAN = /validation|too_big|less than or equal to 100/i;
 const CAPPED_AT = /capped at 100/;
@@ -83,7 +83,7 @@ function recordingFetch() {
       "sort",
       "count",
       "changes_since",
-      "connection_id",
+      "instance_id",
       "connector_instance_id",
     ]);
     for (const key of url.searchParams.keys()) {
@@ -192,7 +192,7 @@ test("5.1 query_records exposes canonical read args (fields, expand, expand_limi
     "changes_since",
     "limit",
     "count",
-    "connection_id",
+    "instance_id",
   ];
   assert.ok(queryRecords, "query_records tool must be registered");
   for (const name of expected) {
@@ -222,7 +222,7 @@ test("5.1 description points callers to /v1/schema as the capability source", as
   await server.close();
 });
 
-test("5.1 descriptions prefer connection_id and connector_key source identity", async () => {
+test("5.1 descriptions prefer instance_id and connector_key source identity", async () => {
   const { fetch } = recordingFetch();
   const { client, server } = await connectClient(fetch);
 
@@ -231,7 +231,7 @@ test("5.1 descriptions prefer connection_id and connector_key source identity", 
   for (const name of ["schema", "query_records", "aggregate", "search", "fetch"]) {
     const tool = byName.get(name);
     assert.ok(tool, `${name} tool must be registered`);
-    assert.match(tool.description ?? "", CONNECTION_ID, `${name} must prefer connection_id for source selection`);
+    assert.match(tool.description ?? "", CONNECTION_ID, `${name} must prefer instance_id for source selection`);
     assert.match(tool.description ?? "", CONNECTOR_KEY, `${name} must describe canonical connector_key metadata`);
     assert.doesNotMatch(
       tool.description ?? "",
@@ -259,9 +259,9 @@ test("5.1 descriptions prefer connection_id and connector_key source identity", 
     "changes_since must explicitly warn that timestamp input is invalid"
   );
   assert.match(
-    schemaProperty(queryInput, "connection_id").description as string,
+    schemaProperty(queryInput, "instance_id").description as string,
     AVAILABLE_CONNECTIONS_CONNECTOR_KEY_CONNECTION,
-    "connection_id schema guidance must point clients from typed errors to connector_key-tagged candidates"
+    "instance_id schema guidance must point clients from typed errors to connector_key-tagged candidates"
   );
   assert.equal(
     queryInput?.connector_instance_id,

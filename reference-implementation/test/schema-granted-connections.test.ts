@@ -37,9 +37,11 @@ import { ingestRecord } from "../server/records.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
+import { storedOf } from "./helpers/mcp-existing-client-session.ts";
 
 interface GrantedConnection {
   connection_id: string;
+  instance_id?: string;
   display_name?: string;
 }
 
@@ -607,7 +609,9 @@ test("GET /v1/schema exposes only grant.streams[].instance_ids", async () => {
       const stream = findStream(connector, STREAM);
       const grantedConnections = stream.granted_connections ?? [];
       assert.equal(grantedConnections.length, 1, JSON.stringify(body));
-      assert.equal(at(grantedConnections, 0).connection_id, INSTANCE_B);
+      // Client tokens see their public handle, never the stored connector-instance id.
+      assert.equal(at(grantedConnections, 0).connection_id, undefined);
+      assert.equal(storedOf(at(grantedConnections, 0).instance_id ?? ""), INSTANCE_B);
       assert.equal(at(grantedConnections, 0).display_name, "Account B");
       // The non-granted connection MUST NOT appear anywhere in the body.
       const serialized = JSON.stringify(body);
@@ -653,7 +657,13 @@ test("GET /v1/schema returns every explicitly authorized instance", async () => 
       const body = asRecord(bodyRaw);
       const connectors = body.connectors as WireConnector[];
       const stream = findStream(at(connectors, 0), STREAM);
-      const ids = (stream.granted_connections ?? []).map((g) => g.connection_id).sort();
+      const granted = stream.granted_connections ?? [];
+      assert.deepEqual(
+        granted.map((g) => g.connection_id),
+        [undefined, undefined],
+        JSON.stringify(body)
+      );
+      const ids = granted.map((g) => storedOf(g.instance_id ?? "")).sort();
       assert.deepEqual(ids, [INSTANCE_A, INSTANCE_B], JSON.stringify(body));
     },
     {
@@ -696,7 +706,7 @@ test("client metadata uses the approving subject's granted instance and never ow
       const schemaBody = asRecord(schemaResponse.body);
       const schemaStream = findStream(at(schemaBody.connectors as WireConnector[], 0), STREAM);
       assert.equal(schemaStream.freshness?.captured_at, hostedTimestamp);
-      assert.deepEqual(schemaStream.instance_ids, [hostedInstance]);
+      assert.deepEqual((schemaStream.instance_ids ?? []).map(storedOf), [hostedInstance]);
 
       const connectorsResponse = await fetchJson(`${rsUrl}/v1/connectors`, { headers });
       assert.equal(connectorsResponse.status, 200, JSON.stringify(connectorsResponse.body));
@@ -799,7 +809,11 @@ test("client schema and stream metadata remain a closed resolved-grant projectio
           assert.equal("patternProperties" in schema, false);
           assert.equal("allOf" in schema, false);
           assert.equal(stream.consent_time_field, "received_at");
-          assert.deepEqual(stream.instance_ids, [INSTANCE_A]);
+          // `/v1/schema` publishes handles; the stream-detail route still lists the stored ids.
+          assert.deepEqual(
+            url.endsWith("/schema") ? (stream.instance_ids ?? []).map(storedOf) : stream.instance_ids,
+            [INSTANCE_A]
+          );
           assert.deepEqual(stream.time_constraint, {
             field: "received_at",
             since: "2026-01-01T00:00:00Z",

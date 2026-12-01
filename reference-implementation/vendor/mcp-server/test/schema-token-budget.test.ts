@@ -20,11 +20,11 @@ const STREAM_NAME_MESSAGES_CONNECTOR_KEY = /stream name="messages" connector_key
 const STREAM_NAME_MESSAGES_CONNECTOR_KEY_2 = /stream name="messages" connector_key="connector-1".*fields=/s;
 const FIELD_T_STRING_ROLE_PRIMARY = /field_0\[t=string,role=primary-title,eq,lex,sem,a=count_distinct\]/;
 const AGGREGATIONS_COUNT_DISTINCT_FIELD_FIELD = /aggregations=count_distinct=field_0\|field_1\|field_2\|field_3/;
-const CONNECTION_ID = /connection_id/;
+const CONNECTION_ID = /instance_id/;
 const REQUIRES_STREAM = /requires `stream`/;
 const COMPACT = /compact/i;
 const SCHEMA_S_S_SCHEMA_STREAM =
-  /schema\s*->\s*schema\(stream\)\s*->\s*schema\(stream,\s*connection_id\)\s*->\s*query_records/;
+  /schema\s*->\s*schema\(stream\)\s*->\s*schema\(stream,\s*instance_id\)\s*->\s*query_records/;
 const DETAIL_FULL = /detail: "full"/;
 const ALLOWED_ONLY_WITH_STREAM = /allowed only with `stream`/;
 const AT_MOST_RECORDS = /at most 25 records/;
@@ -47,8 +47,20 @@ const { projectSchemaCompactView, projectSchemaStreamScope, schemaSourceOptions 
   "../../../operations/rs-schema-get/compact-view.ts"
 )) as CompactViewModule;
 
+// The real route projects the stored-id schema, then publishes each instance under the caller's
+// public handle. These fixtures let the handle equal the stored id so assertions stay readable.
+class HandleIsStoredId extends Map<string, string> {
+  override get(storedId: string): string {
+    return storedId;
+  }
+}
+const { withPublicInstanceHandles } = (await import("../../../server/pairwise-rs-identity.ts")) as {
+  withPublicInstanceHandles: <T>(body: T, handles: ReadonlyMap<string, string>, options: { keepStoredId: boolean }) => T;
+};
+const publish = <T>(body: T): T => withPublicInstanceHandles(body, new HandleIsStoredId(), { keepStoredId: false });
+
 function mcpCompactSchemaExpected(schema: unknown, opts?: unknown): unknown {
-  return stripDeprecatedConnectorInstanceAlias(projectSchemaCompactView(schema, opts));
+  return stripDeprecatedConnectorInstanceAlias(publish(projectSchemaCompactView(schema, opts)));
 }
 
 function stripDeprecatedConnectorInstanceAlias(value: unknown): unknown {
@@ -70,6 +82,7 @@ function stripDeprecatedConnectorInstanceAlias(value: unknown): unknown {
 
 interface SchemaStream {
   connection_id?: string;
+  instance_id?: string;
   connector_instance_id?: string;
   field_capabilities?: Record<string, { schema?: { description?: string } } & string>;
   granted_connections?: unknown;
@@ -243,12 +256,12 @@ function makeLargeSchemaFetch({ connectorCount = 4, streamsPerConnector = 6, fie
 
 function schemaBodyForQuery(schemaBody: { data: unknown }, url: URL) {
   const stream = url.searchParams.get("stream");
-  const connectionId = url.searchParams.get("connection_id");
+  const connectionId = url.searchParams.get("instance_id");
   const opts = { stream, connectionId };
   if (url.searchParams.get("view") === "compact") {
-    return { data: projectSchemaCompactView(schemaBody.data, opts) };
+    return { data: publish(projectSchemaCompactView(schemaBody.data, opts)) };
   }
-  return { data: projectSchemaStreamScope(schemaBody.data, opts) };
+  return { data: publish(projectSchemaStreamScope(schemaBody.data, opts)) };
 }
 
 function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: URL) {
@@ -256,7 +269,7 @@ function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: UR
     return null;
   }
   const stream = url.searchParams.get("stream");
-  const connectionId = url.searchParams.get("connection_id");
+  const connectionId = url.searchParams.get("instance_id");
   if (!stream) {
     return new Response(
       JSON.stringify({
@@ -280,7 +293,7 @@ function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: UR
             code: "ambiguous_schema_detail",
             param: "connection_id",
             retry_with: "connection_id",
-            available_connections: available,
+            available_connections: publish(available),
             message: `schema detail "full" for stream "${stream}" matches ${available.length} sources; retry with connection_id to fetch one source's exhaustive schema.`,
           },
         }),
@@ -372,7 +385,7 @@ test("default schema is an index: drops field capability detail but keeps connec
   });
   assert.deepEqual(
     connector.granted_connections,
-    [{ connection_id: "conn_0", display_name: "Connection 0" }],
+    [{ instance_id: "conn_0", display_name: "Connection 0" }],
     "compact schema must preserve shared connection identity at connector level"
   );
   assert.equal(
@@ -380,7 +393,7 @@ test("default schema is an index: drops field capability detail but keeps connec
     undefined,
     "compact schema must not repeat shared connection identity per stream"
   );
-  assert.equal(stream.connection_id, "conn_0", "compact schema must keep connection_id");
+  assert.equal(stream.instance_id, "conn_0", "compact schema must keep instance_id");
   assert.equal(
     stream.connector_instance_id,
     undefined,
@@ -463,7 +476,7 @@ test("default schema requests the REST compact view when the RS supports it", as
       const stream = url.searchParams.get("stream");
       return new Response(
         JSON.stringify({
-          data: projectSchemaCompactView(schemaBody.data, { stream }),
+          data: publish(projectSchemaCompactView(schemaBody.data, { stream })),
         }),
         { status: 200, headers: { "content-type": "application/json" } }
       );

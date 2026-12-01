@@ -83,6 +83,7 @@ import {
   pairwiseClientReadMap,
   pairwiseOwnerReadMap,
   pairwiseOwnerReadMapForSource,
+  narrowQueryByPublicHandle,
   parsePairwiseReadSelector,
   parsePairwiseReadSelectorSyntax,
   projectPairwiseDetailRecord,
@@ -92,9 +93,11 @@ import {
   safePairwiseFieldWindowWarnings,
   withPublicBlobFetchUrls,
   type PairwiseReadMap,
+  withPublicInstanceHandles,
 } from "../pairwise-rs-identity.ts";
 import { BlobScanClosedError, createBlobScanBudget } from "../blob-scan-budget.ts";
 import { blobScanLimitsFrom } from "../blob-scan-limits.ts";
+import { withPublicRecordRows } from "../public-record-rows.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
@@ -1389,7 +1392,7 @@ function buildSchemaQueryData(selectors: SchemaRequestSelectors): Record<string,
 
 // GET /v1/schema — one-shot capability/schema discovery for the bearer
 export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
-  app.get("/v1/schema", { contract: "getSchema" }, ctx.requireToken, ctx.requireCoreEndpointToken, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/v1/schema", { contract: "getSchema" }, ctx.requireToken, ctx.requireCoreEndpointToken, publicHandleNarrowing(ctx), async (req: RouteRequest, res: RouteResponse) => {
     let queryContext: QueryContext | null = null;
     try {
       const { tokenInfo } = req;
@@ -1443,6 +1446,10 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
         result.response
       );
       if (fullDetailErr) {
+        const detailErr = fullDetailErr as { available_connections?: unknown };
+        if (detailErr.available_connections) {
+          detailErr.available_connections = publishInstanceHandles(tokenInfo, detailErr.available_connections);
+        }
         await ctx.emitQueryReceived(queryContext, req);
         return await ctx.rejectQuery(res, req, queryContext, fullDetailErr);
       }
@@ -1476,7 +1483,7 @@ export function mountRsSchema(app: AppLike, ctx: MountRsReadContext): void {
         traceId,
       });
 
-      return res.json(ctx.finalizeCanonicalEnvelope(responseBody, req));
+      return res.json(ctx.finalizeCanonicalEnvelope(publishInstanceHandles(tokenInfo, responseBody), req));
     } catch (err) {
       if (queryContext) {
         await ctx.emitQueryReceived(queryContext, req);
@@ -2014,6 +2021,7 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
     { contract: "aggregateStream" },
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    publicHandleNarrowing(ctx),
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -2122,21 +2130,50 @@ export function mountRsStreamAggregate(app: AppLike, ctx: MountRsReadContext): v
 }
 
 /**
- * The authenticated bindings that turn a stored instance id into the handle this caller reads blobs
- * by, the same map the blob route resolves against. A token whose bindings do not validate gets an
- * empty map, so its list rows carry no blob link rather than one the blob route would refuse.
+ * The authenticated bindings between stored instance ids and the handles this caller reads by, the
+ * same map the detail, field-window and blob routes resolve against. A token whose bindings do not
+ * validate gets empty maps, so its list rows carry no blob link and its search hits no handle
+ * rather than one the read routes would refuse.
  */
-function blobLinkHandles(tokenInfo: TokenInfo): ReadonlyMap<string, string> {
+function instanceHandleMaps(tokenInfo: TokenInfo): {
+  byHandle: ReadonlyMap<string, string>;
+  byInternalId: ReadonlyMap<string, string>;
+} {
   try {
-    if (tokenInfo.pdpp_token_kind === "owner") return pairwiseOwnerReadMap(tokenInfo).byInternalId;
+    if (tokenInfo.pdpp_token_kind === "owner") return pairwiseOwnerReadMap(tokenInfo);
     const sourceId = (tokenInfo.grant as unknown as { source?: { id?: unknown } } | null)?.source?.id;
     return pairwiseClientReadContext(
       tokenInfo as Parameters<typeof pairwiseClientReadContext>[0],
       typeof sourceId === "string" ? sourceId : ""
-    ).byInternalId;
+    );
   } catch {
-    return new Map();
+    return { byHandle: new Map(), byInternalId: new Map() };
   }
+}
+
+/** Let list-class routes (schema, search, records list, aggregate) be narrowed by a public handle. */
+function publicHandleNarrowing(ctx: MountRsReadContext): MiddlewareHandler {
+  return (...args: unknown[]) => {
+    const req = args[0] as RouteRequest;
+    const res = args[1] as RouteResponse;
+    const next = args[2];
+    try {
+      (req as RouteRequest & { query: Readonly<Record<string, unknown>> }).query = narrowQueryByPublicHandle(
+        req.query ?? {},
+        instanceHandleMaps(req.tokenInfo).byHandle
+      );
+    } catch (error) {
+      return ctx.handleError(res, error);
+    }
+    return typeof next === "function" ? next() : undefined;
+  };
+}
+
+/** A response body that names instances by the caller's public handle, not the stored id. */
+function publishInstanceHandles<T>(tokenInfo: TokenInfo, body: T): T {
+  return withPublicInstanceHandles(body, instanceHandleMaps(tokenInfo).byInternalId, {
+    keepStoredId: tokenInfo.pdpp_token_kind === "owner",
+  });
 }
 
 // GET /v1/streams/:stream/records
@@ -2154,7 +2191,7 @@ function buildRecordsListDeps(
   }
 ): Record<string, unknown> {
   const { manifest, storageBinding, sourceDescriptor } = refs;
-  const handlesByStoredId = blobLinkHandles(tokenInfo);
+  const handlesByStoredId = instanceHandleMaps(tokenInfo).byInternalId;
   return {
     decorateRecord: (record: unknown) =>
       withPublicBlobFetchUrls(ctx.decorateRecordBlobRefs(record), handlesByStoredId),
@@ -2188,6 +2225,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
     { contract: "listRecords" },
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    publicHandleNarrowing(ctx),
     async (req: RouteRequest, res: RouteResponse) => {
       let queryContext: QueryContext | null = null;
       try {
@@ -2320,15 +2358,19 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
           }
         }
 
+        const page = withTokenKindRecordShape(
+          {
+            ...result.result,
+            url: req.path,
+          },
+          tokenInfo
+        ) as Record<string, unknown>;
+        // Owner rows keep their stored identity; a client's rows name only the client's handle.
         return res.json(
           ctx.finalizeCanonicalEnvelope(
-            withTokenKindRecordShape(
-              {
-                ...result.result,
-                url: req.path,
-              },
-              tokenInfo
-            ) as Record<string, unknown>,
+            tokenInfo.pdpp_token_kind === "owner"
+              ? page
+              : withPublicRecordRows(page, instanceHandleMaps(tokenInfo).byInternalId),
             req
           )
         );
@@ -2829,7 +2871,7 @@ async function runSearchRouteHandler(
       }
     }
 
-    return res.json(ctx.finalizeCanonicalEnvelope(envelope, req));
+    return res.json(ctx.finalizeCanonicalEnvelope(publishInstanceHandles(tokenInfo, envelope), req));
   } catch (err) {
     if (queryContext) {
       return await ctx.rejectQuery(res, req, queryContext, err);
@@ -2845,6 +2887,7 @@ export function mountRsSearchLexical(app: AppLike, ctx: MountRsReadContext): voi
     { contract: "searchRecordsLexical" },
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    publicHandleNarrowing(ctx),
     (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search",
@@ -2871,6 +2914,7 @@ export function mountRsSearchSemantic(app: AppLike, ctx: MountRsReadContext): vo
     { contract: "searchRecordsSemantic" },
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    publicHandleNarrowing(ctx),
     (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_semantic",
@@ -2899,6 +2943,7 @@ export function mountRsSearchHybrid(app: AppLike, ctx: MountRsReadContext): void
     { contract: "searchRecordsHybrid" },
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
+    publicHandleNarrowing(ctx),
     (req: RouteRequest, res: RouteResponse) =>
       runSearchRouteHandler(ctx, req, res, {
         queryShape: "search_hybrid",

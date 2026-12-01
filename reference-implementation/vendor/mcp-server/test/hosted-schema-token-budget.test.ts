@@ -19,6 +19,18 @@ const { projectSchemaCompactView, projectSchemaStreamScope, schemaSourceOptions 
   "../../../operations/rs-schema-get/compact-view.ts"
 )) as CompactViewModule;
 
+// The real route projects the stored-id schema, then publishes each instance under the caller's
+// public handle. These fixtures let the handle equal the stored id so assertions stay readable.
+class HandleIsStoredId extends Map<string, string> {
+  override get(storedId: string): string {
+    return storedId;
+  }
+}
+const { withPublicInstanceHandles } = (await import("../../../server/pairwise-rs-identity.ts")) as {
+  withPublicInstanceHandles: <T>(body: T, handles: ReadonlyMap<string, string>, options: { keepStoredId: boolean }) => T;
+};
+const publish = <T>(body: T): T => withPublicInstanceHandles(body, new HandleIsStoredId(), { keepStoredId: false });
+
 // Hosted-transport parity for the `schema` MCP tool token budget.
 //
 // `schema-token-budget.test.js` proves the compact default over the in-memory
@@ -135,12 +147,12 @@ function makeLargeSchemaFetch({ connectorCount = 4, streamsPerConnector = 6, fie
 
 function schemaBodyForQuery(schemaBody: { data: unknown }, url: URL) {
   const stream = url.searchParams.get("stream");
-  const connectionId = url.searchParams.get("connection_id");
+  const connectionId = url.searchParams.get("instance_id");
   const opts = { stream, connectionId };
   if (url.searchParams.get("view") === "compact") {
-    return { data: projectSchemaCompactView(schemaBody.data, opts) };
+    return { data: publish(projectSchemaCompactView(schemaBody.data, opts)) };
   }
-  return { data: projectSchemaStreamScope(schemaBody.data, opts) };
+  return { data: publish(projectSchemaStreamScope(schemaBody.data, opts)) };
 }
 
 function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: URL) {
@@ -148,7 +160,7 @@ function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: UR
     return null;
   }
   const stream = url.searchParams.get("stream");
-  const connectionId = url.searchParams.get("connection_id");
+  const connectionId = url.searchParams.get("instance_id");
   if (!stream) {
     return new Response(
       JSON.stringify({
@@ -172,7 +184,7 @@ function canonicalFullSchemaErrorForQuery(schemaBody: { data: unknown }, url: UR
             code: "ambiguous_schema_detail",
             param: "connection_id",
             retry_with: "connection_id",
-            available_connections: available,
+            available_connections: publish(available),
             message: `schema detail "full" for stream "${stream}" matches ${available.length} sources; retry with connection_id to fetch one source's exhaustive schema.`,
           },
         }),
@@ -212,6 +224,7 @@ interface HostedSchemaToolResult {
       connectors?: Array<{
         streams?: Array<{
           connection_id?: string;
+          instance_id?: string;
           field_capabilities?: Record<string, unknown>;
           name?: string;
         }>;
@@ -309,7 +322,7 @@ test("hosted Streamable HTTP schema tool/call serves the compact default under t
     undefined,
     "hosted global compact schema must not include per-field capability detail"
   );
-  assert.equal(stream.connection_id, "conn_0", "hosted compact schema must keep connection_id");
+  assert.equal(stream.instance_id, "conn_0", "hosted compact schema must keep instance_id");
   assert.equal(result.structuredContent?.data?.detail, "compact", "hosted default must report detail=compact");
 });
 

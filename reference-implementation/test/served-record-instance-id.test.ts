@@ -172,21 +172,21 @@ test("client live list, client detail read and owner read all carry the grant in
       canonicalConnectorKey(CONNECTOR_ID) ?? CONNECTOR_ID
     );
 
-    // Client live list: every served record carries instance_id.
+    // Client live list: every served record carries the token's handle for the instance, never the stored id.
+    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
+    assert.notEqual(clientHandle, expectedInstanceId);
     const clientList = await fetchJson(`${listPath}?limit=10`, clientAuth);
     assert.equal(clientList.status, 200, JSON.stringify(clientList.body));
     assert.equal(recordsOf(clientList.body).length, 2);
     for (const record of recordsOf(clientList.body)) {
       assert.equal(
         record.instance_id,
-        expectedInstanceId,
+        clientHandle,
         `client list record ${record.id} carries the grant instance_id: ${JSON.stringify(record)}`
       );
     }
 
-    // Client detail read: the single record carries the token's handle for that instance, never the stored id.
-    const clientHandle = await instanceHandle(asUrl, clientToken, expectedInstanceId);
-    assert.notEqual(clientHandle, expectedInstanceId);
+    // Client detail read: the single record carries the same handle.
     const clientOne = await fetchJson(`${listPath}/repo-1`, clientAuth);
     assert.equal(clientOne.status, 200, JSON.stringify(clientOne.body));
     assert.equal(
