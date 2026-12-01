@@ -75,6 +75,7 @@ export type AddSourceBlockKind =
   | "host"
   | "testing"
   | "unsupported"
+  | "unsupported-browser"
   | "unsupported-import"
   | "verification"
   | "unchecked";
@@ -114,6 +115,8 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
       return { checkAgain: false, links: [chooseAnother], message: `This server can't run ${name} here.` };
     case "testing":
       return { checkAgain: false, links: [chooseAnother], message: `${name} is still in testing here.` };
+    case "unsupported-browser":
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't set up browser sign-in for ${name}.` };
     case "unsupported-import":
       return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't import files from ${name}.` };
     case "unsupported":
@@ -135,7 +138,7 @@ export function browserSetupBlock(name: string, reason: string | null): AddSourc
     case "host_requirement_unmet": return addSourceBlockCopy(name, "browser-host");
     case "artifact_invalid": return addSourceBlockCopy(name, "verification");
     case "not_implemented":
-    case "not_published": return addSourceBlockCopy(name, "unsupported");
+    case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
     default: return addSourceBlockCopy(name, "unchecked");
   }
 }

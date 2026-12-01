@@ -24,3 +24,10 @@ test("storage recovery explains the missing setting and links to a guide", () =>
   assert.equal(block.links[0]?.label, "Open setup guide");
   assert.equal(block.checkAgain, true);
 });
+
+test("an unsupported browser option explains the browser restriction", () => {
+  assert.equal(
+    browserSetupBlock("Example (browser session)", "not_implemented").message,
+    "This version of DataConnect can't set up browser sign-in for Example.",
+  );
+});

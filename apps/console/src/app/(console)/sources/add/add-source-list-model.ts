@@ -112,7 +112,7 @@ export function addSourceOffer(
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
-    if (card.setupAction && isKeySetup(entry)) {
+    if (isKeySetup(entry)) {
       if (keyStorage?.state === "needs_config") return block("key-storage", keyStorage.settings);
       if (keyStorage?.state === "unchecked") return block("unchecked");
     }
@@ -131,8 +131,8 @@ export function addSourceOffer(
     case "provider_auth_proof_gated":
       if (entry.publicTier === "preview" || entry.publicTier === "development") return block("testing");
       return block("unsupported");
-    case "api_network_unsupported":
-    case "browser_bound_runbook": return block("unsupported");
+    case "browser_bound_runbook": return block("unsupported-browser");
+    case "api_network_unsupported": return block("unsupported");
     default:
       return isUninstallableCatalogEntry(entry, lifecycle) && !catalogTransientlyUnavailable
         ? block("unsupported")

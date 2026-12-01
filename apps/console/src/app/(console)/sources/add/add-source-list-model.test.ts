@@ -287,3 +287,17 @@ test("View accounts opens the account list when more than one account is saved",
   assert.equal(model.rows[0]?.accountCount, 2);
   assert.deepEqual(model.rows[0]?.action, { href: "/sources", label: "View accounts" });
 });
+
+test("known missing key storage blocks a key service before its package downloads", () => {
+  const model = buildAddSourceList({
+    catalog: [ynab],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+    lifecycleFor: () => notInstalled("ynab"),
+  });
+  assert.equal(model.rows.length, 0);
+  assert.equal(model.blocked[0]?.block?.message, "This server can't save your sign-in key yet.");
+  assert.equal(model.blocked[0]?.block?.links[0]?.label, "Open setup guide");
+});
