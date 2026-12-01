@@ -57,7 +57,7 @@ const HAS_PLAIN_SENTENCE_RE = /Try again\. If it keeps happening, check that Dat
 const WRAPS_FRAME_RE = /<RecordroomShellWithPalette>[\s\S]*dashboard-read-recovering[\s\S]*<RecordroomShellWithPalette>[\s\S]*This page could not be loaded/;
 const RAW_ERROR_FOLDED_RE = /<details\b[\s\S]*<summary[^>]*>Technical details<\/summary>[\s\S]*\{details\}[\s\S]*<\/details>/;
 const HAS_TRY_AGAIN_BUTTON_RE = /onClick=\{\(\) => \{[^}]*retry\(\);[^}]*\}\}[\s\S]*?>\s*Try again\s*<\/button>/;
-const HAS_HOME_LINK_RE = /href="\/"[^>]*>\s*Go to Home/;
+const HAS_SIGN_IN_LINK_RE = /Sign in again/;
 const SERVER_ONLY_IMPORT_RE = /^import[\s\S]*?from\s+["'][^"']*(owner-token|server-only|data-source|ref-client)/m;
 
 test("the boundary has a quiet phase that reuses the shared skeleton and retry primitive, module-scoped", async () => {
@@ -85,7 +85,7 @@ test("the boundary still has a reachable terminal fallback panel after the quiet
   const src = await readFile(ERROR_FILE, "utf8");
   assert.match(src, HAS_TERMINAL_FALLBACK_RE);
   assert.match(src, HAS_TRY_AGAIN_BUTTON_RE);
-  assert.match(src, HAS_HOME_LINK_RE);
+  assert.match(src, HAS_SIGN_IN_LINK_RE);
 });
 
 test("both phases render inside the frame, and the raw error stays in a Technical details fold", async () => {

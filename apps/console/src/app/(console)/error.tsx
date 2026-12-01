@@ -33,7 +33,7 @@ import { ListLoadingSkeleton } from "./components/route-loading.tsx";
  * So this boundary retries quietly (same skeleton, no failure copy, capped
  * backoff) for a BOUNDED number of attempts — enough to absorb the ordinary
  * transient race — and only after that repeatedly fails does it fall back to
- * the "This page could not be loaded." / Try again / Go to Home panel.
+ * the "This page could not be loaded." / Try again / Sign in again panel.
  * That is strictly no worse than the boundary's prior behavior (which showed
  * that panel immediately, every time) and materially better for the common
  * case: a lone stream hiccup anywhere in the dashboard no longer flashes
@@ -122,8 +122,8 @@ export default function DashboardError({
           >
             Try again
           </button>
-          <a className={buttonClass({ tone: "outlined" })} href="/">
-            Go to Home
+          <a className={buttonClass({ tone: "outlined" })} href="/owner/login?return_to=%2F">
+            Sign in again
           </a>
         </div>
         {details ? (
