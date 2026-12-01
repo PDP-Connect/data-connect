@@ -5,7 +5,8 @@ import test from "node:test";
 import {buildAppPractice} from "../grants/app-practice.ts";
 import React from "react";
 import {renderToStaticMarkup} from "react-dom/server";
-import {ActivityView,changeSentence, accessChangeHref} from "./activity-view.tsx";
+import {ActivityView,activityDayGroups,appFilterOptions,changeSentence, accessChangeHref, readSourcesPhrase} from "./activity-view.tsx";
+import {activityPageDays} from "./activity-page-days.ts";
 import { LEGACY_POLYFILL_OWNER_CLIENT_ID } from "pdpp-reference-implementation/reference-local-defaults";
 Object.assign(globalThis,{React});
 test("an event-only identity never links to a missing app page",()=>{
@@ -18,14 +19,14 @@ test("access changes resolve service aliases through the shared source name",()=
  assert.equal(sentence,`You allowed ${app.name} to read WhatsApp (web).`);
 });
 
-test("picker includes current apps plus period readers and excludes other stopped identities",()=>{
+test("picker offers current apps and every app that once could read, not only those on the one-day page",()=>{
  const base=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
- const apps=[base,{...base,name:"Former reader",hrefId:"former",clientIds:["former"],state:"stopped" as const},{...base,name:"Stopped without reads",hrefId:"stopped",clientIds:["stopped"],state:"stopped" as const}];
- const rows=[{app:apps[1] as NonNullable<typeof apps[number]>,client_id:"former",day:"2026-11-25",reads:1,across_sources:1,sources:[],last_at:"2026-11-25T12:00:00Z",permission_refusals:0}];
- const html=renderToStaticMarkup(React.createElement(ActivityView,{apps,rows,changes:[],sources:[],offset:0}));
- assert.ok(html.includes('<option value="practice-access">ChatGPT'));
- assert.ok(html.includes('<option value="former">Former reader'));
- assert.ok(!html.includes('<option value="stopped">'));
+ const apps=[base,{...base,name:"Read six days ago",hrefId:"former",clientIds:["former"],state:"stopped" as const,neverRead:false},{...base,name:"Never read",hrefId:"never",clientIds:["never"],state:"stopped" as const,neverRead:true},{...base,name:"Waiting",hrefId:"waiting",clientIds:["waiting"],state:"waiting" as const}];
+ const options=appFilterOptions(apps);
+ assert.ok(options.some(option=>option.value==="practice-access" && option.label.startsWith("ChatGPT")));
+ assert.ok(options.some(option=>option.value==="former" && option.label==="Read six days ago"));
+ assert.ok(!options.some(option=>option.value==="never"));
+ assert.ok(!options.some(option=>option.value==="waiting"));
 });
 
 test("a multi-source permission event separates the past grant from the app's complete current inventory",()=>{
@@ -101,4 +102,28 @@ test("empty Activity offers to connect an app only when no external app can read
   const html = renderToStaticMarkup(React.createElement(ActivityView, { ...props, apps: [base] }));
   assert.ok(html.includes(note));
   assert.ok(!html.includes(link));
+});
+
+test("an Activity entry is one line: the app, what it read, and when; the account only when there are several", () => {
+  const base=buildAppPractice("one").apps.at(0) as NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>;
+  const sources=[
+    {id:"c1",connector:"gmail",name:"Gmail - one@example.com",serviceName:"Gmail"},
+    {id:"s1",connector:"steam",name:"Steam - Game room",serviceName:"Steam"},
+    {id:"c2",connector:"gmail",name:"Gmail - two@example.com",serviceName:"Gmail"},
+  ];
+  const row=(ids:string[])=>({app:base,client_id:"x",day:"2026-11-25",reads:3,across_sources:0,last_at:"2026-11-25T12:00:00Z",permission_refusals:0,sources:ids.map(id=>({source_id:id==="s1"?"steam":"gmail",connection_id:id,source_kind:"connector",reads:1,records:1,last_at:null}))}) as never;
+  assert.equal(readSourcesPhrase(row(["s1"]),sources as never),"Steam");
+  assert.equal(readSourcesPhrase(row(["c1"]),sources as never),"Gmail (one@example.com)");
+  assert.equal(readSourcesPhrase(row(["c1","s1"]),sources as never),"Gmail (one@example.com) and Steam");
+  assert.equal(readSourcesPhrase(row([]),sources as never),null);
+  const groups=activityDayGroups({rows:[row(["s1"])],changes:[],apps:[base],sources:sources as never,offset:0});
+  assert.equal(groups.length,1);
+  assert.equal(groups[0]?.rows[0]?.title,`${base.name} read Steam · 3 times`);
+  assert.equal(activityDayGroups({rows:[{...(row(["s1"]) as object),reads:1} as never],changes:[],apps:[base],sources:sources as never,offset:0})[0]?.rows[0]?.title,`${base.name} read Steam · 1 time`);
+});
+
+test("Activity takes one day a page, a week for an app filter, and keeps a person's own count", () => {
+  assert.equal(activityPageDays({}),1);
+  assert.equal(activityPageDays({app:"x"}),7);
+  assert.equal(activityPageDays({days:"14"}),14);
 });

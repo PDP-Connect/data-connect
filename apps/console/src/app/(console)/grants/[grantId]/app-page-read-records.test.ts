@@ -110,3 +110,36 @@ test("app detail keeps day counts and links to Activity when record lookups fail
   assert.ok(!html.includes("Latest records it read"));
   assert.match(html, /read your data 2 times.*role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/audit\?app=[^"]+">All activity</);
 });
+
+test("the sentence about what removing access does is in the confirm step, not standing above the button", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const closed = await renderApp({ app });
+  assert.match(closed, /Remove access/);
+  assert.doesNotMatch(closed, /will no longer be able to read your data/);
+  const open = await renderApp({ app, demo: "app-remove-question" });
+  assert.match(open, /will no longer be able to read your data\. It keeps anything it already read\./);
+  assert.match(open, /role="alertdialog"/);
+});
+
+test("an unverified app says so once in plain text, with no warning mark", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const html = await renderApp({ app: { ...app, verified: false } });
+  assert.equal(html.match(/couldn’t confirm who runs this app/g)?.length, 1);
+  assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
+});
+
+test("an app that can read many data sources lists them all on its page", async () => {
+  const base = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(base);
+  const row = base.sourceAccess[0];
+  assert.ok(row);
+  const many = Array.from({ length: 31 }, (_, index) => ({
+    ...structuredClone(row),
+    name: `Data source ${index + 1}`,
+    source: { ...row.source, connection_id: `many-${index}` },
+  }));
+  const html = await renderApp({ app: { ...base, sourceAccess: many } });
+  assert.equal(html.match(/data-row="source"/g)?.length, 31);
+});

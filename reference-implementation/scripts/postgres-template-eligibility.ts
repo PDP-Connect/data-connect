@@ -257,6 +257,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/connector-summary-evidence-lifecycle-seq-index.test.ts",
   "test/connector-summary-source-revision.test.ts",
   "test/device-ingest-reservation-migration.test.ts",
+  // Exercises the owner-choice table and app read path on a fresh schema.
+  "test/owner-show-on-today-app-read.test.ts",
   // Fences issuance writers while the cutover migration snapshots source tables.
   "test/issuance-cutover.test.ts",
   // Drops the collection-revision columns and re-runs the bootstrap migration.

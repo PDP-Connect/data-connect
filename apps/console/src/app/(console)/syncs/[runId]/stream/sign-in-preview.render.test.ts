@@ -81,7 +81,7 @@ test("the shared heading counts sign-in steps only before confirmation and copyi
   assert.doesNotMatch(signedIn?.textContent ?? "", /Step [12] of 2/);
   await render(React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction: () => undefined }));
   const copying = dom.window.document.querySelector("header");
-  assert.equal(copying?.querySelector("h1")?.textContent, "Copying Northwind records.");
+  assert.equal(copying?.querySelector("h1")?.textContent, "Syncing Northwind.");
   assert.ok(!copying?.textContent?.includes("Step "));
   await render(React.createElement(SignInPreview, { state: "needs-details" }));
   assert.ok(dom.window.document.querySelector('[data-testid="normal-frame"] form input[type="password"]'));

@@ -15,9 +15,10 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
   return JSON.stringify([entry.connectionId ?? entry.connectorId, day]);
 }
 
-export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
-  const sample = entries.slice(0, HOME_RECORD_SAMPLE)
-    .filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)))
+export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number, hiddenKinds: readonly { connectionId: string; stream: string }[] = []) {
+  const hidden = new Set(hiddenKinds.map(choice => JSON.stringify([choice.connectionId, choice.stream])))
+  const eligible = entries.filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)) && !hidden.has(JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream])))
+  const sample = eligible.slice(0, HOME_RECORD_SAMPLE)
     .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
@@ -40,7 +41,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
 
   // The response is ordered by record time. A page-level has_more flag cannot
   // say which source or day is missing a record. One extra eligible row can.
-  const next = entries[HOME_RECORD_SAMPLE];
+  const next = eligible[HOME_RECORD_SAMPLE];
   const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
     ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
 
@@ -53,14 +54,15 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
   });
 }
 
-export function NewRecords({ entries, failed, now, timezoneOffset }: {
+export function NewRecords({ entries, failed, hiddenKinds = [], now, timezoneOffset }: {
   entries: ExplorerFeedEntry[];
   failed: boolean;
+  hiddenKinds?: readonly { connectionId: string; stream: string }[];
   now: number;
   timezoneOffset: number;
 }) {
   const offset = -timezoneOffset;
-  const rows = homeRecordRows(entries, offset);
+  const rows = homeRecordRows(entries, offset, hiddenKinds);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;

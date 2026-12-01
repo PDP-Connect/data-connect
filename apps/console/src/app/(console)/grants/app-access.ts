@@ -73,6 +73,8 @@ export function deriveAppReadingView(app: Pick<AppAccess, "state" | "sourceAcces
     currentRows, reading, stopped,
     showRemoveAll: reading,
     justRemoved: app.state === "reading" && stopped && removed.length > 0,
+    /** The last data source it could read went one by one, not through "Remove access". */
+    lastSourceRemoved: app.state === "reading" && stopped && removed.length > 0 && !removals.has("all"),
     visibleRows: waiting ? [] : reading ? currentRows : app.sourceAccess,
   };
 }
