@@ -43,7 +43,7 @@ export function AppsGroups({
   const unverifiedNormal = unverifiedIsNormal(reading);
   const markUnverified = !unverifiedNormal;
   const filtering = query.trim() !== "";
-  const foldShown = foldOpen || filtering;
+  const foldShown = foldOpen || filtering || recent.length === 0;
   const matches = (app: AppAccess) => `${app.name} ${app.place}`.toLowerCase().includes(query.trim().toLowerCase());
   const stopped = apps
     .filter((app) => app.state === "stopped" || removed.includes(app.hrefId))
@@ -93,13 +93,15 @@ export function AppsGroups({
           ) : null}
           {unused.length ? (
             <>
-              <RowGroup>
-                <Row
-                  expanded={foldShown}
-                  name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
-                  onClick={() => setFoldOpen(!foldOpen)}
-                />
-              </RowGroup>
+              {recent.length ? (
+                <RowGroup>
+                  <Row
+                    expanded={foldShown}
+                    name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
+                    onClick={() => setFoldOpen(!foldOpen)}
+                  />
+                </RowGroup>
+              ) : null}
               {foldShown ? (
                 <RowGroup note="Don't recognise an app, or no longer use it? Remove its access. It keeps anything it already read.">
                   {choosing ? <div className="rr-g-buttons">
