@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isSetupFailedSource } from "@pdpp/display";
 import type {RefConnectorSummary,RefConnectorIdentitySummary} from "../lib/ref-client.ts";
 import {isOwnerRecordKind} from "../lib/source-record-label.ts";
 import {sourceKindLine} from "../lib/source-kind-line.ts";
@@ -8,8 +9,10 @@ import type {HistorySource} from "./source-names.ts";
 const FINAL_STOP = /\.$/;
 /** History keeps the past event and the present answer as separate facts. */
 export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,_sources:HistorySource[],offset?:number,now=new Date()) {
-  const answer=sourceAnswer(row,{now,offset,streams:source.kinds});
-  return {currentKinds:Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind=>[kind,sourceKindLine(row,kind)])),currentAnswer:answer,currentProblem:answer.problem,
+  const setupFailed = isSetupFailedSource(row);
+  const status = sourceAnswer(row, { now, offset, streams: source.kinds });
+  const answer = setupFailed ? { ...status, action: null, needsYou: false } : status;
+  return {setupFailed,currentKinds:Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind=>[kind,sourceKindLine(row,kind)])),currentAnswer:answer,currentProblem:answer.problem,
     currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.${answer.action ? ` See ${source.name} for the next step.` : ""}`};
 }
 export function applyCurrentSourceWords(rows:(RefConnectorSummary|RefConnectorIdentitySummary)[],sources:HistorySource[],offset?:number) {

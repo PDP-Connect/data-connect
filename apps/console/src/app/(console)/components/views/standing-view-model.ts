@@ -1,3 +1,4 @@
+import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -209,8 +210,9 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
 }
 
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
-  const disambiguators = connectionNameDisambiguators(sources);
-  return sources.map((source) => ({
+  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
+  const disambiguators = connectionNameDisambiguators(visible);
+  return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
     href: hrefs.source(source.connection_id),
     id: source.connection_id,
@@ -347,7 +349,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   // Rows 1–3 are archived, disconnected or never set up. The direction keeps
   // those states on the data-sources page rather than treating them as active.
   const activeSources = preparedSources.filter(
-    (source) => source.status.row !== 1 && source.status.row !== 2 && source.status.row !== 3,
+    (source) => source.status.row !== 1 && source.status.row !== 3,
   );
   const needingSources = preparedSources.filter((source) => source.status.needsYou);
   const sourceGroups = Map.groupBy(needingSources, needKind);

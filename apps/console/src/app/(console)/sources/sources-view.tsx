@@ -17,7 +17,7 @@ import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status
 import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, collapseSetupFailedSources, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -29,7 +29,6 @@ interface SourcesViewProps {
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  resumeSetupAction: FormAction;
   revokeAction: FormAction;
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
@@ -46,13 +45,12 @@ type FormAction = (formData: FormData) => void | Promise<void>;
 type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
 export function SourcesView({
-  instances,
+  instances: incomingInstances,
   interactive,
   pagingInPlay = false,
   reactivateAction,
   resumeAction,
   resumeScheduleAction,
-  resumeSetupAction,
   revokeAction,
   runNowAction,
   runtimeAdvisory,
@@ -60,11 +58,12 @@ export function SourcesView({
   updatesReadyDemo,
 }: SourcesViewProps) {
   const [query, setQuery] = useState("");
-  const archived = instances.filter((instance) => instance.archived);
-  const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && !instance.setupFailed);
-  const setupNotCompleted = collapseSetupFailedSources(instances).setupFailedGroups.map((group) => group.representative);
+  const instances = incomingInstances.filter((instance) => instance.setupAttemptVisibility !== "hide" && !instance.setupFailed);
+  const setupAttempts = [...new Map(instances.filter((instance) => instance.setupAttemptVisibility === "show").map((instance) => [instance.connectorId, instance])).values()];
+  const archived = instances.filter((instance) => instance.archived && instance.setupAttemptVisibility !== "show");
+  const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && instance.setupAttemptVisibility !== "show");
   const listRows = orderSourcesForList(instances.filter((instance) =>
-    !instance.archived && !instance.revoked && !instance.setupFailed
+    !(instance.archived || instance.revoked || instance.setupAttemptVisibility === "show")
   ));
   const filteredRows = filterSourcesForList(listRows, query);
   const showFilter = listRows.length > 10 || pagingInPlay;
@@ -93,7 +92,7 @@ export function SourcesView({
         </Suspense>
       ) : null}
       {runtimeAdvisory ? <RuntimeNotice advisory={runtimeAdvisory} /> : null}
-      {buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !(instance.archived || instance.setupFailed))))}
+      {buildDuplicateNotice(buildDuplicateSourceReview(instances.filter((instance) => !instance.archived && instance.setupAttemptVisibility !== "show")))}
 
       <section aria-label="Data sources" className="rr-s" data-testid="sources-list">
         {showFilter ? (
@@ -135,12 +134,11 @@ export function SourcesView({
                       reactivateAction={reactivateAction}
                       resumeAction={resumeAction}
                       resumeScheduleAction={resumeScheduleAction}
-                      resumeSetupAction={resumeSetupAction}
                       revokeAction={revokeAction}
                       runNowAction={runNowAction}
                     />
                   ))}
-                  {!needsYou && filteredRows.length === 0 ? (
+                  {!needsYou && filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
                     <li className="rr-s-no-results">
                       {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
                     </li>
@@ -151,9 +149,9 @@ export function SourcesView({
           );
         })}
 
-      <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
-      <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup unfinished" note="No records were collected." />
-      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Your records stay available." />
+      <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
+      <SourceGroup instances={setupAttempts} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup unfinished" note="Continue setting up these data sources." />
+      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Your records stay available." />
       </section>
     </>
   );
@@ -165,7 +163,6 @@ function SourceRow({
   reactivateAction,
   resumeAction,
   resumeScheduleAction,
-  resumeSetupAction,
   revokeAction,
   runNowAction,
   primary = false,
@@ -176,7 +173,6 @@ function SourceRow({
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  resumeSetupAction: FormAction;
   revokeAction: FormAction;
   runNowAction: RunNowAction;
 }) {
@@ -222,7 +218,6 @@ function SourceRow({
         onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
-        resumeSetupAction={resumeSetupAction}
       /> : null}
       <SourceRowMenu
         instance={instance}
@@ -232,7 +227,6 @@ function SourceRow({
         onReprocess={() => startSync(true)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
-        resumeSetupAction={resumeSetupAction}
         reactivateAction={reactivateAction}
         revokeAction={revokeAction}
       />
@@ -247,7 +241,7 @@ function SourceRow({
   );
 }
 
-function RowAction({ primary, instance, interactive, pending, onSync, resumeAction, resumeScheduleAction, resumeSetupAction }: {
+function RowAction({ primary, instance, interactive, pending, onSync, resumeAction, resumeScheduleAction }: {
   primary?: boolean;
   instance: SourceInstanceView;
   interactive: boolean;
@@ -255,7 +249,6 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   onSync: () => void;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  resumeSetupAction: FormAction;
 }) {
   const action = instance.statusWords.action;
 
@@ -287,14 +280,6 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
       </form>
     );
   }
-  if (action.kind === "continue_setup" && instance.setupFailed && instance.connectionId) {
-    return (
-      <form action={resumeSetupAction} className="rr-s-row__action-form">
-        <input name="connection_id" type="hidden" value={instance.connectionId} />
-        <PendingButton disabled={!interactive} type="submit" tone={variant === "default" ? "filled" : "outlined"} pendingLabel="Working…">{action.label}</PendingButton>
-      </form>
-    );
-  }
   if (action.kind === "server_cta" && instance.codeEntryHref) {
     return <Link className={`${buttonClass({ tone: variant === "default" ? "filled" : "outlined" })} rr-s-row__action`} href={instance.codeEntryHref}>{action.label}</Link>;
   }
@@ -320,7 +305,7 @@ function RowAction({ primary, instance, interactive, pending, onSync, resumeActi
   );
 }
 
-function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, resumeSetupAction, reactivateAction, revokeAction }: {
+function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, resumeAction, resumeScheduleAction, reactivateAction, revokeAction }: {
   instance: SourceInstanceView;
   interactive: boolean;
   pending: boolean;
@@ -328,7 +313,6 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
   onReprocess: () => void;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  resumeSetupAction: FormAction;
   reactivateAction: FormAction;
   revokeAction: FormAction;
 }) {
@@ -343,7 +327,7 @@ function SourceRowMenu({ instance, interactive, pending, onSync, onReprocess, re
         <Menu.Portal>
           <Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}>
             <Menu.Popup className="rr-s-menu">
-              {!instance.statusWords.needsYou ? <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} /> : null}
+              {instance.statusWords.needsYou ? null : <RowAction instance={instance} interactive={interactive} pending={pending} onSync={onSync} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} />}
               {menuItems.slice(0, -1).map((item) => {
                 if (item.kind === "sync") {
                   return <Menu.Item className="rr-s-menu__item" disabled={!interactive || pending} key={item.kind} onClick={onSync}>{item.label}</Menu.Item>;
@@ -417,13 +401,12 @@ function ReactivateCeremony({
   );
 }
 
-function SourceGroup({ instances, interactive, reactivateAction, resumeAction, resumeScheduleAction, resumeSetupAction, revokeAction, runNowAction, label, note }: {
+function SourceGroup({ instances, interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction, label, note }: {
   instances: SourceInstanceView[];
   interactive: boolean;
   reactivateAction: FormAction;
   resumeAction: FormAction;
   resumeScheduleAction: FormAction;
-  resumeSetupAction: FormAction;
   revokeAction: FormAction;
   runNowAction: RunNowAction;
   label: string;
@@ -442,7 +425,6 @@ function SourceGroup({ instances, interactive, reactivateAction, resumeAction, r
             reactivateAction={reactivateAction}
             resumeAction={resumeAction}
             resumeScheduleAction={resumeScheduleAction}
-            resumeSetupAction={resumeSetupAction}
             revokeAction={revokeAction}
             runNowAction={runNowAction}
           />

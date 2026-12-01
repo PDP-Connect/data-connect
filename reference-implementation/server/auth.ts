@@ -13244,53 +13244,6 @@ interface GrantRevocationContext {
   trace_id?: string | null;
 }
 
-const REVOCATION_INVALID_GRANT_ERROR_CODES = new Set<string | undefined>([
-  "authorization_state.unsupported_legacy_shape",
-  "grant_invalid",
-]);
-
-async function requireRevocablePersistedGrant(
-  row: GrantRevocationRow,
-  grantId: string,
-  context: GrantRevocationContext
-): Promise<DbRow> {
-  try {
-    const { grant } = requirePersistedGrantState(row);
-    return grant;
-  } catch (err: unknown) {
-    if (!(isAuthError(err) && REVOCATION_INVALID_GRANT_ERROR_CODES.has(err.code))) {
-      throw err;
-    }
-    const sourceDescriptor = describePersistedGrantSource(row);
-    await emitSpineEvent({
-      actor_id: "pdpp_as",
-      actor_type: "authorization_server",
-      client_id: row.client_id,
-      data: {
-        ...(sourceDescriptor ? { source: sourceDescriptor } : {}),
-        error: {
-          code: "grant_invalid",
-          message: "Grant is malformed or no longer valid",
-        },
-      },
-      event_type: "grant.revoke_rejected",
-      grant_id: grantId,
-      object_id: grantId,
-      object_type: "grant",
-      request_id: context.request_id || undefined,
-      scenario_id: row.scenario_id || undefined,
-      status: "rejected",
-      subject_id: row.subject_id,
-      subject_type: "subject",
-      trace_id: row.trace_id || undefined,
-    });
-    throw buildGrantInvalidError({
-      ...(context.request_id === undefined ? {} : { request_id: context.request_id }),
-      ...(row.trace_id === undefined ? {} : { trace_id: row.trace_id }),
-    });
-  }
-}
-
 async function revokeGrantStorage(grantId: string): Promise<void> {
   // One transaction: a kill between statements rolls back the whole cascade.
   // Lock refresh rows, tokens, then the parent to match refresh and consent redemption.
@@ -13316,7 +13269,7 @@ async function revokeGrantStorage(grantId: string): Promise<void> {
 
 async function emitGrantRevoked(
   row: GrantRevocationRow,
-  parsedGrant: DbRow,
+  source: SourceBinding | null,
   grantId: string,
   context: GrantRevocationContext
 ): Promise<void> {
@@ -13325,7 +13278,7 @@ async function emitGrantRevoked(
     actor_type: "authorization_server",
     client_id: row.client_id,
     data: {
-      source: describeGrantSource(parsedGrant),
+      source,
     },
     event_type: "grant.revoked",
     grant_id: grantId,
@@ -13359,10 +13312,9 @@ export async function revokeGrant(
       )
     : getOne<GrantRevocationRow>(referenceQueries.authGrantsGetForRevocation, [grantId]);
 
-  const parsedGrant = row0 ? await requireRevocablePersistedGrant(row0, grantId, context) : null;
   await revokeGrantStorage(grantId);
-  if (row0 && parsedGrant) {
-    await emitGrantRevoked(row0, parsedGrant, grantId, context);
+  if (row0) {
+    await emitGrantRevoked(row0, describePersistedGrantSource(row0), grantId, context);
   }
 
   return {
