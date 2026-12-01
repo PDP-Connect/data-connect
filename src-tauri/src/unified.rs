@@ -5189,7 +5189,15 @@ async fn create_or_update_console_window(
             .build()
             .map_err(|error| format!("Failed to create console window: {error}"))?;
 
-    crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await?;
+    if let Err(error) =
+        crate::webview_cookies::set_cookies_then_navigate(window.as_ref(), cookies, url).await
+    {
+        // A retry must build a fresh window with the current console origin and handlers.
+        window.destroy().map_err(|destroy_error| {
+            format!("{error}; failed to destroy unfinished console window: {destroy_error}")
+        })?;
+        return Err(error);
+    }
 
     let window_for_close = window.clone();
     window.on_window_event(move |event| {
@@ -5393,6 +5401,57 @@ mod tests {
     use std::thread;
     use std::time::Instant;
     use tempfile::{tempdir, NamedTempFile};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs an isolated X display and session bus"]
+    fn a_failed_first_console_navigation_allows_a_clean_retry() {
+        let app = tauri::Builder::<tauri::Wry>::default()
+            .any_thread()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("build isolated webview fixture");
+        let (destroyed, destruction) = tokio::sync::oneshot::channel();
+        let handle = app.handle().clone();
+        let fixture = TcpListener::bind("127.0.0.1:0").expect("bind loopback fixture");
+        let url: tauri::Url = format!("http://{}/", fixture.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let task = tauri::async_runtime::spawn(async move {
+            // WebKitGTK's native cookie builder rejects a cookie without a domain.
+            let cookies = vec![Cookie::new("test_session", "invalid")];
+            let first = create_or_update_console_window(&handle, url.clone(), cookies, false).await;
+            let destroyed = tokio::time::timeout(Duration::from_secs(3), destruction).await;
+            let had_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
+            let retry = create_or_update_console_window(&handle, url, Vec::new(), false).await;
+            let has_console = handle.get_webview_window(CONSOLE_WINDOW_LABEL).is_some();
+            handle.exit(0);
+            (first, destroyed, had_console, retry, has_console)
+        });
+        let mut destroyed = Some(destroyed);
+        app.run_return(move |_, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Destroyed,
+                ..
+            } if label == CONSOLE_WINDOW_LABEL => {
+                if let Some(sender) = destroyed.take() {
+                    let _ = sender.send(());
+                }
+            }
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            _ => {}
+        });
+        let (first, destroyed, had_console, retry, has_console) =
+            tauri::async_runtime::block_on(task).expect("run console window fixture");
+        assert_eq!(
+            first.expect_err("initial navigation must fail"),
+            "Failed to construct authentication cookie"
+        );
+        assert!(matches!(destroyed, Ok(Ok(()))), "failed console stayed open");
+        assert!(!had_console, "retry should start without a console");
+        assert_eq!(retry, Ok(()));
+        assert!(has_console, "retry should register a fresh console");
+    }
 
     #[test]
     fn startup_window_copy_for_starting() {

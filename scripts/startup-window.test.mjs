@@ -23,6 +23,11 @@ test('startup handoff creates the normal console with navigation and close handl
   assert.match(handoff, /close_startup_window\(app\)/);
 });
 
+test('failed initial navigation discards the new console', () => {
+  const create = body('let blank_url: tauri::Url = "about:blank"', '/// Show a one-time');
+  assert.match(create, /if let Err\(error\) =[\s\S]*?set_cookies_then_navigate[\s\S]*?window\.destroy\(\)[\s\S]*?return Err\(error\);/, 'failed initial navigation must discard the new console');
+});
+
 test('start minimized does not open the startup window', () => {
   const setup = body('let should_show = !crate::commands::read_start_minimized_preference()', '// Before anything is spawned');
   assert.match(setup, /if should_show\s*&&/);
