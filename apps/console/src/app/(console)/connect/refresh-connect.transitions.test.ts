@@ -134,7 +134,7 @@ test("approval and the first positive read update the open page without a refres
     assert.ok(dom.window.document.body.textContent?.includes("can read your data now"));
     assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
     assert.ok(urls.includes("/api/connect-read?grant=grant-1"));
-    latest = { count: 4, sourceNames: ["Field journal"], records: [], now: Date.now() };
+    latest = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.now() };
     assert.ok(channel);
     await act(async () => {
       channel?.dispatchEvent(new MessageEvent("invalidate", { data: JSON.stringify({ topic: "app-reads", revision: "r1" }) }));

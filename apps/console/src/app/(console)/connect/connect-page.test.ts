@@ -214,7 +214,7 @@ test("approved setup offers a question to copy and keeps its access link", () =>
 });
 
 test("a read of three records shows three Home rows and links to Activity", () => {
-  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), now } });
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: records.slice(0, 3), recordsFailed: false, now } });
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.equal(html.split("rr-g-record-name").length - 1, 3);
@@ -223,7 +223,7 @@ test("a read of three records shows three Home rows and links to Activity", () =
 });
 
 test("a read of nine records shows the newest six and the remaining count", () => {
-  const html = render({ ...approvedProps, latestRead: { count: 9, sourceNames: ["Travel", "Mail", "Photos", "Notes"], records, now } });
+  const html = render({ ...approvedProps, latestRead: { count: 9, sourceNames: ["Travel", "Mail", "Photos", "Notes"], records, recordsFailed: false, now } });
   assert.ok(html.includes("It read 9 records from Travel, Mail, and 2 more data sources."));
   assert.equal(html.split("rr-g-record-name").length - 1, 6);
   assert.ok(html.includes("and 3 more<"));
@@ -232,8 +232,30 @@ test("a read of nine records shows the newest six and the remaining count", () =
 });
 
 test("a read with no remaining records shows only the heading and the count", () => {
-  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: [], now } });
+  const html = render({ ...approvedProps, latestRead: { count: 3, sourceNames: ["Field journal"], records: [], recordsFailed: false, now } });
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.ok(["rr-g-record-name", "Activity", ">Done<"].every(value => !html.includes(value)));
+});
+
+test("Connect keeps the first-read count and links to Activity when record lookups fail", () => {
+  const html = render({
+    ...approvedProps,
+    latestRead: { count: 3, sourceNames: ["Field journal"], records: [], recordsFailed: true, now },
+  });
+  assert.ok(html.includes("Test Assistant just read your data"));
+  assert.ok(html.includes("It read 3 records from Field journal."));
+  assert.ok(!html.includes("rr-g-record-name"));
+  assert.match(html, /role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
+});
+
+test("Connect keeps previously loaded rows and reports a failed refresh", () => {
+  const html = render({
+    ...approvedProps,
+    latestRead: { count: 1, sourceNames: ["Field journal"], records: records.slice(0, 1), recordsFailed: false, now },
+    latestReadFailed: true,
+  });
+  assert.ok(html.includes("It read 1 record from Field journal."));
+  assert.ok(html.includes("/note-1"));
+  assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/audit">Activity</);
 });

@@ -50,3 +50,22 @@ test("app detail shows latest records above the day rows only when records resol
   const recordPosition = withRecords.indexOf("/sources/cin_notes/field_notes/note-1");
   assert.ok(recordPosition >= 0 && recordPosition < withRecords.indexOf("read your data 2 times"));
 });
+
+test("app detail keeps day counts and links to Activity when record lookups fail", async () => {
+  const app = buildAppPractice("several").apps.find(item => item.state === "reading");
+  assert.ok(app);
+  const [clientId] = app.clientIds;
+  assert.ok(clientId);
+  const html = await renderApp({
+    app,
+    recent: {
+      offset: 0,
+      rows: [{ app, client_id: clientId, day: "2026-12-01", reads: 2, across_sources: 2, sources: [], last_at: null, permission_refusals: 0 }],
+      sources: [],
+      recordsFailed: true,
+    },
+  });
+  assert.ok(html.includes("What it has read lately"));
+  assert.ok(!html.includes("Latest records it read"));
+  assert.match(html, /read your data 2 times.*role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/audit\?app=[^"]+">All activity</);
+});

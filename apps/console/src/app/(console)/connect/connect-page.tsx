@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
-import { AppReadRecordRows, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
+import { AppReadRecordRows, AppReadRecordsUnavailable, VISIBLE_READ_RECORDS } from "../components/app-read-records.tsx";
 import { TaskPage } from "../components/page-kinds.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
@@ -92,7 +92,8 @@ export function ConnectView({
     const from = names.length ? ` from ${new Intl.ListFormat("en-US").format(names)}` : "";
     const countLine = `It read ${latestRead.count.toLocaleString("en-US")} ${latestRead.count === 1 ? "record" : "records"}${from}.`;
     const title = `${approvedApp.name} just read your data`;
-    if (!latestRead.records.length) {
+    const recordsFailed = latestRead.recordsFailed || latestReadFailed;
+    if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine} />;
     }
     const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
@@ -103,12 +104,15 @@ export function ConnectView({
         intro={countLine}
         submit={<Link className={primaryActionClass} href="/">Done</Link>}
       >
-        <div>
-          <RowGroup>
-            <AppReadRecordRows records={records} now={latestRead.now} />
-          </RowGroup>
-          {more > 0 ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
-        </div>
+        {records.length ? (
+          <div>
+            <RowGroup>
+              <AppReadRecordRows records={records} now={latestRead.now} />
+            </RowGroup>
+            {more > 0 && !recordsFailed ? <p className="rr-g-group__note">and {more.toLocaleString("en-US")} more</p> : null}
+          </div>
+        ) : null}
+        {recordsFailed ? <AppReadRecordsUnavailable /> : null}
         <p className="rr-g-second">Everything an app reads is listed in <Link className="underline" href="/audit">Activity</Link>.</p>
       </TaskPage>
     );

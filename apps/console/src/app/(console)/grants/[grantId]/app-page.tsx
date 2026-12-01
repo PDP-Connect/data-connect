@@ -24,7 +24,7 @@ export function AppPage({
   demo?: string;
   recent?: Parameters<typeof RecentReading>[0];
 }) {
-  const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length);
+  const hasRecentReading = Boolean(recent?.rows.length || recent?.records?.length || recent?.recordsFailed);
   const offset = recent?.offset ?? app.offset ?? -new Date().getTimezoneOffset();
   const date = (value: string) => personDate(value, offset);
   const removal = useAppRemoval(

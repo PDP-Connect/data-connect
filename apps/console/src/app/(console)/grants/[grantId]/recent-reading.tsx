@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { AppReadRecordRows } from "../../components/app-read-records.tsx";
+import { AppReadRecordRows, AppReadRecordsUnavailable } from "../../components/app-read-records.tsx";
 import type { AppAccess } from "../app-access.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import Link from "next/link";
@@ -19,6 +19,7 @@ export function recentReadingEmptyLine(app?: Pick<AppAccess, "state" | "lastRead
 export function RecentReading({
   rows,
   records = [],
+  recordsFailed = false,
   now = Date.now(),
   sources,
   offset,
@@ -27,22 +28,23 @@ export function RecentReading({
 }: {
   rows: NamedAppDay[];
   records?: ExplorerFeedEntry[];
+  recordsFailed?: boolean;
   now?: number;
   sources: HistorySource[];
   offset: number;
   demo?: string;
-  app?: Pick<AppAccess,"state"|"lastRead">;
+  app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
 }) {
-  if (!(rows.length || records.length)) {
+  if (!(rows.length || records.length || recordsFailed)) {
     return <RowGroup label="What it has read lately"><EmptyRows note={recentReadingEmptyLine(app)} /></RowGroup>;
   }
+  const appId = app?.hrefId ?? rows[0]?.app.hrefId;
+  const activityLink = appId ? (
+    <Link href={`/audit?app=${encodeURIComponent(appId)}${demo ? "&demo=app" : ""}`}>All activity</Link>
+  ) : null;
   return (
     <RowGroup
-      action={rows.length ? (
-        <Link href={`/audit?app=${encodeURIComponent(rows[0]?.app.hrefId ?? "")}${demo ? "&demo=app" : ""}`}>
-          All activity
-        </Link>
-      ) : undefined}
+      action={rows.length && !recordsFailed ? activityLink : undefined}
       label="What it has read lately"
       note={records.length ? "Latest records it read" : undefined}
     >
@@ -55,6 +57,12 @@ export function RecentReading({
           second={<ReadDayLines row={row} sources={sources} />}
         />
       ))}
+      {recordsFailed ? (
+        <div className="rr-g-stack">
+          <AppReadRecordsUnavailable />
+          <p className="rr-g-second underline">{activityLink}</p>
+        </div>
+      ) : null}
     </RowGroup>
   );
 }
