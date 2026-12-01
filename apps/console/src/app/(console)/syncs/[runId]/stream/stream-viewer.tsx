@@ -5858,9 +5858,9 @@ function statusLabel(state: ShownState, pictureSeen: boolean): string {
 }
 
 /** The short word drawn beside the dot, so the state does not rest on colour alone. */
-function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string {
+function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string | null {
   if (state === "live") {
-    return "Live";
+    return null;
   }
   if (state === "trouble") {
     return "Not connected";
@@ -6012,7 +6012,7 @@ export function StatusDot({ pictureSeen, pictureStalled, pictureUnsupported, sta
   return (
     <span className="pointer-events-none inline-flex h-10 items-center justify-center gap-1.5 px-1">
       <span aria-hidden className={`inline-block h-2 w-2 rounded-full ring-2 ring-background/85 ${statusTone(shown)}`} />
-      <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span>
+      {visibleStatusLabel(shown, pictureSeen) ? <span aria-hidden className="pdpp-caption whitespace-nowrap rounded-full bg-background px-2 font-medium text-foreground">{visibleStatusLabel(shown, pictureSeen)}</span> : null}
       <span className="sr-only" role="status">
         {statusLabel(shown, pictureSeen)}
       </span>
