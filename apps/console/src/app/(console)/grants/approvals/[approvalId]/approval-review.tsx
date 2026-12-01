@@ -359,7 +359,7 @@ export function ApprovalReview({
       : [{ key: "0", source: artifact.source, streams: artifact.resolved_streams }]
     : [];
   const singleDisplay = detail.kind === "consent" && !isBatch ? detail.consent_display : undefined;
-  const sourceNames = sources.map(({ source }) => singleDisplay?.sourceName || nameSource(source) || "this data source");
+  const sourceNames = sources.map(({ source }) => nameSource(source) || singleDisplay?.sourceName || "this data source");
   // What the request itself carries, in the words the app's own page uses after approval
   // (grants/app-access-words.ts): whether DataConnect could confirm who runs the app, and for how long.
   // Confirmed means the app's client id is an https address DataConnect fetched and matched (the same

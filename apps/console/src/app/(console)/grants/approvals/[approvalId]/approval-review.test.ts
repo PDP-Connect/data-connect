@@ -213,6 +213,23 @@ test("reviewed requests humanize record kinds and connector names", () => {
   assert.doesNotMatch(visible, /top_artists|spotify/);
 });
 
+test("the headline names the source with the current manifest name, not a stale stored sourceName", () => {
+  const renamed = consent({
+    consent_display: { sourceName: "Spotify (old name)", streamLabels: {} },
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(ApprovalReviewView, {
+      approveAction: noAction,
+      confirm: false,
+      denyAction: noAction,
+      detail: renamed,
+      nameSource: () => "Spotify Music",
+    })
+  );
+  assert.match(visibleMarkup(html), /Spotify Music/);
+  assert.doesNotMatch(html, /old name/);
+});
+
 test("a request from an app that gave no name says who it is on the review page too", () => {
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
