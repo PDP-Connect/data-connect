@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
+import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
+import { computeHostedMcpDecisionDigest, type HostedMcpConsentChallengeModel } from "../server/routes/as-consent-ui-helpers.ts";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -227,3 +229,58 @@ test("a posture that forbids an open owner surface refuses before the read autho
 		else process.env.PDPP_OWNER_AUTH_REQUIRED = before;
 	}
 });
+
+// Hosted approvals must resolve open-mode identity by the same rule as reads.
+async function hostedPicker(server: TestServer) {
+	const base = `http://localhost:${server.asPort}`;
+	const registered = await fetch(`${base}/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+		application_type: "web", client_name: "Open mode test", grant_types: ["authorization_code"], redirect_uris: ["https://client.example.test/cb"], response_types: ["code"], token_endpoint_auth_method: "none",
+	}) });
+	assert.equal(registered.status, 201, "control: client registration succeeds");
+	const { client_id } = await registered.json() as { client_id: string };
+	const query = new URLSearchParams({ client_id, redirect_uri: "https://client.example.test/cb", response_type: "code", code_challenge_method: "S256", code_challenge: "a".repeat(43) });
+	const authorize = await fetch(`${base}/oauth/authorize?${query}`, { redirect: "manual" });
+	const challenge = new URL(authorize.headers.get("location") ?? "", base).searchParams.get("challenge");
+	if (!challenge) return { status: authorize.status, text: await authorize.text() };
+	const response = await fetch(`${base}/oauth/authorize/consent-challenges/${challenge}`, { headers: { Accept: "application/json" }, redirect: "manual" });
+	return { status: response.status, text: await response.text(), challenge, clientId: client_id };
+}
+
+async function acceptHostedPicker(server: TestServer, picker: Awaited<ReturnType<typeof hostedPicker>>) {
+	if (!("challenge" in picker) || !picker.challenge || picker.status !== 200) return null;
+	const model = JSON.parse(picker.text) as HostedMcpConsentChallengeModel;
+	if (!model.sources.length) return null;
+	const decision_digest = computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId: picker.clientId, grantExpiry: model.grantExpiry.defaultId, sources: model.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) });
+	const response = await fetch(`http://localhost:${server.asPort}/oauth/authorize/consent-challenges/${picker.challenge}/accept`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ access_mode: "continuous", grant_expiry: model.grantExpiry.defaultId, review_digest: model.reviewDigest, decision_digest, source_id: model.sources.map((source) => source.id), stream: model.sources.flatMap((source) => source.streams.map((stream) => stream.id)) }) });
+	return response.status;
+}
+
+peopleTest("hosted-open-mode-uses-the-only-active-person", async () => {
+	const server = await startServer({ asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true, ownerAuthPassword: "", ownerAuthSubjectId: "owner_custom", autoEnrollEligibleSchedules: false, startClientEventDeliveryWorker: false, ...(postgresUrl ? { databaseUrl: postgresUrl } : {}), storageBackend: postgresUrl ? "postgres" : "sqlite" });
+	try {
+		await connectionFor("owner_custom", "cin_open_custom");
+		await connectionFor("owner_local", "cin_open_wrong_owner");
+		const own = await list(server);
+		assert.equal(own.status, 200, "control: custom sole owner can read their connections");
+		assert.ok(own.text.includes("cin_open_custom"), "control: custom owner's connection exists");
+		const picker = await hostedPicker(server);
+		assert.equal(picker.status, 200, "control: open-mode picker is reachable");
+		const accepted = await acceptHostedPicker(server, picker);
+		assert.ok(picker.text.includes("cin_open_custom") && !picker.text.includes("cin_open_wrong_owner"), `hosted picker omitted the custom sole owner's connection (approval ${accepted})`);
+	} finally { await closeTestServer(server); }
+});
+
+peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
+	const server = await open();
+	try {
+		await connectionFor(FIRST, "cin_hosted_first");
+		await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });
+		await connectionFor(SECOND, "cin_hosted_second");
+		assert.equal((await list(server)).status, 401, "control: ordinary reads refuse ambiguous open mode");
+		const picker = await hostedPicker(server);
+		const accepted = await acceptHostedPicker(server, picker);
+		assert.ok([401, 403, 404].includes(picker.status) && accepted !== 200, `hosted picker admitted ambiguous open mode (approval ${accepted})`);
+		assert.ok(!picker.text.includes("cin_hosted_first") && !picker.text.includes("cin_hosted_second"), "ambiguous picker exposed a person's connection");
+	} finally { await closeTestServer(server); }
+});
+registerCompletenessCheck("people-read-open-mode.test.ts");

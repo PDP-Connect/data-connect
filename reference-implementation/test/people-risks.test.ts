@@ -90,10 +90,15 @@ peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
 	const registration = { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } };
 	assert.equal((await a.as("/_ref/web-push/subscriptions", { method: "POST", body: registration })).status, 201, "control: A registers the browser");
 	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const loginPage = await fetch(`${world.asUrl}/owner/login`, { headers: { Cookie: cookie } });
+	const csrfCookie = loginPage.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";")[0];
+	assert.ok(csrfCookie, "control: the sign-out form has a CSRF cookie");
+	const csrf = csrfCookie.slice("pdpp_owner_csrf=".length);
 	const logout = await fetch(`${world.asUrl}/owner/logout`, {
-		method: "POST", body: JSON.stringify({ endpoint }), headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+		method: "POST", body: new URLSearchParams({ _csrf: csrf }), redirect: "manual",
+		headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${cookie}; ${csrfCookie}` },
 	});
-	assert.equal(logout.status, 204, "control: A signs out");
+	assert.equal(logout.status, 302, "control: A signs out via the browser form");
 	try {
 		const bCookie = await signInAs(world.asUrl, "bea", B_PASSWORD);
 		const bRegistration = await fetch(`${world.asUrl}/_ref/web-push/subscriptions`, {
@@ -747,11 +752,21 @@ peopleTest(
 		const aAuthorize = await asA.as(`/oauth/authorize?${query}`);
 		const aChallenge = new URL(aAuthorize.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
 		assert.ok(aChallenge, "control: A starts an approval challenge");
-		assert.equal((await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`)).status, 200, "control: A can review A's challenge");
+		const aModel = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
+		assert.equal(aModel.status, 200, "control: A can review A's challenge");
+		const aPicker = aModel.body as HostedMcpConsentChallengeModel;
+		assert.ok(aPicker.sources.length, "control: A's picker offers sources");
+		const foreignAccept = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}/accept`, { method: "POST", body: {
+			access_mode: "continuous", grant_expiry: aPicker.grantExpiry.defaultId, review_digest: aPicker.reviewDigest,
+			decision_digest: computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId, grantExpiry: aPicker.grantExpiry.defaultId,
+				sources: aPicker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }),
+			source_id: aPicker.sources.map((source) => source.id), stream: aPicker.sources.flatMap((source) => source.streams.map((stream) => stream.id)),
+		} });
 		const foreignReview = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}`);
 		const foreignReject = await asB().as(`/oauth/authorize/consent-challenges/${aChallenge}/reject`, { method: "POST", body: {} });
 		const afterReject = await asA.as(`/oauth/authorize/consent-challenges/${aChallenge}`);
 		const extraViolations = [
+			...([401, 403, 404].includes(foreignAccept.status) ? [] : [`B accepted A's JSON challenge (${foreignAccept.status})`]),
 			...([401, 403, 404].includes(foreignReview.status) ? [] : [`B reviewed A's challenge (${foreignReview.status})`]),
 			...([401, 403, 404].includes(foreignReject.status) ? [] : [`B rejected A's challenge (${foreignReject.status})`]),
 			...(afterReject.status === 200 ? [] : ["B changed A's challenge"]),
@@ -779,6 +794,24 @@ peopleTest(
 			legacyForm.append("selection", source.selectionValue);
 			for (const stream of source.streams) legacyForm.append("stream", stream.selectionValue);
 		}
+		const aLegacyStart = await asA.as(`/oauth/authorize?${query}`);
+		const aLegacyChallenge = new URL(aLegacyStart.headers.get("location") ?? "", world.asUrl).searchParams.get("challenge");
+		assert.ok(aLegacyChallenge, "control: A starts a separate legacy challenge");
+		const aLegacyModel = await asA.as(`/oauth/authorize/consent-challenges/${aLegacyChallenge}`);
+		assert.equal(aLegacyModel.status, 200, "control: A can review the legacy challenge");
+		const aLegacyPicker = aLegacyModel.body as HostedMcpConsentChallengeModel;
+		assert.ok(aLegacyPicker.sources.length, "control: A's legacy picker offers sources");
+		const foreignForm = new URLSearchParams(legacyForm);
+		foreignForm.set("consent_challenge", aLegacyChallenge);
+		foreignForm.set("review_digest", aLegacyPicker.reviewDigest);
+		foreignForm.set("grant_expiry", aLegacyPicker.grantExpiry.defaultId);
+		foreignForm.set("decision_digest", computeHostedMcpDecisionDigest({ accessMode: "continuous", clientId, grantExpiry: aLegacyPicker.grantExpiry.defaultId,
+			sources: aLegacyPicker.sources.map((source) => ({ sourceKey: source.id, streamNames: source.streams.map((stream) => stream.name).sort() })) }));
+		foreignForm.delete("selection"); foreignForm.delete("stream");
+		for (const source of aLegacyPicker.sources) { foreignForm.append("selection", source.selectionValue); for (const stream of source.streams) foreignForm.append("stream", stream.selectionValue); }
+		const foreignLegacy = await fetch(`${world.asUrl}/oauth/authorize/mcp-package`, { method: "POST", body: foreignForm, redirect: "manual",
+			headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${B().sessionCookie}; ${csrfCookie}` } });
+		if (![401, 403, 404].includes(foreignLegacy.status)) extraViolations.push(`B accepted A's legacy challenge (${foreignLegacy.status})`);
 		const legacyApproval = await fetch(`${world.asUrl}/oauth/authorize/mcp-package`, {
 			method: "POST", body: legacyForm, redirect: "manual",
 			headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded", Cookie: `${B().sessionCookie}; ${csrfCookie}` },
@@ -800,6 +833,13 @@ peopleTest(
 		const legacyMemberIds = legacyAccess.members.map((member) => member.connection_id);
 		if (legacyMemberIds.includes(A().connectionId)) extraViolations.push("legacy form included A's connection");
 		if (!legacyMemberIds.includes(B().connectionId)) extraViolations.push("legacy form omitted B's connection");
+		const legacyAccessToken = (legacyToken.body as { access_token?: string }).access_token;
+		assert.ok(legacyAccessToken, "control: legacy exchange returned a token");
+		const legacyRead = await fetch(`${world.rsUrl}/mcp`, { method: "POST", headers: {
+			Accept: "application/json, text/event-stream", Authorization: `Bearer ${legacyAccessToken}`, "Content-Type": "application/json",
+		}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "query_records", arguments: { connection_id: B().connectionId, stream: "messages", limit: 10 } } }) });
+		assert.equal(legacyRead.status, 200, "control: legacy token reaches MCP");
+		for (const value of leakedFromA(await legacyRead.text())) extraViolations.push(`legacy token read A's ${value}`);
 		const authorize = await asB().as(`/oauth/authorize?${query}`);
 		const location = authorize.headers.get("location") ?? "";
 		const challengeId = new URL(location, world.asUrl).searchParams.get(
@@ -862,6 +902,7 @@ peopleTest(
 		};
 		for (const person of [A(), B()]) {
 			const result = await read(person.connectionId);
+			if (person.subject === B().subject) for (const value of leakedFromA(JSON.stringify(result))) extraViolations.push(`B's token read A's ${value}`);
 			assert.ok(result.result, "control: MCP returns a tool result");
 			const allowed = result.result?.isError === false || (result.result !== undefined && result.result.isError === undefined);
 			if (allowed !== memberIds.includes(person.connectionId)) extraViolations.push(`token read disagrees with package membership for ${person.subject}`);
