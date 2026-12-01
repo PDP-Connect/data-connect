@@ -55,7 +55,14 @@ export interface MountOwnerRecoveryKitContext {
   requireAdmin: MiddlewareHandler
 }
 
-export async function recoveryKitAdminRefusal(deps: ReadAuthorityDeps, req: ReadAuthorityRequest) {
+export async function recoveryKitAdminRefusal(
+  deps: ReadAuthorityDeps,
+  req: ReadAuthorityRequest,
+  verifyProof: (person: NonNullable<Awaited<ReturnType<ReadAuthorityDeps["people"]["findBySubject"]>>>) => Promise<boolean>,
+) {
+  if (req.tokenInfo && req.tokenInfo.pdpp_token_kind !== "owner") {
+    return { status: 403, code: "permission_error", message: "Owner token required." }
+  }
   const answer = await resolveReadAuthority(deps, { source: "request", purpose: "person_data", req })
   if (!answer.ok) return answer.refusal
   if (answer.authority.access !== "own_data" || !["person_session", "person_token"].includes(answer.authority.reader.kind)) {
@@ -64,6 +71,7 @@ export async function recoveryKitAdminRefusal(deps: ReadAuthorityDeps, req: Read
   const person = await deps.people.findBySubject(answer.authority.dataOwner)
   if (!person || person.removedAt !== null) return { status: 401, code: "person_removed", message: "This person was removed." }
   if (!person.isAdmin) return { status: 403, code: "not_admin", message: "Only an admin can open server pages." }
+  if (!(await verifyProof(person))) return { status: 403, code: "fresh_proof_required", message: "Enter your current password to export recovery keys." }
   return null
 }
 

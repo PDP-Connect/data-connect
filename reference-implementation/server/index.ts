@@ -8245,6 +8245,36 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireToken,
   } as unknown as Parameters<typeof mountOwnerLiveRs>[1]);
 
+  const requireRecoveryKeyExport = (req: ReqLike, res: ResLike, next: () => void) => {
+    const auth = opts.recoveryOwnerAuth;
+    if (!auth) return pdppError(res, 401, "no_credential", "Sign in to export recovery keys.");
+    const check = async () => {
+      try {
+        const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
+        const password = typeof body.currentPassword === "string" ? body.currentPassword : "";
+        const refusal = await recoveryKitAdminRefusal({
+          people: createPeopleStore(),
+          readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]),
+        }, req as unknown as ReadAuthorityRequest, (person) =>
+          auth.verifyCurrentPassword(req as unknown as Parameters<typeof auth.verifyCurrentPassword>[0], person, password));
+        if (refusal) return pdppError(res, refusal.status, refusal.code, refusal.message);
+        return next();
+      } catch (err) {
+        return handleError(res, err as ApiError);
+      }
+    };
+    const checkCsrf = () => {
+      if (!req.headers?.cookie && req.headers?.authorization) return void check();
+      return auth.requireCookieMutationCsrf(
+        req as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[0],
+        res as unknown as Parameters<typeof auth.requireCookieMutationCsrf>[1],
+        () => { void check(); },
+      );
+    };
+    if (req.headers?.authorization) return requireToken(req, res, checkCsrf);
+    return checkCsrf();
+  };
+
   // Owner-authenticated HTTP route for exporting the desktop database
   // encryption key as a printable recovery code. See
   // routes/owner-recovery-key.ts for the full rationale: this route is a
@@ -8252,38 +8282,14 @@ function buildRsApp(opts: ServerOpts = {}) {
   // computation of the code itself.
   mountOwnerRecoveryKey(app, {
     handleError,
-    requireOwner,
-    requireToken,
+    requireAdmin: requireRecoveryKeyExport,
     store: createRecoveryKeyStore(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
   } as unknown as Parameters<typeof mountOwnerRecoveryKey>[1]);
 
   mountOwnerRecoveryKit(app, {
     exporter: createServerRecoveryKitExporter(),
     handleError,
-    requireAdmin: (req: ReqLike, res: ResLike, next: () => void) => {
-      const recoveryOwnerAuth = opts.recoveryOwnerAuth;
-      const check = async () => {
-        try {
-          const refusal = await recoveryKitAdminRefusal({
-            people: createPeopleStore(),
-            readSession: (request) => recoveryOwnerAuth
-              ? recoveryOwnerAuth.readOwnerSession(request as unknown as Parameters<typeof recoveryOwnerAuth.readOwnerSession>[0])
-              : Promise.resolve(null),
-          }, req as unknown as ReadAuthorityRequest);
-          if (refusal) return pdppError(res, refusal.status, refusal.code, refusal.message);
-          return next();
-        } catch (err) {
-          return handleError(res, err as ApiError);
-        }
-      };
-      if (req.headers?.authorization) return requireToken(req, res, () => { void check(); });
-      if (!recoveryOwnerAuth) return pdppError(res, 401, "no_credential", "Sign in to read this.");
-      return recoveryOwnerAuth.requireCookieMutationCsrf(
-        req as unknown as Parameters<typeof recoveryOwnerAuth.requireCookieMutationCsrf>[0],
-        res as unknown as Parameters<typeof recoveryOwnerAuth.requireCookieMutationCsrf>[1],
-        () => { void check(); },
-      );
-    },
+    requireAdmin: requireRecoveryKeyExport,
   } as unknown as Parameters<typeof mountOwnerRecoveryKit>[1]);
 
   // Owner-authenticated HTTP route for revealing the owner's own login

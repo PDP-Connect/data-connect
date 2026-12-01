@@ -2238,16 +2238,15 @@
 		"RS POST /v1/owner/recovery-key/export": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "Relays the desktop database key from the OS keychain through a command file under PDPP_DATA_DIR (owner-recovery-key.ts:63, recovery-key-store.ts); that is the one key for the install's database, not for one person. A person who exported it would hold the key to everyone's data. Needs the admin check in S3. Decision: no per-person keys in v1, so this stays admin-only.",
-			"question": "person (own sign-in); best guess: known_red S1, the handler names no subject.",
-			"result": "known_red",
-			"slice": "S3",
+			"note": "The shared recovery guard requires an active admin, current password, and CSRF proof whenever cookies are present.",
+			"result": "refused",
+			"status": 403,
 			"readAuthority": "pending:S3"
 		},
 		"RS POST /v1/owner/recovery-kit/export": {
 			"class": "admin",
 			"evidence": "read",
-			"note": "The export checks the active person's admin flag for a bearer or a session; session requests also need CSRF proof. The guard calls the authority resolver directly and still needs a marked middleware for the read-authority inventory.",
+			"note": "The shared recovery guard requires an active admin, current password, and CSRF proof whenever cookies are present.",
 			"result": "refused",
 			"status": 403,
 			"readAuthority": "pending:S3"

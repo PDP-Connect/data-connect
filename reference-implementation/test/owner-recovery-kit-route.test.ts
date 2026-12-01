@@ -176,10 +176,12 @@ test("recovery kit accepts active admin credentials and refuses non-admin and re
   }
   const deps = { people, readSession: async () => null }
   const token = (subject_id: string) => ({ headers: {}, tokenInfo: { pdpp_token_kind: "owner", subject_id } })
-  assert.equal(await recoveryKitAdminRefusal(deps, token("A")), null)
-  assert.equal((await recoveryKitAdminRefusal(deps, token("B")))?.code, "not_admin")
-  assert.equal((await recoveryKitAdminRefusal(deps, token("removed")))?.code, "person_removed")
-  assert.equal(await recoveryKitAdminRefusal({ ...deps, readSession: async () => ({ sub: "A" }) }, { headers: {} }), null)
+  const proof = async () => true
+  assert.equal(await recoveryKitAdminRefusal(deps, token("A"), proof), null)
+  assert.equal((await recoveryKitAdminRefusal(deps, token("B"), proof))?.code, "not_admin")
+  assert.equal((await recoveryKitAdminRefusal(deps, token("removed"), proof))?.code, "person_removed")
+  assert.equal(await recoveryKitAdminRefusal({ ...deps, readSession: async () => ({ sub: "A" }) }, { headers: {} }, proof), null)
+  assert.equal((await recoveryKitAdminRefusal(deps, token("A"), async () => false))?.code, "fresh_proof_required")
 })
 
 test("POST recovery-kit export surfaces missing credential-key configuration as an error", async () => {

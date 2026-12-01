@@ -322,7 +322,7 @@ test("person session cannot reach protected resource server routes without their
         // Authentication precedes input validation; placeholders select the route when no fixture exists.
         const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
         const reply = await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method });
-        if (key === "RS POST /v1/owner/recovery-kit/export") {
+        if (key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export") {
           assert.equal(reply.status, 403, "recovery export requires CSRF proof for a session");
         } else {
           assertResourceServerTripwire(reply);
@@ -346,7 +346,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     // biome-ignore lint/performance/noAwaitInLoops: The backend and storage modules are process-wide; independent worlds must run sequentially.
     await t.test(key, async (routeTest) => {
       if (key.startsWith("RS ")) {
-        const reason = key === "RS POST /v1/owner/recovery-kit/export"
+        const reason = key === "RS POST /v1/owner/recovery-kit/export" || key === "RS POST /v1/owner/recovery-key/export"
           ? "recovery export accepts an active admin session with CSRF proof or an admin bearer; covered by the focused recovery test"
           : publicRsRoutes[key] ?? RS_REASON;
         rows.push({ family: routeFamily(key), key, reason, result: "not-reachable" });

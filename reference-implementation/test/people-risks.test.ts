@@ -16,8 +16,9 @@
  */
 
 import assert from "node:assert/strict";
+import { watch } from "node:fs";
 import { emitSpineEvent, listSpineEventsPage } from "../lib/spine.ts";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -58,6 +59,51 @@ after(async () => {
 const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
+
+test("both recovery exports require a fresh admin proof and reject mixed credentials without CSRF", async () => {
+	const dataDir = process.env.PDPP_DATA_DIR;
+	assert.ok(dataDir);
+	const commandDir = join(dataDir, "recovery-export-commands");
+	const resultDir = join(dataDir, "recovery-export-results");
+	await mkdir(commandDir, { recursive: true });
+	await mkdir(resultDir, { recursive: true });
+	const watcher = watch(commandDir, (_event, name) => {
+		if (!name?.endsWith(".json")) return;
+		void readFile(join(commandDir, name), "utf8").then(async (text) => {
+			const command = JSON.parse(text) as { commandId: string };
+			await writeFile(join(resultDir, name), JSON.stringify({ commandId: command.commandId, status: "succeeded", code: "fixture-code", expiresAt: new Date(Date.now() + 60_000).toISOString() }));
+		}).catch(() => {});
+	});
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	const request = (path: string, token: string, password?: string, cookie?: string) => fetch(`${world.rsUrl}${path}`, {
+		body: JSON.stringify(password === undefined ? {} : { currentPassword: password }), method: "POST",
+		headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...(cookie ? { Cookie: cookie } : {}) },
+		signal: AbortSignal.timeout(5000),
+	});
+	try {
+		const failures: string[] = [];
+		for (const route of ["/v1/owner/recovery-key/export", "/v1/owner/recovery-kit/export"]) {
+			const nonadmin = await request(route, B().ownerToken, "anything");
+			const noProof = await request(route, A().ownerToken);
+			const wrongProof = await request(route, A().ownerToken, "incorrect password");
+			const proven = await request(route, A().ownerToken, OWNER_PASSWORD);
+			const mixed = await request(route, A().app.accessToken, OWNER_PASSWORD, A().sessionCookie);
+			const mixedOwner = await request(route, A().ownerToken, OWNER_PASSWORD, A().sessionCookie);
+			if (nonadmin.status !== 403) failures.push(`${route}: non-admin got ${nonadmin.status}`);
+			if (noProof.status !== 403) failures.push(`${route}: no proof got ${noProof.status}`);
+			if (wrongProof.status !== 403) failures.push(`${route}: incorrect proof got ${wrongProof.status}`);
+			if (proven.status !== 200) failures.push(`${route}: valid proof got ${proven.status}`);
+			if (mixed.status !== 403) failures.push(`${route}: mixed app/cookie got ${mixed.status}`);
+			if (mixedOwner.status !== 403) failures.push(`${route}: mixed owner/cookie without CSRF got ${mixedOwner.status}`);
+		}
+		assert.deepEqual(failures, []);
+	} finally {
+		watcher.close();
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
 
 peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	const a = actAs(world, personActor(world, "A"));
@@ -237,21 +283,21 @@ test("recovery kit export requires an active admin owner bearer", async () => {
 	const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
 	const path = "/v1/owner/recovery-kit/export";
 	try {
-		assert.equal((await a.rs(path, { method: "POST" })).status, 200);
-		assert.equal((await b.rs(path, { method: "POST" })).status, 403);
+		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 200);
+		assert.equal((await b.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 403);
 		const login = await fetch(`${world.asUrl}/owner/login`, { headers: { Accept: "text/html" } });
 		const csrfCookie = login.headers.getSetCookie().find((cookie) => cookie.startsWith("pdpp_owner_csrf="))?.split(";")[0];
 		const csrf = (await login.text()).match(/name="_csrf" value="([^"]+)"/)?.[1];
 		assert.ok(csrfCookie && csrf, "control: sign-in page supplies a CSRF pair");
 		const sessionExport = (session: string, token: string) => fetch(`${world.rsUrl}${path}`, {
-			body: JSON.stringify({ _csrf: token }), method: "POST",
+			body: JSON.stringify({ _csrf: token, currentPassword: OWNER_PASSWORD }), method: "POST",
 			headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: `${session}; ${csrfCookie}` },
 		});
 		assert.equal((await sessionExport(A().sessionCookie, csrf)).status, 200, "active admin session can export");
 		assert.equal((await sessionExport(B().sessionCookie, csrf)).status, 403, "non-admin session cannot export");
 		assert.equal((await sessionExport(A().sessionCookie, "invalid")).status, 403, "session export checks CSRF");
 		await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [1, A().subject]);
-		assert.equal((await a.rs(path, { method: "POST" })).status, 401);
+		assert.equal((await a.rs(path, { method: "POST", body: { currentPassword: OWNER_PASSWORD } })).status, 401);
 	} finally {
 		await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [A().subject]);
 		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;

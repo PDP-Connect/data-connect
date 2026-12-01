@@ -18,14 +18,15 @@ import {
 } from "./owner-token.ts"
 import { verifyDashboardSession } from "./verify-session.ts"
 
-export async function exportRecoveryKitCode(): Promise<string> {
+export async function exportRecoveryKitCode(currentPassword: string): Promise<string> {
   await verifyDashboardSession()
   const token = await getOwnerToken()
   let response: Response
   try {
     response = await fetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
       cache: "no-store",
-      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ currentPassword }),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       method: "POST",
     })
   } catch (err) {

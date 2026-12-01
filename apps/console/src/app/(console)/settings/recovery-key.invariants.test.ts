@@ -53,9 +53,16 @@ test("the exported code is rendered in a selectable, copyable block", async () =
   assert.match(setting, /navigator\.clipboard\?\.writeText/)
 })
 
+test("export asks for the current password", async () => {
+  const setting = await readFile(SETTING_FILE, "utf8")
+  assert.match(setting, /Current password/)
+  assert.match(setting, /type="password"/)
+  assert.match(setting, /exportKit\(password\)/)
+})
+
 test("the action calls the recovery-kit client and requires dashboard access, matching the remote-access precedent", async () => {
   const actions = await readFile(ACTIONS_FILE, "utf8")
   assert.match(actions, /"use server"/)
   assert.match(actions, /await requireDashboardAccess\("\/settings"\)/)
-  assert.match(actions, /exportRecoveryKitCode\(\)/)
+  assert.match(actions, /exportRecoveryKitCode\(currentPassword\)/)
 })
