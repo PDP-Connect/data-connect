@@ -552,7 +552,6 @@
 .page { --consent-bar-height: 0px; padding-bottom: var(--consent-bar-height); gap: var(--scale-20); }
 .page :global(.rr-g-page) { gap: var(--scale-20); }
 .page :global(.rr-g-page__body) { gap: var(--scale-24); }
-.page :global(.rr-g-page__submit[data-sticky]) { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: none; padding: var(--scale-12) var(--scale-16); z-index: 10; background: var(--background); border-top: var(--scale-1) solid var(--border); }
 .page :global(.rr-g-page__head) { gap: var(--scale-8); }
 /* Keep approval type roles above the primitive sheet when Next loads it later. */
 .page :global(.pdpp-btn) { font-size: var(--approval-control-size); font-weight: var(--approval-control-weight); }
