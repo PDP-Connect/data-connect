@@ -20,7 +20,6 @@ import { HOME_APP_LIMIT, type HomeData, type HomeNeedRow, type HomeSourceRow } f
 
 const SECTION_LABEL = "text-[13px] font-medium text-muted-foreground";
 const SECOND_LINE = "text-[13px] leading-5 text-muted-foreground";
-const FAINT_TEXT = "text-[color:var(--foreground-faint)]";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
   const dimensions = size === "large" ? "size-10" : "size-8";
@@ -97,9 +96,8 @@ function NeedLines({ need }: { need: HomeNeedRow }) {
             <SourceStatusText status={need.status} />
           </span>
         ) : need.detail}
-        {need.kind !== "group" && need.syncNote ? <span className={FAINT_TEXT}> · {need.syncNote}</span> : null}
       </Text>
-      {need.kind === "group" && need.syncNote ? (
+      {need.syncNote ? (
         <Text as="p" className={SECOND_LINE}>{need.syncNote}</Text>
       ) : null}
     </>
@@ -178,7 +176,7 @@ function DataSourceRow({ source }: { source: HomeSourceRow }) {
 
 function DataSourcesBlock({ data }: { data: HomeData }) {
   return (
-    <RowGroup label="Data sources" action={<Link href={data.addSourceHref}>Add a data source</Link>}>
+    <RowGroup label="Data sources" action={data.firstRun || data.noSources ? undefined : <Link href={data.addSourceHref}>Add a data source</Link>}>
 
       {data.dataSourceError ? <ReadFailure href={data.reloadHref} message="Couldn’t load data sources." /> : null}
       {!data.dataSourceError && data.dataSources.length > 0 ? (

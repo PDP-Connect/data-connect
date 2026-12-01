@@ -101,3 +101,14 @@ test("a sign-in with full access is described as a script or tool that can read 
   data.activeTokenCount = 3;
   assert.ok(renderToStaticMarkup(React.createElement(StandingOverview, { data })).includes("3 scripts or tools can read everything"));
 });
+
+test("Home after skipping setup has no Add a data source link in the Data sources header; the top action stays", () => {
+  const data = buildHomeViewModel(buildDemoInputs("calm", HREFS));
+  data.firstRun = false;
+  data.noSources = true;
+  data.sourcesEmptyLine = "No data sources yet.";
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
+  assert.ok(html.includes("No data sources yet."));
+  const group = html.slice(html.indexOf(">Data sources<"));
+  assert.ok(!group.includes("Add a data source"), "no header link in the Data sources section");
+});

@@ -45,7 +45,7 @@ export function homeNeedsTitle(sources: number, requests: number): string {
 }
 
 export function homeLastSyncedLine(when: string): string {
-  return `last synced ${when}`;
+  return `Last synced ${when}`;
 }
 
 export function homeSourcesSummary(total: number, syncedToday: number | null): string {
@@ -57,8 +57,12 @@ export function homeFullAccessLine(count: number): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? "script or tool" : "scripts or tools"} can read everything`;
 }
 
-export function homeMoreNames(count: number): string {
-  return `${count.toLocaleString("en-US")} more`;
+/** "Slack, GitHub and 3 more": services only, never an account name. */
+export function homeServiceNames(services: readonly string[], others: number): string {
+  const more = others > 0 ? `${others.toLocaleString("en-US")} more` : null;
+  const list = more ? [...services, more] : [...services];
+  if (list.length <= 1) return list[0] ?? "";
+  return `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
 }
 
 export const HOME_RECORD_ROW_LIMIT = 6;
