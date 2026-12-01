@@ -3,33 +3,17 @@
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { classifyHeartbeatFreshness } from "./render.ts"
 export function collectorGroups(devices: DeviceExporter[], now = Date.now()) {
-  const active = devices.filter(device => device.status !== "revoked")
-  return [
-    {
-      title: "Sending data",
-      devices: active.filter(
-        device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
-          "fresh"
-      ),
-    },
-    {
-      title: "Not heard from lately",
-      devices: active.filter(
-        device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
-          "stale"
-      ),
-    },
-    {
-      title: "Set up but never sent anything",
-      devices: active.filter(
-        device =>
-          classifyHeartbeatFreshness(device.last_heartbeat_at, device.stale, now) ===
-          "never"
-      ),
-    },
-  ]
+  const groups = {
+    fresh: { title: "Sending data", devices: [] as DeviceExporter[] },
+    stale: { title: "Not heard from lately", devices: [] as DeviceExporter[] },
+    never: { title: "Set up but never sent anything", devices: [] as DeviceExporter[] },
+  }
+  for (const device of devices) {
+    if (device.status === "revoked") continue
+    const freshness = classifyHeartbeatFreshness(device.last_heartbeat_at ?? device.last_ingest_at, device.stale, now)
+    groups[freshness].devices.push(device)
+  }
+  return [groups.fresh, groups.stale, groups.never] as const
 }
 export function collectorTime(
   value: string | null | undefined,
