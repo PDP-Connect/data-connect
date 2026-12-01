@@ -3,10 +3,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { homeRecordRows } from "../components/views/new-records.tsx";
 import { isMixedFeedRow } from "./explore-presentation.ts";
 
-test("declared sensitive kinds need explicit selection; Today requires the action date", async () => {
+test("declared sensitive kinds need explicit selection", async () => {
   const streams = [
     {name: "private", display: {feed_role: "row", sensitive: true}, consent_time_field: "acted_at", schema: {properties: {acted_at: {type: "string", x_pdpp_role: "event-time"}}}},
     {name: "dated", display: {feed_role: "row"}, consent_time_field: "acted_at", schema: {properties: {acted_at: {type: "string", x_pdpp_role: "event-time"}}}},
@@ -20,5 +19,4 @@ test("declared sensitive kinds need explicit selection; Today requires the actio
   assert.equal(isMixedFeedRow(sensitive), false);
   assert.equal(isMixedFeedRow(sensitive, ["unrelated"]), false);
   assert.equal(isMixedFeedRow(sensitive, ["private"]), true);
-  assert.deepEqual(homeRecordRows(entries, 0).map(({entry}) => entry.stream), ["dated"]);
 });

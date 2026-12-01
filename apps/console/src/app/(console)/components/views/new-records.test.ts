@@ -11,7 +11,7 @@ Object.assign(globalThis, { React });
 
 const entry = (recordId: string, at: string): ExplorerFeedEntry => ({
   connectorId: "steam", connectionId: "scene-steam", connectionDisplayName: "Steam", stream: "owned_games", recordId,
-  displayAt: at, emittedAt: at, displayIsSemantic: true, displayIsActionTime: true, feedRole: "row",
+  displayAt: at, emittedAt: at, displayIsSemantic: true, feedRole: "row",
 });
 
 const NOW = Date.parse("2026-11-30T13:00:00Z");
@@ -88,7 +88,9 @@ test("parts, facets and accounts are never promoted to Today rows", () => {
     ...named(role, "12:05"), feedRole: role,
   }));
   assert.equal((show(excluded).match(RECORD_NAMES) ?? []).length, 0);
-  assert.ok(show(excluded).includes("Your newest records will appear here."));
+  assert.ok(show(excluded).includes("Nothing new to show today."));
+  assert.ok(!show(excluded).includes("Your newest records will appear here."));
+  assert.ok(show([]).includes("Your newest records will appear here."));
   const titleFallback = { ...named("unnamed", "12:00"), preview: undefined, recordLabel: "Book" };
   const html = show([...excluded, titleFallback]);
   assert.equal((html.match(RECORD_NAMES) ?? []).length, 1);

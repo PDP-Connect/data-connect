@@ -18,7 +18,7 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
 
 export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
   const sample = entries.slice(0, HOME_RECORD_SAMPLE)
-    .filter(entry => isMixedFeedRow(entry) && entry.displayIsSemantic && entry.displayIsActionTime && Number.isFinite(Date.parse(entry.displayAt)))
+    .filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)))
     .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
@@ -42,7 +42,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
   // The response is ordered by record time. A page-level has_more flag cannot
   // say which source or day is missing a record. One extra eligible row can.
   const next = entries[HOME_RECORD_SAMPLE];
-  const incompleteKey = next && isMixedFeedRow(next) && next.displayIsSemantic && next.displayIsActionTime && Number.isFinite(Date.parse(next.displayAt))
+  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
     ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
 
   return visible.map(({ day, entry, key }) => {
@@ -66,7 +66,8 @@ export function NewRecords({ entries, failed, now, timezoneOffset }: {
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
   } else if (rows.length === 0) {
-    content = <EmptyRows note="Your newest records will appear here." />;
+    // Records that exist but cannot lead Home are not "coming"; Explore still reaches them.
+    content = <EmptyRows note={entries.length > 0 ? "Nothing new to show today." : "Your newest records will appear here."} />;
   } else {
     content = rows.map(({ day, entry, more, partial }, index) => (
       <Fragment key={JSON.stringify([entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId])}>

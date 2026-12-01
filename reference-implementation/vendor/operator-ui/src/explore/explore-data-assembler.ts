@@ -798,13 +798,6 @@ function timelineRecordToEntry(
   const serverSemanticTime =
     typeof rec.semantic_time === "string" && rec.semantic_time.length > 0 ? rec.semantic_time : null;
   const displayValue = serverSemanticTime ?? localDisplay.value;
-  const timestampFields = lookupSearchTimestampMetadata(timestampMetadata, rec.connector_id, rec.stream);
-  const pickedField = [timestampFields?.consent_time_field, timestampFields?.cursor_field].find((field) => {
-    if (!field) return false;
-    return pickSearchDisplayTimestamp({ data, emittedAt: rec.emitted_at, metadata: { consent_time_field: field } }).isSemantic;
-  });
-  const displayIsActionTime = !!pickedField && droles[pickedField] === "event-time" && localDisplay.isSemantic &&
-    Number.isFinite(Date.parse(displayValue)) && Date.parse(localDisplay.value) === Date.parse(displayValue);
   // Resolve connection identity from the known summaries (best-effort).
   // F3 fix: prefer matching by connector_instance_id (connection INSTANCE) so a
   // record whose connector_id (type) is "amazon" resolves to the specific Amazon
@@ -830,7 +823,6 @@ function timelineRecordToEntry(
     connectionId,
     connectorId: rec.connector_id,
     displayAt: displayValue,
-    displayIsActionTime,
     displayIsSemantic: serverSemanticTime !== null || localDisplay.isSemantic,
     emittedAt: rec.emitted_at,
     // No `summary`: a body-backed timeline row renders from declared-role `preview`
