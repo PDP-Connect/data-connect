@@ -53,7 +53,7 @@ function resolveHeadlessResumeUrl(options = {}) {
 function inferLegacyErrorClass(reason) {
   const normalizedReason = String(reason || '').toLowerCase();
 
-  if (/(login|sign in|sign-in|authenticate|authentication|auth|2fa|password|captcha|verification)/.test(normalizedReason)) {
+  if (/\b(login|sign in|sign-in|authenticate|authentication|auth|oauth|2fa|password|captcha|verification)\b/.test(normalizedReason)) {
     return 'auth_failed';
   }
   if (/(rate limit|too many requests|429)/.test(normalizedReason)) {

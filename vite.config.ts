@@ -91,6 +91,7 @@ export default defineConfig(({ mode }) => ({
       "scripts/check-polyfill-connectors-tarball-freshness.test.mjs",
       "scripts/clean-install-acceptance.test.mjs",
       "playwright-runner/scripts/build.test.js",
+      "playwright-runner/scripts/kx_bh_data_connect_playwright_runner_4a2a60cd_r1130q7i04430.test.js",
     ],
     exclude: ["src-tauri/target/**"],
     setupFiles: ["./src/test/setup.ts"],
