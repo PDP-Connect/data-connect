@@ -495,10 +495,7 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
   const red = leaked || !equal;
   const controlProof = proveOwnControl(mine, own, other, ownRequest);
   const controlProven = controlProof !== null;
-  let result: IsolationStatus = "unproven";
-  if (controlProven) {
-    result = red ? "red" : "green";
-  }
+  const result: IsolationStatus = red ? "red" : controlProven ? "green" : "unproven";
   if (process.env.PEOPLE_ISOLATION_DEBUG && red) {
     console.log("ISOLATION_DIFF", key, JSON.stringify({ absent: absent.body, foreign: foreign.body, mine: mine.body }));
   }
@@ -508,7 +505,7 @@ export async function runIsolationRow(world: PeopleWorld, key: string): Promise<
   } else if (!equal) {
     reason = "response differs from the unknown-id response";
   }
-  if (!controlProven) {
+  if (!controlProven && !red) {
     reason = mine.status >= 400
       ? `A's own control failed with ${mine.status}`
       : "A's own control did not return A's seeded thing";

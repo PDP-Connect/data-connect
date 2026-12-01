@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
@@ -62,10 +63,55 @@ async function freshWorld(body: (world: PeopleWorld) => Promise<void>): Promise<
   );
 }
 
-test("person session cannot reach the resource server (lane 1 tripwire)", async () => {
+test("a leaking fixture remains red when its own control fails", async () => {
+  await freshWorld(async (world) => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      if (url.searchParams.get("connector_instance_id") === world.people.B.connectionId) {
+        res.end(world.people.B.recordKey);
+      } else {
+        res.statusCode = 404;
+        res.end("missing");
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const row = await runIsolationRow({ ...world, asUrl: `http://127.0.0.1:${address.port}` }, "AS GET /_ref/dataset/size");
+      assert.equal(row.result, "red", "B's marker is a leak even when A's control fails");
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+});
+
+const publicRsRoutes: Record<string, string> = {
+  "RS GET /": "public landing and discovery",
+  "RS GET /.well-known/oauth-protected-resource": "public OAuth discovery",
+  "RS GET /.well-known/oauth-protected-resource/mcp": "public OAuth discovery",
+  "RS GET /__pdpp/hosted-ui.css": "public landing stylesheet",
+  "RS POST /_ref/source-webhooks/:sourceId": "webhooks authenticate with a signature, not a bearer",
+};
+
+test("person session cannot reach protected resource server routes (lane 1 tripwire)", async (t) => {
+  assert.ok(Object.keys(publicRsRoutes).every((key) => serverKeys.includes(key)), "public route allowlist must match the manifest");
   await freshWorld(async (world) => {
     const person = actAs(world, personActor(world, "A"));
-    assertResourceServerTripwire(await person.rs(`/v1/streams?connector_instance_id=${world.people.B.connectionId}`));
+    const b = world.people.B;
+    const ids: Record<string, string> = {
+      connectionId: b.connectionId, connectorInstanceId: b.connectionId, connectorId: b.connectorId,
+      subscription_id: b.webhook.subscriptionId, stream: "messages", id: b.recordKey,
+    };
+    for (const key of serverKeys.filter((entry) => entry.startsWith("RS "))) {
+      if (publicRsRoutes[key]) continue;
+      await t.test(key, async () => {
+        const [, method, template] = key.split(" ") as [string, string, string];
+        // Authentication precedes input validation; placeholders select the route when no fixture exists.
+        const path = template.replace(/:([A-Za-z_]+)/g, (_, name: string) => encodeURIComponent(ids[name] ?? "people-tripwire"));
+        assertResourceServerTripwire(await person.rs(`${path}?connector_instance_id=${b.connectionId}`, { method }));
+      });
+    }
   });
 });
 
@@ -78,7 +124,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     // biome-ignore lint/performance/noAwaitInLoops: The backend and storage modules are process-wide; independent worlds must run sequentially.
     await t.test(key, async () => {
       if (key.startsWith("RS ")) {
-        rows.push({ family: routeFamily(key), key, reason: RS_REASON, result: "not-reachable" });
+        rows.push({ family: routeFamily(key), key, reason: publicRsRoutes[key] ?? RS_REASON, result: "not-reachable" });
       } else {
         await freshWorld(async (world) => {
           rows.push(await runIsolationRow(world, key));
@@ -108,6 +154,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     serverKeys,
     "server routes without a row fail; fixture failures never become not-reachable"
   );
+  assert.deepEqual(rows.filter((row) => row.result === "unproven").map((row) => row.key), [], "every unproven control needs an explicit reason");
   assert.deepEqual(
     redDrift(
       expected,
