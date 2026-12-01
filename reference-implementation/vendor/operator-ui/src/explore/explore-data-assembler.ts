@@ -2313,6 +2313,7 @@ async function dispatchFeed(args: {
 
 interface ManifestMetadata {
   feedRoles: Map<string, FeedRole>;
+  sensitiveKinds: Set<string>;
   recordLabels: Map<string, string>;
   /**
    * Declared presentation ROLES (field name → role: which card SLOT a field
@@ -2352,7 +2353,7 @@ interface ManifestMetadata {
 interface ManifestStream {
   consent_time_field?: unknown;
   cursor_field?: unknown;
-  display?: { label?: string; feed_role?: FeedRole };
+  display?: { label?: string; feed_role?: FeedRole; sensitive?: boolean };
   parent_streams?: string[];
   query?: { expand?: Array<{ name: string }> };
   relationships?: Array<{ name: string; stream?: string }>;
@@ -2578,6 +2579,7 @@ export function manifestConnectorKey(manifest: { connector_id: string; connector
 async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "listConnectorManifests">): Promise<ManifestMetadata> {
   const maps = {
     feedRoles: new Map<string, FeedRole>(),
+    sensitiveKinds: new Set<string>(),
     recordLabels: new Map<string, string>(),
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
@@ -2594,6 +2596,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     }
     for (const stream of (manifest.streams ?? []) as ManifestStream[]) {
       indexManifestStream(connectorKey, stream, maps);
+      if (stream.display?.sensitive === true) maps.sensitiveKinds.add(searchTimestampMetadataKey(connectorKey, stream.name));
       maps.feedRoles.set(searchTimestampMetadataKey(connectorKey, stream.name), streamFeedRole(stream, manifest.streams as ManifestStream[]));
     }
   }
@@ -2610,6 +2613,7 @@ export async function presentTimelineRecords(
   return records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
     meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata)).map(entry => ({...entry,
       feedRole: meta.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
+      sensitive: meta.sensitiveKinds.has(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
       recordLabel: meta.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))}));
 }
 
@@ -3256,6 +3260,7 @@ export async function assembleExplorerData(
     excludeStreams,
     feed: feedResult.entries.map(entry => ({...entry,
       feedRole: manifestMetadata.feedRoles.get(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
+      sensitive: manifestMetadata.sensitiveKinds.has(searchTimestampMetadataKey(entry.connectorId, entry.stream)),
       recordLabel: manifestMetadata.recordLabels.get(searchTimestampMetadataKey(entry.connectorId, entry.stream))})),
     fromSearch: feedResult.fromSearch,
     hybridUsed: feedResult.hybridUsed,

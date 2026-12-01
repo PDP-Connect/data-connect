@@ -5,7 +5,8 @@
 export type FeedRole = "row" | "part" | "facet" | "account";
 
 export interface FeedStream {
-  display?: { feed_role?: unknown };
+  /** `sensitive: true` keeps this kind out of mixed presentation feeds. */
+  display?: { feed_role?: unknown; sensitive?: boolean };
   name: string;
   parent_streams?: unknown;
   query?: { expand?: Array<{ name: string }> };
