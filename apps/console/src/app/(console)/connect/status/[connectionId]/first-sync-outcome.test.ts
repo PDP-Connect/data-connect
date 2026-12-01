@@ -10,7 +10,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus, SpineEvent } from "../../../lib/ref-client.ts";
-import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, awaitsBrowserLogin, firstSyncOutcome, getCopiedKinds, scheduleReadApplies, scheduleSentence } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -379,4 +379,31 @@ test("copying names the service and a paused bookmark names the account", () => 
   const paused = firstSyncOutcome({ ...account, setup_state: "paused" }, "Amazon", noCounts);
   assert.equal(running.title, "Copying Amazon records.");
   assert.equal(paused.title, "Work purchases is paused.");
+});
+
+test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {
+  assert.equal(scheduleReadApplies(status({ status: "draft" })), false);
+  assert.equal(scheduleReadApplies(status({ status: "active" })), true);
+  const inSetup = status({ pending: false, running: true, setup_state: "first_sync_running", status: "draft" });
+  const outcome = firstSyncOutcome(inSetup, "Amazon", { kinds: null, schedule: undefined });
+  assert.equal(outcome.kind, "running");
+});
+
+test("a connection waiting on its browser sign-in is told apart from one that is copying", () => {
+  assert.equal(awaitsBrowserLogin("awaiting_browser_login"), true);
+  assert.equal(awaitsBrowserLogin("first_sync_running"), false);
+  assert.equal(awaitsBrowserLogin(undefined), false);
+});
+
+test("a browser sign-in only shows a step while the person must act", async () => {
+  const needSignIn = firstSyncOutcome(status({ setup_state: "awaiting_browser_login" }), "Amazon", noCounts);
+  assert.match(await markup(needSignIn), /Step 1 of 2: sign in/);
+
+  const running = status({ running: true, setup_state: "first_sync_running" });
+  const copying = firstSyncOutcome(running, "Amazon", { ...noCounts, signedIn: true });
+  assert.match(await markup(copying), /Copying Amazon records/);
+  assert.doesNotMatch(await markup(copying), /Step [12] of 2/);
+
+  const copyingWithKey = firstSyncOutcome({ ...running, setup_kind: "static_secret" }, "Amazon", noCounts);
+  assert.doesNotMatch(await markup(copyingWithKey), /Step [12] of 2/);
 });

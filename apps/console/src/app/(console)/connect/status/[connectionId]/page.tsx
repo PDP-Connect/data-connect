@@ -28,7 +28,7 @@ import { flowPreview, flowPreviewState, previewFacts, previewStatus } from "../.
 import { firstSyncWords as words } from "../../../lib/source-status-words.ts";
 import { resultHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { FirstSyncBody } from "./first-sync-body.tsx";
-import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, unavailableResult } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, getCopiedKinds, scheduleReadApplies, unavailableResult } from "./first-sync-outcome.ts";
 import { setupStatusName } from "./setup-status-name.ts";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +61,9 @@ async function hasRetainedRecords(connectionId: string): Promise<boolean> {
   return Boolean(row && isTotalRecordsAuthoritative(row.total_records_state) && row.total_records > 0);
 }
 
-async function readFacts(status: Awaited<ReturnType<typeof getConnectionSetupStatus>>): Promise<FirstSyncFacts> {
+async function readFacts(
+  status: Awaited<ReturnType<typeof getConnectionSetupStatus>>
+): Promise<FirstSyncFacts & { scheduleUnavailable: boolean }> {
   const runId = status.run?.run_id;
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
@@ -69,7 +71,7 @@ async function readFacts(status: Awaited<ReturnType<typeof getConnectionSetupSta
   // copy result before they have an account that the schedule route can read.
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readResult(status.status === "active"
+    readResult(scheduleReadApplies(status)
       ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
       : Promise.resolve(undefined)),
     readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
@@ -98,6 +100,7 @@ async function readFacts(status: Awaited<ReturnType<typeof getConnectionSetupSta
   return {
     kinds: getCopiedKinds(events, terminal),
     schedule: scheduleRead.available ? scheduleRead.data : undefined,
+    scheduleUnavailable: !scheduleRead.available,
     gaps,
     gapsTruncated: summary?.truncated === true,
     failureReason: runStatus?.terminal_reason ?? runStatus?.failure?.reason,
@@ -193,6 +196,9 @@ export default async function ConnectionSetupStatusPage({
 
   return (
     <RecordroomShellWithPalette>
+      {facts.scheduleUnavailable && !facts.resultUnavailable ? (
+        <p role="alert">Couldn’t load all sync details. Reload to try again.</p>
+      ) : null}
       <LivePoller enabled={
         outcome.kind === "running" || outcome.kind === "needs-you" ||
         (outcome.kind === "unavailable" && (status.running || status.pending))

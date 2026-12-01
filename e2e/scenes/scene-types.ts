@@ -57,8 +57,10 @@ export type SceneStep =
    * after an uninstall. A faked fact, so the scene counts as `seededBy: "store"`.
    */
   | { readonly uninstall: string }
+  /** Damage the installed entrypoint for a service in a preceding catalog step. */
+  | { readonly damageInstalledFiles: { readonly connector: string; readonly version: string } }
   /**
-   * Installed and newer-available versions for these connectors, so "Updates are ready" shows.
+   * Installed and newer-available versions for these connectors, so the console offers updates.
    * The scene catalog replaces the ghcr.io one (unreachable from a scene); see scene-catalog.ts.
    * With world seams (world/registry.ts), the world's registry publishes both versions and the owner
    * install route installs `installed` through the server's own install service; scene-catalog.ts
@@ -132,6 +134,8 @@ export interface ScenePage {
   readonly expect: string
   /** Fail this reference-server read with HTTP 503 while photographing the page. */
   readonly failRead?: string
+  /** Press this button before the shot. Each size and theme starts with a fresh world. */
+  readonly press?: string
   readonly name?: string
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
@@ -184,5 +188,5 @@ export function done(records: number): SceneMessage {
 
 export function seededBy(scene: Scene): "runtime" | "store" {
   // A `catalog` step installs through the owner install route now: a runtime path, not a direct write.
-  return scene.steps.some(step => "store" in step || "uninstall" in step) ? "store" : "runtime"
+  return scene.steps.some(step => "store" in step || "uninstall" in step || "damageInstalledFiles" in step) ? "store" : "runtime"
 }

@@ -155,13 +155,12 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
   return { row: 17, words: when ? `A refresh is due · last synced ${when}` : "A refresh is due", tone: "plain", action: syncAction(source), sentence: { text: `A refresh is due.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
 }
 
-/**
- * The one sentence for a connector that must be installed again. The status payload says only that
- * the connector is not installed (`connector_implementation.state`), not why, so the first sentence
- * says just that and does not invent a cause.
- */
-export function connectorNotInstalledWords(name: string): string {
-  return `Install support for ${name} before syncing.`;
+export const REINSTALL_SOURCE = "Reinstall";
+
+export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
+  return installedFilesInvalid
+    ? `DataConnect couldn't verify the installed files for ${name}.`
+    : `${name} needs to be installed again before it can sync.`;
 }
 
 function lifecycleRow(
@@ -179,8 +178,8 @@ function lifecycleRow(
   }
   if (projection.revoked) return { row: 3, words: "Disconnected", tone: "faint", action: action("set_up_again", "Set up again", false) , sentence: { text: "Disconnected. Your records stay.", slot: null }, problem: false };
   if (source.connector_implementation?.state === "not_installed") {
-    const text = connectorNotInstalledWords(name);
-    return { row: 4, words: text, tone: "attention", action: action("install", "Install again", true) , sentence: { text, slot: null }, problem: true };
+    const text = connectorReinstallWords(name);
+    return { row: 4, words: text, tone: "attention", action: action("install", REINSTALL_SOURCE, true) , sentence: { text, slot: null }, problem: true };
   }
 
   switch (source.terminal_setup_disposition) {
@@ -502,6 +501,7 @@ export const firstSyncWords = {
   ready: (name: string | null) => name ? `${name} records are ready` : "Records are ready",
   partial: (name: string | null) => name ? `Some ${name} records are ready.` : "Some records are ready.",
   incomplete: (name: string | null) => name ? `Some ${name} records may be missing.` : "Some records may be missing.",
+  signInStep: "Step 1 of 2: sign in",
   copying: (name: string | null) => name ? `Copying ${name} records.` : "Copying records.",
   queued: (name: string | null) => name ? `Getting ready to copy ${name} records.` : "Getting ready to copy records.",
   leave: "You can leave this page. DataConnect will keep copying.",

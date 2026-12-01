@@ -85,6 +85,7 @@ export function FirstSyncBody({
         lastCrumb={crumb}
         name={name}
         title={outcome.title}
+        step={outcome.step}
       >
         <div className="rr-g-stack">
           {progress ? <ConnectWorkingMark label={progress.label} /> : null}

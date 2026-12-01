@@ -63,10 +63,10 @@ test("practice draws the real full-screen dialog, controls and panel without a b
   } finally { globalThis.fetch = originalFetch; await render(null); }
 });
 
-test("setup steps and copying share the heading frame", async () => {
+test("the shared heading counts sign-in steps only before confirmation and copying", async () => {
   const views = [
     React.createElement(LaunchPresentation, { connectorId: "northwind", displayName: "Northwind", onRetry() {}, state: { starting: true, networkLost: false, error: null } }),
-    ...["card", "opening", "signed-in", "needs-details", "approve"].map(state => React.createElement(SignInPreview, { key: state, state })),
+    ...["card", "opening", "needs-details", "approve"].map(state => React.createElement(SignInPreview, { key: state, state })),
   ];
   for (const view of views) {
     await render(view);
@@ -75,6 +75,10 @@ test("setup steps and copying share the heading frame", async () => {
     assert.ok(header.querySelector("h1"));
     assert.match(header.innerHTML, /<\/h1>[\s\S]*Step [12] of 2/);
   }
+  await render(React.createElement(SignInPreview, { state: "signed-in" }));
+  const signedIn = dom.window.document.querySelector("header");
+  assert.equal(signedIn?.querySelector("h1")?.textContent, "You're signed in to Northwind.");
+  assert.doesNotMatch(signedIn?.textContent ?? "", /Step [12] of 2/);
   await render(React.createElement(FirstSyncBody, { connectionId: flowPreview.connectionId, connectorId: "northwind", name: "Northwind", outcome: firstSyncOutcome(previewStatus("copying"), "Northwind", previewFacts("copying")), resumeAction: () => undefined }));
   const copying = dom.window.document.querySelector("header");
   assert.equal(copying?.querySelector("h1")?.textContent, "Copying Northwind records.");
@@ -103,14 +107,14 @@ test("all page practice states use honest copy and the plain card has its fallba
     if (state === "approve") assert.match(dom.window.document.body.textContent ?? "", /Northwind app on your phone/);
     if (state === "needs-details-rejected") assert.match(dom.window.document.querySelector('[role="alert"]')?.textContent ?? "", /did not accept those sign-in details/);
   }
-  await render(React.createElement(SignInPreview, { key: "code", state: "browser-code" }));
+  await render(React.createElement(SignInPreview, { key: "step", state: "browser-step" }));
   let dialog = dom.window.document.querySelector('[role="dialog"]');
   const hide = dialog?.querySelector('button[aria-label="Hide instructions"]');
   assert.ok(hide);
   await React.act(async () => { hide.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   dialog = dom.window.document.querySelector('[role="dialog"]');
   assert.equal(dialog?.querySelector("h1"), null);
-  const show = Array.from(dialog?.querySelectorAll("button") ?? []).find(button => button.textContent?.includes("Show instructions"));
+  const show = dialog?.querySelector('button[aria-label="Show instructions"]');
   assert.ok(show);
   await React.act(async () => { show.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   assert.ok(dialog?.querySelector("h1"));
@@ -168,22 +172,29 @@ test("finished pages keep the shared heading wrapper, button gaps and missing-ro
 
 test.after(async () => { await React.act(async () => root.unmount()); dom.window.close(); });
 
-// Phone walk: the sign-in helper can be moved between the bottom and the top, shrinks to a small pill, and its text can scroll.
-test("the sign-in helper moves between bottom and top and is small when hidden", async () => {
-  await render(React.createElement(SignInPreview, { key: "browser-code-move", state: "browser-code" }));
+// Phone walk: the sign-in helper can be moved between the bottom and the top (from More), folds to one row that keeps
+// Done, and its text can scroll.
+test("the sign-in helper moves from More, and folds to one row that keeps Done", async () => {
+  await render(React.createElement(SignInPreview, { key: "browser-step-move", state: "browser-step" }));
   const zone = () => Array.from(dom.window.document.querySelectorAll('[data-slot="interaction"]')).at(0);
   assert.equal(zone()?.getAttribute("data-position"), "bottom");
-  const press = async (label: string) => {
-    const button = Array.from(zone()?.querySelectorAll("button") ?? []).find(node => node.textContent?.includes(label));
+  const click = async (button: Element | undefined, label: string) => {
     assert.ok(button, label);
     await React.act(async () => { button.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   };
-  await press("Move to top");
+  const byLabel = (label: string) => Array.from(dom.window.document.querySelectorAll("button")).find(node => node.getAttribute("aria-label")?.includes(label));
+  assert.ok(!Array.from(zone()?.querySelectorAll("button") ?? []).some(node => node.textContent?.includes("Move to")), "no Move button on the card");
+  await click(byLabel("More"), "More");
+  await click(byLabel("Move the sign-in card to the top"), "move to top");
   assert.equal(zone()?.getAttribute("data-position"), "top");
-  await press("Hide instructions");
+  await click(byLabel("Hide instructions"), "Hide instructions");
   assert.equal(zone()?.getAttribute("data-collapsed"), "true");
-  assert.equal(zone()?.getAttribute("data-position"), "top", "position is kept while hidden");
-  await press("Move to bottom");
+  assert.equal(zone()?.getAttribute("data-position"), "top", "position is kept while folded");
+  const buttons = Array.from(zone()?.querySelectorAll("button") ?? []);
+  assert.ok(buttons.some(node => node.textContent?.trim() === "Done"), "Done stays visible when folded");
+  assert.ok(zone()?.textContent?.includes("Step 1 of 2"), "the step line stays visible when folded");
+  await click(byLabel("More"), "More");
+  await click(byLabel("Move the sign-in card to the bottom"), "move to bottom");
   assert.equal(zone()?.getAttribute("data-position"), "bottom");
   await render(null);
 });

@@ -68,6 +68,7 @@ type PrimaryAction = OutcomeLink | { readonly action: "retry" | "resume"; readon
 export interface FirstSyncOutcome {
   readonly kind: "worked" | "empty" | "unverified" | "unavailable" | "running" | "partial" | "needs-you" | "failed" | "paused" | "revoked";
   readonly title: string;
+  readonly step?: string;
   readonly primary: PrimaryAction;
   readonly secondary?: OutcomeLink;
   readonly collected?: readonly CollectedKind[];
@@ -100,6 +101,16 @@ export function scheduleSentence(name: string | null, schedule: FirstSyncFacts["
     return name ? `DataConnect checks ${name} ${state.every}.` : `DataConnect checks for new records ${state.every}.`;
   }
   return null;
+}
+
+/** Draft and inactive sources have no schedule the server can read. */
+export function scheduleReadApplies(status: Pick<ConnectionSetupStatus, "status">): boolean {
+  return status.status === "active";
+}
+
+/** The browser may need more than one interaction before sign-in finishes. */
+export function awaitsBrowserLogin(setupState: string | null | undefined): boolean {
+  return setupState === "awaiting_browser_login";
 }
 
 function serviceName(name: string | null | undefined): string | null {
@@ -299,6 +310,7 @@ function pendingSignInOutcome(status: ConnectionSetupStatus, name: string | null
   const href = runId ? `/syncs/${encodeURIComponent(runId)}${suffix}` : setupHref(status, { repair: status.status === "active" });
   return {
     kind: "needs-you",
+    step: status.setup_kind === "browser_session" && !needsCredentials ? words.signInStep : undefined,
     title: needsCredentials ? words.enterDetails(name) : words.finishSignIn(name),
     primary: { href, label: needsCredentials ? words.enterSignInDetails : words.continueSignIn },
   };
@@ -308,7 +320,7 @@ function liveOutcome(status: ConnectionSetupStatus, name: string | null, facts: 
   const runId = status.run?.run_id ?? null;
   const needsCredentials = (facts.pendingSignIn === "credentials" || status.setup_state === "awaiting_credential") &&
     status.setup_kind !== "manual_upload";
-  const needsBrowser = facts.pendingSignIn === "browser" || status.setup_state === "awaiting_browser_login";
+  const needsBrowser = facts.pendingSignIn === "browser" || awaitsBrowserLogin(status.setup_state);
   if (needsCredentials || needsBrowser) {
     return pendingSignInOutcome(status, name, needsCredentials);
   }
