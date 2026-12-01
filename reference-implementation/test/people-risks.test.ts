@@ -60,6 +60,44 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+test("historical ownership cannot authorize another person's live run", async () => {
+	const run = "run_history_live_collision";
+	await emitSpineEvent({
+		data: { boot_epoch: "00000000-0000-4000-8000-000000000099", connector_instance_id: A().connectionId, seq: 1 }, event_type: "run.started",
+		object_id: run, object_type: "run", run_id: run, status: "started",
+	});
+	assert.equal((await listSpineEventsPage("run", run, { limit: 1, subjectId: A().subject })).events.length, 1);
+	const controller = world.server.controller as unknown as {
+		getActiveRunOwnerSubjectId: (id: string) => string | null;
+		getPendingInteraction: (id: string) => unknown;
+		respondToInteraction: (...args: unknown[]) => unknown;
+	};
+	const previous = {
+		getActiveRunOwnerSubjectId: controller.getActiveRunOwnerSubjectId,
+		getPendingInteraction: controller.getPendingInteraction,
+		respondToInteraction: controller.respondToInteraction,
+	};
+	let responses = 0;
+	controller.getActiveRunOwnerSubjectId = (id) => id === run ? B().subject : null;
+	controller.getPendingInteraction = (id) => id === run ? {
+		connector_id: B().connectorId, interaction_id: "b-private-interaction", kind: "otp", run_id: run,
+	} : null;
+	controller.respondToInteraction = () => { responses++; return { status: "success" }; };
+	try {
+		assert.equal((await asB().as(`/_ref/inbox/${run}.json`)).status, 200, "control: B owns the live interaction");
+		const a = actAs(world, personActor(world, "A"));
+		const foreign = await a.as(`/_ref/inbox/${run}.json`);
+		const absent = await a.as("/_ref/inbox/run_missing_collision.json");
+		assert.equal(foreign.status, absent.status, "historical A event must not authorize B's live interaction");
+		assert.ok(!foreign.text.includes("b-private-interaction"));
+		const answer = await a.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "b-private-interaction", status: "success" } });
+		assert.equal(answer.status, 404);
+		assert.equal(responses, 0);
+	} finally {
+		Object.assign(controller, previous);
+	}
+});
+
 test("both recovery exports require a fresh admin proof and reject mixed credentials without CSRF", async () => {
 	const dataDir = process.env.PDPP_DATA_DIR;
 	assert.ok(dataDir);

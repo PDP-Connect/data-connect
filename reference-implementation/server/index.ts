@@ -4675,7 +4675,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
     if (activeOwner) {
       const person = await readAuthorityPeople.findBySubject(subjectId);
-      if (person && person.removedAt === null && activeOwner === person.subjectId) return true;
+      return Boolean(person && person.removedAt === null && activeOwner === person.subjectId);
     }
     const page = await listSpineEventsPage("run", runId, { limit: 1, subjectId });
     return page.events.length > 0;
