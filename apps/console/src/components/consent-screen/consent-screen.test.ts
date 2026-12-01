@@ -155,7 +155,7 @@ test("the consent screen uses the real @pdpp/brand-react component modules", () 
   }
   // Consent brief: the decision page stays calm and keeps the purpose under a disclosure.
   // GRAMMAR.md 7: the raw request is folded at the foot under "Technical details", the page kind's one fold.
-  assert.match(CLIENT_SOURCE, /technicalFold=\{<pre>\{JSON\.stringify\(model, null, 2\)\}<\/pre>\}/);
+  assert.match(CLIENT_SOURCE, /technicalFold=\{review \? review\.technical : <pre>\{JSON\.stringify\(model, null, 2\)\}<\/pre>\}/);
 });
 
 test("the consent screen draws no theme toggle of its own", () => {
@@ -375,7 +375,7 @@ test("the owner's per-stream date range is submitted, not just collected", () =>
 
 test("streams without a declared time field explain the missing date range", () => {
   // Consent brief: use “kinds of records” in place of technical record-group terms.
-  assert.match(CLIENT_SOURCE, /No date range for this type of data\./);
+  assert.match(CLIENT_SOURCE, /No date range for this kind of data\./);
   assert.match(CLIENT_SOURCE, /stream\.timePhrase \?/);
 });
 
