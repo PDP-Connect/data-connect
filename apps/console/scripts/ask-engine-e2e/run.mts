@@ -32,6 +32,7 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 
 import { realServerTransport } from "../../src/lib/ask/harness/testing/real-server.ts";
+import { benchmarkStylesheetLinks } from "./benchmark-styles.mts";
 import { runBenchmark } from "./run-benchmark.mts";
 import type { RunArgs, RunReport } from "./page.ts";
 
@@ -64,6 +65,8 @@ const cleanup: (() => void | Promise<void>)[] = [
 	() => rmSync(work, { force: true, recursive: true }),
 ];
 
+const dist = join(work, "dist");
+
 // 1. The browser bundle, with its workers, built the way the app's bundler builds them.
 await build({
 	build: {
@@ -74,7 +77,7 @@ await build({
 			formats: ["es"],
 		},
 		minify: false,
-		outDir: join(work, "dist"),
+		outDir: dist,
 	},
 	configFile: false,
 	...(opts.benchmark ? {
@@ -85,6 +88,7 @@ await build({
 	root: resolve(here, "../.."),
 	worker: { format: "es" },
 });
+const benchmarkCss = opts.benchmark ? benchmarkStylesheetLinks(dist) : "";
 
 // 2. A throwaway certificate: the app only accepts https model addresses.
 execFileSync(
@@ -214,11 +218,10 @@ const server = createServer(
 				? undefined
 				: path.startsWith("/m/")
 					? join(opts.models as string, path.slice(3))
-					: join(work, "dist", path);
+					: join(dist, path);
 		if (path === "/") {
 			res.setHeader("content-type", "text/html");
-			const css = opts.benchmark ? '<link rel="stylesheet" href="/pdpp-console.css">' : "";
-			res.end(`<!doctype html><meta charset="utf-8">${css}<script type="module" src="/page.js"></script>`);
+			res.end(`<!doctype html><meta charset="utf-8">${benchmarkCss}<script type="module" src="/page.js"></script>`);
 			return;
 		}
 		let st: ReturnType<typeof statSync> | undefined;
