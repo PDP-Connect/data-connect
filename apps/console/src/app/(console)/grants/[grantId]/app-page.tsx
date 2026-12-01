@@ -127,7 +127,7 @@ export function AppPage({
                 key={key}
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
-                name={sourceHref ? <Link href={sourceHref}>{name}</Link> : name}
+                name={sourceHref ? <Link href={sourceHref}>{source.accountNames?.join(", ") || name}</Link> : source.accountNames?.join(", ") || name}
                 second={lines.join(" · ")}
               >
                 {question(

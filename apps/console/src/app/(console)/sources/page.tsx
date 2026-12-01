@@ -56,7 +56,8 @@ import {
   revokeConnectionAction,
 } from "./[connector]/actions.ts";
 import { runConnectorNowAction } from "./actions.ts";
-import { readConnectorUpdates } from "./connector-updates-read.ts";
+import { UPDATES_READ_DEADLINE_MS, withinDeadline } from "./connector-updates-read.ts";
+import { readAddSourceCatalog } from "./add/add-source-catalog-read.ts";
 import { RecordsPagePoller } from "./records-page-poller.tsx";
 import { actionEmphasis } from "../lib/action-emphasis.ts";
 import { SourcesView } from "./sources-view.tsx";
@@ -178,7 +179,7 @@ export default async function RecordsIndexPage({
   const summaries = [...page.items];
   const runtimeAdvisory: SourcesRuntimeAdvisory | null = buildSourcesRuntimeAdvisory(page.runtime);
   const instances = toSourcesView(summaries, { connectorIcons, manifests,offset:await readPersonOffset() });
-  const updatesReady = readUpdatesReadySafely(readConnectorUpdates);
+  const updatesReady = readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match
   // the records-poller mount invariant.

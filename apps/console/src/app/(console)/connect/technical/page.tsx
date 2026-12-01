@@ -20,6 +20,8 @@ import {
 } from "../../lib/ref-client.ts";
 import { AppAccessList } from "../../grants/app-access-list.tsx";
 import { groupGrantAccessByApp } from "../../grants/app-access.ts";
+import { loadSourceNames } from "../../grants/load-source-names.ts";
+import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { needsRemoteAccess } from ".././remote-access.ts";
 import { createCimdClientIdentityAction, deleteCimdClientIdentityAction } from ".././actions.ts";
 import { buttonClass } from "../../components/button.tsx";
@@ -259,9 +261,11 @@ function SelectedIdentityCommands({
 
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
+  const now = Date.now();
   let origin: string;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
+  let sourceNames = new Map<string, string>();
   if (process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty")) {
     origin = "https://pdpp.example.test";
     if (params.demo === "atlas") {
@@ -284,14 +288,18 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
     }
   } else {
     try {
-      const [resolvedOrigin, resolvedIdentities, resolvedGrants] = await Promise.all([
+      const [resolvedOrigin, resolvedIdentities, resolvedGrants, resolvedNames] = await Promise.all([
         getReferencePublicOrigin(),
         listCimdClientDocuments(),
         listAppAccess(),
+        readServerData(optionalServerData(loadSourceNames())),
       ]);
       origin = resolvedOrigin;
       identities = resolvedIdentities.data;
       registrations = resolvedGrants.data;
+      if (resolvedNames.available && resolvedNames.data) {
+        sourceNames = resolvedNames.data;
+      }
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -431,7 +439,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       </details>
 
       <Section title="Connected apps">
-        <AppAccessList apps={groupGrantAccessByApp(registrations)} />
+        <AppAccessList apps={groupGrantAccessByApp(registrations, now, [], sourceNames)} now={now} />
       </Section>
       </TechnicalPage>
     </RecordroomShellWithPalette>

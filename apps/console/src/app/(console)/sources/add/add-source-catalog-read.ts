@@ -15,6 +15,7 @@ import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly packageInventoryIncomplete?: boolean;
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
   readonly catalogNotFresh: { readonly fetchedAt: string | null } | null;
   readonly catalogTransientlyUnavailable: boolean;
@@ -76,6 +77,7 @@ export async function readAddSourceCatalog({
   }
   return {
     catalog,
+    packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable,
     catalogUnavailableReason: installSnapshot?.catalogUnavailableReason,
