@@ -533,7 +533,6 @@ button.rr-g-row {
   border: var(--hairline) solid var(--border);
   border-radius: var(--pill);
   background: var(--muted);
-  transition: background-color 120ms ease;
 }
 .rr-g-switch[aria-checked="true"] {
   border-color: var(--primary);
@@ -547,7 +546,7 @@ button.rr-g-row {
   height: var(--switch-knob);
   border-radius: var(--pill);
   background: var(--background);
-  transition: transform 120ms ease;
+  transition: transform var(--duration-press) var(--ease-enter);
 }
 .rr-g-switch[aria-checked="true"]::after {
   transform: translateX(var(--switch-travel));
