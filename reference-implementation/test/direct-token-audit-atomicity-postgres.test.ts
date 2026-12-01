@@ -19,8 +19,9 @@ import test from "node:test";
 import { issueToken } from "../server/auth.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const INJECTED_AUDIT_FAILURE_RE = /injected direct token audit failure/;
 
 const GRANT_ID = "grt_direct_audit_fixture";

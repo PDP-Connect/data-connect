@@ -15,6 +15,7 @@ import { isLoopbackHost, projectAppAccess, type AppAccess } from "../lib/app-acc
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-11-25T00:00:00.000Z";
 const ISSUED = "2025-01-01T00:00:00.000Z";
@@ -163,9 +164,9 @@ test("SQLite resolves newest stored names, package names, and safe address fallb
 });
 
 test("Postgres resolves newest stored names, package names, and safe address fallbacks", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
-  const connectionString = process.env.PDPP_TEST_POSTGRES_URL;
+  const connectionString = configuredPostgresTestUrl;
   assert.ok(connectionString);
   await withTemporaryPostgresDatabase(
     {
@@ -308,7 +309,7 @@ test("app access reads permission state, not the successful read outcome", async
 });
 
 test("Postgres app access equals SQLite for the same persisted fixtures", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   let expected: AppAccess[];
   try {
@@ -318,7 +319,7 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
   }
   await withTemporaryPostgresDatabase(
     {
-      connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+      connectionString: configuredPostgresTestUrl as string,
       databaseName: `dc_apps_test_${randomUUID().replaceAll("-", "")}`,
       closeConnections: closePostgresStorage,
     },
@@ -561,11 +562,11 @@ test("a multi-connection permission attributes reads to the right connection and
 });
 
 test("Postgres app removal preserves sibling package access, audit fields, tokens and registration", {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
   await withTemporaryPostgresDatabase(
     {
-      connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+      connectionString: configuredPostgresTestUrl as string,
       databaseName: `dc_apps_test_${randomUUID().replaceAll("-", "")}`,
       closeConnections: closePostgresStorage,
     },
@@ -620,8 +621,8 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
 test('SQLite merges service-only access using the owner connection inventory and removes exactly its permissions',async()=>{
   initDb();try{await checkMergedSources(async(sql,values)=>getDb().prepare(sql).run(...values),()=>spine.listAppAccessSqlite('merge_owner',NOW));}finally{closeDb();}
 });
-test('Postgres merges service-only access using the owner connection inventory and removes exactly its permissions',{skip:process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset"},async()=>{
-  await withTemporaryPostgresDatabase({connectionString:process.env.PDPP_TEST_POSTGRES_URL!,databaseName:`dc_merge_${randomUUID().replaceAll('-','')}`,closeConnections:closePostgresStorage},async databaseUrl=>{
+test('Postgres merges service-only access using the owner connection inventory and removes exactly its permissions',{skip:configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset"},async()=>{
+  await withTemporaryPostgresDatabase({connectionString:configuredPostgresTestUrl!,databaseName:`dc_merge_${randomUUID().replaceAll('-','')}`,closeConnections:closePostgresStorage},async databaseUrl=>{
     await initPostgresStorage({backend:'postgres',databaseUrl});
     await checkMergedSources(async(sql,values)=>{let i=0;return postgresQuery(sql.replaceAll('?',()=>`$${++i}`),values);},()=>postgresListAppAccess('merge_owner',NOW));
   });

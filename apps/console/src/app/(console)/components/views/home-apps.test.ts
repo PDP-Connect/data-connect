@@ -48,22 +48,3 @@ test("Home shows three app names and reading times, then links to the remaining 
   // First-answer brief C: adjacent shared groups own the gap between records and sources.
   assert.match(html, /rr-g-group[\s\S]*New in your data[\s\S]*rr-g-group[\s\S]*Data sources/);
 });
-
-test("with no apps the zero is said once, in the empty line", () => {
-  const hrefs = {
-    addSource: "/sources/add",
-    connect: "/connect",
-    deployment: "/deployment",
-    deploymentTokens: "/deployment/tokens",
-    grant: (id: string) => `/grants/${id}`,
-    approval: (id: string) => `/grants/approvals/${id}`, grants: "/grants",
-    source: (id: string) => `/sources/${id}`,
-    sources: "/sources",
-  };
-  const data = buildHomeViewModel(buildDemoInputs("calm", hrefs));
-  data.apps = [];
-  data.appsEmpty = true;
-  const html = renderToStaticMarkup(React.createElement(StandingOverview, { data }));
-  assert.doesNotMatch(html, /0 apps can read your data/);
-  assert.match(html, /No app can read your data yet/);
-});

@@ -16,6 +16,7 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { sourceStatusWords } from "../../lib/source-status-words.ts";
+import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import {
   buildHomeViewModel,
@@ -416,7 +417,7 @@ test("a damaged request still counts as a need and links to its page, which can 
 
 test("the title answers first run, one or many needs, sync, current data, and a neutral state", () => {
   // DIRECTION.md, Home § First run: no configured data sources gets its own title.
-  assert.equal(buildHomeViewModel(base()).title, "Start with one data source");
+  assert.equal(buildHomeViewModel(base()).title, ADD_SOURCE_INTRO);
 
   // DIRECTION.md, Home § Needs you: the title count is the number of visible rows.
   const oneNeed = buildHomeViewModel(base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)] }));
@@ -846,15 +847,14 @@ test("summary totals stay honest when the summary is stale, unknown, or failed",
   // DIRECTION.md, Home: unknown summary state does not prove a current record total.
   assert.equal(unknown.recordCount, "0");
 
-  // DIRECTION.md, Home: "N data sources · N records" under the title, counted words in the singular for one.
-  assert.equal(buildHomeViewModel(base()).subtitle, "0 data sources · 0 records");
+  // An empty source list has no totals in Today.
+  assert.equal(buildHomeViewModel(base()).subtitle, null);
   assert.equal(
     buildHomeViewModel(base({ summary: { ...SUMMARY, connector_count: 1, record_count: 1 } })).subtitle,
-    "0 data sources · 0 records",
+    null,
   );
-  // DIRECTION.md, Home: "Leave out the record total when the server marks it stale or unknown."
-  assert.equal(stale.subtitle, "0 data sources · 0 records");
-  assert.equal(unknown.subtitle, "0 data sources · 0 records");
+  assert.equal(stale.subtitle, null);
+  assert.equal(unknown.subtitle, null);
 
   const failed = buildHomeViewModel(base({ summary: null, summaryFailed: true }));
   // DIRECTION.md, Home: a failed summary has a local retry state.
@@ -910,7 +910,7 @@ test("each read that no longer raises the page warning never reads as an empty f
   }
 
   const sources = buildHomeViewModel(base({ sourcePage: { hasMore: false, kind: "error", sources: [] } }));
-  // Intake round56 item 1: a failed source read is not a first run and not "No data sources yet."
+  // Intake round56 item 1: a failed source read does not show first-run copy.
   assert.equal(sources.firstRun, false);
   assert.equal(sources.noSources, false);
   // Intake round56 item 1: the Data sources section says it could not load.
@@ -1078,7 +1078,7 @@ test("no data sources but an app: the top says so with the one filled button", (
   // Lead decision (deputy-fixes-1 E5): not first run, and not "Nothing needs you".
   assert.equal(data.firstRun, false);
   assert.equal(data.noSources, true);
-  assert.equal(data.title, "No data sources yet.");
+  assert.equal(data.title, ADD_SOURCE_INTRO);
 
   const withRequest = buildHomeViewModel(
     base({ approvals: [approval("a1", "Atlas Mortgage", SUCCESS)], grants: [grant("g1", "Atlas")] }),
@@ -1102,17 +1102,17 @@ test("more than twelve data sources: a complete read names the total, a paged re
   assert.equal(paged.showMoreSources, true);
 });
 
-test("the record total shows while the summary is refreshing, not while rebuilding", () => {
-  // Lead decision (deputy-fixes-1 E7): refreshing still carries the last known total.
+test("Today leaves out empty totals while the summary is refreshing or rebuilding", () => {
+  // Today leaves out the totals while the source list is empty.
   assert.equal(
     buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "refreshing" } } })).subtitle,
-    "0 data sources · 0 records",
+    null,
   );
   // DIRECTION.md, Home: "Leave out the record total when the server marks it stale or unknown."
   assert.equal(
     buildHomeViewModel(base({ summary: { ...SUMMARY, projection: { state: "rebuilding" } } })).subtitle,
-    // Not current, so the source count is the full list's length (empty in this fixture).
-    "0 data sources · 0 records",
+    // The source list is empty, so Today leaves out the totals.
+    null,
   );
 });
 

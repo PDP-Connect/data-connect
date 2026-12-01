@@ -23,7 +23,9 @@ export async function loadApps(demo?: string) {
     listAppHistory(historyRange(offset)),
   ]);
   const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
-  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, appSourceNamer(manifests));
+  const apps = groupGrantAccessByApp(list.data, Date.now(), approvals.data, sourceNames, {
+    namePendingSource: appSourceNamer(manifests),
+  });
   for (const app of apps) {
     for (const row of app.sourceAccess) {
       const connector = row.source.connector_id ?? row.source.id;

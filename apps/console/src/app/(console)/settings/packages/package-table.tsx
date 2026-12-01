@@ -29,9 +29,11 @@ function PackageRowView({
   startAction: TransitionStartFunction;
 }) {
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const [uninstallFailed, setUninstallFailed] = useState(false);
   const failure = result && !result.ok ? updateFailureDetails[result.reason] : null;
   const version = result?.ok ? result.version : packageVersionLine(row);
+  const versionAndState = row.upToDate ? [version, packagesCopy.upToDate].filter(Boolean).join(" · ") : version;
   const updateLabel = failure ? packagesCopy.retryUpdate : "Update";
   const update = row.canUpdate && !result?.ok && (!failure || failure.retry) ? (
     <Button
@@ -73,11 +75,13 @@ function PackageRowView({
   return (
     <div data-testid={`package-row-${row.connectorKey}`}>
       <Row
-        action={update ?? uninstall ?? undefined}
+        action={update ?? undefined}
+        expanded={open}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         label="package"
         name={row.displayName}
-        second={version}
+        onClick={() => setOpen(!open)}
+        second={versionAndState}
       >
         {result?.ok ? <p role="status">{packagesCopy.updated(row.displayName)}</p> : null}
         {failure ? (
@@ -87,10 +91,20 @@ function PackageRowView({
           </p>
         ) : null}
         {row.updateBlock ? <p>{row.updateBlock}</p> : null}
-        {row.uninstallBlock ? <p>{row.uninstallBlock}</p> : null}
-        {update && uninstall ? uninstall : null}
-        {uninstallFailed ? (
-          <p role="alert">{packagesCopy.uninstallFailed(row.displayName)} <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link></p>
+        {open ? (
+          <>
+            {uninstall ? (
+              <div className="rr-g-stack">
+                <p>{packagesCopy.uninstallConsequence}</p>
+                <div className="rr-g-buttons">{uninstall}</div>
+              </div>
+            ) : (
+              <p>{row.uninstallBlock ?? packagesCopy.uninstallUnknown}</p>
+            )}
+            {uninstall && uninstallFailed ? (
+              <p role="alert">{packagesCopy.uninstallFailed(row.displayName)} <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link></p>
+            ) : null}
+          </>
         ) : null}
       </Row>
     </div>

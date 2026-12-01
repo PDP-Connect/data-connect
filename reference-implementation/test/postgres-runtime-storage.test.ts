@@ -79,6 +79,7 @@ import {
 import { createConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -387,7 +388,7 @@ test("polyfill manifest reconciliation defaults on for Postgres deployments", ()
   );
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("postgres runtime storage initializes through startServer config", async () => {

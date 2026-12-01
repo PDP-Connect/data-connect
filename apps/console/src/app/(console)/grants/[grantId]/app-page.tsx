@@ -93,7 +93,7 @@ export function AppPage({
     );
   return (
     <ThingPage
-      state={<>{state}{!app.verified ? <StateMark tone="attention">Not verified · DataConnect could not confirm who runs this app. Remove its access if you don’t recognise it.</StateMark> : null}</>}
+      state={<>{state}{app.verified ? null : <StateMark tone="attention">DataConnect couldn’t confirm who runs this app. If you don’t recognize it, remove its access.</StateMark>}</>}
       technical={`/grants/${encodeURIComponent(app.hrefId)}/technical${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`}
       title={app.name}
       trail={navTrail("/grants", { label: app.name })}
