@@ -134,7 +134,7 @@ test("delete copy erases this connection, discloses grants, and offers cancel-ru
 
 test("delete requires reproducing the connection id before the destructive submit enables", async () => {
   const src = await read(DANGER_ZONE_FILE);
-  assert.match(src, /const confirmed = neverConnected \|\| typed === displayName/);
+  assert.match(src, /const confirmed = !erasing \|\| neverConnected \|\| typed === displayName/);
   assert.match(src, /name="confirm_delete"\s+type="hidden"\s+value=\{confirmed \? connectionId : ""\}/);
   assert.match(src, /disabled=\{!confirmed\}/);
   assert.match(await read(ACTIONS_FILE), ACT_CONFIRM_DELETE_GUARD_RE);
@@ -152,6 +152,10 @@ test("revoke uses a confirm checkbox and the shared revoke action", async () => 
   assert.match(src, /action=\{revokeConnectionAction\}/);
   assert.match(src, /name="confirm_revoke" type="hidden" value="yes"/);
   assert.match(src, /open \? \(\s*<ActionQuestion/);
+  // The confirm offers a choice, and keeping the records is the default.
+  assert.match(src, /REMOVE_KEEP_LABEL = "Remove the connection only"/);
+  assert.match(src, /REMOVE_ERASE_LABEL = "Also delete its saved records"/);
+  assert.match(src, /initialChoice: RemoveChoice/);
 });
 
 test("delete form posts the shared delete action with the connection id", async () => {
