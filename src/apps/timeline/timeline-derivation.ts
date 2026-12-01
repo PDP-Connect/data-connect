@@ -187,7 +187,7 @@ export function filterTimeline(
 function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   const fields = new Map(stream.fields.map(field => [field.name, field]))
   const candidates = new Map<string, TimestampCandidate>()
-  const addCandidate = (name: string, field?: TimelineField) => {
+  const addCandidate = (name: string, field?: TimelineField, declaredTimestamp = false) => {
     if (candidates.has(name)) {
       return
     }
@@ -198,6 +198,7 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
     candidates.set(name, {
       name,
       acceptsEpoch:
+        declaredTimestamp ||
         hasDateFormat ||
         knownTimestampFields.has(normalizedName) ||
         normalizedName.includes("timestamp") ||
@@ -206,7 +207,7 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   }
 
   for (const fieldName of stream.timestampFields) {
-    addCandidate(fieldName, fields.get(fieldName))
+    addCandidate(fieldName, fields.get(fieldName), true)
   }
   for (const field of stream.fields) {
     if (field.format === "date" || field.format === "date-time") {
