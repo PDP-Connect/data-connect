@@ -68,7 +68,7 @@ export function OwnerCredentialSetting({
   if (!revealPeopleAllowed) {
     return (
       <p className="text-sm text-muted-foreground">
-        Each person signs in with their own password.
+        Each person signs in with their own password. To change yours, choose Change password.
       </p>
     )
   }

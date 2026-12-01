@@ -149,11 +149,13 @@ export function OwnerPasswordSetting({
   if (source === "desktop") {
     return (
       <div className="grid justify-items-start gap-3">
-        <p className="pdpp-caption text-muted-foreground">
-          DataConnect stores this password on this computer for signing in on
-          other devices. Changing it signs out other browser sessions and
-          command-line tokens and restarts the server.
-        </p>
+        {credentialRevealPeopleAllowed ? (
+          <p className="pdpp-caption text-muted-foreground">
+            DataConnect stores this password on this computer for signing in on
+            other devices. Changing it signs out other browser sessions and
+            command-line tokens and restarts the server.
+          </p>
+        ) : null}
         {canReveal ? <OwnerCredentialSetting revealPeopleAllowed={credentialRevealPeopleAllowed} /> : null}
         {message ? (
           <p className="pdpp-caption text-muted-foreground" role="status">

@@ -29,7 +29,7 @@ test("reveal is offered only for the RI's desktop source in the desktop's own we
   )
   assert.match(
     page,
-    /canReveal=\{ownerPasswordSource === "desktop" && hasLocalRevealProof\}/
+    /ownerPasswordState\.isAdmin\s*&&\s*ownerPasswordSource === "desktop"\s*&&\s*hasLocalRevealProof/
   )
   assert.match(page, /hasValidLocalOwnerCredentialRevealProofCookie\(\)/)
   assert.doesNotMatch(page, /PDPP_OWNER_PASSWORD_SOURCE/)

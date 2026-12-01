@@ -8179,10 +8179,18 @@ function buildRsApp(opts: ServerOpts = {}) {
   // and registers only a verified installed manifest.
   const requireInstallAdmin = (req: ReqLike, res: ResLike, next: () => void) => {
     const auth = opts.recoveryOwnerAuth;
-    if (!auth) return pdppError(res, 401, "no_credential", "Sign in as an admin.");
+    if (!auth) return pdppError(res, 401, "no_credential", "Only an admin can change this.");
     const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(
       { people: createPeopleStore(), readSession: (request) => auth.readOwnerSession(request as unknown as Parameters<typeof auth.readOwnerSession>[0]) },
-      { purpose: "server_page", refuse: (response, refusal) => pdppError(response, refusal.status, refusal.code, refusal.message) },
+      {
+        purpose: "server_page",
+        refuse: (response, refusal) => pdppError(
+          response,
+          refusal.status,
+          refusal.code,
+          refusal.code === "not_admin" ? "Only an admin can change this." : refusal.message,
+        ),
+      },
     );
     // The console forwards the CSRF token in a header for these internal requests.
     const originalBody = req.body;

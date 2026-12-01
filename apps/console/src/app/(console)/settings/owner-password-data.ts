@@ -18,6 +18,7 @@ export type OwnerPasswordSource = "app" | "env" | "desktop"
  */
 export interface OwnerPasswordState {
   source: OwnerPasswordSource | null
+  isAdmin: boolean
   /**
    * The RI's own decision (`credential_reveal_people_allowed` on GET /owner/password)
    * on whether the installer credential can be revealed. False once the
@@ -38,9 +39,10 @@ export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   )
   if (response.status === 401) await redirectToOwnerLogin("/settings")
   if (!response.ok) throw new Error(`Could not load owner password settings (${response.status}).`)
-  const body = (await response.json()) as { source?: unknown; credential_reveal_people_allowed?: unknown }
+  const body = (await response.json()) as { source?: unknown; is_admin?: unknown; credential_reveal_people_allowed?: unknown }
   return {
     source: body.source === "app" || body.source === "env" || body.source === "desktop" ? body.source : null,
+    isAdmin: body.is_admin === true,
     credentialRevealPeopleAllowed: body.credential_reveal_people_allowed === true,
   }
 }

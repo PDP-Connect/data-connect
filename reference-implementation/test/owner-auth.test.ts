@@ -1630,8 +1630,9 @@ test("owner-auth: /owner/password offers credential reveal to one person only", 
     const read = async () =>
       ((await (
         await fetch(`${asUrl}/owner/password`, { headers: { Accept: "application/json", Cookie: cookie } })
-      ).json()) as { credential_reveal_people_allowed?: unknown }).credential_reveal_people_allowed;
-    assert.equal(await read(), true);
+      ).json()) as { credential_reveal_people_allowed?: unknown; is_admin?: unknown });
+    assert.equal((await read()).credential_reveal_people_allowed, true);
+    assert.equal((await read()).is_admin, true);
     await createPeopleStore().createPerson({
       isAdmin: false,
       name: "Second person",
@@ -1639,7 +1640,7 @@ test("owner-auth: /owner/password offers credential reveal to one person only", 
       subjectId: "owner_second_person",
       verifier: null,
     });
-    assert.equal(await read(), false);
+    assert.equal((await read()).credential_reveal_people_allowed, false);
   });
 });
 
@@ -1653,6 +1654,7 @@ test("owner-auth: env-managed password change is rejected and source remains env
     assert.deepEqual(await source.json(), {
       object: "owner_password",
       source: "env",
+      is_admin: true,
       minimumLength: 15,
       credential_reveal_people_allowed: true,
     });

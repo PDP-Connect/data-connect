@@ -1638,6 +1638,7 @@ export function createOwnerAuthPlaceholder({
       res.setHeader("Content-Type", "application/json").status(200).json({
         object: "owner_password",
         source: person ? context.credentialSourceFor(person) : "disabled",
+        is_admin: person?.isAdmin === true,
         minimumLength: OWNER_PASSWORD_MIN_LENGTH,
         // Only the people-count condition; the reveal route's own checks (enablement, local proof, admin guard) stay authoritative.
         credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await context.people.count()),
