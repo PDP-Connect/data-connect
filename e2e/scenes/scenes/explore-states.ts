@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
-import { steam, steamGame, steamRun } from "./kit.ts"
+import { steam, steamProfile, STEAM_ID } from "./kit.ts"
 
 // A single run of more than about a hundred records stops without a reason, so the kind grows by many runs.
 const BATCHES = 24
 const PER_BATCH = 60
+// Keys are zero-padded so the list's order by key is also the order the games arrived in.
+const game = (n: number) => {
+  const key = `${STEAM_ID}:${String(n).padStart(5, "0")}`
+  return record("owned_games", key, { appid: 400 + n, id: key, name: `Portal ${n}`, playtime_forever: 60 * n, steamid: STEAM_ID })
+}
 const moreGames = Array.from({ length: BATCHES }, (_, batch) => ({
   run: "a", via: "owner" as const,
-  script: { messages: [...Array.from({ length: PER_BATCH }, (_, i) => steamGame(PER_BATCH * (batch + 1) + i + 1)), done(PER_BATCH)] },
+  script: { messages: [...Array.from({ length: PER_BATCH }, (_, i) => game(PER_BATCH * (batch + 1) + i + 1)), done(PER_BATCH)] },
 }))
 
 const paragraph = "We went over the plan for the autumn market stall again, and I wrote down everything we still need before the first Saturday. "
@@ -31,7 +36,7 @@ export const exploreStateScenes = [defineScene({
 }), defineScene({
   id: "explore-kind-thousands",
   title: "Explore: one kind with thousands of records, chosen in Explore and listed on its own page",
-  steps: [steam("a", steamRun(PER_BATCH)), ...moreGames],
+  steps: [steam("a", { messages: [steamProfile, ...Array.from({ length: PER_BATCH }, (_, i) => game(i + 1)), done(PER_BATCH + 1)] }), ...moreGames],
   pages: [
     { path: "/explore?connection={conn:a}&stream=owned_games", name: "chosen-kind", expect: "Portal" },
     { path: "/sources/{conn:a}/owned_games", name: "kind-list", expect: "Your owned games" },
