@@ -96,6 +96,9 @@ export const coverage = {
     "none can read": ["apps-none"],
     "one app with a grant": ["apps-one-app", "app-access-detail"],
     "revoked grant": ["apps-access-revoked"],
+    "question after Remove access": ["app-remove-confirm"],
+    "44 apps, most not read lately": ["large-account"],
+    "an app that can read many data sources": ["large-account"],
     "connect an app page": ["apps-connect-an-app"],
   } satisfies Record<string, Entry>,
   SignInHelper: {

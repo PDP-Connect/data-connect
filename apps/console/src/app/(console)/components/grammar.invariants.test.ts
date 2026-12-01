@@ -54,7 +54,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   // The page now reaches the shared outage component as well as its own timeline panels.
   "(console)/audit/[traceId]/page.tsx": [18, 8, 1, 0, 0],
   "(console)/audit/day/page.tsx": [4, 4, 1, 0, 1],
-  "(console)/audit/page.tsx": [8, 5, 0, 0, 1],
+  "(console)/audit/page.tsx": [1, 1, 0, 0, 1],
   "(console)/audit/technical/page.tsx": [11, 4, 1, 0, 1],
   "(console)/connect/browser-session/[connectorId]/launch/page.tsx": [8, 6, 0, 1, 1],
   "(console)/connect/browser-session/[connectorId]/page.tsx": [19, 10, 0, 2, 1],
@@ -72,9 +72,11 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/event-subscriptions/[subscriptionId]/page.tsx": [1, 0, 0, 0, 1],
   "(console)/event-subscriptions/page.tsx": [1, 0, 0, 0, 1],
   "(console)/explore/page.tsx": [2, 0, 0, 6, 0],
-  "(console)/grants/[grantId]/page.tsx": [10, 5, 0, 0, 2],
+  "(console)/grants/[grantId]/page.tsx": [3, 1, 0, 0, 2],
   "(console)/grants/[grantId]/technical/page.tsx": [3, 1, 0, 0, 0],
-  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 10, 0, 0, 2],
+  // The review is the consent screen in review mode, so this page now reaches that screen's counts
+  // (consent/page.tsx below holds the same ones) on top of the facts it keeps in Technical details.
+  "(console)/grants/approvals/[approvalId]/page.tsx": [24, 23, 0, 1, 4],
   "(console)/grants/packages/[packageId]/page.tsx": [25, 15, 2, 1, 0],
   "(console)/grants/packages/page.tsx": [5, 3, 1, 0, 0],
   "(console)/grants/page.tsx": [9, 4, 0, 0, 2],

@@ -20,7 +20,6 @@ const NO_APPROVAL_BUTTON_RE = /<button[^>]*>Allow<\/button>/;
 const NO_DEVICE_SECRET_RE = /device_code|user_code|params_json/;
 const OWNER_DEVICE_CONTROL_RE = /Owner device control/;
 const OWNER_DEVICE_WARNING_RE = /There is no data access to review/;
-const REVIEW_CONTINUE_RE = /\?confirm=1">Allow/;
 const BATCH_REVIEW_LINK_RE = /href="\/consent\?approval_id=apr_review_safe">Review what to share/;
 const BATCH_APPROVAL_NOTICE_RE = /Open this request in the hosted approval page/;
 const BATCH_ARTIFACT_VERSION_RE = /reference\.batch-approval-review\.v1/;
@@ -96,7 +95,7 @@ function visibleMarkup(html: string): string {
   return html.replace(/<details\b[\s\S]*?<\/details>/g, "");
 }
 
-test("single consent review renders PR114 artifact authority and no approval submit before confirmation", () => {
+test("single consent review renders PR114 artifact authority in Details and offers Allow in one step", () => {
   const html = render(consent());
   // RAISE-RULES 4: system facts remain available in Details while the visible request uses plain words.
   for (const label of [
@@ -123,15 +122,15 @@ test("single consent review renders PR114 artifact authority and no approval sub
   ]) {
     assert.match(html, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
-  assert.match(html, REVIEW_CONTINUE_RE);
-  assert.doesNotMatch(html, NO_APPROVAL_BUTTON_RE);
+  // One design: the review is the consent screen with its choices fixed, so Allow is one step.
+  assert.match(html, APPROVAL_BUTTON_RE);
+  assert.doesNotMatch(html, /confirm=1/);
   assert.doesNotMatch(html, NO_DEVICE_SECRET_RE);
 });
 
-test("final consent confirmation carries the exact reviewed request uri and revision", () => {
-  const html = render(consent(), true);
+test("the Allow form carries the exact reviewed request uri and revision", () => {
+  const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  // RAISE-RULES 5: approval adds a confirmation step that says what the app will be able to read.
   assert.match(html, /Concert Finder wants to read Spotify/);
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
@@ -203,7 +202,7 @@ test("visible approval copy avoids system words in review and confirmation state
 
 test("reviewed requests humanize record kinds and connector names", () => {
   const html = render(consent());
-  const visible = visibleMarkup(html);
+  const visible = visibleMarkup(html).replace(/<[^>]*>/g, " ");
   const details = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
   // DIRECTION.md, PAGE-RULES 6: the reviewed request uses the connector's display name.
   assert.match(visible, /Spotify/);
@@ -242,7 +241,8 @@ test("a request from an app that gave no name says who it is on the review page 
       verified_domain: null,
     })
   );
-  assert.match(html, /Sends you back to tools\.example · not verified · registered 3 minutes ago/);
+  assert.match(html, /Sends you back to tools\.example/);
+  assert.match(html, /not verified · registered 3 minutes ago/);
   assert.doesNotMatch(html, /\/cb|code=|state=/);
 });
 
@@ -272,7 +272,8 @@ test("a verified domain the server sends is not shown when the request's own cli
   const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
   const html = visibleMarkup(render(dynamic, false, claimed));
   assert.doesNotMatch(html, /verified domain/);
-  assert.match(html, /Sends you back to tools\.example · not verified/);
+  assert.match(html, /Sends you back to tools\.example/);
+  assert.match(html, /not verified/);
 });
 
 test("an HTTPS display id without verification evidence retains the identity warning", () => {
@@ -280,7 +281,7 @@ test("an HTTPS display id without verification evidence retains the identity war
   const detail = consent({ approval_review: artifact({ client: { ...original.client, client_id: "https://app.example/client.json" } }) });
   for (const confirm of [false, true]) {
     const visible = visibleMarkup(render(detail, confirm));
-    assert.match(visible, /Not verified/);
+    assert.match(visible, /not verified/);
     assert.match(visible, /DataConnect could not confirm who runs this app/);
   }
 });
@@ -294,23 +295,50 @@ test("the review page for a damaged request offers Dismiss and no Allow control"
   assert.doesNotMatch(html, /Allow|approval_confirmation|approval_review_revision|request_uri/);
 });
 
-test("both Allow controls follow the five visible facts", () => {
-  for (const confirm of [false, true]) {
-    const beforeAllow = visibleMarkup(render(consent(), confirm)).split(
-      confirm ? /<button[^>]*>Allow<\/button>/ : /<a[^>]*>Allow<\/a>/
-    );
-    assert.equal(beforeAllow.length, 2);
-    const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
-    for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has read/]) {
-      assert.match(visible, fact, `${confirm ? "confirmation" : "review"}: ${fact}`);
-    }
-    assert.match(visible, /2 specific records/);
-    assert.match(visible, /Fields: Name, Popularity/);
-    assert.match(visible, /1 Jan 2026/);
-    assert.ok(visible.includes(approvalLabels.types));
-    assert.ok(visible.includes(approvalLabels.duration));
-    assert.ok(visible.includes(approvalDuration("continuous", "2026-08-11")));
-    assert.ok(visible.includes(approvalCopies("Concert Finder")));
-    assert.ok(visible.includes(unverifiedAppWarning));
+test("the Allow control follows the facts the owner is deciding on", () => {
+  const beforeAllow = visibleMarkup(render(consent())).split(/<button[^>]*>Allow<\/button>/);
+  assert.equal(beforeAllow.length, 2);
+  const visible = beforeAllow[0]!.replace(/<[^>]*>/g, " ");
+  for (const fact of [/Concert Finder/, /Spotify/, /Top artists/, /Until 11 Aug 2026\./, /may keep what it has read/]) {
+    assert.match(visible, fact, `${fact}`);
   }
+  assert.match(visible, /2 specific records/);
+  assert.match(visible, /Fields: Name, Popularity/);
+  assert.match(visible, /1 Jan 2026/);
+  assert.ok(visible.includes("What it can read"));
+  assert.ok(visible.includes(approvalLabels.duration));
+  assert.ok(visible.includes(approvalDuration("continuous", "2026-08-11")));
+  assert.ok(visible.includes(approvalCopies("Concert Finder")));
+  assert.ok(visible.includes(unverifiedAppWarning));
+});
+
+test("review mode shows the choices as made: no ticks, no select-all, no filter box for a small request", () => {
+  const html = visibleMarkup(render(consent()));
+  assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
+  assert.match(html, /What it can read/);
+  assert.ok(html.indexOf("What it can read") < html.indexOf("For how long"));
+  assert.ok(html.indexOf("For how long") < html.indexOf("After you allow"));
+  assert.ok(html.indexOf("After you allow") < html.indexOf("Allow</button>"));
+});
+
+test("a review of more than 12 data sources gets a filter box and still no ticks", () => {
+  const ids = Array.from({ length: 13 }, (_, index) => `cin_${index}`);
+  const base = artifact();
+  const detail = consent({
+    approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ids }] }),
+  });
+  const html = visibleMarkup(render(detail));
+  assert.match(html, /Find a data source/);
+  assert.match(html, /13 data sources/);
+  assert.doesNotMatch(html, /type="checkbox"|Select all/);
+});
+
+test("a request for one named account shows that account under the source name", () => {
+  const base = artifact();
+  const detail = consent({
+    approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ["cin_music_primary"] }] }),
+    consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
+  });
+  const html = visibleMarkup(render(detail));
+  assert.match(html, /work@example\.com/);
 });

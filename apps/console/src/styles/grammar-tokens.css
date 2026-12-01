@@ -121,6 +121,7 @@
   --chip-pad: var(--scale-12);
   /* Forms: one field height; the control's inner space. */
   --field-height: var(--scale-40);
+  --filter-width: calc(var(--scale-56) * 8);
   --field-pad-block: var(--scale-8);
   --field-pad-inline: var(--scale-12);
   --field-number-width: var(--measure-7);

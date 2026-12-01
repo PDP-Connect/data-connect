@@ -3,6 +3,7 @@
 
 "use client";
 
+import { FilterBox } from "../components/filter-box.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
@@ -97,23 +98,14 @@ export function SourcesView({
 
       <section aria-label="Data sources" className="rr-s" data-testid="sources-list">
         {showFilter ? (
-          <div className="rr-s-filter">
-            <label className="sr-only" htmlFor="sources-filter">Filter data sources</label>
-            <input
-              autoComplete="off"
-              className="rr-s-filter__input"
-              id="sources-filter"
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              placeholder="Filter by name or account"
-              type="search"
-              value={query}
-            />
-            {pagingInPlay ? (
-              <Text as="p" className="rr-s-filter__note" color="muted">
-                Filtering the {listRows.length.toLocaleString()} data sources on this page.
-              </Text>
-            ) : null}
-          </div>
+          <FilterBox
+            id="sources-filter"
+            label="Filter data sources"
+            note={pagingInPlay ? `Filtering the ${listRows.length.toLocaleString()} data sources on this page.` : undefined}
+            onChange={setQuery}
+            placeholder="Filter by name or account"
+            value={query}
+          />
         ) : null}
 
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { createRequire } from "node:module";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
@@ -38,7 +39,8 @@ test("unnamed apps with full access show when each was made", async () => {
   failed = false;
   more = false;
   data = tokens;
-  const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
+  const { AppRouterContext } = createRequire(import.meta.url)("next/dist/shared/lib/app-router-context.shared-runtime");
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} }, await Page({ searchParams: Promise.resolve({}) })));
   const rows = html.split('href="/deployment/tokens">').slice(1);
   assert.equal(rows.length, 2);
   assert.ok(rows.every((row) => row.includes("Unnamed app")));
