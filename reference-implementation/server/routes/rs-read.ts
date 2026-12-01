@@ -94,10 +94,10 @@ import {
   withPublicBlobFetchUrls,
   type PairwiseReadMap,
   withPublicInstanceHandles,
-  withPublicRecordRows,
 } from "../pairwise-rs-identity.ts";
 import { BlobScanClosedError, createBlobScanBudget } from "../blob-scan-budget.ts";
 import { blobScanLimitsFrom } from "../blob-scan-limits.ts";
+import { withPublicRecordRows } from "../public-record-rows.ts";
 import { validateReadQueryKeys } from "../read-query-params.ts";
 import { rejectUnsupportedClientQuery } from "../record-filters.ts";
 import {
