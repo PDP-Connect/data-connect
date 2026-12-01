@@ -29,6 +29,8 @@ type Trailing =
 export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
   name: ReactNode;
   second?: ReactNode;
+  /** The second line is one line, cut with an ellipsis (a list of records, whose second lines vary in length). */
+  oneLine?: boolean;
   mark?: ReactNode;
   /**
    * The row is a link: the whole row is the press target, with a chevron unless it shows a time.
@@ -36,6 +38,8 @@ export type RowProps = Trailing & Pick<AriaAttributes, "aria-current"> & {
    */
   href?: string | undefined;
   prefetch?: boolean;
+  /** False keeps the page where it is when the link only changes how this page is drawn (a sort). */
+  scroll?: boolean;
   /** A separate row menu already supplies the navigation affordance. */
   showChevron?: boolean;
   /** The link leaves DataConnect: a plain anchor (the desktop app opens it in the browser), with an outward arrow. */
@@ -80,7 +84,7 @@ const chevron = <ChevronRight aria-hidden="true" className="rr-g-row__chevron" /
 const outward = <ArrowUpRight aria-hidden="true" className="rr-g-row__chevron" />;
 
 export function Row(props: RowProps) {
-  const { name, second, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
+  const { name, second, oneLine, mark, href, showChevron = true, external, add, onClick, tone, children, id, label, expanded, htmlFor, submit, testId, disabled, time, action, control } = props;
   const pressable = Boolean(href || onClick || submit);
   const independentTrail = pressable && !add && !time ? action ?? control : null;
   const trail = add || independentTrail ? null : time ? <span className="rr-g-row__time">{time}</span> : action ?? control ?? (external ? outward : pressable && showChevron ? chevron : null);
@@ -88,6 +92,7 @@ export function Row(props: RowProps) {
     className: add ? "rr-g-row rr-g-row--add" : "rr-g-row",
     "data-mark": mark ? "" : undefined,
     "data-row": label,
+    "data-second": oneLine ? "one" : undefined,
     "data-testid": testId,
     "data-tone": tone,
     "aria-current": props["aria-current"],
@@ -104,7 +109,7 @@ export function Row(props: RowProps) {
     );
   } else if (href) {
     row = (
-      <Link {...common} href={href} id={id} prefetch={props.prefetch}>
+      <Link {...common} href={href} id={id} prefetch={props.prefetch} scroll={props.scroll}>
         {inner}
       </Link>
     );

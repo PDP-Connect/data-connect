@@ -37,7 +37,7 @@ export function FilterPill({
         <span aria-hidden="true" className="text-muted-foreground">⌄</span>
       </IcPopoverTrigger>
       <IcPopoverPopup
-        aria-label={`Filter by ${label.toLowerCase()}`}
+        aria-label={label === "Sort" ? "Sort by" : `Filter by ${label.toLowerCase()}`}
         className="max-h-[min(24rem,calc(100vh-2rem))] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto"
       >
         <ul>
@@ -48,6 +48,7 @@ export function FilterPill({
                 href={option.href}
                 mark={<span aria-hidden="true">{option.selected ? "✓" : ""}</span>}
                 name={option.label}
+                scroll={false}
                 showChevron={false}
               />
             </li>
