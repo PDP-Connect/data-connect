@@ -99,8 +99,6 @@ test("a run that did not finish says how far it got and never claims a finished 
 	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 1 step$/);
 	await show({ unfinished: true }, [step("a"), step("b")]);
 	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 2 steps$/);
-	await show({ planned: 5, unfinished: true }, [step("a"), step("b")]);
-	assert.match(container.querySelector("summary")?.textContent ?? "", /^Stopped after 2 of 5 steps$/);
 	assert.doesNotMatch(container.textContent ?? "", /Looked in your records/);
 	await show({}, [step("a"), step("b")]);
 	assert.match(container.querySelector("summary")?.textContent ?? "", /^Looked in your records · 2 steps/);

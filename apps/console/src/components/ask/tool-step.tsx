@@ -88,7 +88,6 @@ export function StepsView({
 	clock = realClock,
 	folded = false,
 	parts,
-	planned,
 	running,
 	unfinished = false,
 }: {
@@ -98,8 +97,6 @@ export function StepsView({
 	/** The question was answered: show the one line. A stopped or failed run is not folded. */
 	folded?: boolean;
 	parts: readonly ExchangePart[];
-	/** How many steps the run set out to take, when it knows. */
-	planned?: number;
 	running: boolean;
 	/** The run failed or was stopped before it finished: the line says how far it got, not that it looked. */
 	unfinished?: boolean;
@@ -117,10 +114,6 @@ export function StepsView({
 	// While running, the line is the finished steps plus the time since the last one began or ended, so it never reads less than the rows under it.
 	const runningTotal = ((ms + sinceMs) / 1000).toFixed(1);
 	const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
-	const stoppedAfter =
-		planned === undefined
-			? `Stopped after ${count}`
-			: `Stopped after ${steps.length} of ${planned} ${planned === 1 ? "step" : "steps"}`;
 	// The person's own tap wins from then on. A change the page makes (folding when the answer lands) fires the same event, so only a difference from what was asked for counts.
 	const [tapped, setTapped] = useState<boolean | null>(null);
 	const open = tapped ?? !folded;
@@ -145,7 +138,7 @@ export function StepsView({
 						? `Thinking · ${seconds} s`
 						: "What it was thinking"
 					: unfinished && !running
-						? stoppedAfter
+						? `Stopped after ${count}`
 						: running && answering
 						? `Looked in your records · ${count}`
 						: running
