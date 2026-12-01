@@ -47,13 +47,13 @@ test("Update shows only when a newer version exists; Uninstall only when no data
 // Design banned list 2: package, version, update, uninstall (and version numbers) are allowed on this page only.
 test("the packages table uses only the allowed words, no badges, and no fold", async () => {
   const { PackageTable } = await tableModule;
-  // GRAMMAR.md 3: a row has one trailing button, so each action is checked on a row that has only it.
-  const single = rows.flatMap((row) => row.updateTo && row.canUninstall ? [{ ...row, canUninstall: false }, { ...row, connectorKey: `${row.connectorKey}-2`, updateTo: null }] : [row]);
-  const html = renderToStaticMarkup(createElement(PackageTable, { rows: single }));
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
   assert.deepEqual(bannedCopyProblems(html, { allowWords: ["package", "version number"] }), []);
   assert.match(html, />Update</);
   assert.match(html, />Uninstall</);
-  assert.match(html, /1\.2\.3/);
+  assert.match(html, /1\.2\.3 → 1\.3\.0/);
+  assert.match(html, /used by 1 account/);
+  assert.doesNotMatch(html, /aria-expanded/);
   const empty = renderToStaticMarkup(createElement(PackageTable, { rows: [] }));
   assert.deepEqual(bannedCopyProblems(empty, { allowWords: ["package"] }), []);
 });
@@ -81,4 +81,20 @@ test("an unknown account inventory cannot prove that a package is unused", () =>
   const unknown = buildPackageRows({ catalog: ALL_ENTRIES, existingConnectionCounts: {}, existingAccountsUnavailable: true, lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null });
   assert.ok(unknown.length);
   assert.ok(unknown.every(row => !row.canUninstall));
+});
+
+
+test("an update blocked by the server still shows its reported target and can explain uninstall independently", () => {
+  const chase = lifecycles.chase!;
+  const blocked = buildPackageRows({
+    catalog: ALL_ENTRIES,
+    existingConnectionCounts: { chase: 2 },
+    lifecycleFor: (entry) => entry.connectorKey === "chase"
+      ? { ...chase, catalog: { ...chase.catalog!, bindings: { browser: { available: false } } } }
+      : null,
+  })[0];
+  assert.equal(blocked?.canUpdate, false);
+  assert.equal(blocked?.updateTo, "1.3.0");
+  assert.equal(blocked?.updateBlock, "This server can't run the new version.");
+  assert.equal(blocked?.uninstallBlock, "Can't uninstall while this service is used by 2 accounts.");
 });

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunNowResult } from "./actions.ts";
-import { connectorNotInstalledWords } from "../lib/source-status-words.ts";
+import { connectorReinstallWords } from "../lib/source-status-words.ts";
 import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
@@ -34,7 +34,7 @@ interface SourcesViewProps {
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
   updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
-  updatesReadyDemo?: { initialResult: string | null; model: UpdatesReadyModel };
+  updatesReadyDemo?: UpdatesReadyModel;
 }
 
 type ToastState =
@@ -84,9 +84,7 @@ export function SourcesView({
       {updatesReady || updatesReadyDemo ? (
         <Suspense fallback={null}>
           <UpdatesReadySlot
-            demoModel={updatesReadyDemo?.model}
-            initialResult={updatesReadyDemo?.initialResult}
-            interactive={interactive}
+            demoModel={updatesReadyDemo}
             updates={updatesReady}
           />
         </Suspense>
@@ -190,8 +188,8 @@ function SourceRow({
         setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined });
         router.refresh();
       } else {
-        setToast(result.reason === "connector_not_installed"
-          ? { kind: "error", message: connectorNotInstalledWords(instance.displayName), setupHref: instance.detailHref }
+        setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
+          ? { kind: "error", message: connectorReinstallWords(instance.displayName, result.reason === "connector_install_invalid"), setupHref: instance.detailHref }
           : { kind: "error", message: result.message });
       }
     });
