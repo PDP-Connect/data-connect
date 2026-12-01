@@ -18,10 +18,11 @@ import { DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
-import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
+import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceNamer } from "../app-access.ts";
+import { ConnectorDetailsNotice } from "../connector-details-notice.tsx";
+import { loadGrantConnectorManifests } from "../load-grant-connector-manifests.ts";
 
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
 
   const demoMode = process.env.NODE_ENV !== "production" && (params.demo === "atlas" || params.demo === "empty");
   let result: ListResponse<GrantSummary>;
-  let connectorManifests: Awaited<ReturnType<typeof listConnectorManifests>> = [];
+  let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>> = { manifests: [], unavailable: false };
   let peekUnavailable = false;
   let peekEnvelope: Awaited<ReturnType<typeof getGrantTimeline>> = null;
   if (demoMode) {
@@ -71,7 +72,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     result = demoData.grants;
   } else {
     try {
-      [result, connectorManifests] = await Promise.all([listGrants(filters), listConnectorManifests()]);
+      [result, manifestRead] = await Promise.all([listGrants(filters), loadGrantConnectorManifests()]);
       if (params.peek) {
         const read = await readServerData(getGrantTimeline(params.peek));
         peekUnavailable = !read.available;
@@ -91,12 +92,14 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
     }
   }
 
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
       ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
     ])
   );
+  const appSourceName = appSourceNamer(connectorManifests);
   const names = appNamesByClientId(result.data);
   const filterApps = [
     ...new Map(
@@ -115,6 +118,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
   return (
     <RecordroomShellWithPalette>
       <TechnicalPage title="Technical details for apps" intro="Ids, records and logs for whoever is helping you with a problem.">
+        {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
           <Link className="text-[13px] text-primary underline-offset-2 hover:underline" href="/grants/packages">
@@ -234,6 +238,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
                       connectorIcons={connectorIcons}
                       detailHref={`/grants/${encodeURIComponent(id)}/technical`}
                       grant={grant}
+                      sourceName={appSourceName(grant.source)}
                       href={listHref(params, { peek: id })}
                       peeked={params.peek === id}
                     />
@@ -299,16 +304,20 @@ function GrantRow({
   href,
   detailHref,
   peeked,
+  sourceName,
 }: {
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
   grant: GrantSummary;
   href: string;
   detailHref: string;
   peeked: boolean;
+  sourceName: string | null;
 }) {
   const packageHref = grant.grant_package_id ? `/grants/packages/${encodeURIComponent(grant.grant_package_id)}` : null;
   const clientCaptionText = clientCaption(grant);
   const connectorId = grant.connector_id ?? (grant.source?.kind === "connector" ? grant.source.id : null);
+
+  const label = sourceName ?? grantRowLabel(grant);
 
   // Shared row content rendered inside both the mobile and desktop links.
   const rowContent = (
@@ -321,10 +330,10 @@ function GrantRow({
             <ConnectorMark
               {...(grant.connector_id ? { connectorId: grant.connector_id } : { sourceId: grant.source?.id ?? "" })}
               icon={connectorIcons[connectorId]}
-              name={grantRowLabel(grant)}
+              name={label}
             />
           ) : null}
-          <span className="truncate font-medium text-foreground">{grantRowLabel(grant)}</span>
+          <span className="truncate font-medium text-foreground">{label}</span>
           <StatusBadge status={grant.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           {clientCaptionText ? (
             <span
@@ -348,7 +357,7 @@ function GrantRow({
         {grant.source ? (
           <>
             <span className="text-muted-foreground/50">·</span>
-            <span>data source {appSourceName(grant.source)}</span>
+            <span>data source {sourceName}</span>
           </>
         ) : null}
       </div>
