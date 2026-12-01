@@ -314,10 +314,7 @@ test("owner-session resume cannot cross owners (another owner's paused historica
 
     const resume = await postResume(asUrl, cookie, "cin_session_resume_other_owner");
 
-    // The store's namespace resolver reports a cross-owner target as
-    // `connector_instance_owner_mismatch` (403), not a 404 — the row exists,
-    // it just isn't this owner's. Either way, resume must not proceed.
-    assert.equal(resume.status, 403);
+    assert.equal(resume.status, 404);
     const row = await store.get("cin_session_resume_other_owner");
     assert.equal(row?.status, "paused", "a cross-owner resume attempt must not mutate the foreign row");
   });

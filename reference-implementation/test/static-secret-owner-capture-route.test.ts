@@ -518,8 +518,8 @@ test("capture rejects foreign and non-static-secret connections without storing 
       const cookie = await login(asUrl);
 
       const foreign = await captureCredential(asUrl, cookie, "cin_gmail_foreign", PERSONAL_SECRET);
-      assert.equal(foreign.status, 403);
-      assert.equal(errorOf(foreign.body).code, "connector_instance_owner_mismatch");
+      assert.equal(foreign.status, 404);
+      assert.equal(errorOf(foreign.body).code, "connector_instance_not_found");
       assert.ok(!foreign.text.includes(PERSONAL_SECRET));
 
       const nonStatic = await captureCredential(asUrl, cookie, "cin_anthropic_personal", PERSONAL_SECRET);

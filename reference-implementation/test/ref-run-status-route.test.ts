@@ -29,6 +29,7 @@ const TOP_LEVEL_REGEX_2 = /spine exploded/;
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import {
   emitSpineEvent,
   getRunRecordOutcomes,
@@ -66,7 +67,10 @@ function makeApp() {
       if (typeof handler !== "function") {
         throw new Error("route handler missing");
       }
-      routes[`GET ${path}`] = handler as TestHandler;
+      routes[`GET ${path}`] = async (req, res) => (handler as TestHandler)(
+        { ...req, readAuthority: await mintReadAuthority("person_session", "owner_local") } as TestRequest,
+        res
+      );
       middleware[`GET ${path}`] = fns.slice(0, -1);
       return app;
     },
@@ -111,6 +115,8 @@ function makeRes(): TestResponse {
 
 function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRunStatusContext {
   return {
+    canAccessRun: () => Promise.resolve(true),
+    getActiveRunOwner: () => "owner_local",
     controller: { findActiveRunByRunId: () => null },
     getRunRecordOutcomes: () => ({ rejected_in_batches: 0, unaccounted_by_stream: {} }),
     getRunStartedEvent: () => null,
@@ -128,6 +134,7 @@ function makeCtx(overrides: Partial<MountRefRunStatusContext> = {}): MountRefRun
     },
     // biome-ignore lint/suspicious/noEmptyBlockStatements: skipped test callback is intentionally empty
     requireOwnerSession: () => {},
+    requireReadAuthority: () => undefined,
     ...overrides,
   };
 }
@@ -241,7 +248,7 @@ test("run-status route: gated by requireOwnerSession before the handler", () => 
   mountRefRunStatus(app, makeCtx({ requireOwnerSession: ownerGate }));
   const middleware = app.middleware[ROUTE];
   assert.ok(middleware);
-  assert.equal(middleware.length, 1, "exactly one middleware is registered");
+  assert.equal(middleware.length, 2, "session and authority middleware are registered");
   assert.equal(middleware[0], ownerGate, "requireOwnerSession is that middleware");
 });
 

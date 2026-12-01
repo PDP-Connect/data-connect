@@ -336,7 +336,7 @@ test("owner-session acknowledge-loss cannot cross owners", async () => {
 
     const ack = await postAcknowledgeLoss(asUrl, cookie, "cin_ack_loss_other_owner", HEB_PURGE_BODY);
 
-    assert.equal(ack.status, 403);
+    assert.equal(ack.status, 404);
     const row = await store.get("cin_ack_loss_other_owner");
     assert.equal(
       (row?.sourceBinding as Record<string, unknown> | undefined)?.acknowledged_loss,

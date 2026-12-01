@@ -16,6 +16,7 @@ import {
   type RunHistorySpineEvent,
   writePostgresRunHistoryForSpineEvent,
 } from "../server/stores/run-history-writer.ts";
+import { spineOwnerPredicate } from "./spine-owner.ts";
 
 /**
  * Shared by both spine append backends and auth event builders. Keep full
@@ -183,11 +184,13 @@ interface SpineEventRecord {
 }
 
 interface SpineEventPageOptions {
+  readonly subjectId?: string;
   readonly cursor?: string | null;
   readonly limit?: number | string | null;
 }
 
 interface SpineCorrelationFilters {
+  readonly subjectId?: string;
   readonly clientId?: string | null;
   readonly connectorInstanceId?: string | null;
   readonly cursor?: string | null;
@@ -626,17 +629,17 @@ async function hasPostgresActiveRunLease(runId: string | null): Promise<boolean>
 // terminal event types, or `null` when the run has no terminal event. The
 // `LIMIT 1` keeps this independent of the run's event count — it never
 // scans the full event list and never depends on a timeline page window.
-export async function postgresGetRunTerminalEvent(runId: string | null): Promise<LifecycleEventRow | null> {
+export async function postgresGetRunTerminalEvent(runId: string | null, subjectId?: string): Promise<LifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
   const result = await postgresQuery<LifecycleEventRow>(
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
-     WHERE run_id = $1 AND event_type = ANY($2::text[])
+     WHERE run_id = $1 ${subjectId ? `AND ${spineOwnerPredicate("$3")}` : ""} AND event_type = ANY($2::text[])
      ORDER BY event_seq DESC
      LIMIT 1`,
-    [runId, RUN_TERMINAL_EVENT_TYPE_LIST]
+    [runId, RUN_TERMINAL_EVENT_TYPE_LIST, ...(subjectId ? [subjectId] : [])]
   );
   return result.rows[0] ?? null;
 }
@@ -645,17 +648,17 @@ export async function postgresGetRunTerminalEvent(runId: string | null): Promise
 // `run.started` event (`ORDER BY event_seq ASC LIMIT 1`), or `null` when
 // the run never reached the runtime's start emit (e.g. a launch failure
 // before spawn). Bounded by `LIMIT 1` like the terminal lookup above.
-export async function postgresGetRunStartedEvent(runId: string | null): Promise<LifecycleEventRow | null> {
+export async function postgresGetRunStartedEvent(runId: string | null, subjectId?: string): Promise<LifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
   const result = await postgresQuery<LifecycleEventRow>(
     `SELECT event_type, status, data_json::text AS data_json, occurred_at, trace_id, actor_id
      FROM spine_events
-     WHERE run_id = $1 AND event_type = 'run.started'
+     WHERE run_id = $1 ${subjectId ? `AND ${spineOwnerPredicate("$2")}` : ""} AND event_type = 'run.started'
      ORDER BY event_seq ASC
      LIMIT 1`,
-    [runId]
+    [runId, ...(subjectId ? [subjectId] : [])]
   );
   return result.rows[0] ?? null;
 }
@@ -669,7 +672,7 @@ export interface RunRecordOutcomesRow {
   readonly unreported_batches: number | string;
 }
 
-export async function postgresGetRunRecordOutcomes(runId: string): Promise<RunRecordOutcomesRow | null> {
+export async function postgresGetRunRecordOutcomes(runId: string, subjectId?: string): Promise<RunRecordOutcomesRow | null> {
   const result = await postgresQuery<RunRecordOutcomesRow>(
     `WITH batches AS (
        SELECT
@@ -679,14 +682,14 @@ export async function postgresGetRunRecordOutcomes(runId: string): Promise<RunRe
          COUNT(*) FILTER (WHERE jsonb_typeof(data_json->'records_permanently_rejected') IS DISTINCT FROM 'number')::text
            AS unreported_batches
        FROM spine_events
-       WHERE run_id = $1 AND event_type = 'run.batch_ingested'
+       WHERE run_id = $1 ${subjectId ? `AND ${spineOwnerPredicate("$2")}` : ""} AND event_type = 'run.batch_ingested'
      ),
      evidence AS (
        SELECT stream_id,
               SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
                 FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') AS unaccounted
        FROM spine_events
-       WHERE run_id = $1 AND event_type = 'run.stream_evidence_declared' AND stream_id IS NOT NULL
+       WHERE run_id = $1 ${subjectId ? `AND ${spineOwnerPredicate("$2")}` : ""} AND event_type = 'run.stream_evidence_declared' AND stream_id IS NOT NULL
        GROUP BY stream_id
        HAVING SUM((data_json#>>'{outcomes,unaccounted}')::numeric)
                 FILTER (WHERE jsonb_typeof(data_json#>'{outcomes,unaccounted}') = 'number') > 0
@@ -696,7 +699,7 @@ export async function postgresGetRunRecordOutcomes(runId: string): Promise<RunRe
             (SELECT COALESCE(jsonb_object_agg(stream_id, unaccounted), '{}'::jsonb)::text FROM evidence)
               AS unaccounted_json
      FROM batches`,
-    [runId]
+    [runId, ...(subjectId ? [subjectId] : [])]
   );
   return result.rows[0] ?? null;
 }
@@ -967,7 +970,8 @@ function mergeRunEventWindows(
 export async function fetchRowsForSummaries(
   kind: CorrelationKind,
   column: CorrelationColumn,
-  ids: string[]
+  ids: string[],
+  subjectId?: string
 ): Promise<Map<string, SpineEventRow[]>> {
   if (ids.length === 0) {
     return new Map();
@@ -979,15 +983,17 @@ export async function fetchRowsForSummaries(
   // scans for status/browser-surface state), so the outer SELECT needs its
   // own explicit ORDER BY the same way the old per-row `ORDER BY event_seq
   // ASC` query did.
+  const filter = subjectId ? ` AND ${spineOwnerPredicate("$3")}` : "";
+  const scope = subjectId ? [subjectId] : [];
   const head = await postgresQuery<SpineEventRow>(
     `SELECT * FROM (
        SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_ASC}) AS rn
        FROM spine_events
-       WHERE ${column} = ANY($1)
+       WHERE ${column} = ANY($1)${filter}
      ) ranked
      WHERE rn <= $2
      ORDER BY ${column}, ${EVENT_ROW_ORDER_ASC}`,
-    [ids, SUMMARY_EVENT_HEAD_LIMIT]
+    [ids, SUMMARY_EVENT_HEAD_LIMIT, ...scope]
   );
   if (kind !== "run") {
     return groupEventRowsByCorrelationId(head.rows, column);
@@ -1006,21 +1012,21 @@ export async function fetchRowsForSummaries(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
          FROM spine_events
-         WHERE ${column} = ANY($1)
+         WHERE ${column} = ANY($1)${filter}
        ) ranked
        WHERE rn <= $2
        ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, SUMMARY_EVENT_TAIL_LIMIT]
+      [ids, SUMMARY_EVENT_TAIL_LIMIT, ...scope]
     ),
     postgresQuery<SpineEventRow>(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY ${column} ORDER BY ${EVENT_ROW_ORDER_DESC}) AS rn
          FROM spine_events
-         WHERE ${column} = ANY($1) AND event_type = ANY($2::text[])
+         WHERE ${column} = ANY($1)${filter} AND event_type = ANY($2::text[])
        ) ranked
        WHERE rn <= 10
        ORDER BY ${column}, ${EVENT_ROW_ORDER_DESC}`,
-      [ids, RUN_TERMINAL_EVENT_TYPE_LIST]
+      [ids, RUN_TERMINAL_EVENT_TYPE_LIST, ...scope]
     ),
   ]);
 
@@ -1314,10 +1320,10 @@ export async function postgresListSpineEventsPage(
   const cursorSeq = decodeEventCursor(opts.cursor);
   const result = await postgresQuery<SpineEventRow>(
     `SELECT * FROM spine_events
-     WHERE ${column} = $1 AND event_seq > $2
+     WHERE ${column} = $1 AND event_seq > $2 ${opts.subjectId ? `AND ${spineOwnerPredicate("$4")}` : ""}
      ORDER BY event_seq ASC
      LIMIT $3`,
-    [id, cursorSeq, limit + 1]
+    [id, cursorSeq, limit + 1, ...(opts.subjectId ? [opts.subjectId] : [])]
   );
   const truncated = result.rows.length > limit;
   const rows = result.rows.slice(0, limit);
@@ -1430,6 +1436,10 @@ function buildCorrelationAggregateQuery(
 ): CorrelationAggregateQuery {
   const whereParts = [`${column} IS NOT NULL`];
   const params: QueryParameter[] = [];
+  if (filters.subjectId) {
+    params.push(filters.subjectId);
+    whereParts.push(spineOwnerPredicate("$1"));
+  }
   if (filters.clientId) {
     params.push(filters.clientId);
     whereParts.push(`client_id = $${params.length}`);
@@ -1483,7 +1493,7 @@ async function loadCorrelationAggregates(
   filters: SpineCorrelationFilters,
   limit: number
 ): Promise<CorrelationAggregateRow[]> {
-  if (hasOnlyFirstPageRecentFilters(filters)) {
+  if (!filters.subjectId && hasOnlyFirstPageRecentFilters(filters)) {
     const recent = await listRecentCorrelationAggregates(column, limit);
     if (recent !== null) {
       return recent;
@@ -1537,7 +1547,8 @@ export async function postgresListSpineCorrelations(
   const eventsById = await fetchRowsForSummaries(
     key,
     column,
-    pageRows.map((row) => row.id)
+    pageRows.map((row) => row.id),
+    filters.subjectId
   );
   let summaries = await Promise.all(pageRows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
 
@@ -1652,26 +1663,27 @@ function exactSpineMatch(query: string, row: SearchExactRow | undefined): ExactM
   return null;
 }
 
-async function searchSpineSummaries(kind: CorrelationKind, like: string): Promise<Summary[]> {
+async function searchSpineSummaries(kind: CorrelationKind, like: string, subjectId?: string): Promise<Summary[]> {
   const column = COLUMN_BY_KIND[kind];
   const correlations = await postgresQuery<CorrelationAggregateRow>(
     `SELECT ${column} AS id, MIN(occurred_at) AS first_at, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count
      FROM spine_events
-     WHERE ${column} ILIKE $1
+     WHERE ${column} ILIKE $1 ${subjectId ? `AND ${spineOwnerPredicate("$2")}` : ""}
      GROUP BY ${column}
      ORDER BY id ASC
      LIMIT 25`,
-    [like]
+    [like, ...(subjectId ? [subjectId] : [])]
   );
   const eventsById = await fetchRowsForSummaries(
     kind,
     column,
-    correlations.rows.map((row) => row.id)
+    correlations.rows.map((row) => row.id),
+    subjectId
   );
   return Promise.all(correlations.rows.map((row) => summarizeRows(row.id, eventsById.get(row.id) || [], row)));
 }
 
-export async function postgresSearchSpine(query: unknown): Promise<{
+export async function postgresSearchSpine(query: unknown, subjectId?: string): Promise<{
   exact: ExactMatch | null;
   grants: Summary[];
   runs: Summary[];
@@ -1684,9 +1696,9 @@ export async function postgresSearchSpine(query: unknown): Promise<{
   const exactResult = await postgresQuery<SearchExactRow>(
     `SELECT trace_id, grant_id, run_id
      FROM spine_events
-     WHERE trace_id = $1 OR grant_id = $1 OR run_id = $1
+     WHERE (trace_id = $1 OR grant_id = $1 OR run_id = $1) ${subjectId ? `AND ${spineOwnerPredicate("$2")}` : ""}
      LIMIT 1`,
-    [q]
+    [q, ...(subjectId ? [subjectId] : [])]
   );
   const [exactRow] = exactResult.rows;
   const exact = exactSpineMatch(q, exactRow);
@@ -1695,8 +1707,8 @@ export async function postgresSearchSpine(query: unknown): Promise<{
 
   return {
     exact,
-    grants: await searchSpineSummaries("grant", like),
-    runs: await searchSpineSummaries("run", like),
-    traces: await searchSpineSummaries("trace", like),
+    grants: await searchSpineSummaries("grant", like, subjectId),
+    runs: await searchSpineSummaries("run", like, subjectId),
+    traces: await searchSpineSummaries("trace", like, subjectId),
   };
 }

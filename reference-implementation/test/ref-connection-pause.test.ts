@@ -339,10 +339,7 @@ test("owner-session pause cannot cross owners", async () => {
 
     const pause = await postPause(asUrl, cookie, "cin_session_pause_other_owner");
 
-    // The store's namespace resolver reports a cross-owner target as
-    // `connector_instance_owner_mismatch` (403), not a 404 — the row exists,
-    // it just isn't this owner's. Either way, pause must not proceed.
-    assert.equal(pause.status, 403);
+    assert.equal(pause.status, 404);
     const row = await store.get("cin_session_pause_other_owner");
     assert.equal(row?.status, "active", "a cross-owner pause attempt must not mutate the foreign row");
   });

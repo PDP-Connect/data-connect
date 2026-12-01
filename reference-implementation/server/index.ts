@@ -126,7 +126,11 @@ import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts"
 import { createScheduler } from "../runtime/scheduler.ts";
 import { isVendoredUndiciParserAssertion } from "../runtime/undici-parser-errors.ts";
 import {
+  getPersonalPendingConsent,
+  getPersonalOwnerDeviceAuthorization,
+  adoptLegacyCimdDocuments,
   buildPendingConsentRequestUri,
+  canReadPendingConsent,
   configureNativeManifest,
   consumeConsentExchangeCode,
   countGrantPackagesForOwner,
@@ -209,11 +213,6 @@ import {
 import { createConnectorSummaryReconcileObservationSink } from "./connector-summary-reconcile-observability.ts";
 import {
   applyDatasetSummaryBlobDelta,
-  ensureDatasetSummaryProjectionHealthy,
-  getDatasetSummaryProjection,
-  listStreamProjections,
-  rebuildDatasetSummaryProjection,
-  reconcileDirtyDatasetSummaryRecordTimeBounds,
 } from "./dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "./db.ts";
 import {
@@ -280,7 +279,8 @@ import {
 } from "./metadata.ts";
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
+import { personalDatasetReads } from "./personal-dataset.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware } from "./read-authority.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
@@ -323,7 +323,6 @@ import {
   parsePostgresDerivedIndexMaintenanceWindow,
   runPostgresDerivedIndexMaintenance,
 } from "./postgres-derived-index-maintenance.ts";
-import { buildRecordVersionStatsEnvelope } from "./record-version-stats.ts";
 import {
   aggregateRecordsAcrossBindings,
   assertSqliteConnectorInstanceWritableWithinTransaction,
@@ -335,11 +334,6 @@ import {
   drainConnectorInstanceIndexWork,
   enqueueDeviceIndexMaintenance,
   enumerateConnectionStreams,
-  getDatasetBlobBytes,
-  getDatasetRecordChangesBytes,
-  getDatasetRecordsAggregate,
-  getDatasetRecordTimeBounds,
-  getDatasetSummaryStreamRecordTimeBounds,
   getRecord,
   getRecordAcrossBindings,
   getRecordFieldWindowAcrossBindings,
@@ -347,8 +341,6 @@ import {
   ingestRecord,
   ingestRecords,
   listAllStreams,
-  listDatasetSummaryStreamProjectionSeeds,
-  listDatasetTopConnectorCandidates,
   listStreamsAcrossBindings,
   maintainRecordIndexes,
   prepareDeviceFinalRecords,
@@ -381,12 +373,7 @@ import { servedRootLandingIfBrowser } from "./reference-root-landing.ts";
 import { resolveReferenceTopology } from "./reference-topology.ts";
 import {
   applyRetainedSizeBlobDelta,
-  getRetainedSizeGlobal,
-  listRetainedSizeConnections,
   listRetainedSizeStreams,
-  listRetainedSizeTop,
-  rebuildRetainedSize,
-  reconcileDirtyRetainedSize,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -738,6 +725,7 @@ interface ReqLike {
   is?: (type: string) => string | false;
   method?: string;
   ownerSession?: { sub?: string } | null;
+  readAuthority?: ReadAuthority;
   params?: Record<string, string>;
   path?: string;
   protocol: string;
@@ -880,7 +868,7 @@ interface ServerOpts {
   browserSurfaceLeaseManager?: BrowserSurfaceLeaseManager | null;
   browserSurfaceLeaseStore?: BrowserSurfaceLeaseStore;
   browserSurfaceReadinessProbe?: BrowserSurfaceReadinessProbe;
-  cancelScheduledRun?: ((runId: string) => unknown) | null;
+  cancelScheduledRun?: ((runId: string, subjectId: string) => unknown) | null;
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
   clientLogoFetchDependencies?: import("./client-logo-cache.ts").FetchClientLogoOptions;
@@ -3057,7 +3045,9 @@ async function resolveOwnerConnectorNamespace(
   const explicitConnectorInstanceId =
     resolveSingleConnectorIdQueryValue(options.connectorInstanceId) ||
     resolveSingleConnectorIdQueryValue(req.query?.connector_instance_id);
-  const ownerSubjectId = options.ownerSubjectId || getOwnerTokenSubjectId(req);
+  const authority = req.readAuthority;
+  const ownerSubjectId = authority ? ownDataOwner(req) : options.ownerSubjectId || getOwnerTokenSubjectId(req);
+  const store = createRequestConnectorInstanceStore();
   // Connectors are stored under canonical short keys (registerConnector calls
   // normalizeConnectorManifestForStorage which maps URL-form connector ids like
   // 'https://registry.pdpp.dev/connectors/spotify' to 'spotify'). Callers may
@@ -3068,7 +3058,10 @@ async function resolveOwnerConnectorNamespace(
     allowDefaultAccount: options.allowDefaultAccount ?? true,
     connectorId: canonicalId,
     connectorInstanceId: explicitConnectorInstanceId,
-    connectorInstanceStore: createRequestConnectorInstanceStore(),
+    connectorInstanceStore: authority ? {
+      ...store,
+      get: (id) => store.getForOwner(id, ownerSubjectId),
+    } : store,
     ownerSubjectId,
     // Only the owner-session capture path and the owner-authenticated
     // first-ingest path pass `['active','draft']` to reach a static-secret
@@ -4607,6 +4600,55 @@ export function buildAsApp(opts: ServerOpts = {}) {
     });
   }
 
+  // The one answer to "who is reading, and whose data": see `read-authority.ts`.
+  const readAuthorityPeople = createPeopleStore();
+  let openInstanceAmbiguityLogged = false;
+  const readAuthorityDeps: ReadAuthorityDeps = {
+    people: readAuthorityPeople,
+    // This is the only place a person is chosen without a credential. An install
+    // started with owner auth off (local development, or an explicit override;
+    // `requireOwnerSession` already refused the request when that posture is not
+    // allowed) has no sign-in, so the person is the install's only active one.
+    // With two or more people nobody can be chosen: the read is refused. With
+    // owner auth on there is no such path: no session means no read.
+    readSession: async (req) =>
+      ownerAuth.enabled
+        ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
+        : openInstanceSession(readAuthorityPeople, (activePeople) => {
+            if (openInstanceAmbiguityLogged) {
+              return;
+            }
+            openInstanceAmbiguityLogged = true;
+            opts.logger?.warn?.(
+              { activePeople },
+              "owner auth is off and the install does not have exactly one active person: reads are refused"
+            );
+          }),
+  };
+  const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
+    purpose: "person_data",
+    refuse: (res, refusal) => {
+      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
+    },
+  });
+
+  async function canAccessRun(runId: string, subjectId: string): Promise<boolean> {
+    const activeOwner = controller?.getActiveRunOwnerSubjectId?.(runId);
+    if (activeOwner === subjectId) {
+      return true;
+    }
+    if (isPostgresStorageBackend()) {
+      const result = await postgresQuery(
+        `SELECT 1 FROM spine_events e
+         JOIN connector_instances c ON c.connector_instance_id = e.connector_instance_id
+         WHERE e.run_id = $1 AND c.owner_subject_id = $2 LIMIT 1`,
+        [runId, subjectId]
+      );
+      return result.rows.length > 0;
+    }
+    return Boolean(getOne(referenceQueries.spineHasRunForOwner, [runId, subjectId]));
+  }
+
   function getOwnerSubjectId(req: ReqLike): string {
     return (
       (req.ownerSession as { sub?: string } | null | undefined)?.sub ||
@@ -4868,6 +4910,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL) ||
       null,
     getCimdDocument: getCimdDocument as unknown as Parameters<typeof mountClientMetadata>[1]["getCimdDocument"],
+    requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<typeof mountClientMetadata>[1]["requireOwnerSession"],
+    requireReadAuthority: requireReadAuthority as unknown as Parameters<typeof mountClientMetadata>[1]["requireReadAuthority"],
     resolvePublicUrl: resolvePublicUrl as unknown as Parameters<typeof mountClientMetadata>[1]["resolvePublicUrl"],
   });
   mountClientLogo(app as unknown as Parameters<typeof mountClientLogo>[0]);
@@ -4882,7 +4926,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     >[1]["deleteRegisteredClient"],
     emitSpineEvent: emitSpineEvent as unknown as Parameters<typeof mountAsDcr>[1]["emitSpineEvent"],
     oauthError: (res, status, code, message) => oauthError(res as ResLike, status, code, message),
-    ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,
     pdppError,
     publicDcrRateLimiter: publicDcrRateLimiter as unknown as Parameters<typeof mountAsDcr>[1]["publicDcrRateLimiter"],
     readOwnerSession: ownerAuth.readOwnerSession as unknown as Parameters<typeof mountAsDcr>[1]["readOwnerSession"],
@@ -4892,6 +4935,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession as unknown as Parameters<
       typeof mountAsDcr
     >[1]["requireOwnerSession"],
+    requireReadAuthority: requireReadAuthority as unknown as Parameters<typeof mountAsDcr>[1]["requireReadAuthority"],
     resolveInitialAccessTokensForRequest: (req: unknown) =>
       resolveDynamicClientRegistrationInitialAccessTokensForRequest(
         req as ReqLike,
@@ -5016,8 +5060,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // same contract metadata, same auth posture (none — public endpoints),
   // same trace-id header wiring, same response envelopes, same status codes.
   const asDeviceAuthContext = {
-    initiateDeviceAuth: (clientId: string, opts2?: Record<string, unknown>) =>
-      ownerDeviceAuthStore.initiate(clientId, opts2),
+    initiateDeviceAuth: async (clientId: string, opts2: { baseUrl: string; loginHint?: string }) => {
+      const person = opts2.loginHint ? await readAuthorityPeople.findBySignInName(opts2.loginHint.trim().toLowerCase()) : null;
+      const subjectId = person?.removedAt === null ? person.subjectId : null;
+      return ownerDeviceAuthStore.initiate(clientId, { baseUrl: opts2.baseUrl, subjectId });
+    },
     initiateMcpDeviceAuth: async (
       {
         clientId,
@@ -5125,21 +5172,32 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `split-reference-server-by-route-family` (§6). Behaviour-preserving:
   // same owner-session + CSRF enforcement, same subject-id resolution,
   // same hosted-UI HTML rendering, same error mapping.
+  async function withPersonalDeviceCode(userCode: string, subjectId: string, decide: () => Promise<unknown>) {
+    if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
+      throw Object.assign(new Error("Unknown user code"), { code: "not_found" });
+    }
+    return decide();
+  }
+
   mountAsDeviceUi(app, {
     deviceDecision: {
       approve: (
         userCode: string,
         subjectId: string,
         authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
-      ) =>
-        ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence),
-      deny: (userCode: string, subjectId: string) => ownerDeviceAuthStore.deny(userCode, subjectId),
-      getByApprovalId: (approvalId: string) => ownerDeviceAuthStore.getByApprovalId(approvalId),
+      ) => withPersonalDeviceCode(userCode, subjectId, () => ownerDeviceAuthStore.approve(userCode, subjectId, authorizationFence)),
+
+      deny: (userCode: string, subjectId: string) => withPersonalDeviceCode(userCode, subjectId, () => ownerDeviceAuthStore.deny(userCode, subjectId)),
+      getByApprovalId: (approvalId: string, subjectId: string) => getPersonalOwnerDeviceAuthorization({ approvalId }, subjectId),
     },
     ensureCsrfToken: ownerAuth.ensureCsrfToken,
-    getByUserCode: (userCode: string) => ownerDeviceAuthStore.getByUserCode(userCode),
+    getByUserCode: async (userCode: string, subjectId: string) => {
+      if (!(await getPersonalOwnerDeviceAuthorization({ userCode }, subjectId))) {
+        return null;
+      }
+      return ownerDeviceAuthStore.getByUserCode(userCode);
+    },
     oauthError,
-    ownerAuthDefaultSubjectId: OWNER_AUTH_DEFAULT_SUBJECT_ID,
     ownerAuthEnabled: ownerAuth.enabled,
     readOwnerAuthorizationFence: (req: unknown) =>
       ownerAuth.readOwnerAuthorizationFence(
@@ -5148,12 +5206,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ...(opts.ownerDeviceApprovalBeforeDecision
       ? { beforeOwnerDeviceApproval: opts.ownerDeviceApprovalBeforeDecision }
       : {}),
-    ownerSubjectId: ownerAuth.subjectId,
     providerName,
     renderCsrfField: (token: string) => ownerAuth.renderCsrfField(token),
     requireCsrf: ownerAuth.requireCsrf,
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    setReferenceTraceId,
+    requireReadAuthority,    setReferenceTraceId,
     ui: {
       escapeHtml: hostedEscape,
       renderEmptyState,
@@ -5189,7 +5246,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
   const refSpineCorrelationsContext = {
     canonicalConnectorKey,
     handleError,
-    listSpineCorrelations: (kind: string, filters: Record<string, unknown>) => listSpineCorrelations(kind, filters),
+    listSpineCorrelations: (kind: string, filters: Record<string, unknown>, subjectId: string) => listSpineCorrelations(kind, { ...filters, subjectId }),
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };
   mountRefTraces(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefTraces>[1]);
@@ -5219,6 +5277,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listGrantPackagesForOwner,
     nowIso: () => new Date().toISOString(),
     pdppError,
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     revokeGrantPackage,
   };
@@ -5353,29 +5412,36 @@ export function buildAsApp(opts: ServerOpts = {}) {
         },
         { dbPath: opts.dbPath || DB_PATH }
       ),
-    collectRecordsTimelineEntries: (input: unknown) =>
-      (collectRecordsTimelineEntries as (i: unknown) => unknown)(input),
+    collectRecordsTimelineEntries,
     createCimdDocument: (input: unknown) => (createCimdDocument as (i: unknown) => unknown)(input),
     deleteCimdDocument: (documentId: string, options: unknown) =>
       (deleteCimdDocument as (d: string, o: unknown) => unknown)(documentId, options),
-    getCimdDocument: (documentId: string) => getCimdDocument(documentId),
+    getCimdDocument,
     getOwnerSubjectId,
-    getPendingApprovalDetail: (approvalId: string) => getPendingApprovalDetail(approvalId),
+    getPendingApprovalDetail: (approvalId: string, subjectId: string) =>
+      getPendingApprovalDetail(approvalId, subjectId, "single-person"),
     handleError,
     listActiveTokensForOwnerClient: (clientId: string, subjectId: string) =>
       listActiveTokensForOwnerClient(clientId, subjectId),
-    listCimdDocuments: () => listCimdDocuments(),
+    listCimdDocuments,
     listOwnerIssuedClients: (subjectId: string) => listOwnerIssuedClients(subjectId),
-    listPendingApprovals: () => listPendingApprovals(),
-    listSchedules: async () => (controller ? await controller.listSchedules() : []),
+    listPendingApprovals: (subjectId: string) => listPendingApprovals(subjectId, "single-person"),
+    listSchedules: async (subjectId: string) => {
+      if (!controller) {
+        return [];
+      }
+      const connections = await createRequestConnectorInstanceStore().listByOwnerIncludingDrafts(subjectId);
+      return [...(await controller.listSchedulesForConnections(connections.map((row) => row.connectorInstanceId))).values()];
+    },
     pdppError,
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveSingleConnectorIdQueryValue,
     revokeOwnerClientTokenByPublicId: (clientId: string, tokenIdPublic: string, subjectId: string) =>
       revokeOwnerClientTokenByPublicId(clientId, tokenIdPublic, subjectId),
-    searchSpine: (query: string) => searchSpine(query),
+    searchSpine: (query: string, subjectId: string) => searchSpine(query, subjectId),
   };
   mountRefSearch(app, refAdminContext as unknown as Parameters<typeof mountRefSearch>[1]);
   mountRefApprovals(app, refAdminContext as unknown as Parameters<typeof mountRefApprovals>[1]);
@@ -5391,7 +5457,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `ref.spine.events.page` operation continues to own envelope shape
   // and live-bearer redaction.
   const refSpineTimelinesContext = {
-    getRunTerminalStatus: (runId: string) => getRunTerminalStatus(runId),
+    getRunTerminalStatus: (runId: string, subjectId: string) => getRunTerminalStatus(runId, subjectId),
     handleError,
     // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
     listSpineEventsPage: (kind: string, id: string, opts: unknown) =>
@@ -5401,6 +5467,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         opts as Parameters<typeof listSpineEventsPage>[2]
       ),
     pdppError,
+    requireReadAuthority,
     requireOwnerSession: ownerAuth.requireOwnerSession,
   };
   mountRefTraceTimeline(app, refSpineTimelinesContext as unknown as Parameters<typeof mountRefTraceTimeline>[1]);
@@ -5415,21 +5482,24 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // a typed `not_found` envelope.
   // See openspec/changes/surface-run-handle-resolvability.
   mountRefRunStatus(app, {
+    canAccessRun,
     controller,
-    getLatestRunEvent: async (runId: string) => {
-      const page = await listSpineEventsPage("run", runId, { limit: 20 });
+    getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
+    getLatestRunEvent: async (runId: string, subjectId: string) => {
+      const page = await listSpineEventsPage("run", runId, { limit: 20, subjectId });
       return (page.events.at(-1) ?? null) as unknown as Parameters<
         typeof mountRefRunStatus
       >[1]["getLatestRunEvent"] extends (id: string) => Promise<infer R>
         ? R
         : never;
     },
-    getRunRecordOutcomes: (runId: string) => getRunRecordOutcomes(runId),
-    getRunStartedEvent: (runId: string) => getRunStartedEvent(runId),
-    getRunTerminalEvent: (runId: string) => getRunTerminalEvent(runId),
+    getRunRecordOutcomes,
+    getRunStartedEvent,
+    getRunTerminalEvent,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountRefRunStatus>[1]);
   // Owner-only statement of the Collection Profile this runtime implements, with what is outstanding.
   app.get(
@@ -5636,6 +5706,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
     };
     if (originalCancelRun) {
       controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
+        if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
+          return originalCancelRun(runId, requestingOwnerSubjectId);
+        }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
         // pending INTERACTION. Retire every presentation lifecycle here;
@@ -5758,38 +5831,24 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // grants, or connections. Mutation-only; not a public PDPP API.
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
+    canAccessRun,
     cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
-      if (!controller) {
-        return {
-          run_id: runId,
-          status: "no_active_run",
-        } as unknown as Parameters<typeof mountRefRunCancel>[1]["cancelRun"] extends (
-          id: string,
-          owner: string
-        ) => Promise<infer R>
-          ? R
-          : never;
+      const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
+      if (owner === requestingOwnerSubjectId && controller) {
+        return controller.cancelRun(runId, requestingOwnerSubjectId);
       }
-      const controllerResult = await controller.cancelRun(runId, requestingOwnerSubjectId);
-      if (controllerResult.status !== "no_active_run") {
-        return controllerResult as unknown as Parameters<typeof mountRefRunCancel>[1]["cancelRun"] extends (
-          id: string,
-          owner: string
-        ) => Promise<infer R>
-          ? R
-          : never;
+      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
+      if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
+        return scheduled;
       }
-      return ((await opts.cancelScheduledRun?.(runId)) ?? controllerResult) as unknown as Parameters<
-        typeof mountRefRunCancel
-      >[1]["cancelRun"] extends (id: string, owner: string) => Promise<infer R>
-        ? R
-        : never;
+      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
+      return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
     },
     controller,
     handleError,
-    ownerSubjectId: ownerAuth.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   } as unknown as Parameters<typeof mountRefRunCancel>[1]);
 
   // `/_ref/dataset/*` and `/_ref/records/version-stats` routes extracted to
@@ -5797,30 +5856,14 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // §2.3. Context wires the same substrate functions that previously lived
   // inline here; behaviour is identical.
   const refDatasetContext = {
-    buildRecordVersionStatsEnvelope,
-    createRequestAbortSignal,
-    createRequestConnectorInstanceStore,
-    ensureDatasetSummaryProjectionHealthy,
-    getDatasetBlobBytes,
-    getDatasetRecordChangesBytes,
-    getDatasetRecordsAggregate,
-    getDatasetRecordTimeBounds,
-    getDatasetSummaryProjection,
-    getDatasetSummaryStreamRecordTimeBounds,
-    getRetainedSizeGlobal,
+    forPerson: (subjectId: string) => personalDatasetReads(subjectId, {
+      createRequestAbortSignal: (request, message) => createRequestAbortSignal(request as ReqLike, message),
+      createRequestConnectorInstanceStore,
+    }),
     handleError,
-    isPostgresStorageBackend,
-    listDatasetSummaryStreamProjectionSeeds,
-    listDatasetTopConnectorCandidates,
-    listRetainedSizeConnections,
-    listRetainedSizeStreams,
-    listRetainedSizeTop,
-    listStreamProjections,
-    rebuildDatasetSummaryProjection,
-    rebuildRetainedSize,
-    reconcileDirtyDatasetSummaryRecordTimeBounds,
-    reconcileDirtyRetainedSize,
+    pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
   };
   mountRefDatasetSummary(app, refDatasetContext as unknown as Parameters<typeof mountRefDatasetSummary>[1]);
   mountRefDatasetSummaryStreams(
@@ -5867,36 +5910,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
           ok: false,
           reason: "controller_unavailable",
         };
-
-  // The one answer to "who is reading, and whose data": see `read-authority.ts`.
-  const readAuthorityPeople = createPeopleStore();
-  let openInstanceAmbiguityLogged = false;
-  const readAuthorityDeps: ReadAuthorityDeps = {
-    people: readAuthorityPeople,
-    // This is the only place a person is chosen without a credential. An install
-    // started with owner auth off (local development, or an explicit override;
-    // `requireOwnerSession` already refused the request when that posture is not
-    // allowed) has no sign-in, so the person is the install's only active one.
-    // With two or more people nobody can be chosen: the read is refused. With
-    // owner auth on there is no such path: no session means no read.
-    readSession: async (req) =>
-      ownerAuth.enabled
-        ? ownerAuth.readOwnerSession(req as unknown as Parameters<typeof ownerAuth.readOwnerSession>[0])
-        : openInstanceSession(readAuthorityPeople, (activePeople) => {
-            if (openInstanceAmbiguityLogged) return;
-            openInstanceAmbiguityLogged = true;
-            opts.logger?.warn?.(
-              { activePeople },
-              "owner auth is off and the install does not have exactly one active person: reads are refused"
-            );
-          }),
-  };
-  const requireReadAuthority = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, ResLike>(readAuthorityDeps, {
-    purpose: "person_data",
-    refuse: (res, refusal) => {
-      pdppError(res, refusal.status, `read_authority.${refusal.code}`, refusal.message);
-    },
-  });
 
   const refConnectorsContext = {
     requireReadAuthority,
@@ -6204,7 +6217,6 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     // Reference-only synchronous credential probe (owner-journey flow design
@@ -6214,6 +6226,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       typeof mountRefStaticSecretCredentialCapture
     >[1]["probeStaticSecretCredential"],
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
     // Fires ONLY when the capture route detects (before the credential
@@ -6293,11 +6306,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ensureRequestId,
     getConnectorInstance: (connectorInstanceId: string) =>
       createRequestConnectorInstanceStore().get(connectorInstanceId),
-    getOwnerSubjectId,
     handleError,
     invalidateConnectorSummariesCache,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateConnectorInstanceStatus: (connectorInstanceId: string, options: unknown) =>
@@ -6319,11 +6332,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     invalidateConnectorSummariesCache,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateConnectorInstanceStatus: (connectorInstanceId: string, options: unknown) =>
@@ -6343,10 +6356,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
     updateSourceBindingPatch: (connectorInstanceId: string, options: unknown) =>
@@ -6365,10 +6378,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createTraceContext,
     emitSpineEvent,
     ensureRequestId,
-    getOwnerSubjectId,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
   } as unknown as Parameters<typeof mountRefConnectionConfirmCoverageHorizon>[1]);
@@ -6454,12 +6467,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     createRequestConnectorInstanceStore,
     getLatestRunHistoryForProductByConnectionId: (connectorInstanceId: string) =>
       getDefaultSchedulerStore().getLatestRunHistoryForProductByConnectionId?.(connectorInstanceId) ?? null,
-    getOwnerSubjectId,
     getProductRunHistoryForConnectionRunId: (connectorInstanceId: string, runId: string) =>
       getDefaultSchedulerStore().getProductRunHistoryForConnectionRunId?.(connectorInstanceId, runId) ?? null,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     resolveOwnerConnectorNamespace,
     resolveRegisteredConnectorManifest,
   } as unknown as Parameters<typeof mountRefStaticSecretSetupStatus>[1]);
@@ -6811,16 +6824,19 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountAsConsent(app, {
     agentConnectAttemptStore,
     buildPendingConsentRequestUri,
+    canReadPendingConsent,
     consentStore,
     consentUi,
     consumeConsentExchangeCode,
     createConsentExchangeCode,
+    getPersonalPendingConsent,
     handleError,
     issueOAuthAuthorizationCodeForDeviceCode,
     issueOAuthAuthorizationCodeForPackageDeviceCode,
     ownerAuth,
     pdppError,
     providerName,
+    requireReadAuthority,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
@@ -8367,6 +8383,7 @@ export async function startServer(opts: ServerOpts = {}) {
   // subject, before anything reads a password verifier.
   const installOwnerSubjectId = earlyOwnerAuthConfig.subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID;
   await createPeopleStore().adoptInstallOwner(installOwnerSubjectId);
+  await adoptLegacyCimdDocuments(installOwnerSubjectId);
   const ownerPasswordStore = createOwnerPasswordVerifierStore(installOwnerSubjectId);
   let ownerPasswordVerifier: OwnerPasswordVerifier | null = null;
   const suppliedOwnerPasswordVerifier = opts.ownerAuthPasswordVerifier
@@ -8894,7 +8911,7 @@ export async function startServer(opts: ServerOpts = {}) {
     postgresDerivedIndexMaintenanceTimer?.stop();
   }
   let schedulerManager: {
-    cancelRun: (runId: string) => { status: string; run_id: string };
+    cancelRun: (runId: string, requestingOwnerSubjectId: string) => Promise<{ status: string; run_id: string }> | { status: string; run_id: string };
     refresh: () => Promise<void>;
     start: () => Promise<void>;
     stop: () => void;
@@ -9064,7 +9081,7 @@ export async function startServer(opts: ServerOpts = {}) {
     webPushConfig,
     webPushSubscriptionStore: webPushStore,
     ...(browserSurfaceControllerOptions as Record<string, unknown>),
-    cancelScheduledRun: (runId: string) => schedulerManager?.cancelRun?.(runId) ?? null,
+    cancelScheduledRun: (runId: string, subjectId: string) => schedulerManager?.cancelRun?.(runId, subjectId) ?? null,
     configuredProviderAuthConnectorKeys,
     logger,
     onScheduleMutation: () => schedulerManager?.refresh(),
@@ -9928,12 +9945,12 @@ function createReferenceSchedulerManager({
   webPushConfig?: WebPushConfig;
   webPushSubscriptionStore?: WebPushSubscriptionStore;
 }) {
-  const directRunCancellations = new Map<string, { runId: string; cancel: () => void }>();
+  const directRunCancellations = new Map<string, { runId: string; connectorInstanceId: string | null; cancel: () => void }>();
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
 
-  function registerRunCancellation(registration: { runId: string; cancel: () => void }) {
+  function registerRunCancellation(registration: { runId: string; connectorInstanceId: string | null; cancel: () => void }) {
     directRunCancellations.set(registration.runId, registration);
     return () => {
       if (directRunCancellations.get(registration.runId) === registration) {
@@ -9942,9 +9959,11 @@ function createReferenceSchedulerManager({
     };
   }
 
-  function cancelRun(runId: string) {
+  async function cancelRun(runId: string, requestingOwnerSubjectId: string) {
     const registration = directRunCancellations.get(runId);
-    if (!registration) {
+    const connectionId = registration?.connectorInstanceId;
+    if (!(registration && connectionId &&
+      await createRequestConnectorInstanceStore().getForOwner(connectionId, requestingOwnerSubjectId))) {
       return { run_id: runId, status: "no_active_run" };
     }
     registration.cancel();

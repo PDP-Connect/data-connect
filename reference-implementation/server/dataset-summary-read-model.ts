@@ -750,9 +750,7 @@ function rebuildFailureMetadata(
 // both counters, which is the right default: a fresh process deserves a
 // fresh attempt rather than inheriting a failure streak from a build that
 // may no longer apply (new code, new data, or the underlying cause fixed
-// out of band). This mirrors the existing retained-size auto-reconcile
-// throttle in server/routes/ref-dataset.ts (same shape, applied to the
-// SQLite dataset-summary rebuild instead of the Postgres reconcile).
+// out of band). This applies to the install-wide SQLite projection.
 //
 // Two bounds, not one:
 //   - A floor between attempts (cooldown) so a hot read path (every GET

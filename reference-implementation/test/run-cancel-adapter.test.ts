@@ -29,6 +29,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import type { MiddlewareHandler } from "../server/routes/_route-contract.ts";
 import { type MountRefRunCancelContext, mountRefRunCancel, type RunCancelResult } from "../server/routes/run-cancel.ts";
 
@@ -39,6 +40,7 @@ const REGEXP_1 = /controller exploded/;
 // ---------------------------------------------------------------------------
 
 interface FakeRequest {
+  readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>>;
   params: Record<string, string>;
 }
 
@@ -100,13 +102,14 @@ function makeCtx(overrides: Partial<MountRefRunCancelContext> = {}): MountRefRun
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
-    ownerSubjectId: "owner_local",
+    canAccessRun: () => Promise.resolve(true),
     pdppError: (res, status, code, message, param) => {
       (res as FakeResponse).status(status).json({ error: { code, message, ...(param ? { param } : {}) } });
     },
     requireOwnerSession: () => {
       /* intentionally empty */
     },
+    requireReadAuthority: () => undefined,
     ...overrides,
   };
 }
@@ -116,7 +119,7 @@ const ROUTE = "POST /_ref/runs/:runId/cancel";
 async function invokeRoute(app: FakeApp, req: FakeRequest, res: FakeResponse): Promise<void> {
   const handler = app.routes[ROUTE];
   assert.ok(handler, `expected a registered handler for ${ROUTE}`);
-  await handler(req, res);
+  await handler({ ...req, readAuthority: await mintReadAuthority("person_session", "owner_local") }, res);
 }
 
 function routeMiddleware(app: FakeApp): MiddlewareHandler[] {
@@ -147,7 +150,7 @@ test("run-cancel adapter: route is gated by requireOwnerSession before the handl
   // middleware rejects it first (its real implementation is exercised by the
   // server-level owner-auth suite).
   const middleware = routeMiddleware(app);
-  assert.equal(middleware.length, 1, "exactly one middleware is registered");
+  assert.equal(middleware.length, 2, "session and authority middleware are registered");
   assert.equal(middleware[0], ownerGate, "requireOwnerSession is that middleware");
 });
 

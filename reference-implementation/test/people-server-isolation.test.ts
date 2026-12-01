@@ -28,7 +28,7 @@ const manifest = JSON.parse(
 const serverKeys = Object.keys(manifest.entries)
   .filter((key) => key.startsWith("AS ") || key.startsWith("RS "))
   .sort();
-interface ExpectedRed {
+interface ExpectedFinding {
   key: string;
   kind: "content" | "existence";
   evidence: string;
@@ -38,13 +38,17 @@ type BackendExpectations<T> = Record<Backend | "both", T>;
 
 const expectedRed = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-expected-red.json", import.meta.url), "utf8")
-) as BackendExpectations<ExpectedRed[]>;
+) as BackendExpectations<ExpectedFinding[]>;
+const expectedGreen = JSON.parse(
+  readFileSync(new URL("./fixtures/people/server-expected-green.json", import.meta.url), "utf8")
+) as BackendExpectations<ExpectedFinding[]>;
 const unprovenControls = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-unproven-controls.json", import.meta.url), "utf8")
 ) as BackendExpectations<Record<string, string>>;
 const postgresUrl = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
 const backend: Backend = postgresUrl ? "postgres" : "sqlite";
 const expectedRows = [...expectedRed.both, ...expectedRed[backend]];
+const expectedGreenRows = [...expectedGreen.both, ...expectedGreen[backend]];
 const expected = expectedRows.map(({ key }) => key);
 const allowedUnproven = { ...unprovenControls.both, ...unprovenControls[backend] };
 
@@ -146,14 +150,17 @@ test("person session cannot reach protected resource server routes (lane 1 tripw
 
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {
   assert.deepEqual(Object.keys(expectedRed).sort(), ["both", "postgres", "sqlite"]);
+  assert.deepEqual(Object.keys(expectedGreen).sort(), ["both", "postgres", "sqlite"]);
   assert.deepEqual(Object.keys(unprovenControls).sort(), ["both", "postgres", "sqlite"]);
-  assert.ok(expectedRows.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
   assert.ok(Object.values(allowedUnproven).every((reason) => reason.trim()), "every unproven control needs a reason");
-  assert.equal(new Set(expected).size, expected.length, "no duplicate expected-red lines");
+  const findings = [...expectedRows, ...expectedGreenRows];
+  assert.ok(findings.every(({ evidence, kind }) => evidence.trim() && (kind === "content" || kind === "existence")));
+  assert.equal(findings.length, 48, "keep every reviewed finding for this backend");
+  assert.equal(new Set(findings.map(({ key }) => key)).size, findings.length, "no duplicate findings");
   const rows: IsolationRow[] = [];
   for (const key of serverKeys) {
     // biome-ignore lint/performance/noAwaitInLoops: The backend and storage modules are process-wide; independent worlds must run sequentially.
-    await t.test(key, async () => {
+    await t.test(key, async (routeTest) => {
       if (key.startsWith("RS ")) {
         rows.push({ family: routeFamily(key), key, reason: publicRsRoutes[key] ?? RS_REASON, result: "not-reachable" });
       } else {
@@ -163,11 +170,17 @@ test("every server manifest entry has a person-isolation outcome and red can onl
         });
         await freshWorld(
           async (world) => {
+            if (key === "AS GET /_ref/explore/records") {
+              routeTest.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+            }
             const row = await runIsolationRow(world, key, ownRecordCount);
             const exception = row.result === "unproven" && allowedUnproven[key];
             rows.push(exception ? { ...row, reason: `${row.reason}; ${exception}` } : row);
           },
-          beforeSecondPersonData ? { beforeSecondPersonData } : undefined
+          {
+            ...(beforeSecondPersonData ? { beforeSecondPersonData } : {}),
+            credentialCaptureTest: key.endsWith("/static-secret-credential"),
+          }
         );
       }
     });
@@ -201,6 +214,10 @@ test("every server manifest entry has a person-isolation outcome and red can onl
     { red: { newRed: [], noLongerRed: [] }, unproven: { newRed: [], noLongerRed: [] } },
     "unexpected or stale red findings and unproven controls must be reviewed"
   );
+  for (const expectedRow of expectedGreenRows) {
+    const observed = rows.find((row) => row.key === expectedRow.key);
+    assert.equal(observed?.result, "green", `${expectedRow.key}: the ownership regression must stay green`);
+  }
   for (const expectedRow of expectedRows) {
     const observed = rows.find((row) => row.key === expectedRow.key);
     assert.equal(observed?.result, "red", `${expectedRow.key}: expected-red row must remain proven RED`);

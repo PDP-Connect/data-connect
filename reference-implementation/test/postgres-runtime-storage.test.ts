@@ -1354,7 +1354,7 @@ if (POSTGRES_URL) {
         throw new Error("pending consent must have a user code");
       }
       assert.equal(pendingConsent.userCode.length > 0, true);
-      const pendingApprovals = await listPendingApprovals();
+      const pendingApprovals = await listPendingApprovals(ownerSubjectId, true);
       assert.ok(
         pendingApprovals.some(
           (approval) =>

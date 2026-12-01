@@ -15,6 +15,7 @@
 
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
 import { listSpineEventsPage } from "../lib/spine.ts";
@@ -1203,7 +1204,6 @@ async function captureOnPausedArchiveWithBothHooks(
     createTraceContext: () => ({ scenario_id: null, trace_id: "trace_fake" }),
     emitSpineEvent: async () => undefined,
     ensureRequestId: () => "req_fake",
-    getOwnerSubjectId: () => OWNER_SUBJECT_ID,
     handleError: (_res: unknown, err: unknown) => {
       throw err;
     },
@@ -1213,6 +1213,7 @@ async function captureOnPausedArchiveWithBothHooks(
       code: string
     ) => errorRes.status(status).json({ error: { code } }),
     requireOwnerSession: () => undefined,
+    requireReadAuthority: () => undefined,
     resolveOwnerConnectorNamespace: async () => ({ connectorId, connectorInstanceId: connectionId }),
     resolveRegisteredConnectorManifest: async () => syntheticNoProbeStaticSecretManifest(),
     // Same shape as server/index.ts: resume the row, then `controller.runNow`.
@@ -1245,6 +1246,7 @@ async function captureOnPausedArchiveWithBothHooks(
       body: { credential_kind: "personal_access_token", secret: GOOD_SECRET },
       ownerSession: { sub: OWNER_SUBJECT_ID },
       params: { connectorInstanceId: connectionId },
+      readAuthority: await mintReadAuthority("person_session", OWNER_SUBJECT_ID),
     },
     res
   );

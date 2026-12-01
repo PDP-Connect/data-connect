@@ -47,6 +47,7 @@ import {
 } from "../../operations/rs-explore-timeline/index.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
 import { buildExploreRecordBucketsDeps, buildExploreTimelineDeps } from "../explore-timeline-substrate.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -54,6 +55,7 @@ import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract
 // `server/routes/ref-connectors.ts`.
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   readonly ownerSession?: { readonly sub?: string } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -91,30 +93,32 @@ export interface CreateRefCimdDocumentInput {
 export interface MountRefAdminContext {
   readonly collectDeploymentReport: (req: RouteRequest) => Promise<RefDeploymentReport>;
   readonly collectRecordsTimelineEntries: (
-    input: RefRecordsTimelineCollectInput
+    input: RefRecordsTimelineCollectInput,
+    subjectId: string
   ) => Promise<readonly RefRecordsTimelineEntry[]> | readonly RefRecordsTimelineEntry[];
-  readonly createCimdDocument: (input: CreateRefCimdDocumentInput) => Promise<string>;
+  readonly createCimdDocument: (input: CreateRefCimdDocumentInput & { subjectId: string }) => Promise<string>;
   readonly deleteCimdDocument: (
     documentId: string,
-    opts: { clientId: string; requestId?: string | null; traceId?: string | null }
+    opts: { clientId: string; requestId?: string | null; subjectId: string; traceId?: string | null }
   ) => Promise<void>;
-  readonly getCimdDocument: (documentId: string) => Promise<RefCimdDocument | null>;
+  readonly getCimdDocument: (documentId: string, subjectId: string) => Promise<RefCimdDocument | null>;
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
-  readonly getPendingApprovalDetail: (approvalId: string) => Promise<RefApprovalDetail | null>;
+  readonly getPendingApprovalDetail: (approvalId: string, subjectId: string) => Promise<RefApprovalDetail | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
   readonly listActiveTokensForOwnerClient: (
     clientId: string,
     subjectId: string
   ) => Promise<readonly RefClientToken[]> | readonly RefClientToken[];
-  readonly listCimdDocuments: () => Promise<readonly RefCimdDocument[]>;
+  readonly listCimdDocuments: (subjectId: string) => Promise<readonly RefCimdDocument[]>;
   readonly listOwnerIssuedClients: (subjectId: string) => Promise<readonly RefClientsListClient[]>;
   // Substrate capabilities — injected by host so the adapter never touches
   // the store handles or process.env directly.
-  readonly listPendingApprovals: () => Promise<readonly RefApproval[]> | readonly RefApproval[];
-  readonly listSchedules: () => Promise<unknown[]>;
+  readonly listPendingApprovals: (subjectId: string) => Promise<readonly RefApproval[]> | readonly RefApproval[];
+  readonly listSchedules: (subjectId: string) => Promise<unknown[]>;
   readonly pdppError: PdppErrorFn;
   readonly requireOwnerSession: MiddlewareHandler;
+  readonly requireReadAuthority: MiddlewareHandler;
   readonly resolveBaseUrl: (req: RouteRequest) => string;
   // Query-string helpers — mirrors `resolveSingleConnectorIdQueryValue` in index.js.
   readonly resolveSingleConnectorIdQueryValue: (raw: unknown) => string | null;
@@ -123,7 +127,7 @@ export interface MountRefAdminContext {
     tokenIdPublic: string,
     subjectId: string
   ) => Promise<RefClientTokenRevokeResult> | RefClientTokenRevokeResult;
-  readonly searchSpine: (query: string) => Promise<RefSpineSearchResult> | RefSpineSearchResult;
+  readonly searchSpine: (query: string, subjectId: string) => Promise<RefSpineSearchResult> | RefSpineSearchResult;
 }
 
 // Trailing slashes on a base URL, stripped before appending a path.
@@ -292,11 +296,12 @@ export function mountRefSearch(app: AppLike, ctx: MountRefAdminContext): void {
     "/_ref/search",
     { contract: "refSearch" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefSpineSearch(
           { query: (req.query.q as string) || "" },
-          { isInternalConnectorId, searchSpine: (query) => ctx.searchSpine(query) }
+          { isInternalConnectorId, searchSpine: (query) => ctx.searchSpine(query, ownDataOwner(req)) }
         );
         res.json(envelope);
       } catch (err) {
@@ -315,10 +320,11 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     "/_ref/approvals",
     { contract: "refListApprovals" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefApprovalsList({
-          listPendingApprovals: () => ctx.listPendingApprovals(),
+          listPendingApprovals: () => ctx.listPendingApprovals(ownDataOwner(req)),
         });
         res.json(envelope);
       } catch (err) {
@@ -330,10 +336,11 @@ export function mountRefApprovals(app: AppLike, ctx: MountRefAdminContext): void
     "/_ref/approvals/:approvalId",
     { contract: "refGetApproval" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const detail = await executeRefApprovalDetail({
-          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || ""),
+          getPendingApprovalDetail: () => ctx.getPendingApprovalDetail(req.params.approvalId || "", ownDataOwner(req)),
         });
         if (!detail) {
           ctx.pdppError(res, 404, "not_found", "Pending approval not found");
@@ -356,6 +363,7 @@ export function mountRefRecordsTimeline(app: AppLike, ctx: MountRefAdminContext)
     "/_ref/records/timeline",
     { contract: "refRecordsTimeline" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const limit = req.query.limit === null ? null : Number.parseInt(String(req.query.limit), 10);
@@ -371,7 +379,7 @@ export function mountRefRecordsTimeline(app: AppLike, ctx: MountRefAdminContext)
             until: typeof req.query.until === "string" ? req.query.until : null,
           },
           {
-            collectEntries: (input) => ctx.collectRecordsTimelineEntries(input),
+            collectEntries: (input) => ctx.collectRecordsTimelineEntries(input, ownDataOwner(req)),
           }
         );
         res.json(envelope);
@@ -391,10 +399,11 @@ export function mountRefSchedules(app: AppLike, ctx: MountRefAdminContext): void
     "/_ref/schedules",
     { contract: "refListSchedules" },
     ctx.requireOwnerSession,
-    async (_req: RouteRequest, res: RouteResponse) => {
+    ctx.requireReadAuthority,
+    async (req: RouteRequest, res: RouteResponse) => {
       try {
         const envelope = await executeRefSchedulesList({
-          listSchedules: () => ctx.listSchedules(),
+          listSchedules: () => ctx.listSchedules(ownDataOwner(req)),
         });
         res.json(envelope);
       } catch (err) {
@@ -458,9 +467,9 @@ export function mountRefClients(app: AppLike, ctx: MountRefAdminContext): void {
 // ownership guard and the bearer→public-id projection (no literal bearer is
 // ever returned).
 export function mountRefClientTokens(app: AppLike, ctx: MountRefAdminContext): void {
-  app.get("/_ref/clients/:clientId/tokens", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/clients/:clientId/tokens", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
-      const subjectId = ctx.getOwnerSubjectId(req);
+      const subjectId = ownDataOwner(req);
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const clientId = decodeURIComponent(req.params.clientId ?? "");
       const envelope = await executeRefClientTokensList(
@@ -476,15 +485,10 @@ export function mountRefClientTokens(app: AppLike, ctx: MountRefAdminContext): v
         ctx.pdppError(res, 400, "invalid_request", err.message);
         return;
       }
-      // Ownership guard raises typed `not_found` / `forbidden`.
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       const code = (err as { code?: unknown })?.code;
       if (code === "not_found") {
         ctx.pdppError(res, 404, "not_found", (err as Error).message);
-        return;
-      }
-      if (code === "forbidden") {
-        ctx.pdppError(res, 403, "forbidden", (err as Error).message);
         return;
       }
       ctx.handleError(res, err);
@@ -502,9 +506,10 @@ export function mountRefClientTokenRevoke(app: AppLike, ctx: MountRefAdminContex
   app.delete(
     "/_ref/clients/:clientId/tokens/:tokenIdPublic",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const subjectId = ctx.getOwnerSubjectId(req);
+        const subjectId = ownDataOwner(req);
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const clientId = decodeURIComponent(req.params.clientId ?? "");
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
@@ -530,13 +535,13 @@ export function mountRefClientTokenRevoke(app: AppLike, ctx: MountRefAdminContex
 // GET/POST/DELETE /_ref/cimd-client-documents
 //
 // Operator-managed client identity documents for local MCP clients. This is a
-// reference-only management surface; the public document is served from
-// `GET /oauth/client-metadata/:id`.
+// Reference-only management surface. The document owner can read the metadata
+// at `GET /oauth/client-metadata/:id`.
 export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminContext): void {
-  app.get("/_ref/cimd-client-documents", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.get("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const baseUrl = ctx.resolveBaseUrl(req);
-      const docs = await ctx.listCimdDocuments();
+      const docs = await ctx.listCimdDocuments(ownDataOwner(req));
       res.json({
         data: docs.map((doc) => projectCimdDocument(doc, baseUrl)),
         has_more: false,
@@ -547,11 +552,11 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
     }
   });
 
-  app.post("/_ref/cimd-client-documents", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
+  app.post("/_ref/cimd-client-documents", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: RouteRequest, res: RouteResponse) => {
     try {
       const input = parseCreateCimdDocumentInput(req.body);
-      const documentId = await ctx.createCimdDocument(input);
-      const doc = await ctx.getCimdDocument(documentId);
+      const documentId = await ctx.createCimdDocument({ ...input, subjectId: ownDataOwner(req) });
+      const doc = await ctx.getCimdDocument(documentId, ownDataOwner(req));
       if (!doc) {
         throw new Error(`CIMD document was not readable after creation: ${documentId}`);
       }
@@ -575,11 +580,12 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
   app.delete(
     "/_ref/cimd-client-documents/:documentId",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const documentId = decodeURIComponent(req.params.documentId as string);
       const clientId = buildClientMetadataUrl(ctx.resolveBaseUrl(req), documentId);
       try {
-        await ctx.deleteCimdDocument(documentId, { clientId });
+        await ctx.deleteCimdDocument(documentId, { clientId, subjectId: ownDataOwner(req) });
         res.json({
           client_id: clientId,
           deleted: true,
@@ -608,9 +614,10 @@ export function mountRefExploreRecordBuckets(app: AppLike, ctx: MountRefAdminCon
     "/_ref/explore/records/buckets",
     { contract: "refExploreRecordBuckets" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const deps = buildExploreRecordBucketsDeps();
+        const deps = buildExploreRecordBucketsDeps(req.readAuthority);
         const connectionIds = readQueryStringList(req.query, "connection", "connection_id", "connections");
         const streams = readQueryStringList(req.query, "stream", "streams");
         const excludeConnectionIds = readQueryStringList(req.query, "xconnection", "xconnection_id", "xconnections");
@@ -657,6 +664,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
     "/_ref/explore/records",
     { contract: "refExploreRecords" },
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const limit = parseQueryPosInt(req.query, "limit");
@@ -685,7 +693,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
 
-        const deps = buildExploreTimelineDeps();
+        const deps = buildExploreTimelineDeps(req.readAuthority);
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one

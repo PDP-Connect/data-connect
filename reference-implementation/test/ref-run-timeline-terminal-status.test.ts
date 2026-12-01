@@ -20,6 +20,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { emitSpineEvent, getRunTerminalStatus, listSpineEventsPage } from "../lib/spine.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import type { MountRefSpineTimelinesContext } from "../server/routes/ref-spine-timelines.ts";
@@ -71,7 +72,7 @@ function buildHarness(ctx: MountRefSpineTimelinesContext): {
           return body;
         },
       };
-      await handler({ params: { runId: encodeURIComponent(runId) }, query }, res);
+      await handler({ params: { runId: encodeURIComponent(runId) }, query, readAuthority: await mintReadAuthority("person_session", "owner_local") }, res);
       if (!recorder.body || typeof recorder.body !== "object") {
         throw new Error("expected timeline response body");
       }
@@ -87,7 +88,7 @@ function makeCtx(): MountRefSpineTimelinesContext {
       throw err;
     },
     listSpineEventsPage: (kind, id, opts) => {
-      const page = listSpineEventsPage(kind, id, opts);
+      const page = listSpineEventsPage(kind, id, { cursor: opts.cursor, limit: opts.limit });
       return { ...page, events: page.events.map((event) => ({ ...event })) };
     },
     pdppError(res, status, code, message) {
@@ -95,6 +96,7 @@ function makeCtx(): MountRefSpineTimelinesContext {
         res.json({ error: { code, message, status }, object: "error" });
       }
     },
+    requireReadAuthority: () => undefined,
     requireOwnerSession: (_req, _res, next) => (typeof next === "function" ? next() : undefined),
   };
 }

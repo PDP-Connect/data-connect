@@ -31,11 +31,13 @@
 import { executeAsDcrDelete } from "../../operations/as-dcr-delete/index.ts";
 import { executeAsDcrRegister, summarizeDcrRegisterRequest } from "../../operations/as-dcr-register/index.ts";
 import { executeAsDcrUpdate } from "../../operations/as-dcr-update/index.ts";
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import type { PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body: unknown;
   readonly connection?: { remoteAddress?: string };
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
@@ -81,8 +83,6 @@ export interface MountAsDcrContext {
   emitSpineEvent: (event: Record<string, unknown>) => Promise<void>;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
   oauthError: (res: unknown, status: number, code: string, message: string) => unknown;
-  /** Subject ID to use for the DELETE actor when the session sub is absent. */
-  ownerSubjectId: string;
   pdppError: PdppErrorFn;
   /** IP-keyed rate limiter for public (unauthenticated) registrations. */
   publicDcrRateLimiter: PublicDcrRateLimiter;
@@ -92,6 +92,7 @@ export interface MountAsDcrContext {
   registerDynamicClient: Parameters<typeof executeAsDcrRegister>[1]["registerDynamicClient"];
   /** Owner-session enforcement middleware; rejects the request if not authenticated. */
   requireOwnerSession: MiddlewareFn;
+  requireReadAuthority: MiddlewareFn;
   /** Initial-access-token values accepted for this request; filtered per origin. */
   resolveInitialAccessTokensForRequest: (req: RouteRequest) => readonly string[];
   /** Attaches a trace-id header to the response. */
@@ -201,7 +202,7 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
     res.setHeader("Request-Id", traceContext.request_id);
     ctx.setReferenceTraceId(res, traceContext.trace_id);
 
-    const actingSubjectId: string = req.ownerSession?.sub ?? ctx.ownerSubjectId;
+    const actingSubjectId: string = ownDataOwner(req);
     const outcome = await executeAsDcrUpdate(
       {
         actingSubjectId,
@@ -227,7 +228,7 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
     res.setHeader("Request-Id", traceContext.request_id);
     ctx.setReferenceTraceId(res, traceContext.trace_id);
 
-    const actingSubjectId: string = req.ownerSession?.sub ?? ctx.ownerSubjectId;
+    const actingSubjectId: string = ownDataOwner(req);
     const outcome = await executeAsDcrDelete(
       {
         actingSubjectId,
@@ -254,12 +255,14 @@ export function mountAsDcr(app: AppLike, ctx: MountAsDcrContext): void {
   app.patch(
     "/oauth/register/:clientId",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     updateHandler
   );
 
   app.delete(
     "/oauth/register/:clientId",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireReadAuthority,
     deleteHandler
   );
 }

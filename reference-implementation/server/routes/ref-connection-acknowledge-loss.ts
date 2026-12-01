@@ -32,6 +32,7 @@
 //   - foreign/unknown id -> connector_instance_not_found (404)
 //   - malformed body (bad cause/scope/actor/timestamp) -> invalid_request (400)
 
+import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
   type AcknowledgedLossCause,
   type AcknowledgedLossRecord,
@@ -41,6 +42,7 @@ import {
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 interface RouteRequest {
+  readonly readAuthority?: ReadAuthority;
   readonly body?: unknown;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
@@ -75,11 +77,11 @@ export interface MountRefConnectionAcknowledgeLossContext {
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
-  getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   now?: () => string;
   pdppError: PdppErrorFn;
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   resolveOwnerConnectorNamespace: (
     req: unknown,
     connectorId: string | null,
@@ -264,6 +266,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
   app.post(
     "/_ref/connections/:connectorInstanceId/acknowledge-loss",
     ctx.requireOwnerSession,
+    ctx.requireReadAuthority,
     async (req: RouteRequest, res: RouteResponse) => {
       const connectorInstanceId = decodeURIComponent(req.params.connectorInstanceId as string);
       let ownerSubjectId: string | null = null;
@@ -271,7 +274,7 @@ export function mountRefConnectionAcknowledgeLoss(app: AppLike, ctx: MountRefCon
       let parsedCause: string | null = null;
       let parsedScope: string | null = null;
       try {
-        ownerSubjectId = ctx.getOwnerSubjectId(req);
+        ownerSubjectId = ownDataOwner(req);
         const namespace = await resolveAcknowledgeLossNamespace(ctx, req, res, ownerSubjectId, connectorInstanceId);
         if (!namespace) {
           return;

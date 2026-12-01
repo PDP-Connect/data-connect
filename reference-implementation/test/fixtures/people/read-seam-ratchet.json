@@ -5,7 +5,7 @@
 			"<top level> | import { createOwnerAuthPlaceholder , OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"fn getOwnerTokenSubjectId | function getOwnerTokenSubjectId ( req : ReqLike ) {…}": 1,
 			"fn getOwnerTokenSubjectId | return req . tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
-			"fn resolveOwnerConnectorNamespace | ownerSubjectId = options . ownerSubjectId || getOwnerTokenSubjectId ( req )": 1,
+			"fn resolveOwnerConnectorNamespace | ownerSubjectId = authority ? ownDataOwner ( req ) : options . ownerSubjectId || getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerReadScope | owner_subject_id : getOwnerTokenSubjectId ( req ) @ return { owner_subject_id : getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerReadScope | ownerSubjectId = getOwnerTokenSubjectId ( req )": 1,
 			"fn ownerSubjectIdForBindings | function ownerSubjectIdForBindings ( tokenInfo : TokenInfo | null | undefined ) {…}": 1,
@@ -14,24 +14,14 @@
 			"fn getVisibleStreamFreshness | ownerSubjectId : ownerSubjectIdForBindings ( tokenInfo ) @ summaries = await listSubjectVisibleStreamSummaries ( { grant :": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | return ( ( req . ownerSession as { sub ? : string } | null | undefined ) ?. sub || ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID )": 2,
-			"fn buildAsApp | ownerSubjectId : ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ mountAsDcr ( app , { createTraceContext , dcrEnabled": 2,
-			"fn buildAsApp | ownerAuthDefaultSubjectId : OWNER_AUTH_DEFAULT_SUBJECT_ID @ mountAsDeviceUi ( app , { deviceDecision : {": 1,
-			"fn buildAsApp | ownerSubjectId : ownerAuth . subjectId @ mountAsDeviceUi ( app , { deviceDecision : {": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refWebPushContext = { fanoutTestWebPush , getOwnerSubjectId , handleError": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRunObservations ( app , { createRequestConnectorInstanceStore , getOwnerSubjectId": 1,
-			"fn buildAsApp | ownerSubjectId : ownerAuth . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID @ mountRefRunCancel ( app , { cancelRun : async": 2,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRecordRejections ( app , { createRequestConnectorInstanceStore , createRequestRecordRejectionStore": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretCredentialCapture ( app , { autoResumeSatisfiedActions : opts": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionResume ( app , { canonicalConnectorKey , createTraceContext": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionPause ( app , { canonicalConnectorKey , createTraceContext": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionAcknowledgeLoss ( app , { canonicalConnectorKey , createTraceContext": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefConnectionConfirmCoverageHorizon ( app , { canonicalConnectorKey , confirmCoverageHorizon": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretDraftConnection ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefManualUploadDraftConnection ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefBrowserEnrollmentShell ( app , { canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
-			"fn buildAsApp | getOwnerSubjectId @ mountRefStaticSecretSetupStatus ( app , { canonicalConnectorKey , createRequestAcquisitionBatchStore": 1,
 			"fn buildAsApp | getOwnerSubjectId @ providerAuthCtx = { canonicalConnectorKey , configuredProviderAuthConnectorKeys : opts": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refDeviceExportersContext = { acceptedCollectorProtocolVersions , canonicalConnectorKey , createRequestConnectorInstanceStore": 1,
 			"fn buildRsApp | rsOwnerSubjectId = rsOwnerAuthConfig . subjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID": 1,
@@ -91,12 +81,6 @@
 			"fn renderHostedMcpPickerValidationPage | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
 			"fn handleHostedMcpPackageApproval | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1,
 			"fn mountAsAuthorize > app.get(\"/oauth/authorize\") > fn <arg 2 of app.get> | ownerSubjectId = req ?. ownerAuth ?. subjectId || \"owner_local\"": 1
-		},
-		"server/routes/as-consent.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
-			"fn mountAsConsent > fn resolveSubjectId | return ctx . ownerAuth . enabled ? ctx . ownerAuth . subjectId : ( req . body ?. subject_id as string | undefined ) || ( req . query . subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID": 2,
-			"fn mountAsConsent > app.get(\"/consent\") > fn <arg 2 of app.get> | subjectId : ctx . ownerAuth . subjectId @ { pending } = await getPendingGrantFromRequestUri ( requestUri": 1,
-			"fn mountAsConsent > app.post(\"/consent/deny\") > fn <arg 3 of app.post> | subjectId = ctx . ownerAuth . enabled ? ctx . ownerAuth . subjectId : ( req . body ?. subject_id as string | undefined ) || ( req . query ?. subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID": 2
 		},
 		"server/routes/owner-connection-collection-scope.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
@@ -166,30 +150,12 @@
 		},
 		"server/routes/ref-admin.ts": {
 			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefClients > app.get(\"/_ref/clients\") > fn <arg 2 of app.get> | subjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefClientTokens > app.get(\"/_ref/clients/:clientId/tokens\") > fn <arg 2 of app.get> | subjectId = ctx . getOwnerSubjectId ( req )": 1,
-			"fn mountRefClientTokenRevoke > app.delete(\"/_ref/clients/:clientId/tokens/:tokenIdPublic\") > fn <arg 2 of app.delete> | subjectId = ctx . getOwnerSubjectId ( req )": 1
+			"fn mountRefClients > app.get(\"/_ref/clients\") > fn <arg 2 of app.get> | subjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/ref-browser-enrollment-shell.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefBrowserEnrollmentShell > app.post(\"/_ref/connectors/:connectorId/browser-enrollment-shell\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1,
 			"fn mountRefBrowserEnrollmentShell > app.post(\"/_ref/connections/:connectorInstanceId/abandon-enrollment\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-connection-acknowledge-loss.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefConnectionAcknowledgeLoss > app.post(\"/_ref/connections/:connectorInstanceId/acknowledge-loss\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-connection-confirm-coverage-horizon.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefConnectionConfirmCoverageHorizon > app.post(\"/_ref/connections/:connectorInstanceId/coverage-horizon\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-connection-pause.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefConnectionPause > app.post(\"/_ref/connections/:connectorInstanceId/pause\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-connection-resume.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn mountRefConnectionResume > app.post(\"/_ref/connections/:connectorInstanceId/resume\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/ref-device-exporters.ts": {
 			"<top level> | getOwnerSubjectId": 1,
@@ -219,17 +185,9 @@
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefRunObservations > app.get(\"/_ref/runs/:runId/observations\") > fn <arg 2 of app.get> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
-		"server/routes/ref-static-secret-credentials.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn runStaticSecretCredentialCapture | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
 		"server/routes/ref-static-secret-draft-connection.ts": {
 			"<top level> | getOwnerSubjectId": 1,
 			"fn mountRefStaticSecretDraftConnection > app.post(\"/_ref/connectors/:connectorId/draft-connection\") > fn <arg 2 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
-		},
-		"server/routes/ref-static-secret-setup-status.ts": {
-			"<top level> | getOwnerSubjectId": 1,
-			"fn resolveSetupStatusInstance | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/rs-mutation.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,

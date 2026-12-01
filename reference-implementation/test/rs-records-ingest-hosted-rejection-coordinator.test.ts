@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { mintReadAuthority } from "./helpers/people/read-authority.ts";
 import { __setConnectorInstanceWritePhaseHookForTest } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
@@ -678,7 +679,7 @@ async function cancelRunThroughRouteHarness(args: {
   const routes = new Map<
     string,
     (
-      req: { ownerSession?: { sub: string }; params: Record<string, string> },
+      req: { ownerSession?: { sub: string }; params: Record<string, string>; readAuthority?: Awaited<ReturnType<typeof mintReadAuthority>> },
       res: {
         json: (body: Record<string, unknown>) => unknown;
         status: (code: number) => unknown;
@@ -701,7 +702,8 @@ async function cancelRunThroughRouteHarness(args: {
     handleError: (_res, err) => {
       throw err;
     },
-    ownerSubjectId: "owner_route_harness",
+    canAccessRun: () => Promise.resolve(true),
+    requireReadAuthority: () => undefined,
     pdppError: (response, statusCode, code, message, param) => {
       (response as { status: (code: number) => { json: (body: Record<string, unknown>) => unknown } })
         .status(statusCode)
@@ -726,7 +728,7 @@ async function cancelRunThroughRouteHarness(args: {
     },
   };
   await handler(
-    { ownerSession: { sub: "owner_route_harness" }, params: { runId: encodeURIComponent(args.runId) } },
+    { ownerSession: { sub: "owner_route_harness" }, readAuthority: await mintReadAuthority("person_session", "owner_route_harness"), params: { runId: encodeURIComponent(args.runId) } },
     res
   );
   return { body, status };

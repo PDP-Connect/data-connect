@@ -11,19 +11,17 @@
 	"entries": {
 		"AS DELETE /_ref/cimd-client-documents/:documentId": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Client-identity documents are stored with no subject; any signed-in person can delete any (read the store). Not probed: the world seeds none.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Scoped by listActiveTokensForOwnerClient(clientId, subject) and revokeOwnerClientTokenByPublicId(..., subject) with a typed not_found guard (ref-admin.ts:461-470 and 503-520). The world holds no client A issued through this list, so it is read, not replayed.",
+			"evidence": "isolation",
 			"result": "refused",
 			"status": 404,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS DELETE /_ref/connections/:connectorInstanceId": {
 			"evidence": "replayed",
@@ -76,9 +74,11 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS DELETE /oauth/register/:clientId": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /": {
 			"evidence": "read",
@@ -96,27 +96,33 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/approvals": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/approvals/:approvalId": {
-			"evidence": "replayed",
-			"note": "B's session gets A's approval back by id (probed).",
-			"result": "known_red",
-			"slice": "S2",
 			"class": "person",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/cimd-client-documents": {
-			"evidence": "read",
-			"note": "Client-identity documents are stored with no subject, so the list is one shared namespace. Not probed: the world seeds none.",
-			"result": "known_red",
-			"slice": "S2",
 			"class": "person",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/clients": {
 			"class": "person",
@@ -127,11 +133,10 @@
 		},
 		"AS GET /_ref/clients/:clientId/tokens": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Scoped by listActiveTokensForOwnerClient(clientId, subject) and revokeOwnerClientTokenByPublicId(..., subject) with a typed not_found guard (ref-admin.ts:461-470 and 503-520). The world holds no client A issued through this list, so it is read, not replayed.",
+			"evidence": "isolation",
 			"result": "refused",
 			"status": 404,
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/collection-profile": {
 			"evidence": "read",
@@ -166,9 +171,11 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/connections/:connectorInstanceId/setup-status": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/connector-instances": {
 			"class": "person",
@@ -225,19 +232,25 @@
 		},
 		"AS GET /_ref/dataset/size": {
 			"class": "person",
-			"evidence": "probed on SQLite",
-			"note": "B's call returns A's connection id and its size (probed). Each person should see only their own data; this route has no person filter yet.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/summary": {
 			"class": "person",
-			"evidence": "probed on SQLite",
-			"note": "B's call returns the record total over A and B (4), per connection and stream (probed). Each person should see only their own data; this route has no person filter yet.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/summary/streams": {
 			"class": "person",
@@ -245,7 +258,7 @@
 			"note": "Counts stream names over every person's connections (summary-streams adapter in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/dataset/top": {
 			"class": "person",
@@ -253,7 +266,7 @@
 			"note": "Lists the largest streams and connections over every person's data (/_ref/dataset/top in ref-dataset.ts). Each person should see only their own data; this route has no person filter yet.",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/deployment": {
 			"class": "admin",
@@ -297,33 +310,43 @@
 		},
 		"AS GET /_ref/event-subscriptions": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/event-subscriptions/:subscription_id": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/explore/records": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/explore/records/buckets": {
 			"class": "person",
-			"evidence": "probed on SQLite",
-			"note": "B's bucket counts include A's records (probed: total 4 = A + B).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/fleet-health": {
 			"class": "person",
@@ -335,27 +358,28 @@
 		},
 		"AS GET /_ref/grant-packages": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Takes no person and lists every grant package (listGrantPackagesForOwner and countGrantPackagesForOwner in server/auth.ts:10042-10056 and 10133-10136, wired without a subject at index.ts:5209). The world holds no grant package, so it is not replayed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages/:id": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages/:id/cumulative": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grant-packages/count": {
 			"class": "person",
@@ -363,21 +387,25 @@
 			"note": "Takes no person and counts every grant package (listGrantPackagesForOwner and countGrantPackagesForOwner in server/auth.ts:10042-10056 and 10133-10136, wired without a subject at index.ts:5209). The world holds no grant package, so it is not replayed.",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/grants/:grantId/timeline": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/inbox/:runId": {
 			"class": "person",
@@ -422,18 +450,22 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/records/timeline": {
-			"evidence": "probed on SQLite",
-			"note": "B's session gets A's record text on SQLite. On PostgreSQL the timeline is empty in this world (its derived index is not built there), so the leak is not observable; /_ref/explore/records shows the same leak on both (P9 test).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/records/version-stats": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/run-interaction-streams/:token/events": {
 			"evidence": "read",
@@ -466,18 +498,22 @@
 			"result": "not_applicable"
 		},
 		"AS GET /_ref/runs": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/runs/:runId": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/runs/:runId/observations": {
 			"class": "person",
@@ -488,43 +524,51 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /_ref/runs/:runId/timeline": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/schedules": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/search": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "Searches runs, grants and traces by id with no person filter (searchSpine in lib/spine.ts:1819, called from ref-admin.ts mountRefSearch): B's search for A's run id answers 200 with it (probed).",
-			"question": "Does B's search return A's indexed records? Not probed: the world has no indexed record, so the empty answer proves nothing.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces/:traceId": {
-			"evidence": "replayed",
-			"note": "B's session gets A's trace by id (probed); timeline dispatch passes the id with no subject (ref-spine-timelines.ts:118).",
-			"result": "known_red",
-			"slice": "S2",
 			"class": "person",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /_ref/web-push/config": {
 			"evidence": "read",
@@ -545,17 +589,22 @@
 			"result": "not_applicable"
 		},
 		"AS GET /consent": {
-			"evidence": "read",
-			"note": "Same subject resolution as /consent/approve (as-consent.ts resolveSubjectId). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /device": {
-			"class": "public",
-			"evidence": "read",
-			"reason": "Public device-code entry page; shows no person content (as-device-ui.ts).",
-			"result": "not_applicable"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS GET /neko": {
 			"evidence": "read",
@@ -589,9 +638,11 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS GET /oauth/client-metadata/:id": {
-			"evidence": "read",
-			"reason": "Public or protocol endpoint: the caller proves itself with a protocol credential or nothing, not a person's session.",
-			"result": "not_applicable"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS GET /oauth/consent-client-logos/:key": {
 			"evidence": "read",
@@ -671,11 +722,10 @@
 		},
 		"AS PATCH /oauth/register/:clientId": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B gets 403 for A's client (probed).",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403,
-			"readAuthority": "pending:S2"
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/cimd-client-documents": {
 			"class": "person",
@@ -683,7 +733,7 @@
 			"note": "Client-identity documents are stored with no subject, so B's write shares one namespace with A's. Not probed.",
 			"result": "known_red",
 			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/abandon-enrollment": {
 			"evidence": "replayed",
@@ -691,9 +741,11 @@
 			"status": 404
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/acknowledge-loss": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/browser-profile/purge": {
 			"evidence": "replayed",
@@ -703,14 +755,18 @@
 			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/coverage-horizon": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/pause": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/reactivate": {
 			"evidence": "replayed",
@@ -727,9 +783,11 @@
 			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/resume": {
-			"evidence": "replayed",
+			"class": "person",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/revoke": {
 			"evidence": "replayed",
@@ -775,11 +833,10 @@
 		},
 		"AS POST /_ref/connections/:connectorInstanceId/static-secret-credential": {
 			"class": "person",
-			"evidence": "replayed",
-			"note": "B gets 403 for A's connection (probed).",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403,
-			"readAuthority": "pending:S2"
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/connectors/:connectorId/browser-enrollment-shell": {
 			"class": "person",
@@ -848,35 +905,47 @@
 		},
 		"AS POST /_ref/dataset/size/rebuild": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Rebuilds the size projection for all people and answers with it, per connection (ref-dataset.ts:669). It should rebuild and answer for the caller's own data only.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/dataset/size/reconcile": {
-			"class": "admin",
-			"evidence": "read",
-			"note": "Storage maintenance; the answer is a stream count only. Needs the admin check in S3.",
-			"result": "known_red",
-			"slice": "S3",
-			"readAuthority": "pending:S3"
+			"class": "person",
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/dataset/summary/rebuild": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Rebuilds the summary for all people and answers with it (/_ref/dataset/summary/rebuild in ref-dataset.ts). It should rebuild and answer for the caller's own data only.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/dataset/summary/reconcile": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Reconciles the summary for all people and answers with it (/_ref/dataset/summary/reconcile in ref-dataset.ts). It should act on the caller's own data only.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/dev/playground/session": {
 			"class": "person",
@@ -948,19 +1017,18 @@
 			"readAuthority": "pending:S2"
 		},
 		"AS POST /_ref/event-subscriptions/:subscription_id/disable": {
-			"evidence": "replayed",
-			"note": "B's session gets A's data back (probed).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/grant-packages/:id/revoke": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Grant packages carry no subject; the id alone opens, reads or revokes one (routes/ref-grants.ts). Not probed: the world seeds none.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/inbox/:runId/dismiss": {
 			"class": "person",
@@ -1011,11 +1079,10 @@
 		},
 		"AS POST /_ref/runs/:runId/cancel": {
 			"class": "person",
-			"evidence": "read",
-			"note": "A foreign owner's active run is refused with run_owner_mismatch (runtime/controller.ts:5068, status in ref-error-status.ts:196). Not replayed: the world's runs are events on the run spine, not runs the controller holds, so even A's own cancel answers 404 (tried against the running run in S2a); a replay needs a controller-held run.",
+			"evidence": "isolation",
 			"result": "refused",
-			"status": 403,
-			"readAuthority": "pending:S2"
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /_ref/runs/:runId/interaction": {
 			"class": "person",
@@ -1090,18 +1157,18 @@
 			"readAuthority": "pending:S3"
 		},
 		"AS POST /consent/approve": {
-			"evidence": "test",
-			"note": "Resolves the install owner as the approving person (P2 test).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /consent/deny": {
-			"evidence": "read",
-			"note": "Same subject resolution as /consent/approve (as-consent.ts resolveSubjectId). Read, not probed.",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /consent/exchange": {
 			"class": "public",
@@ -1110,27 +1177,33 @@
 			"result": "not_applicable"
 		},
 		"AS POST /consent/review": {
-			"evidence": "test",
-			"note": "Resolves the install owner as the approving person (P2 test).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"class": "person",
+			"evidence": "isolation",
+			"result": "refused",
+			"status": 404,
+			"readAuthority": "function"
 		},
 		"AS POST /device/approve": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Approving a device code has no subject: any signed-in person can approve a code started for another (as-device-ui.ts).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /device/deny": {
 			"class": "person",
-			"evidence": "read",
-			"note": "Denying a device code has no subject (as-device-ui.ts).",
-			"result": "known_red",
-			"slice": "S2",
-			"readAuthority": "pending:S2"
+			"evidence": "isolation",
+			"reason": "The route resolves the signed-in person and uses their data scope.",
+			"result": "green_guard",
+			"test": {
+				"file": "test/people-server-isolation.test.ts",
+				"name": "every server manifest entry has a person-isolation outcome and red can only shrink"
+			},
+			"readAuthority": "function"
 		},
 		"AS POST /grants/:grantId/revoke": {
 			"evidence": "replayed",

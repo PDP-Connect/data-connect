@@ -1741,6 +1741,7 @@ CREATE INDEX IF NOT EXISTS idx_oauth_clients_registration_mode
 -- Codex) use as their client_id. Public-client only; no secrets stored here.
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
@@ -7113,12 +7114,14 @@ CREATE TABLE IF NOT EXISTS browser_surface_replacement_selection_override_audit_
   raw.exec(`
 CREATE TABLE IF NOT EXISTS cimd_client_documents (
   document_id    TEXT PRIMARY KEY,
+  owner_subject_id TEXT,
   client_name    TEXT,
   redirect_uris  TEXT NOT NULL DEFAULT '[]',
   logo_uri       TEXT,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 )`);
+  addColumnIfMissing(raw, "cimd_client_documents", "owner_subject_id", "TEXT");
   // run_generation fencing token: monotonic counter that increments each time a
   // new run is admitted for a connector_instance. Existing rows backfill to 1
   // (safe baseline — the column default also ensures new rows without an

@@ -2220,12 +2220,15 @@ async function bootstrapPostgresSchemaOnce({
 
       CREATE TABLE IF NOT EXISTS cimd_client_documents (
         document_id TEXT PRIMARY KEY,
+        owner_subject_id TEXT,
         client_name TEXT,
         redirect_uris JSONB NOT NULL DEFAULT '[]'::jsonb,
         logo_uri TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE cimd_client_documents ADD COLUMN IF NOT EXISTS owner_subject_id TEXT;
 
       CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
         id TEXT PRIMARY KEY,

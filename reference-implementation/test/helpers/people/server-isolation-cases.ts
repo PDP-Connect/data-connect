@@ -6,7 +6,9 @@ import { emitSpineEvent } from "../../../lib/spine.ts";
 import {
   createCimdDocument,
   createHostedMcpGrantPackage,
-  initiateOwnerDeviceAuthorization,
+  getPendingConsent,
+  getPendingConsentRowByApprovalId,
+  getPersonalOwnerDeviceAuthorization,
   issueOwnerToken,
 } from "../../../server/auth.ts";
 import {
@@ -174,10 +176,12 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     `private to ${personId.toLowerCase()}`,
   ];
   if (template === "/device" || template.startsWith("/device/")) {
-    // A pending device request has no owner until approval. It is the
-    // request this person's device holds, not an invented owned row.
-    const pending = await initiateOwnerDeviceAuthorization("pdpp_cli", { baseUrl: world.asUrl });
-    ids.userCode = stringField(pending, "user_code");
+    const pending = await client.as("/oauth/device_authorization", {
+      body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[personId] },
+      method: "POST",
+    });
+    assert.equal(pending.status, 200, "create a device authorization for the caller's sign-in name");
+    ids.userCode = stringField(pending.body as Record<string, unknown>, "user_code");
   }
   if (template === "/owner/sessions" || template.includes("/owner/sessions/:") || template.includes("/owner/bearers/:")) {
     const reply = await client.as("/owner/sessions");
@@ -187,7 +191,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     assert.ok(selected, "person has a real sign-in or bearer");
     ids.publicId = selected.id;
   }
-  if (template.includes("approvals")) {
+  if (template.includes("approvals") || template === "/consent/deny") {
     const listing = await client.as("/_ref/approvals");
     assert.equal(listing.status, 200);
     const { data } = listing.body as { data: Record<string, unknown>[] };
@@ -195,14 +199,22 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string)
     assert.ok(row, "pending consent has a real approval");
     ids.approvalId = stringField(row, "approval_id");
   }
+  if (template === "/consent" || template.startsWith("/consent/")) {
+    needles.push(p.pendingConsent.requestUri, p.pendingConsent.userCode);
+    if (template === "/consent/approve") {
+      const review = await getPendingConsent(p.pendingConsent.deviceCode, { finalizeReview: true, subjectId: p.subject });
+      assert.ok(review, "approval fixture needs a finalized review");
+      ids.approvalReviewRevision = stringField(review, "reviewRevision");
+    }
+  }
   if (template === "/_ref/connections/:connectorInstanceId/resume") {
     const reply = await client.as(`/_ref/connections/${encodeURIComponent(p.connectionId)}/pause`, { method: "POST" });
     assert.equal(reply.status, 200, "resume fixture must start paused");
   }
   if (template.includes("cimd-client-documents") || template.includes("client-metadata")) {
-    // CIMD has no owner column today: this document was made for this person's client.
     ids.documentId = await createCimdDocument({
       clientName: `private document of ${personId}`,
+      subjectId: p.subject,
       redirectUris: ["http://127.0.0.1/callback"],
     });
     ids.id = ids.documentId;
@@ -411,7 +423,7 @@ function request(
     body = { basis: "provider_confirmed", reason: "provider_retention_policy" };
   }
   if (template.includes("static-secret-credential")) {
-    body = { secret: "isolation-secret" };
+    body = { credential_kind: "app_password", secret: "isolation-secret" };
   }
   if (template.includes("/state") && method === "PUT") {
     body = { state: { cursor: "isolation" } };
@@ -422,6 +434,9 @@ function request(
   }
   if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny") {
     body = { request_uri: select(p.pendingConsent.requestUri) };
+    if (template === "/consent/approve") {
+      body.approval_review_revision = ids.approvalReviewRevision;
+    }
   }
   if (template === "/device/approve" || template === "/device/deny") {
     body = { user_code: value("userCode") };
@@ -450,7 +465,7 @@ function targetReason(template: string, hasSelector: boolean): string {
     return "no natural B callback target: these fixtures use a static-secret connector and have no pending provider OAuth state; the callback's missing-state branch is compared";
   }
   if (template.includes("cimd-client-documents") || template.includes("client-metadata")) {
-    return "no natural person-owned target: client identity documents have no owner column; seed a separate document made for each person's client";
+    return "the document was created for this person's client";
   }
   if (template.includes(":connectorId")) {
     return "the connector id is shared by both people; the request has no person-specific selector";
@@ -459,7 +474,7 @@ function targetReason(template: string, hasSelector: boolean): string {
     return "no natural B target: logos are public cached assets with no person owner; there is no person-owned logo key to seed";
   }
   if (template.startsWith("/device")) {
-    return "no natural owned B target: a pending device authorization has no owner until approval; use the real pending request made for B's device";
+    return "the pending device authorization was created for this person";
   }
   if (hasSelector) {
     return "B's real target and the unknown target are compared";
@@ -471,25 +486,71 @@ type OwnControlProof =
   | "returned-own-thing"
   | "bodyless-selected-id"
   | "deleted-own-subscription"
-  | "counted-own-records";
+  | "counted-own-records"
+  | "approved-own-request"
+  | "denied-own-request"
+  | "recognized-own-terminal-run";
 
 const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
+  "approved-own-request": "the caller approved their own pending request",
+  "denied-own-request": "the caller's pending request was durably denied",
+  "recognized-own-terminal-run": "the caller's terminal run reports its terminal state",
   "bodyless-selected-id": "A's seeded id succeeded where an unknown id failed",
   "counted-own-records": "A's selected connection returned records where an unknown connection returned none",
   "deleted-own-subscription": "the delete confirmed A's seeded subscription was removed",
   "returned-own-thing": "the control returned A's seeded data",
 };
 
-function proveOwnControl(
+async function proveOwnDecision(
+  key: string,
+  mine: ActorResponse,
+  own: Targets,
+  person: Person
+): Promise<OwnControlProof | null> {
+  if (key === "AS POST /consent/deny" && own.ids.approvalId) {
+    const row = await getPendingConsentRowByApprovalId(own.ids.approvalId);
+    if (row?.status === "denied") {
+      return "denied-own-request";
+    }
+  }
+  if ((key === "AS POST /device/approve" || key === "AS POST /device/deny") && own.ids.userCode) {
+    const row = await getPersonalOwnerDeviceAuthorization({ userCode: own.ids.userCode }, person.subject);
+    if (row?.status === "denied") {
+      return "denied-own-request";
+    }
+    if (row?.status === "approved" && row.subject_id === person.subject) {
+      return "approved-own-request";
+    }
+  }
+  if (key === "AS POST /consent/approve") {
+    const outcome = mine.body as { grant?: { subject?: { id?: string } }; subject?: { id?: string } } | null;
+    if (outcome?.subject?.id === person.subject || outcome?.grant?.subject?.id === person.subject) {
+      return "approved-own-request";
+    }
+  }
+  return null;
+}
+
+async function proveOwnControl(
   key: string,
   mine: ActorResponse,
   absent: ActorResponse | null,
   own: Targets,
   other: Targets,
-  ownRequest: ReturnType<typeof request>
-): OwnControlProof | null {
+  ownRequest: ReturnType<typeof request>,
+  person: Person
+): Promise<OwnControlProof | null> {
+  if (key === "AS POST /_ref/runs/:runId/cancel" &&
+      mine.status === 409 &&
+      (mine.body as { error?: { code?: string } } | null)?.error?.code === "run_already_terminal") {
+    return "recognized-own-terminal-run";
+  }
   if (mine.status < 200 || mine.status >= 300) {
     return null;
+  }
+  const decision = await proveOwnDecision(key, mine, own, person);
+  if (decision) {
+    return decision;
   }
   const ownMarkers = own.needles.filter((needle) => !other.needles.includes(needle));
   if (ownMarkers.some((needle) => containsTarget(mine.text, needle))) {
@@ -610,7 +671,7 @@ export async function runIsolationRow(
     }
     return { family, key, leak: finding.leak, reason: `${finding.reason}; ${target}`, result: "red", statuses };
   }
-  const controlProof = proveOwnControl(key, mine, absent, own, other, ownRequest);
+  const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, world.people.A);
   if (controlProof) {
     return { family, key, reason: `${CONTROL_EVIDENCE[controlProof]}; ${target}`, result: "green", statuses };
   }
