@@ -367,7 +367,7 @@ export function ApprovalReview({
       <>
         <p>Open this request in the hosted approval page to choose which data sources to share.</p>
         <a
-          className={buttonClass({ size: "large", tone: "filled" })}
+          className={buttonClass({ tone: "outlined" })}
           href={`/consent?approval_id=${encodeURIComponent(detail.approval_id)}`}
         >
           Open approval
