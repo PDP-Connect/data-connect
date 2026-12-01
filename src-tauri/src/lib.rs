@@ -168,6 +168,7 @@ pub fn run() {
             #[cfg(not(desktop))]
             let window = app.get_webview_window("main");
             if let Some(window) = window {
+                let _ = window.show();
                 let _ = window.set_focus();
             } else {
                 #[cfg(desktop)]
@@ -351,6 +352,9 @@ pub(crate) fn app_invoke_handler() -> impl Fn(Invoke) -> bool + Send + Sync + 's
     route_invoke(
         runtime_generic_invoke_handler(),
         tauri::generate_handler![
+        unified::startup_window_status,
+        unified::startup_retry,
+        unified::startup_show_logs,
         get_platforms,
         add_developer_connector_source,
         list_developer_connector_sources,
