@@ -7,6 +7,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { readAppHistory } from "../lib/app-history.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
 async function fixture(write: Write) {
   await write(`INSERT INTO oauth_clients(client_id,registration_mode,token_endpoint_auth_method,metadata_json,created_at,updated_at)
@@ -92,8 +93,8 @@ test("SQLite app days exclude discovery, retain unknown source reads and separat
   try { await fixture(async (sql, values) => getDb().prepare(sql).run(...values)); await check("sqlite"); }
   finally { closeDb(); }
 });
-test("Postgres app days and single reads match the SQLite fixture", { skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
-  await withTemporaryPostgresDatabase({ connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+test("Postgres app days and single reads match the SQLite fixture", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  await withTemporaryPostgresDatabase({ connectionString: configuredPostgresTestUrl as string,
     databaseName: `dc_hist_test_${randomUUID().replaceAll("-", "")}`, closeConnections: closePostgresStorage }, async databaseUrl => {
       await initPostgresStorage({ backend: "postgres", databaseUrl });
       await fixture(async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });

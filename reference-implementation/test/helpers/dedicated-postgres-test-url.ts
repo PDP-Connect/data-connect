@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { postgresTestTransportRejection } from "../../server/postgres-test-database-guard.ts";
+
 /**
  * The fixed dedicated database and the per-file database names allocated by
  * `scripts/run-tests.ts`. Keep this grammar narrow: it is an authorization
@@ -46,24 +48,8 @@ export function isDedicatedPostgresTestDatabaseName(candidate: string): boolean 
 export function dedicatedPostgresTestUrlRejection(candidate: string): string | null {
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== "postgresql:") {
-      return `the scheme must be postgresql:// (got ${parsed.protocol}//)`;
-    }
-    if (parsed.hostname !== "127.0.0.1") {
-      return "the host must be 127.0.0.1";
-    }
-    if (parsed.port !== "55447") {
-      return `the port must be 55447 (got ${parsed.port || "none"})`;
-    }
-    if (decodeURIComponent(parsed.username) !== "postgres") {
-      return "the user must be postgres";
-    }
-    // `pg` applies query-string connection options after parsing authority
-    // and the path. Reject them entirely so they cannot redirect the
-    // effective host, port, user, or database for a real-Postgres lane.
-    if (parsed.search || parsed.hash) {
-      return "it must have no query string or fragment";
-    }
+    const rejection = postgresTestTransportRejection(parsed);
+    if (rejection) return rejection;
     if (!isDedicatedPostgresTestDatabaseName(decodeURIComponent(parsed.pathname.slice(1)))) {
       return "the database must be pdpp_test or a per-file pdpp_test_<name>_<8 hex>_<counter> name";
     }

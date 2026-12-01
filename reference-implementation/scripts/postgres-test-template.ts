@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: localized test assertion preserves its explicit contract.
 import pg from "pg";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
-import { provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
+import { assertTestDatabaseMarker, provisionTestDatabase } from "../server/postgres-test-database-guard.ts";
 
 const { Client } = pg;
 
@@ -274,7 +274,6 @@ async function readTemplateMetadata(
   admin: InstanceType<typeof Client>,
   templateName: string
 ): Promise<PostgresTestTemplateMetadata | null> {
-  await ensureTemplateMetadataTable(admin);
   const {
     rows: [row],
   } = await admin.query<{
@@ -289,7 +288,10 @@ async function readTemplateMetadata(
        FROM ${TEMPLATE_METADATA_TABLE}
       WHERE template_name = $1`,
     [templateName]
-  );
+  ).catch((error: { code?: string }) => {
+    if (error.code === "42P01" || error.code === "42703") return { rows: [] };
+    throw error;
+  });
   if (!row) {
     return null;
   }
@@ -337,6 +339,7 @@ function quotedIdentifier(identifier: string): string {
 }
 
 const TEMPLATE_NAME_PREFIX = "pdpp_test_template_";
+const TEMPLATE_RUNNER_ID = /^[a-z0-9_]+$/;
 
 /** Derive the per-run template database name from the same runnerId used for per-file names, so concurrent runs on a shared cluster never collide. */
 export function deriveDedicatedPostgresTemplateName(runnerId: string): string {
@@ -351,6 +354,7 @@ async function withAdminClient<T>(
   connectionString: string,
   fn: (client: InstanceType<typeof Client>) => Promise<T>
 ): Promise<T> {
+  await assertTestDatabaseMarker(connectionString);
   const client = new Client({ connectionString: adminUrl(connectionString) });
   await client.connect();
   try {
@@ -460,7 +464,7 @@ async function templateIdentityMatches(
 export async function ensurePostgresTestTemplate(
   baseConnectionString: string,
   runnerId: string,
-  onCreated: () => void = () => undefined
+  onCreated: (oid: string) => void = () => undefined
 ): Promise<BuiltPostgresTestTemplate> {
   const templateName = deriveDedicatedPostgresTemplateName(runnerId);
   let identityDigest: string | null = null;
@@ -480,7 +484,11 @@ export async function ensurePostgresTestTemplate(
       }
 
       await admin.query(`CREATE DATABASE ${quotedIdentifier(templateName)}`);
-      onCreated();
+      const createdOid = await templateOid(admin, templateName);
+      if (createdOid === null) {
+        throw new Error(`Postgres test template "${templateName}" vanished after CREATE DATABASE`);
+      }
+      onCreated(createdOid);
 
       const templateUrl = databaseUrl(baseConnectionString, templateName);
       // Stamp the sentinel BEFORE bootstrapping schema, exactly like every
@@ -525,13 +533,12 @@ export async function ensurePostgresTestTemplate(
       // successfully-built template stands behind it -- never the reverse
       // ordering, which could leave a metadata row pointing at a template
       // build that failed partway through marking.
-      const builtOid = await templateOid(admin, templateName);
-      if (builtOid === null) {
-        throw new Error(`Postgres test template "${templateName}" vanished immediately after being built`);
+      if ((await templateOid(admin, templateName)) !== createdOid) {
+        throw new Error(`Postgres test template "${templateName}" was replaced during the build`);
       }
       identityDigest = await writeTemplateMetadata(admin, templateName, {
         builtAt: new Date().toISOString(),
-        templateOid: builtOid,
+        templateOid: createdOid,
         runnerId,
         schemaSourceDigest: await currentPostgresStorageSourceDigest(),
         schemaVersion,
@@ -671,8 +678,25 @@ export async function readPostgresTestTemplateIdentity(
 }
 
 /** Drop the per-run template database and its metadata row. Best-effort: called during gate teardown, after which nothing else needs the template. */
-export async function dropPostgresTestTemplate(baseConnectionString: string, templateName: string): Promise<void> {
+export async function dropPostgresTestTemplate(
+  baseConnectionString: string,
+  templateName: string,
+  createdOid?: string
+): Promise<void> {
+  const runnerId = runnerIdFromTemplateName(templateName);
+  if (!runnerId || !TEMPLATE_RUNNER_ID.test(runnerId) || templateName.length > 63) {
+    throw new Error("REFUSING to drop a database outside the PostgreSQL test template naming pattern");
+  }
   await withAdminClient(baseConnectionString, async (admin) => {
+    const oid = await templateOid(admin, templateName);
+    if (oid === null) return;
+    // An unpublished template can only be removed by the runner that just
+    // created it. For published templates the builder records the OID after
+    // it has stamped the marker and closed the template to connections.
+    const expectedOid = createdOid ?? (await readTemplateMetadata(admin, templateName))?.templateOid;
+    if (oid !== expectedOid) {
+      throw new Error(`REFUSING to drop "${templateName}": database does not match a provisioned test template`);
+    }
     // A template must have IS_TEMPLATE cleared before it can be dropped.
     await admin.query(`ALTER DATABASE ${quotedIdentifier(templateName)} WITH IS_TEMPLATE false`).catch(() => {
       // Best-effort: if this fails the DROP below will surface a clearer error.

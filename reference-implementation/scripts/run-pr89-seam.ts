@@ -7,6 +7,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
+import { dedicatedPostgresTestUrl } from "../test/helpers/dedicated-postgres-test-url.ts";
+
 import {
   ARTIFACT_ROOT,
   EVIDENCE_ROOT,
@@ -64,28 +67,11 @@ function parseBackend(argv: string[]): "postgresql" {
   return "postgresql";
 }
 
-function requirePostgresUrl(value: string | undefined): string {
-  if (!value) {
-    fail("PDPP_TEST_POSTGRES_URL is required");
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    return fail("PDPP_TEST_POSTGRES_URL must be a valid URL");
-  }
-  if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
-    fail("PDPP_TEST_POSTGRES_URL must use PostgreSQL");
-  }
-  if (
-    !["127.0.0.1", "localhost"].includes(parsed.hostname) ||
-    parsed.search ||
-    parsed.hash ||
-    parsed.pathname === "/"
-  ) {
-    fail("PDPP_TEST_POSTGRES_URL must name a query-free loopback test database");
-  }
-  return value;
+async function requirePostgresUrl(value: string | undefined): Promise<string> {
+  const url = dedicatedPostgresTestUrl(value);
+  if (!url) fail("PDPP_TEST_POSTGRES_URL is required");
+  await assertTestDatabaseMarker(url);
+  return url;
 }
 
 function stableCommand(caseId: CaseId): string[] {
@@ -253,7 +239,7 @@ function missingInputs(caseId: CaseId): string[] {
 
 export async function runSeam(argv = process.argv.slice(2)): Promise<void> {
   parseBackend(argv);
-  const postgresUrl = requirePostgresUrl(process.env.PDPP_TEST_POSTGRES_URL);
+  const postgresUrl = await requirePostgresUrl(process.env.PDPP_TEST_POSTGRES_URL);
   await rm(EVIDENCE_ROOT, { force: true, recursive: true });
   await rm(CASE_OUTPUT_ROOT, { force: true, recursive: true });
   await rm(RECEIPT_PATH, { force: true });

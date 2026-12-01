@@ -1,66 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Fail-closed admission guard for real-Postgres TEST lanes.
- *
- * Background (the incident this exists to prevent): a Postgres-backed test
- * read `PDPP_TEST_POSTGRES_URL` and called `initPostgresStorage` directly
- * against it, provisioning no scratch database of its own. Someone ran that
- * file with the variable pointed at the PRODUCTION database. The suite wrote
- * 42 stray rows across 12 connector instances into real owner data. That was
- * the MILD outcome: these suites also do destructive setup (DELETE/TRUNCATE
- * of the streams they exercise), so the same hole could have destroyed real
- * records rather than merely littering them.
- *
- * WHY A SENTINEL AND NOT A BLACKLIST
- *
- * The tempting fix is to refuse known-production URLs (host, port, database
- * name). That fails OPEN: it only refuses the production spellings someone
- * remembered to enumerate. A new host, a container remap, a connection made
- * through a different port forward, a restored copy of production under
- * another name -- each sails straight through a blacklist, and the failure is
- * silent data loss. A URL-shape allowlist (`dedicatedPostgresTestUrl`) is
- * better and stays in force at the runner boundary, but it still only proves
- * the URL *looks* like a test URL. It cannot prove the database *behind* that
- * URL is a scratch database: the dedicated test listener also hosts hand-made
- * databases, and nothing stops a production database from being reachable at
- * a test-shaped address (a port-forward to :55447 is one command).
- *
- * So authority here is derived from the DATABASE'S OWN CONTENTS, not from its
- * address. A test database must carry a sentinel table this module writes,
- * and no admission is possible without it:
- *
- *   1. POSITIVE MARKER (fail-closed). The target must contain the sentinel
- *      table `pdpp_test_guard.pdpp_test_database_sentinel` with a matching
- *      marker row (its own schema, so a suite that legitimately runs
- *      `DROP SCHEMA public CASCADE` does not erase its own admission). A
- *      database nobody explicitly provisioned as a test database has no
- *      sentinel, so it is REFUSED BY DEFAULT. Production has no sentinel and
- *      can never acquire one by accident -- only `provisionTestDatabase()`
- *      writes it, and that function refuses to run against a database holding
- *      real data (see 2). Absence of evidence is refusal, which is what makes
- *      this fail closed: the unknown case is the refused case.
- *
- *   2. REAL-OWNER-DATA REFUSAL (defense in depth). Even WITH a sentinel, the
- *      target is refused if `public.records` is non-empty at admission time,
- *      i.e. it holds data this run did not create.
- *      This closes the residual path where a sentinel is stamped onto a
- *      database that already holds real data (a restored production dump, or
- *      a production database someone stamped by hand). Marker and data must
- *      agree; disagreement is refusal.
- *
- * Both checks run BEFORE any pool is opened for writing, and a refusal throws
- * a loud, immediate, named error. There is deliberately NO silent-skip path:
- * a skip would let CI go green while covering nothing, which is how a hole
- * like this survives. Refusal is an error, never a skip.
- *
- * The guard is scoped to test execution. It activates only for a process that
- * declares itself a test lane (`PDPP_TEST_POSTGRES_URL` set, or an explicit
- * `PDPP_REQUIRE_TEST_DATABASE=1`); the product's own production boot is
- * untouched and never consults it.
- */
-
 import { createHash, randomBytes } from "node:crypto";
 import { Client } from "pg";
 
@@ -128,7 +68,36 @@ export function testDatabaseGuardActive(env: NodeJS.ProcessEnv = process.env): b
   return Boolean(env.PDPP_TEST_POSTGRES_URL) || env.PDPP_REQUIRE_TEST_DATABASE === "1";
 }
 
+/** Reject connection options that can redirect a test away from its private listener. */
+export function postgresTestTransportRejection(parsed: URL): string | null {
+  if (parsed.protocol !== "postgresql:") {
+    return `the scheme must be postgresql:// (got ${parsed.protocol}//)`;
+  }
+  if (parsed.hostname !== "127.0.0.1") {
+    return "the host must be 127.0.0.1";
+  }
+  if (parsed.port !== "55447") {
+    return `the port must be 55447 (got ${parsed.port || "none"})`;
+  }
+  if (decodeURIComponent(parsed.username) !== "postgres") {
+    return "the user must be postgres";
+  }
+  if (parsed.search || parsed.hash) {
+    return "it must have no query string or fragment";
+  }
+  return null;
+}
+
 async function withClient<T>(databaseUrl: string, fn: (client: Client) => Promise<T>): Promise<T> {
+  let rejection: string | null;
+  try {
+    rejection = postgresTestTransportRejection(new URL(databaseUrl));
+  } catch {
+    rejection = "it is not a URL";
+  }
+  if (rejection) {
+    throw new ProductionDatabaseRefusedError(`REFUSING to use ${describeTarget(databaseUrl)}: ${rejection}`);
+  }
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {
@@ -211,6 +180,15 @@ export async function provisionTestDatabase(databaseUrl: string): Promise<void> 
       TEST_DATABASE_SENTINEL_MARKER,
     ]);
   });
+}
+
+/**
+ * Check the marker before test setup can open a write connection. Checking for existing
+ * records remains part of storage admission, since a test can provision a child
+ * database from a scratch database it has already populated.
+ */
+export async function assertTestDatabaseMarker(databaseUrl: string): Promise<void> {
+  await withClient(databaseUrl, (client) => assertProvisionedTestDatabase(client, describeTarget(databaseUrl)));
 }
 
 /**

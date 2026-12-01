@@ -23,9 +23,10 @@ import {
 import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { openSqliteDatabase } from "../server/sqlite-encryption.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Pool } = pg;
-const TEST_POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const TEST_POSTGRES_URL = configuredPostgresTestUrl;
 const TIMEOUT_ORACLE_CHILD = process.env.RS_CURSOR_TIMEOUT_ORACLE_CHILD === "1";
 const CURSOR_FAULT_ORACLE = process.env.RS_CURSOR_FAULT_ORACLE;
 const CURSOR_ISSUER_APP_NAME = "rs_opaque_cursor_test_issuer";

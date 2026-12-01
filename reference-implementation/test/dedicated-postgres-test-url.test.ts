@@ -3,10 +3,12 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { globSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 
 const LOOPBACK_PREFIX = "postgresql://postgres:pw@127.0.0.1:55447/";
@@ -86,4 +88,34 @@ test("a PostgreSQL test file fails on a rejected address and skips when none is 
   const unset = runPostgresTestFile(undefined);
   assert.equal(unset.status, 0, `${unset.stdout}${unset.stderr}`);
   assert.match(unset.stdout, /skipped: PDPP_TEST_POSTGRES_URL unset|# SKIP|skipped 1/i);
+});
+
+const testUrlVariables = new Set(["PDPP_TEST_POSTGRES_URL", "PDPP_TEST_POSTGRES_RESTORE_URL"]);
+
+test("test code reads configured PostgreSQL URLs only through the guarded module", () => {
+  const violations: string[] = [];
+  for (const file of globSync("**/*.{js,mjs,cjs,ts,mts,cts}", { cwd: testDir, exclude: ["node_modules"] })) {
+    if (file === "helpers/postgres-test-urls.ts") continue;
+    const text = readFileSync(join(testDir, file), "utf8");
+    if (![...testUrlVariables].some((variable) => text.includes(variable))) continue;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    function visit(node: ts.Node) {
+      let key: ts.Node | undefined;
+      if (ts.isPropertyAccessExpression(node)) key = node.name;
+      if (ts.isElementAccessExpression(node)) key = node.argumentExpression;
+      if (ts.isBindingElement(node)) key = node.propertyName ?? node.name;
+      if (key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && testUrlVariables.has(key.text)) {
+        const parent = node.parent;
+        const setsChildEnv = ts.isDeleteExpression(parent) ||
+          (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+        if (!setsChildEnv) {
+          const { line } = source.getLineAndCharacterOfPosition(key.getStart(source));
+          violations.push(`${file}:${line + 1} reads ${key.text}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  assert.deepEqual(violations, [], "Import the admitted URL from helpers/postgres-test-urls.ts");
 });
