@@ -1,5 +1,12 @@
 {
 	"tests": {
+		"review-9-unbound-source-webhook-does-not-choose-configured-owner": {
+			"failsWith": "unbound webhook chose the configured owner",
+			"file": "source-webhook-route-namespace.test.ts",
+			"reason": "A signed legacy webhook without a person binding falls back to the configured owner and ingests into their connection.",
+			"slice": "S2",
+			"status": "known_red"
+		},
 		"P1-console-bearer-belongs-to-the-asking-person": {
 			"failsWith": "bearer that reads A's connections",
 			"file": "people-risks.test.ts",

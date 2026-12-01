@@ -115,6 +115,7 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"review-9-unbound-source-webhook-does-not-choose-configured-owner",
 	"P1-console-bearer-belongs-to-the-asking-person",
 	"P3-authorize-picker-offers-only-the-signed-in-persons-connections",
 	"P6-silent-collector-alert-goes-to-its-owner",
