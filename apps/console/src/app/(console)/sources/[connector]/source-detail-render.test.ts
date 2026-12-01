@@ -344,7 +344,7 @@ test("state-specific sections, counts and sentences do not contradict each other
   const unknown = (await renderDemo("unknown-count")).window.document;
   assert.doesNotMatch(unknown.querySelector("header")?.textContent ?? "", /records/);
   const install = (await renderDemo("status-4")).window.document.body.textContent ?? "";
-  assert.equal(install.split("The Claude Code connection in DataConnect is no longer installed. It must be installed again before Claude Code can sync.").length, 2);
+  assert.equal(install.split("Claude Code needs to be installed again before it can sync.").length, 2);
   assert.equal([...((await renderDemo("status-10")).window.document.querySelectorAll("a, button"))].filter((node) => /Resume/.test(node.textContent ?? "")).length, 1);
 });
 
@@ -521,7 +521,7 @@ for(const state of AGREEMENT_STATES) {
     assert.equal(element.getAttribute("data-source-words"),status.words);
     assert.equal(element.getAttribute("data-source-action"),status.action?.label ?? "");
     assert.ok(element.textContent?.startsWith(sentence.text));
-    const primaryLabels=new Set(["Try again","Sign in again","Install again","Resume schedule","See what to do on that computer","View this device"]);
+    const primaryLabels=new Set(["Try again","Sign in again","Reinstall","Resume schedule","See what to do on that computer","View this device"]);
     if(status.action?.label === "Sync now") {primaryLabels.add("Sync now");}
     const actual=[...dom.window.document.querySelectorAll("[data-testid=source-actions] a, [data-testid=source-actions] button")].map(node=>node.textContent?.trim() ?? "").filter(label=>primaryLabels.has(label));
     assert.deepEqual(actual,status.action ? [status.action.label] : []);
@@ -532,9 +532,20 @@ for(const state of AGREEMENT_STATES) {
 test("a connector that must be installed again gives no schedule promise", async () => {
   const { ScheduleSummary } = await import("./source-page.tsx");
   const model = buildRecoveryDemoModel(19);
-  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", notInstalled: true, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
+  const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", connectorImplementation: { connector_id: "steam", state: "not_installed" }, schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") }));
   assert.match(html, /Not checked until Steam is installed again\./);
   assert.doesNotMatch(html, /checks Steam|Next check/);
+});
+
+test("Schedule copy explains why the connector cannot be installed", async () => {
+  const { ScheduleSummary } = await import("./source-page.tsx");
+  const model = buildRecoveryDemoModel(19);
+  const props = { displayName: "Steam", schedule: model.schedule, scheduleError: null, sourceInstances: [], now: new Date("2027-01-01") };
+  const unpublished = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "not_published" } }));
+  assert.match(unpublished, /Steam can’t sync in this version of DataConnect yet/);
+  const unavailable = renderToStaticMarkup(createElement(ScheduleSummary, { ...props, connectorImplementation: { connector_id: "steam", state: "catalog_unavailable" } }));
+  assert.match(unavailable, /DataConnect can’t check the connector catalog/);
+  assert.doesNotMatch(unpublished + unavailable, /installed again|Next check/);
 });
 
 test("Pause syncing is the button only, not also a heading above it", async () => {
@@ -622,8 +633,8 @@ test("while a sync runs, Recent syncs lists it first and the page offers Stop", 
 test("the Schedule section is given the real not-installed fact", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(source, /<ScheduleSummary [^>]*notInstalled=\{connectorNotInstalled\}/);
-  assert.doesNotMatch(source, /<ScheduleSummary [^>]*notInstalled=\{installPromptShown\}/);
+  assert.match(source, /<ScheduleSummary [^>]*connectorImplementation=\{source\.connector_implementation\}/);
+  assert.doesNotMatch(source, /<ScheduleSummary [^>]*connectorImplementation=\{installPromptShown\}/);
 });
 
 // Round 10 (R2): the sentence and the status words take one options object, so scheduleConfirmed reaches both.

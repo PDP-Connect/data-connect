@@ -109,7 +109,7 @@ jobs:
         run: npm ci
 
       - name: Test desktop release version rules
-        run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs
+        run: node --test scripts/desktop-release.test.mjs scripts/npm-release-tags.test.mjs scripts/startup-window.test.mjs
 
       - name: Typecheck console
         run: npm run types:check --workspace=apps/console

@@ -3,8 +3,8 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
-import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
-import { pendingClientLine } from "../../grants/app-access-words.ts";
+import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
+import { appReadableSourceCount, pendingClientLine } from "../../grants/app-access-words.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
 import type {
   AppAccess,
@@ -16,11 +16,10 @@ import type {
   TraceSummary,
 } from "../../lib/ref-client.ts";
 import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
-import { isScheduled } from "../../lib/schedule-words.ts";
+import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, type HomeNeedKind } from "./home-copy.ts";
 
-
-export const HOME_GRANT_LIMIT = 12;
 
 export interface HomeHrefs {
   addSource: string;
@@ -76,13 +75,12 @@ export interface HomeNeedRow {
   href: string;
   id: string;
   iconId: string;
-  kind: "waiting_sync" | "approval" | "source";
+  kind: "waiting_sync" | "approval" | "source" | "group";
+  groupSize?: number;
   name: string;
   source?: RefConnectorSummary;
   status?: SourceStatusWords;
-  /** What happens next after a failed sync; null when the status already says it. */
-  nextStep?: string | null;
-  /** "last synced <when>" or "sync started <when>"; null when the data source has neither. */
+  /** The age of the oldest source when it exceeds a week. */
   syncNote: string | null;
   /** Who a nameless app is (domain or return host, and when it registered); null when it gave a name. */
   who?: string | null;
@@ -113,7 +111,7 @@ export interface HomeData {
   addSourceHref: string;
   activeTokenCount: number;
   allAppsHref: string;
-  allAppsLink: boolean;
+  allAppsLink: string | null;
   allTokensLink: boolean;
   appError: boolean;
   apps: HomeAppRow[];
@@ -127,6 +125,9 @@ export interface HomeData {
   needs: HomeNeedRow[];
   needsError: boolean;
   needsMore: boolean;
+  moreSourceNeeds: string | null;
+  needingSources: HomeSourceRow[];
+  setupSourceCount: number;
   needsVisible: boolean;
   noSources: boolean;
   /** The one sentence for an empty Data sources list; null when the list is shown or the section needs none. */
@@ -207,10 +208,6 @@ function sourceSortTime(source: RefConnectorSummary): string | null {
   return source.owner_state?.evidence_as_of ?? source.last_run?.started_at ?? null;
 }
 
-function lastSuccessfulSync(source: RefConnectorSummary): string | null {
-  return source.connection_health.last_success_at ?? source.last_successful_run?.last_at ?? null;
-}
-
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
   const disambiguators = connectionNameDisambiguators(sources);
   return sources.map((source) => ({
@@ -258,37 +255,75 @@ function approvalRow(
   };
 }
 
-/** Row 16 is a failed sync: say whether DataConnect will try again by itself. */
-function failedSyncNextStep(source: PreparedSource): string | null {
-  if (source.status.row !== 16 || !source.status.action) return null;
-  if (source.status.action.kind === "repair_sign_in") return "Nothing new is copied until you do.";
-  if (isScheduled(source.source.schedule ?? null)) return "DataConnect will also try again at the next check.";
-  return `DataConnect checks ${source.name} only when you ask.`;
+const NEED_ORDER = ["waiting", "sign_in", "install", "stopped", "collector"] as const;
+const HOME_NEEDS_LIMIT = 4;
+const HOME_SOURCE_LIMIT = 5;
+export const HOME_APP_LIMIT = 3;
+
+function needKind({ actionSurface, source, status }: PreparedSource): HomeNeedKind {
+  if (status.action?.kind === "install") {
+    return "install";
+  }
+  if (source.source_kind === "local_device" || actionSurface === "local_device") {
+    return "collector";
+  }
+  if (status.row === 2 || status.row === 9 || actionSurface === "provider_interaction") {
+    return "waiting";
+  }
+  if (status.action?.kind === "repair_sign_in" || ["browser_session", "stored_credential"].includes(actionSurface ?? "")) {
+    return "sign_in";
+  }
+  return "stopped";
 }
 
-function sourceNeedRow(source: PreparedSource, now: Date, waitingSync: boolean): HomeNeedRow {
-  const lastSynced = relativeWhen(lastSuccessfulSync(source.source), now);
-  const syncStarted =
-    source.source.last_run?.status === "started" ? relativeWhen(source.source.last_run.started_at, now) : null;
-  // Lead decision (home-pictures 1, 2): the second line carries the status words,
-  // then a sync time only when a sync succeeded or started.
-  const wordsSayLastSynced = source.status.words.includes("last synced");
-  const syncNote =
-    waitingSync && syncStarted ? `sync started ${syncStarted}` : lastSynced && !wordsSayLastSynced ? `last synced ${lastSynced}` : null;
-  return {
-    actionHref: source.href,
-    actionLabel: source.status.action?.label ?? null,
-    detail: null,
-    href: source.href,
-    iconId: source.source.connector_id,
-    id: source.id,
-    kind: waitingSync ? "waiting_sync" : "source",
-    name: source.name,
-    nextStep: failedSyncNextStep(source),
-    source: source.source,
-    status: source.status,
-    syncNote,
-  };
+function whenOlderThanAWeek(at: string | null, now: Date): string | null {
+  return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
+}
+
+function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Date, href: string): HomeNeedRow[] {
+  const ageAt = (row: PreparedSource) => kind === "waiting"
+    ? row.source.last_run?.started_at ?? row.sortAt
+    : lastSuccessfulSync(row.source) ?? row.sortAt;
+  const [first, ...others] = oldestFirst(sources, ageAt);
+  if (!first) {
+    return [];
+  }
+  const iconId = first.source.connector_id;
+  if (others.length) {
+    const when = whenOlderThanAWeek(ageAt(first), now);
+    const names = [first, ...others.slice(0, 2)].map(({ name }) => name);
+    if (others.length > 2) {
+      names.push(homeMoreNames(others.length - 2));
+    }
+    return [{
+      actionHref: href, actionLabel: HOME_REVIEW, detail: joinHuman(names), groupSize: sources.length,
+      href, iconId, id: `group:${kind}`, kind: "group", name: homeNeedGroupLine(kind, sources.length,
+        sources.every(({ source }) => source.last_run?.status === "failed")),
+      syncNote: when ? homeOldestLine(when) : null,
+    }];
+  }
+  const when = whenOlderThanAWeek(lastSuccessfulSync(first.source), now);
+  return [{
+    actionHref: first.href, actionLabel: first.status.action?.label ?? HOME_REVIEW, detail: null,
+    href: first.href, iconId, id: first.id, kind: kind === "waiting" ? "waiting_sync" : "source",
+    name: first.name, source: first.source, status: first.status,
+    syncNote: when ? homeLastSyncedLine(when) : null,
+  }];
+}
+
+function sourceListRank(source: PreparedSource): number {
+  if (source.status.row === 11) {
+    return 0;
+  }
+  if (source.status.row === 12) {
+    return 1;
+  }
+  return 2;
+}
+
+function lastSyncTime({ source }: PreparedSource): number {
+  const at = lastSuccessfulSync(source);
+  return at ? Date.parse(at) || 0 : 0;
 }
 
 function number(value: number): string {
@@ -302,61 +337,71 @@ function counted(value: number, one: string, many: string): string {
 export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs,input.offset);
+  const appGroups = groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
   const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
-  for (const app of groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime())) for (const id of app.clientIds) knownNames.set(id, app.name);
+  for (const app of appGroups) {
+    for (const id of app.clientIds) {
+      knownNames.set(id, app.name);
+    }
+  }
   // Rows 1–3 are archived, disconnected or never set up. The direction keeps
   // those states on the data-sources page rather than treating them as active.
   const activeSources = preparedSources.filter(
     (source) => source.status.row !== 1 && source.status.row !== 2 && source.status.row !== 3,
   );
-  const waitingSources = oldestFirst(
-    preparedSources.filter(
-      (source) => source.status.needsYou && source.status.row === 8 && source.actionSurface === "provider_interaction",
-    ),
-    (source) => source.sortAt,
-  );
-  const otherNeedsSources = oldestFirst(
-    preparedSources.filter(
-      (source) =>
-        source.status.needsYou && !(source.status.row === 8 && source.actionSurface === "provider_interaction"),
-    ),
-    (source) => source.sortAt,
-  );
+  const needingSources = preparedSources.filter((source) => source.status.needsYou);
+  const sourceGroups = Map.groupBy(needingSources, needKind);
+  const needsFor = (kind: HomeNeedKind) =>
+    sourceNeedGroup(kind, sourceGroups.get(kind) ?? [], input.now, input.hrefs.sources);
   const approvals = oldestFirst(input.approvals, (approval) => approval.created_at).map((approval) =>
     approvalRow(approval, input.now, input.hrefs, knownNames),
   );
-  const needs = [
-    ...waitingSources.map((source) => sourceNeedRow(source, input.now, true)),
+  const needsInOrder = [
+    ...needsFor("waiting"),
     ...approvals,
-    ...otherNeedsSources.map((source) => sourceNeedRow(source, input.now, false)),
+    ...NEED_ORDER.slice(1).flatMap(needsFor),
   ];
+  const needs = needsInOrder.slice(0, HOME_NEEDS_LIMIT);
+  const remainingNeeds = needsInOrder.slice(HOME_NEEDS_LIMIT);
+  const remainingSources = remainingNeeds.reduce((sum, row) =>
+    sum + (row.kind === "approval" ? 0 : row.groupSize ?? 1), 0);
 
   const sortedDataSources = activeSources
     .filter((source) => !source.status.needsYou)
-    .sort((left, right) => {
-      const leftSyncing = left.status.row === 11;
-      const rightSyncing = right.status.row === 11;
-      if (leftSyncing !== rightSyncing) return leftSyncing ? -1 : 1;
-      return left.name.localeCompare(right.name);
-    });
-  const dataSources = sortedDataSources.slice(0, 12);
+    .sort((left, right) =>
+      sourceListRank(left) - sourceListRank(right) ||
+      lastSyncTime(right) - lastSyncTime(left) ||
+      left.name.localeCompare(right.name)
+    );
+  const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
-  const apps = input.grantsFailed ? [] : groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime())
-    .filter((app) => app.state === "reading").map((app) => ({ clientId: app.clientIds[0] || "", href: input.hrefs.grant(app.hrefId), id: app.hrefId, name: app.name, reads: joinHuman(app.sources), lastRead: app.lastRead ? formatRelative(new Date(app.lastRead), input.now.getTime()) : null }));
+  const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
+  const inventory = new Set(preparedSources.map(({ id }) => id));
+  const apps = input.grantsFailed ? [] : appGroups
+    .filter((app) => app.state === "reading").map((app) => {
+      const access = appConnectionIds(app);
+      const count = sourceReadComplete ? [...access].filter(id => inventory.has(id)).length : access.size;
+      return {
+        href: input.hrefs.grant(app.hrefId),
+        id: app.hrefId,
+        name: app.name,
+        reads: appReadableSourceCount(count, sourceReadComplete && count > 0 && count === inventory.size),
+        lastRead: relativeWhen(app.lastRead, input.now),
+      };
+    });
   const activeTokenCount = input.ownerClients.reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.
   const tokenReadIncomplete = input.ownerClientsFailed || input.ownerClientsHaveMore;
   const appError = input.grantsFailed || input.tracesFailed || input.ownerClientsFailed;
+  // More Activity rows do not make the app-access list incomplete.
   const appsEmpty =
     apps.length === 0 &&
     activeTokenCount === 0 &&
     !input.grantsFailed &&
     !input.grantsHaveMore &&
     !input.tracesFailed &&
-    !input.tracesHaveMore &&
     !tokenReadIncomplete;
-  const sourceReadComplete = !sourceReadFailed && !input.sourcePage.hasMore;
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
   const firstRun =
@@ -369,27 +414,23 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !appError &&
     !input.grantsHaveMore &&
     !input.tracesHaveMore;
-  // No data sources, but something else exists (an app, a token): the title
-  // says so and carries the one filled button, unless something needs the person.
+  // A confirmed empty source list gets the add action on Today unless something needs attention.
   const noSources =
     !firstRun && sourceReadComplete && preparedSources.length === 0 && needs.length === 0 && !needsReadIncomplete;
-  const title = firstRun
-    ? "Start with one data source"
-    : !sourceReadComplete || needsReadIncomplete
-      ? "Data sources"
-      : needs.length === 1
-        ? "1 thing needs you"
-        : needs.length > 1
-          ? `${needs.length} things need you`
-          : syncingSources.length === 1
-            ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
-            : syncingSources.length > 1
-              ? `Syncing ${syncingSources.length} data sources`
-              : noSources
-                ? "No data sources yet."
-                : activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))
-                  ? "Everything is up to date"
-                  : "Nothing needs you";
+  let title = "Nothing needs you";
+  if (firstRun || noSources) {
+    title = ADD_SOURCE_INTRO;
+  } else if (!sourceReadComplete || needsReadIncomplete) {
+    title = "Data sources";
+  } else if (needingSources.length || approvals.length) {
+    title = homeNeedsTitle(needingSources.length, approvals.length);
+  } else if (syncingSources.length > 0) {
+    title = syncingSources.length === 1
+      ? `Syncing ${syncingSources[0]?.name ?? "a data source"}`
+      : `Syncing ${syncingSources.length} data sources`;
+  } else if (activeSources.length > 0 && activeSources.every((source) => isUpToDateRow(source.status.row))) {
+    title = "Everything is up to date";
+  }
 
   // A refreshing summary still carries the last known total; rebuilding,
   // stale, failed or unknown states do not.
@@ -400,13 +441,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const dataSourceCount = dataSourceTotal === null ? null : number(dataSourceTotal);
   const sourceCounts = preparedSources.map(({ source }) => sourceRecordCount(source).count);
   const recordTotal = sourceReadComplete && sourceCounts.every((count) => count !== null) ? sourceCounts.reduce<number>((sum, count) => sum + (count ?? 0), 0) : null;
-  const subtitle =
-    [
-      dataSourceTotal === null ? null : counted(dataSourceTotal, "data source", "data sources"),
-      recordTotal === null ? null : counted(recordTotal, "record", "records"),
-    ]
-      .filter(Boolean)
-      .join(" · ") || null;
+  const subtitle = dataSourceTotal
+    ? [
+        counted(dataSourceTotal, "data source", "data sources"),
+        recordTotal === null ? null : counted(recordTotal, "record", "records"),
+      ].filter(Boolean).join(" · ")
+    : null;
   // A stale total with no error is the ordinary state after a sync: nothing
   // failed, and Home counts the source list itself. Only a failed rebuild, or a
   // stale total that carries an error, means the totals could not be checked.
@@ -415,15 +455,16 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     (input.summaryFailed && recordTotal === null) ||
     projection?.state === "failed" || (projection?.state === "stale" && Boolean(projection.last_error));
 
-  const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > 12);
+  const showMoreSources = !sourceReadFailed && (input.sourcePage.hasMore || sortedDataSources.length > HOME_SOURCE_LIMIT);
   const sourceTotalLink =
-    sourceReadComplete && sortedDataSources.length > 12
+    sourceReadComplete && sortedDataSources.length > HOME_SOURCE_LIMIT
       ? `All ${counted(preparedSources.length, "data source", "data sources")}`
       : null;
   return {
     activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
     allAppsHref: input.hrefs.grants,
-    allAppsLink: !input.grantsFailed && apps.length > 5,
+    allAppsLink: !input.grantsFailed && (input.grantsHaveMore || apps.length > HOME_APP_LIMIT)
+      ? homeAllApps(input.grantsHaveMore ? null : apps.length) : null,
     allTokensLink: !input.ownerClientsFailed && input.ownerClientsHaveMore,
     appError,
     apps,
@@ -436,11 +477,14 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     firstRun,
     needs,
     needsError: needsReadFailed,
-    needsMore: !needsReadFailed && input.approvalsHaveMore,
+    needsMore: (!needsReadFailed && input.approvalsHaveMore) || remainingNeeds.some(row => row.kind === "approval"),
+    moreSourceNeeds: remainingSources ? homeMoreNeeds(remainingSources) : null,
+    needingSources,
+    setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
     noSources,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed && !firstRun && !noSources
-      ? sourcesEmptyLine({ needingSources: needs.filter((need) => need.source), total: dataSourceTotal })
+      ? sourcesEmptyLine({ needingSources, total: dataSourceTotal })
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
     recordCount: recordTotal === null ? null : number(recordTotal),
@@ -448,7 +492,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     addSourceHref: input.hrefs.addSource,
     sourcesHref: input.hrefs.sources,
     showMoreSources,
-    shownSourceCount: dataSources.length + needs.filter((need) => need.source).length,
+    shownSourceCount: dataSources.length + needingSources.length,
     sourceTotalLink,
     subtitle,
     summaryError: input.summaryFailed,

@@ -8,7 +8,6 @@ import {
   connectorInstallActionLabel,
   connectorInstallFailureCopy,
   connectorInstallKey,
-  connectorNotInstalledCopy,
   dispositionForInstallState,
   isConnectorNotInstalled,
   parseRunNowRejection,
@@ -35,7 +34,6 @@ test("the install key prefers the key the reference named", () => {
 });
 
 test("owner copy is plain and names the connector", () => {
-  assert.equal(connectorNotInstalledCopy("Chase"), "Chase isn't installed on this server yet, so it can't sync.");
   assert.equal(connectorInstallActionLabel("Chase"), "Install Chase");
   assert.equal(
     connectorInstallFailureCopy("Chase", "Requested connector digest is not a verified catalog target."),

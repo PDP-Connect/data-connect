@@ -33,6 +33,7 @@ import {
   isPostgresStorageBackend,
   postgresQuery,
 } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // ─── always-runnable: non-Postgres degrades to unmeasured ───────────────────
 
@@ -52,7 +53,7 @@ test("collectPhysicalFootprint returns null/null on a non-Postgres backend", asy
 
 // ─── live Postgres path ─────────────────────────────────────────────────────
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("collectPhysicalFootprint reports a positive total and bounded, ordered relations on Postgres", async () => {

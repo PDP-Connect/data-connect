@@ -23,9 +23,10 @@ import {
 	assertCompiledSlackUpgrade,
 } from "./helpers/legacy-profile-slack-scenario.ts";
 import { postgresBackend } from "./helpers/legacy-upgrade.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const DATABASE_URL = dedicatedPostgresTestUrl(
-	process.env.PDPP_TEST_POSTGRES_URL,
+	configuredPostgresTestUrl,
 );
 const OWNER_TABLES =
 	"TRUNCATE connectors, connector_instances, grants, records, connector_state CASCADE";

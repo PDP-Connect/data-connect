@@ -19,6 +19,12 @@
 
 export type ConnectorInstallTier = "supported" | "preview" | "development";
 
+export type ConnectorUpdateFailure = "registry" | "server" | "busy" | "verification" | "no_target" | "unknown";
+
+export type ConnectorUpdateResult =
+  | { ok: true; version: string }
+  | { ok: false; message: string; reason: ConnectorUpdateFailure };
+
 export interface ConnectorInstallCatalogEntry {
   readonly bindings: Readonly<Record<string, unknown>>;
   readonly catalog_connector_id?: string;

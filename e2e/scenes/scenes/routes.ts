@@ -70,7 +70,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-app-request",
     pages: [
-      { expect: "Scene Assistant wants to read Steam", name: "consent", path: "/consent?request_uri={request:r}" },
+      { expect: "Scene Assistant wants to read your data", name: "consent", path: "/consent?request_uri={request:r}" },
       { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:r}" },
     ],
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }],
