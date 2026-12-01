@@ -86,6 +86,7 @@ export interface ConsoleHarness {
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
 	bootstrap: OperatorBootstrapModule;
 	ownerToken: OwnerTokenModule;
+	exportRecoveryKitAction: (password: string) => Promise<{ ok: boolean; code?: string; message?: string }>;
 }
 
 /**
@@ -131,7 +132,9 @@ export async function startConsoleHarness(
 	const bootstrap: OperatorBootstrapModule = await import(
 		pathToFileURL(new URL("operator-bootstrap.ts", CONSOLE_LIB).pathname).href
 	);
+	const action = await import(pathToFileURL(new URL("../settings/recovery-key-actions.ts", CONSOLE_LIB).pathname).href);
 	return {
+		exportRecoveryKitAction: action.exportRecoveryKitAction,
 		asRequest: (person, fn) =>
 			scope.run({ cookie: world.people[person].sessionCookie }, fn),
 		bootstrap,

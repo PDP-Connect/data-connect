@@ -202,6 +202,26 @@ test("both recovery exports require a fresh admin proof and reject mixed credent
 	}
 });
 
+test("console recovery export uses the current person's session after another warms the bearer cache", async () => {
+	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
+	try {
+		consoleHarness.ownerToken.clearOwnerToken();
+		await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());
+		const denied = await consoleHarness.asRequest("B", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
+		consoleHarness.ownerToken.clearOwnerToken();
+		await consoleHarness.asRequest("B", () => consoleHarness.ownerToken.getOwnerToken());
+		const allowed = await consoleHarness.asRequest("A", () => consoleHarness.exportRecoveryKitAction(OWNER_PASSWORD));
+		assert.equal(denied.ok, false, "non-admin must not export using the cached admin bearer");
+		assert.equal(allowed.ok, true, "admin export must use their own session");
+		assert.ok(allowed.code, "admin receives a recovery kit");
+	} finally {
+		consoleHarness.ownerToken.clearOwnerToken();
+		if (key === undefined) delete process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
+		else process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = key;
+	}
+});
+
 peopleTest("review-10-live-token-belongs-to-its-active-maker", async () => {
 	const a = actAs(world, personActor(world, "A"));
 	const minted = await a.as("/_ref/owner-live/sessions", { method: "POST" });

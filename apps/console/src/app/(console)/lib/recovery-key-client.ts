@@ -1,17 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/**
- * Server-only client for the owner recovery-kit export route
- * (`/v1/owner/recovery-kit/export`, reference-implementation/server/routes/
- * owner-recovery-kit.ts). Same owner-bearer pattern as
- * `owner-token.ts`: mint the owner token from the dashboard's
- * session cookie, then call the resource server directly.
- */
+/** Server-only client for the owner recovery-kit export route. */
 
+import { cookies } from "next/headers"
 import { describeErrorText } from "./describe-error.ts"
 import {
-  getOwnerToken,
+  getAsInternalUrl,
+  getOwnerSessionCookieHeader,
   getRsInternalUrl,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
@@ -20,13 +16,22 @@ import { verifyDashboardSession } from "./verify-session.ts"
 
 export async function exportRecoveryKitCode(currentPassword: string): Promise<string> {
   await verifyDashboardSession()
-  const token = await getOwnerToken()
+  const session = await getOwnerSessionCookieHeader()
+  let csrf = (await cookies()).get("pdpp_owner_csrf")?.value
+  if (session && !csrf) {
+    const page = await fetch(`${getAsInternalUrl()}/owner/login`, {
+      cache: "no-store", headers: { Cookie: session },
+    })
+    const cookie = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))
+    csrf = cookie?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length)
+    if (!csrf) throw new Error("Could not obtain a CSRF token for recovery kit export.")
+  }
   let response: Response
   try {
     response = await fetch(`${getRsInternalUrl()}/v1/owner/recovery-kit/export`, {
       cache: "no-store",
-      body: JSON.stringify({ currentPassword }),
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword, ...(csrf ? { _csrf: csrf } : {}) }),
+      headers: { "Content-Type": "application/json", ...(session ? { Cookie: `${session}; pdpp_owner_csrf=${csrf}` } : {}) },
       method: "POST",
     })
   } catch (err) {
