@@ -326,7 +326,7 @@ test("the reviewed settled counts hold", () => {
 	);
 });
 
-test("each of the seven background job kinds has an entry, and every job names its kind", () => {
+test("each of the six background job kinds has an entry, and every job names its kind", () => {
 	assert.deepEqual(manifest.jobKinds, [
 		"sync",
 		"schedule",
