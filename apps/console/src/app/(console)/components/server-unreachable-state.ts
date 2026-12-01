@@ -16,6 +16,14 @@ export function markerFromCookie(cookie: string): string | null {
   }
 }
 
+export function markUnreachableLaunch(launchId: string, documentRef?: CookieDocument): void {
+  try {
+    (documentRef ?? window.document).cookie = `${UNREACHABLE_MARKER_KEY}=${encodeURIComponent(launchId)}; Path=/; Max-Age=86400; SameSite=Lax`;
+  } catch {
+    // The restart path still works when cookies are restricted.
+  }
+}
+
 export function stateAfterLaunchChange(previousLaunch: string | null, currentLaunch: string): "first" | "after-restart" {
   return previousLaunch && previousLaunch !== currentLaunch ? "after-restart" : "first";
 }

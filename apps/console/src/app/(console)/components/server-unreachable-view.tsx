@@ -6,13 +6,15 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CopyReportButton } from "@/components/copy-report-button.tsx";
+import { ServerUnreachableActions, ServerUnreachableRestartButton } from "./server-unreachable-restart-button.tsx";
 import {
   unreachableDesktopBody,
   unreachableReport,
   unreachableTitle,
   type UnreachableState,
 } from "./server-unreachable-copy.ts";
-import { markerFromCookie, stateAfterLaunchChange, UNREACHABLE_MARKER_KEY } from "./server-unreachable-state.ts";
+import { markerFromCookie, markUnreachableLaunch, stateAfterLaunchChange } from "./server-unreachable-state.ts";
+import { restartDataConnect } from "../settings/failure-recovery.ts";
 
 function operatingSystem(): string {
   const platform = navigator.platform || "";
@@ -28,6 +30,10 @@ function subscribeToStorage(onChange: () => void): () => void {
   return () => window.removeEventListener("storage", onChange);
 }
 
+function isDesktopWebview(): boolean {
+  return (window as Window & { __PDPP_DESKTOP_WEBVIEW__?: boolean }).__PDPP_DESKTOP_WEBVIEW__ === true;
+}
+
 function readUnreachableState(desktop: boolean, launchId: string): UnreachableState {
   if (!desktop || !launchId) return "first";
   try {
@@ -40,11 +46,15 @@ function readUnreachableState(desktop: boolean, launchId: string): UnreachableSt
 export function ServerUnreachableView({
   desktop,
   launchId,
+  restartViaNavigation,
+  onRestart = () => restartDataConnect(launchId),
   url,
   appVersion = "unknown",
 }: {
   desktop: boolean;
   launchId: string;
+  restartViaNavigation: boolean;
+  onRestart?: () => void;
   url: string;
   appVersion?: string;
 }) {
@@ -53,14 +63,13 @@ export function ServerUnreachableView({
     () => readUnreachableState(desktop, launchId),
     () => "first" as const
   );
+  const canRestart = useSyncExternalStore(subscribeToStorage, () => restartViaNavigation && isDesktopWebview(), () => false);
 
   useEffect(() => {
     if (!desktop || !launchId) return;
     try {
       const previousLaunch = markerFromCookie(window.document.cookie);
-      if (!previousLaunch) {
-        window.document.cookie = `${UNREACHABLE_MARKER_KEY}=${encodeURIComponent(launchId)}; Path=/; Max-Age=86400; SameSite=Lax`;
-      }
+      if (!previousLaunch) markUnreachableLaunch(launchId);
     } catch {
       // Restricted cookies do not block this screen.
     }
@@ -73,7 +82,7 @@ export function ServerUnreachableView({
       <h2 className="pdpp-title text-destructive">{title}</h2>
       <p className="pdpp-body mt-1 text-muted-foreground">
         {desktop ? (
-          unreachableDesktopBody(state)
+          unreachableDesktopBody(state, canRestart)
         ) : (
           <>
             This dashboard could not reach its PDPP authorization/resource server at{" "}
@@ -96,12 +105,13 @@ export function ServerUnreachableView({
         </ul>
       ) : null}
       {desktop ? (
-        <div>
+        <ServerUnreachableActions>
+          {canRestart ? <ServerUnreachableRestartButton onRestart={onRestart} /> : null}
           <CopyReportButton
             className="underline underline-offset-2"
             report={() => unreachableReport(appVersion, operatingSystem())}
           />
-        </div>
+        </ServerUnreachableActions>
       ) : null}
     </div>
   );

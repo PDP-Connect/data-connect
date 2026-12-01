@@ -13,6 +13,7 @@ export function ServerUnreachable() {
       appVersion={getProductIdentity().version}
       desktop={desktop}
       launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
+      restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
       url={desktop ? "" : getRsInternalUrl()}
     />
   );

@@ -22,9 +22,11 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
     launch: process.env.PDPP_DESKTOP_LAUNCH_ID,
     as: process.env.PDPP_AS_URL,
     rs: process.env.PDPP_RS_URL,
+    restart: process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION,
   };
   process.env.PDPP_MANAGED_DESKTOP_HOST = desktop ? "1" : "0";
   process.env.PDPP_DESKTOP_LAUNCH_ID = "launch-test";
+  process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION = "1";
   process.env.PDPP_AS_URL = "http://as.internal";
   process.env.PDPP_RS_URL = "http://rs.internal";
   try {
@@ -35,6 +37,7 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
     const html = renderToStaticMarkup(createElement(ServerUnreachableView, {
       desktop: isManagedDesktopHost(null),
       launchId: process.env.PDPP_DESKTOP_LAUNCH_ID ?? "",
+      restartViaNavigation: process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1",
       url: process.env.PDPP_RS_URL ?? "",
       appVersion: "0.7.63-test",
     }));
@@ -45,6 +48,7 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
       PDPP_DESKTOP_LAUNCH_ID: env.launch,
       PDPP_AS_URL: env.as,
       PDPP_RS_URL: env.rs,
+      PDPP_DESKTOP_RESTART_VIA_NAVIGATION: env.restart,
     })) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -52,8 +56,25 @@ async function renderDetectedHost(desktop: boolean): Promise<string> {
   }
 }
 
-async function mount(options: { desktop: boolean; launchId: string; marker?: string | null; onCopy?: (text: string) => void; clipboardError?: boolean; url?: string }) {
+async function mount(options: {
+  desktop: boolean;
+  launchId: string;
+  marker?: string | null;
+  restartViaNavigation?: boolean;
+  desktopWebview?: boolean;
+  cookiesUnavailable?: boolean;
+  onRestart?: () => void;
+  onCopy?: (text: string) => void;
+  clipboardError?: boolean;
+  url?: string;
+}) {
   const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  if (options.desktopWebview ?? options.restartViaNavigation) {
+    Object.defineProperty(dom.window, "__PDPP_DESKTOP_WEBVIEW__", { value: true });
+  }
+  if (options.cookiesUnavailable) {
+    Object.defineProperty(dom.window.document, "cookie", { get: () => { throw new Error("denied"); } });
+  }
   if (options.onCopy || options.clipboardError) {
     Object.defineProperties(dom.window.navigator, {
       clipboard: { configurable: true, value: { writeText: async (text: string) => { if (options.clipboardError) throw new Error("denied"); options.onCopy?.(text); } } },
@@ -76,6 +97,8 @@ async function mount(options: { desktop: boolean; launchId: string; marker?: str
   await act(async () => root.render(createElement(ServerUnreachableView, {
     desktop: options.desktop,
     launchId: options.launchId,
+    restartViaNavigation: options.restartViaNavigation ?? false,
+    onRestart: options.onRestart,
     url: options.url ?? "",
     appVersion: "0.7.63-test",
   })));
@@ -90,6 +113,72 @@ test("desktop unreachable copy is plain and never shows deployment advice or a s
   assert.match(text(), /Copy report/);
   assert.equal(dom.window.document.cookie, `${MARKER_KEY}=launch-a`);
   await act(async () => root.unmount());
+});
+
+test("desktop restart button marks the launch and navigates through the host", async () => {
+  const { DESKTOP_RESTART_PATH, restartDataConnect } = await import("../settings/failure-recovery.ts");
+  const navigated: string[] = [];
+  const { dom, root, text } = await mount({
+    desktop: true,
+    launchId: "launch-a",
+    restartViaNavigation: true,
+    onRestart: () => restartDataConnect("launch-a", (url) => navigated.push(url)),
+  });
+  const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "Restart DataConnect");
+  assert.ok(button);
+  assert.match(text(), /background\. Restart DataConnect\./);
+  await act(async () => button.click());
+  assert.equal(dom.window.document.cookie, `${MARKER_KEY}=launch-a`);
+  assert.deepEqual(navigated, [`http://localhost${DESKTOP_RESTART_PATH}`]);
+  assert.match(text(), /DataConnect needs to restart/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
+test("a regular browser on a managed console does not offer Restart", async () => {
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-a", restartViaNavigation: true, desktopWebview: false });
+  assert.doesNotMatch(text(), /Restart DataConnect/);
+  assert.match(text(), /Quit DataConnect and open it again/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
+test("double activation sends one restart, then timeout restores the action", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let restarts = 0;
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-a", restartViaNavigation: true, onRestart: () => { restarts += 1; } });
+  const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "Restart DataConnect")!;
+  await act(async () => { button.click(); button.click(); });
+  assert.equal(restarts, 1);
+  assert.equal(button.disabled, true);
+  assert.match(text(), /Restarting/);
+  assert.match(dom.window.document.querySelector('[role="status"]')?.textContent ?? "", /Restarting DataConnect/);
+  await act(async () => t.mock.timers.tick(15_000));
+  assert.equal(button.disabled, false);
+  assert.match(text(), /Restart did not complete/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
+test("unmount clears the restart deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clear = t.mock.method(globalThis, "clearTimeout");
+  const { dom, root } = await mount({ desktop: true, launchId: "launch-a", restartViaNavigation: true, onRestart: () => {} });
+  const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "Restart DataConnect")!;
+  await act(async () => button.click());
+  await act(async () => root.unmount());
+  assert.equal(clear.mock.callCount(), 1);
+  dom.window.close();
+});
+
+test("a synchronous restart failure restores the action immediately", async () => {
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-a", restartViaNavigation: true, onRestart: () => { throw new Error("failed"); } });
+  const button = [...dom.window.document.querySelectorAll("button")].find((item) => item.textContent === "Restart DataConnect")!;
+  await act(async () => button.click());
+  assert.equal(button.disabled, false);
+  assert.match(text(), /Restart did not complete/);
+  await act(async () => root.unmount());
+  dom.window.close();
 });
 
 test("the unreachable view follows the existing desktop host signal", async () => {
@@ -136,6 +225,28 @@ test("a new launch that is still unreachable shows the report action", async () 
   await act(async () => root.unmount());
 });
 
+test("the second desktop state shows Restart and Copy report together", async () => {
+  const { dom, root, text } = await mount({
+    desktop: true,
+    launchId: "launch-b",
+    marker: "launch-a",
+    restartViaNavigation: true,
+    clipboardError: true,
+  });
+  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /Restart DataConnect/);
+  assert.match(text(), /Copy report/);
+  const restart = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Restart DataConnect");
+  const copy = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Copy report");
+  assert.ok(restart && copy);
+  assert.equal(restart.parentElement?.parentElement, copy.parentElement?.parentElement);
+  await act(async () => [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Copy report")?.click());
+  assert.match(text(), /Couldn’t copy\. Select the report below and copy it\./);
+  assert.match(text(), /Restart DataConnect/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
 test("recovery clears the stored desktop launch marker", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a" });
   assert.match(text(), /DataConnect still can't start/);
@@ -159,6 +270,13 @@ test("a launch marker survives a port change on the same loopback host", () => {
 
 test("a fresh cookie jar still offers a report", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b" });
+  assert.match(text(), /Copy report/);
+  await act(async () => root.unmount());
+  dom.window.close();
+});
+
+test("unreadable cookies still offer a report", async () => {
+  const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", cookiesUnavailable: true });
   assert.match(text(), /Copy report/);
   await act(async () => root.unmount());
   dom.window.close();

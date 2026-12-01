@@ -283,6 +283,7 @@ export default async function TraceDetailPage({
             appVersion={getProductIdentity().version}
             desktop={isManagedDesktopHost(null)}
             launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
+            restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
             url={getAsInternalUrl()}
           />
         </RecordroomShellWithPalette>

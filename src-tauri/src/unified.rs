@@ -1346,6 +1346,10 @@ fn console_process_spec(
         (OsString::from("PDPP_AS_URL"), OsString::from(ri_origin)),
         (OsString::from("PDPP_RS_URL"), OsString::from(rs_origin)),
         (
+            OsString::from("PDPP_DESKTOP_RESTART_VIA_NAVIGATION"),
+            OsString::from("1"),
+        ),
+        (
             OsString::from("PDPP_OWNER_PASSWORD"),
             OsString::from(owner_password),
         ),
@@ -4856,12 +4860,21 @@ fn decide_console_navigation(url: &tauri::Url, console_origin: &tauri::Url) -> b
         ),
         ask_before_opening_externally,
         open_external_url,
+        || {
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                crate::attach_window::request_relaunch(app, None);
+            } else {
+                log::warn!("on_navigation: no app handle for restart; not restarting");
+            }
+        },
     )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavigationPolicy {
     AllowInternal,
+    RestartDesktop,
+    RefuseRestartAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
     /// the webview gives no signal that the owner clicked, so the owner
@@ -4875,7 +4888,13 @@ fn console_navigation_policy(
     console_origin: &tauri::Url,
     attached: bool,
 ) -> NavigationPolicy {
-    if is_console_origin(url, console_origin) {
+    if is_desktop_restart_url(url, console_origin) {
+        if attached {
+            NavigationPolicy::RefuseRestartAttached
+        } else {
+            NavigationPolicy::RestartDesktop
+        }
+    } else if is_console_origin(url, console_origin) {
         NavigationPolicy::AllowInternal
     } else if url.scheme() != "https" {
         NavigationPolicy::Refuse
@@ -4886,7 +4905,14 @@ fn console_navigation_policy(
     }
 }
 
-/// `decide_console_navigation` with the confirm dialog and the opener
+fn is_desktop_restart_url(url: &tauri::Url, console_origin: &tauri::Url) -> bool {
+    is_console_origin(url, console_origin)
+        && url.path() == "/__desktop/restart"
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+/// `decide_console_navigation` with the confirm dialog, opener and restart
 /// injected. `confirm` gets the target origin and a reply callback; it must
 /// not block, because navigation handlers run on the UI thread.
 fn decide_console_navigation_with(
@@ -4895,11 +4921,22 @@ fn decide_console_navigation_with(
     attached: bool,
     confirm: impl FnOnce(String, Box<dyn FnOnce(bool) + Send>),
     open: impl FnOnce(&tauri::Url) + Send + 'static,
+    restart: impl FnOnce(),
 ) -> bool {
     match console_navigation_policy(url, console_origin, attached) {
         NavigationPolicy::AllowInternal => {
             log::info!("{}", console_navigation_notice(url, "allowed-internal"));
             return true;
+        }
+        NavigationPolicy::RestartDesktop => {
+            log::info!("{}", console_navigation_notice(url, "restart-requested"));
+            restart();
+        }
+        NavigationPolicy::RefuseRestartAttached => {
+            log::warn!(
+                "{}",
+                console_navigation_notice(url, "refused (attached server)")
+            );
         }
         NavigationPolicy::OpenExternally => open(url),
         NavigationPolicy::ConfirmThenOpen => {
@@ -5179,6 +5216,7 @@ async fn create_or_update_console_window(
     let window =
         WebviewWindowBuilder::new(app, CONSOLE_WINDOW_LABEL, WebviewUrl::External(blank_url))
             .title(crate::profile::decorate("DataConnect"))
+            .initialization_script("window.__PDPP_DESKTOP_WEBVIEW__ = true;")
             .visible(false)
             // Sizing grounded in measured prior art, not a round number —
             // see ai/research/desktop-app-packaging/vscode-electron-window-state-sizing-precedent-2026.md.
@@ -7545,6 +7583,10 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         let key = |name: &'static str| std::ffi::OsStr::new(name);
 
         let (ri, console) = environments(OwnerPasswordSource::DesktopGenerated);
+        assert_eq!(
+            console.get(key("PDPP_DESKTOP_RESTART_VIA_NAVIGATION")),
+            Some(&OsString::from("1"))
+        );
         for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
@@ -7559,6 +7601,10 @@ server.listen(Number(process.env.PORT), '127.0.0.1');
         assert_eq!(console.get(key("PDPP_DATA_DIR")), Some(&OsString::from("/tmp/unified")));
 
         let (ri, console) = environments(OwnerPasswordSource::Configured);
+        assert_eq!(
+            console.get(key("PDPP_DESKTOP_RESTART_VIA_NAVIGATION")),
+            Some(&OsString::from("1"))
+        );
         for name in [MANAGED_DESKTOP_HOST_ENV, DESKTOP_LAUNCH_ID_ENV, OWNER_PASSWORD_SOURCE_ENV, "PDPP_DATA_DIR"] {
             assert_eq!(console.get(key(name)), ri.get(key(name)), "{name}");
         }
@@ -9769,10 +9815,54 @@ setInterval(() => {}, 1000);
                 reply(answer);
             },
             move |url: &tauri::Url| opened_in.lock().unwrap().push(url.to_string()),
+            || {},
         );
         let asked = asked.lock().unwrap().clone();
         let opened = opened.lock().unwrap().clone();
         (allowed, asked, opened)
+    }
+
+    #[test]
+    fn reserved_console_url_requests_one_restart_and_cancels_navigation() {
+        use std::cell::Cell;
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
+        let url: tauri::Url = "http://127.0.0.1:4310/__desktop/restart"
+            .parse()
+            .expect("restart url");
+        let restarts = Cell::new(0);
+        let allowed = decide_console_navigation_with(
+            &url,
+            &console,
+            false,
+            |_, _| panic!("restart must not ask"),
+            |_| panic!("restart must not open externally"),
+            || restarts.set(restarts.get() + 1),
+        );
+        assert!(!allowed, "the reserved navigation must be cancelled");
+        assert_eq!(restarts.get(), 1);
+    }
+
+    #[test]
+    fn reserved_console_url_does_not_restart_another_origin_or_attached_server() {
+        use std::cell::Cell;
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
+        for (raw, attached) in [
+            ("http://127.0.0.1:4311/__desktop/restart", false),
+            ("http://127.0.0.1:4310/__desktop/restart", true),
+        ] {
+            let url: tauri::Url = raw.parse().expect("restart url");
+            let restarts = Cell::new(0);
+            let allowed = decide_console_navigation_with(
+                &url,
+                &console,
+                attached,
+                |_, _| panic!("restart must not ask"),
+                |_| panic!("loopback navigation must not open externally"),
+                || restarts.set(restarts.get() + 1),
+            );
+            assert!(!allowed, "reserved URL must be cancelled: {raw}");
+            assert_eq!(restarts.get(), 0, "reserved URL must not restart: {raw}");
+        }
     }
 
     #[test]
