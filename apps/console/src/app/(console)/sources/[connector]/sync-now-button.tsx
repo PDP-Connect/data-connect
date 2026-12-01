@@ -8,7 +8,7 @@ import { Row } from "../../components/row.tsx";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
-import { connectorNotInstalledCopy } from "../../lib/connector-implementation.ts";
+import { connectorReinstallWords } from "../../lib/source-status-words.ts";
 import { type RunNowResult, runConnectorNowAction } from "../actions.ts";
 import { markSyncStartToast, readSyncStartToast, syncStartToastDismissDelayMs } from "../last-known-sync-start.ts";
 import { ConnectorInstallPrompt } from "./connector-install-prompt.tsx";
@@ -79,10 +79,10 @@ export function SyncNowButton({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [toast, setToast] = useState<SyncToast | null>(null);
-  // Set when the reference refused the run because the connector is not
-  // installed. Unlike a toast it does not expire: the blocker stays until the
+  // Set when the reference refused the run because the connector needs
+  // reinstalling. Unlike a toast it does not expire: the blocker stays until the
   // owner installs, and the page re-renders after that.
-  const [notInstalledKey, setNotInstalledKey] = useState<string | null>(null);
+  const [repair, setRepair] = useState<{ connectorKey: string; installedFilesInvalid: boolean } | null>(null);
   const running = initialRunning;
   const busy = running || isPending;
   const syncToastScopeId = connectionId ?? connectorId;
@@ -121,7 +121,7 @@ export function SyncNowButton({
 
   const handleClick = useCallback(() => {
     setToast(null);
-    setNotInstalledKey(null);
+    setRepair(null);
     startTransition(async () => {
       const res: RunNowResult = await runConnectorNowAction(connectorId, connectionId, { force });
       if (res.ok === true) {
@@ -166,12 +166,13 @@ export function SyncNowButton({
         router.refresh();
         return;
       }
-      if (res.reason === "connector_not_installed") {
+      if (res.reason === "connector_not_installed" || res.reason === "connector_install_invalid") {
+        const installedFilesInvalid = res.reason === "connector_install_invalid";
         if (installPromptShown) {
-          setToast({ message: connectorNotInstalledCopy(displayName), tone: "warning" });
+          setToast({ message: connectorReinstallWords(displayName, installedFilesInvalid), tone: "warning" });
           return;
         }
-        setNotInstalledKey(res.connector_id);
+        setRepair({ connectorKey: res.connector_id, installedFilesInvalid });
         return;
       }
       // Stay on this connection and say whether the request reached the server.
@@ -202,12 +203,13 @@ export function SyncNowButton({
           {buttonLabel}
         </Button>
       )}
-      {notInstalledKey ? (
+      {repair ? (
         <div className="w-[18rem] min-w-0 max-w-full">
           <ConnectorInstallPrompt
-            connectorKey={notInstalledKey}
+            connectorKey={repair.connectorKey}
             displayName={displayName}
-            onInstalled={() => setNotInstalledKey(null)}
+            installedFilesInvalid={repair.installedFilesInvalid}
+            onInstalled={() => setRepair(null)}
             routeId={syncToastScopeId}
             showSentence
             variant="inline"

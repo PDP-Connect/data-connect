@@ -18,7 +18,7 @@ import { dirname, join } from "node:path"
 
 export const DIAL_VALUES = {
   /** The connector registry (ghcr.io): the catalogue, artifact downloads, manifests. */
-  catalogue: ["ok", "down", "slow", "refuses", "denied", "install-fails"],
+  catalogue: ["ok", "down", "slow", "refuses", "denied", "install-fails", "one-install-fails"],
   /** The provider a typed sign-in is checked against (GitHub API, Gmail IMAP). */
   provider: ["ok", "rejects", "down"],
   /** The remote browser a sign-in helper shows. */

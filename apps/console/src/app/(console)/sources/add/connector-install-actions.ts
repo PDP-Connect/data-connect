@@ -14,6 +14,8 @@ import {
   updateConnector,
   uninstallConnector,
 } from "../../lib/connector-install-client.ts";
+import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
+import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
@@ -73,21 +75,22 @@ export async function installConnectorAction(
   }
 }
 
-export async function updateConnectorAction(connectorId: string): Promise<ConnectorInstallActionResult> {
-  await requireDashboardAccess("/sources/add");
+export async function updateConnectorAction(connectorId: string): Promise<ConnectorUpdateResult> {
+  await requireDashboardAccess("/settings/packages");
   const normalizedConnectorId = connectorId.trim();
   if (!normalizedConnectorId) {
     return {
       message: "The connector package target is incomplete. Reload the catalog and try again.",
       ok: false,
+      reason: "no_target",
     };
   }
   try {
-    await updateConnector(normalizedConnectorId);
+    const installed = await updateConnector(normalizedConnectorId);
     revalidatePath("/sources/add");
-    return { ok: true };
+    return { ok: true, version: installed.version };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }
 }
 
