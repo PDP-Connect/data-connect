@@ -50,7 +50,7 @@ test("round-6: a parent's part links retain the exact parent filter, including a
 
 test("round-6: Home never promotes parts, accounts or facets", async () => {
   const {homeRecordRows} = await import("../components/views/new-records.tsx");
-  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", emittedAt: "2026-11-28T12:00:00Z", displayAt: "2026-11-28T12:00:00Z", preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
+  const entry = (feedRole: "part" | "account" | "facet" | "row", title?: string) => ({feedRole, stream: "user", emittedAt: "2026-11-28T12:00:00Z", displayAt: "2026-11-28T12:00:00Z", displayIsSemantic: true, displayIsActionTime: true, preview: {kind: "generic", title}} as import("@pdpp/operator-ui/components/views/explorer-utils").ExplorerFeedEntry);
   assert.equal(homeRecordRows([entry("account"), entry("facet")], 0).length, 0);
   assert.equal(homeRecordRows([entry("part")], 0).length, 0);
   assert.equal(homeRecordRows([entry("row"), entry("row", "Sam")], 0).length, 2);

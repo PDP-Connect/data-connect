@@ -18,7 +18,7 @@ function sourceDayKey(entry: ExplorerFeedEntry, day: string): string {
 
 export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
   const sample = entries.slice(0, HOME_RECORD_SAMPLE)
-    .filter(entry => isMixedFeedRow(entry) && Number.isFinite(Date.parse(entry.displayAt)))
+    .filter(entry => isMixedFeedRow(entry) && entry.displayIsSemantic && entry.displayIsActionTime && Number.isFinite(Date.parse(entry.displayAt)))
     .sort((left, right) => Date.parse(right.displayAt) - Date.parse(left.displayAt));
   const groups = new Map<string, { total: number; shown: number; lastShown: ExplorerFeedEntry | null }>();
   const visible: { day: string; entry: ExplorerFeedEntry; key: string }[] = [];
@@ -42,7 +42,7 @@ export function homeRecordRows(entries: ExplorerFeedEntry[], offset: number) {
   // The response is ordered by record time. A page-level has_more flag cannot
   // say which source or day is missing a record. One extra eligible row can.
   const next = entries[HOME_RECORD_SAMPLE];
-  const incompleteKey = next && isMixedFeedRow(next) && Number.isFinite(Date.parse(next.displayAt))
+  const incompleteKey = next && isMixedFeedRow(next) && next.displayIsSemantic && next.displayIsActionTime && Number.isFinite(Date.parse(next.displayAt))
     ? sourceDayKey(next, personDay(next.displayAt, offset)) : null;
 
   return visible.map(({ day, entry, key }) => {

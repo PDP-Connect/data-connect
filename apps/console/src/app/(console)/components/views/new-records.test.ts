@@ -11,7 +11,7 @@ Object.assign(globalThis, { React });
 
 const entry = (recordId: string, at: string): ExplorerFeedEntry => ({
   connectorId: "steam", connectionId: "scene-steam", connectionDisplayName: "Steam", stream: "owned_games", recordId,
-  displayAt: at, emittedAt: at, displayIsSemantic: true, feedRole: "row",
+  displayAt: at, emittedAt: at, displayIsSemantic: true, displayIsActionTime: true, feedRole: "row",
 });
 
 const NOW = Date.parse("2026-11-30T13:00:00Z");

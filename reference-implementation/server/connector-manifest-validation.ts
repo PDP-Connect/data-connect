@@ -2096,6 +2096,10 @@ function validateManifestStream({
   } catch {
     throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.feed_role must be row, part, facet or account`, code);
   }
+  const sensitive = (streamObj.display as { sensitive?: unknown } | undefined)?.sensitive;
+  if (sensitive !== undefined && typeof sensitive !== "boolean") {
+    throw invalidConnectorManifest(`Stream '${streamObj.name as string}' display.sensitive must be a boolean`, code);
+  }
   validateStreamAvailabilityDeclaration(streamObj, code);
   validateStreamEvidenceDeclarations(streamObj, code, new Set(manifestStreamsByName.keys()));
 
