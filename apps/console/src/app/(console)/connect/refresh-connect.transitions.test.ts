@@ -104,7 +104,7 @@ test("a request that appears while the page waits, then is approved, finishes th
     });
     assert.equal(
       dom.window.document.querySelector('a[href="/grants/approvals/request-1"]')?.textContent,
-      "Review the request"
+      "See what it wants to read"
     );
     await act(async () => {
       t.mock.timers.tick(5000);

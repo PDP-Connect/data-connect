@@ -6,7 +6,7 @@ import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { buttonClass } from "../components/button.tsx";
+import { Button, buttonClass } from "../components/button.tsx";
 import { appAccessLines, appPlaceLine, waitingRequestLine } from "../grants/app-access-words.ts";
 import type { AppAccess } from "../grants/app-access.ts";
 import type { ReactNode } from "react";
@@ -75,7 +75,7 @@ export function ConnectView({
       {pending.map((app) => (
         <div key={app.pendingId}>
           <p className="rr-g-second">{waitingRequestLine(app)}</p>
-          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>Review the request</Link>
+          <Link className={primaryActionClass} href={`/grants/approvals/${encodeURIComponent(app.pendingId!)}`}>See what it wants to read</Link>
         </div>
       ))}
       {moreApprovals > 0 ? <Row name={`${moreApprovals} more requests`} href="/grants" /> : null}
@@ -87,7 +87,7 @@ export function ConnectView({
       <TaskPage
         title="You allowed an app"
 
-        intro="Review each grant to find the app and the data it can read."
+        intro="See which data the app can read."
         submit={
           <Link className={primaryActionClass} href="/">
             Done
@@ -149,27 +149,33 @@ export function ConnectView({
       </>
     ),
   });
+  let requestStatus = pendingRows;
+  if (readFailed) {
+    requestStatus = (
+      <form action="/connect" method="get">
+        <input name="app" type="hidden" value={assistant.id} />
+        <p><StateMark tone="attention">Couldn’t load app requests.</StateMark></p>
+        <Button tone="outlined" type="submit">Reload</Button>
+      </form>
+    );
+  } else if (!pending.length) {
+    requestStatus = (
+      <>
+        <StateMark tone="accent">Waiting for {assistant.name} to ask to read your data.</StateMark>
+        <p className="rr-g-second">This page updates when {assistant.name} asks.</p>
+      </>
+    );
+  }
   steps.push({
     title: `Choose what ${assistant.name} may read`,
     state: pending.length ? "current" : blocked ? "later" : "waiting",
-    content: blocked ? undefined : (
-      <>
-        {readFailed ? (
-          <StateMark tone="attention">Requests could not be checked. Trying again.</StateMark>
-        ) : pending.length ? (
-          pendingRows
-        ) : (
-          <StateMark tone="accent">Waiting for {assistant.name} to ask</StateMark>
-        )}
-        {!pending.length ? <p className="rr-g-second">This page updates when {assistant.name} asks.</p> : null}
-      </>
-    ),
+    content: blocked ? undefined : requestStatus,
   });
   return (
     <TaskPage title={`Connect ${assistant.name}`} technical="/connect/technical">
       <Steps steps={steps} />
       {namedApps.length ? (
-        <RowGroup label={`${namedAppsVerified ? assistant.name : `Apps named ${assistant.name}`} can already read`}>
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
           {namedApps.map(accessRow)}
         </RowGroup>
       ) : null}

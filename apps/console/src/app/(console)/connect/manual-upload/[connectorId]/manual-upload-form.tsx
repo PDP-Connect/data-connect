@@ -138,7 +138,7 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
     <div className="rounded-md border border-border/80 bg-background px-4 py-3" data-testid="manual-upload-preview">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="pdpp-eyebrow text-muted-foreground">What DataConnect found</p>
+          <p className="pdpp-eyebrow text-muted-foreground">File check</p>
           <p className="pdpp-body mt-1 font-medium text-foreground">{preview.uploadedFileName}</p>
         </div>
         <span className="pdpp-caption rounded-sm bg-muted px-2 py-1 text-muted-foreground">
@@ -157,7 +157,6 @@ function PreviewCard({ preview }: { preview: ManualUploadPreview }) {
       ) : null}
       {preview.warnings && preview.warnings.length > 0 ? (
         <div className="mt-3 rounded-sm border border-attention/30 bg-attention/10 px-3 py-2 text-attention">
-          <p className="pdpp-caption font-medium">Warnings</p>
           <ul className="mt-1 list-disc space-y-1 pl-4">
             {preview.warnings.map((warning) => (
               <li className="pdpp-caption text-muted-foreground" key={warning}>
@@ -761,7 +760,7 @@ export function ManualUploadForm({
       ) : null}
       {state.progress ? <ProgressCard progress={state.progress} /> : null}
       {state.preview ? <PreviewCard preview={state.preview} /> : null}
-      <p>DataConnect keeps a copy of the records you import on this computer.</p>
+      <p>DataConnect saves a copy of your imported records.</p>
       {note}
       <div className="rr-g-form__submit">
         <Button tone="filled" disabled={pending} name="intent" type="submit" value="import">

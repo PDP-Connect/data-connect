@@ -40,11 +40,6 @@ export function connectorInstallKey(
   return summary.connector_implementation?.connector_id || summary.connector_id;
 }
 
-/** Lead sentence for a connection whose connector is not installed. */
-export function connectorNotInstalledCopy(displayName: string): string {
-  return `${displayName} isn't installed on this server yet, so it can't sync.`;
-}
-
 /** What installing does, said once beside the action. */
 export function connectorInstallExplainer(displayName: string): string {
   return `Installing adds the latest signed ${displayName} connector from the catalog. It does not delete records you already collected.`;

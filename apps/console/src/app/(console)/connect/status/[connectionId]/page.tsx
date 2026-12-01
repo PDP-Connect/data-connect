@@ -88,7 +88,7 @@ export default async function ConnectionSetupStatusPage({
   const outcome = firstSyncOutcome(status, name, facts);
   return (
     <RecordroomShellWithPalette>
-      {facts.readUnavailable ? <p role="alert">Some sync details could not be loaded. Reload this page to try again.</p> : null}
+      {facts.readUnavailable ? <p role="alert">Couldn’t load all sync details. Reload to try again.</p> : null}
       <LivePoller enabled={status.pending || status.running || outcome.kind === "running" || outcome.kind === "needs-you"} />
       <FirstSyncBody
         connectionId={status.connection_id}

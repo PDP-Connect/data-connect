@@ -59,10 +59,14 @@ test("pending requests link to approval; failed reads are distinct from waiting"
     render({ origin: "https://data.example", apps: [app], appId: "chatgpt" }),
     /href="\/grants\/approvals\/request-1"/
   );
-  assert.match(
-    render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true }),
-    /Requests could not be checked/
-  );
+  const failure = render({ origin: "https://data.example", apps: [], appId: "chatgpt", readFailed: true });
+  assert.ok(failure.includes('Couldn’t load app requests'));
+  assert.ok(failure.includes('<form action="/connect" method="get">'));
+  assert.ok(failure.includes('name="app" value="chatgpt"'));
+  assert.ok(failure.includes('>Reload</button>'));
+  assert.ok(!failure.includes("This page updates when"));
+  const waitingPage = render({ origin: "https://data.example", apps: [], appId: "chatgpt" });
+  assert.ok(waitingPage.includes("This page updates when ChatGPT asks."));
 });
 
 const waiting = (over: Record<string, unknown>) => ({
@@ -152,9 +156,9 @@ test("same-name grants do not prove the selected assistant is connected", () => 
     sources: [index === 0 ? "Mail" : "Calendar"],
   }));
   const html = render({ origin: "https://data.example", apps, appId: "chatgpt" });
-  assert.ok(!html.includes("ChatGPT is connected"));
-  assert.ok(!html.includes(">ChatGPT can already read<"));
-  assert.ok(html.includes("Apps named ChatGPT can already read"));
+  assert.doesNotMatch(html, /ChatGPT is connected|It can read Mail/);
+  assert.match(html, /Apps listed as ChatGPT/);
+  assert.doesNotMatch(html, />ChatGPT can already read</);
   for (const app of apps) {
     assert.ok(html.includes(`/grants/${app.hrefId}`));
     assert.ok(html.includes(app.place));

@@ -3,73 +3,108 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { type TransitionStartFunction, useState, useTransition } from "react";
+import { Button } from "../../components/button.tsx";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
-import { WentWrong } from "../../sources/add/connect-parts.tsx";
+import type { ConnectorUpdateResult } from "../../lib/connector-install-contract.ts";
 import { uninstallConnectorAction, updateConnectorAction } from "../../sources/add/connector-install-actions.ts";
-import { type PackageRow, packagesCopy } from "./package-rows-model.ts";
-import { Button } from "../../components/button.tsx";
+import { runUpdatesSequentially } from "../../sources/updates-ready-action.ts";
+import { type PackageRow, packageVersionLine, packagesCopy, updateFailureDetails } from "./package-rows-model.ts";
 
-function PackageRowView({ row }: { row: PackageRow }) {
+function PackageRowView({
+  row,
+  result,
+  pending,
+  onUpdate,
+  startAction,
+}: {
+  row: PackageRow;
+  result: ConnectorUpdateResult | undefined;
+  pending: boolean;
+  onUpdate: (row: PackageRow) => void;
+  startAction: TransitionStartFunction;
+}) {
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const run = (act: () => Promise<{ ok: true } | { message: string; ok: false }>) => {
-    setError(null);
-    startTransition(async () => {
-      const result = await act();
-      if (result.ok) router.refresh();
-      else setError(result.message);
-    });
-  };
-  const update = row.updateTo ? (
-    <Button tone="outlined" disabled={isPending} onClick={() => run(() => updateConnectorAction(row.connectorId))} type="button">
-      Update
+  const [open, setOpen] = useState(false);
+  const [uninstallFailed, setUninstallFailed] = useState(false);
+  const failure = result && !result.ok ? updateFailureDetails[result.reason] : null;
+  const version = result?.ok ? result.version : packageVersionLine(row);
+  const versionAndState = row.upToDate ? [version, packagesCopy.upToDate].filter(Boolean).join(" · ") : version;
+  const updateLabel = failure ? packagesCopy.retryUpdate : "Update";
+  const update = row.canUpdate && !result?.ok && (!failure || failure.retry) ? (
+    <Button
+      aria-label={`${updateLabel} ${row.displayName}`}
+      disabled={pending}
+      tone="outlined"
+      onClick={() => onUpdate(row)}
+      type="button"
+    >
+      {updateLabel}
     </Button>
   ) : null;
   const uninstall = row.canUninstall ? (
-    <Button tone="danger"
-      disabled={isPending}
+    <Button
+      aria-label={`Uninstall ${row.displayName}`}
+      disabled={pending}
+      tone="danger"
       onClick={() => {
-        if (window.confirm(packagesCopy.uninstallConfirm(row.displayName))) run(() => uninstallConnectorAction(row.connectorKey));
+        if (!window.confirm(packagesCopy.uninstallConfirm(row.displayName))) return;
+        setUninstallFailed(false);
+        startAction(async () => {
+          try {
+            const removed = await uninstallConnectorAction(row.connectorKey);
+            if (removed.ok) {
+              router.refresh();
+              return;
+            }
+          } catch {
+            // The server may have become unreachable while the request ran.
+          }
+          setUninstallFailed(true);
+        });
       }}
       type="button"
     >
       Uninstall
     </Button>
   ) : null;
-  // GRAMMAR.md 3: one trailing button. A package that can be both updated and uninstalled opens
-  // its two actions as rows.
-  const [open, setOpen] = useState(false);
-  const both = Boolean(update && uninstall);
-  const version = row.upToDate && !row.canUninstall
-    ? [row.version, packagesCopy.upToDate].filter(Boolean).join(" · ")
-    : row.version;
   return (
     <div data-testid={`package-row-${row.connectorKey}`}>
       <Row
-        action={both ? undefined : (update ?? uninstall ?? undefined)}
-        expanded={both ? open : undefined}
+        action={update ?? undefined}
+        expanded={open}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         label="package"
         name={row.displayName}
-        onClick={both ? () => setOpen(!open) : undefined}
-        second={row.canUninstall ? (
-          <>
-            {version}
-            <span className="block">{packagesCopy.uninstallConsequence}</span>
-          </>
-        ) : version ?? undefined}
+        onClick={() => setOpen(!open)}
+        second={versionAndState}
       >
-        {both && open ? <div className="rr-g-buttons">{update}{uninstall}</div> : null}
-        {error ? (
-          <div className="rr-g-stack" role="alert">
-            <StateMark tone="attention">{packagesCopy.couldNot}</StateMark>
-            <WentWrong message={error} />
-          </div>
+        {result?.ok ? <p role="status">{packagesCopy.updated(row.displayName)}</p> : null}
+        {failure ? (
+          <p role="alert">
+            <StateMark tone="attention">{packagesCopy.updateFailed(row.displayName)}</StateMark>{" "}
+            {failure.note} {failure.checks ? <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link> : null}
+          </p>
+        ) : null}
+        {row.updateBlock ? <p>{row.updateBlock}</p> : null}
+        {open ? (
+          <>
+            {uninstall ? (
+              <div className="rr-g-stack">
+                <p>{packagesCopy.uninstallConsequence}</p>
+                <div className="rr-g-buttons">{uninstall}</div>
+              </div>
+            ) : (
+              <p>{row.uninstallBlock ?? packagesCopy.uninstallUnknown}</p>
+            )}
+            {uninstall && uninstallFailed ? (
+              <p role="alert">{packagesCopy.uninstallFailed(row.displayName)} <Link className="rr-g-inline" href="/deployment">{packagesCopy.serverChecks}</Link></p>
+            ) : null}
+          </>
         ) : null}
       </Row>
     </div>
@@ -77,8 +112,25 @@ function PackageRowView({ row }: { row: PackageRow }) {
 }
 
 export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
+  const [results, setResults] = useState(() => new Map<string, ConnectorUpdateResult>());
+  const [pending, startAction] = useTransition();
+  const targets = rows.filter((row) => {
+    const result = results.get(row.connectorKey);
+    return row.canUpdate && (!result || (!result.ok && updateFailureDetails[result.reason].retry));
+  });
+
+  function update(selected: readonly PackageRow[]) {
+    startAction(async () => {
+      const outcomes = await runUpdatesSequentially(selected, updateConnectorAction);
+      setResults((previous) => new Map([...previous, ...outcomes]));
+    });
+  }
+
   return (
-    <RowGroup>
+    <RowGroup action={targets.length > 1 ? (
+      <Button tone="outlined" disabled={pending} onClick={() => update(targets)} type="button">Update all</Button>
+    ) : undefined}>
+      {pending ? <p role="status">Working…</p> : null}
       {rows.length === 0 ? (
         <div data-testid="package-table-empty">
           <EmptyRows note={packagesCopy.empty} />
@@ -86,7 +138,14 @@ export function PackageTable({ rows }: { rows: readonly PackageRow[] }) {
       ) : (
         <div className="rr-g-group__body" data-testid="package-table">
           {rows.map((row) => (
-            <PackageRowView key={row.connectorKey} row={row} />
+            <PackageRowView
+              key={row.connectorKey}
+              onUpdate={(selected) => update([selected])}
+              pending={pending}
+              result={results.get(row.connectorKey)}
+              row={row}
+              startAction={startAction}
+            />
           ))}
         </div>
       )}
