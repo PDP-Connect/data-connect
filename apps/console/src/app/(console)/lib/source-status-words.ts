@@ -228,7 +228,7 @@ function lifecycleRow(
   const requiredAction = ownerAction(source);
   if (resolver === "needs_owner" && requiredAction?.kind === "retry_gap") {
     const olderItems = olderItemsStatus(source, options, name);
-    if (olderItems) {
+    if (olderItems && (olderItems.problem || automaticRetry(source, options.now))) {
       return olderItems;
     }
   }

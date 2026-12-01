@@ -866,3 +866,16 @@ test("a failed fresh schedule read leaves an older item pending despite a saved 
   assert.equal(answer.needsYou, false);
   assert.equal(answer.action, null);
 });
+
+test("an explicit owner retry remains actionable until a future retry is confirmed", () => {
+  const value = sourceWithOlderGap("pending");
+  value.owner_state = { ...healthyState, resolver: "needs_owner" };
+  value.rendered_verdict = verdict("Missing data", [requiredAction({ kind: "retry_gap" })]);
+  const unconfirmed = sourceAnswer(value, { now: NOW, scheduleConfirmed: false });
+  assert.equal(unconfirmed.needsYou, true);
+  assert.ok(unconfirmed.action);
+  const scheduled = sourceAnswer(value, { now: NOW, scheduleConfirmed: true });
+  assert.equal(scheduled.words, "Up to date. A few older items are still being copied.");
+  assert.equal(scheduled.needsYou, false);
+  assert.equal(scheduled.action, null);
+});
