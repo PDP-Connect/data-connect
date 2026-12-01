@@ -1278,7 +1278,7 @@
 			"class": "admin",
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403,
+			"status": 404,
 			"readAuthority": "function"
 		},
 		"AS POST /owner/people/:personId/role": {

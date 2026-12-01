@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { createBrowserProfilePurger } from "../server/browser-profile-purge.ts";
+import { purgeExpiredPeople } from "../server/people-purge.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { startServer, sweepExpiredPeople } from "../server/index.ts";
 import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS, sqlAll } from "../server/stores/people-store.ts";
@@ -20,6 +21,31 @@ const purgeBrowserProfile = createBrowserProfilePurger({
 
 before(async () => { world = await startPeopleWorld({ appManagedPassword: true }); });
 after(async () => { await world?.close(); });
+
+test("a person restored after selection keeps their connections", async () => {
+  const { A, B } = world.people;
+  const now = Math.floor(Date.now() / 1000);
+  const cutoff = now - PERSON_REMOVAL_RETENTION_SECONDS;
+  await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [cutoff - 1, A.subject]);
+  await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [cutoff, B.subject]);
+  const deleted: string[] = [];
+  try {
+    await purgeExpiredPeople({
+      now,
+      importBaseDir: join(tmpdir(), "unused-people-purge-uploads"),
+      async deleteConnection(connection) {
+        deleted.push(connection.ownerSubjectId);
+        // Simulate a restore after the sweep selected its candidates.
+        await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id = ? RETURNING subject_id", [B.subject]);
+      },
+    });
+    assert.ok(deleted.includes(A.subject));
+    assert.ok(!deleted.includes(B.subject));
+    assert.equal((await sqlAll("SELECT connector_instance_id FROM connector_instances WHERE connector_instance_id = ?", [B.connectionId])).length, 1);
+  } finally {
+    await sqlAll("UPDATE people SET removed_at = NULL WHERE subject_id IN (?, ?) RETURNING subject_id", [A.subject, B.subject]);
+  }
+});
 
 test("the maintenance sweep purges expired people and keeps the other person's markers", async (t) => {
   const { A, B } = world.people;
