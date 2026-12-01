@@ -186,3 +186,42 @@ test("removal during a delivery records the attempt without requeueing it", asyn
   assert.equal(row?.status, "dropped");
   assert.equal(Number(row?.attempts), 1);
 });
+
+test("connector-wide push recipients include only active people with that connector", async () => {
+  const { resolvePushRecipients } = await import("../server/push-recipients.ts");
+  const store = world.backend === "sqlite" ? createSqliteConnectorInstanceStore() : createPostgresConnectorInstanceStore();
+  const { A, B } = world.people;
+  await createPeopleStore().createPerson({ isAdmin: false, name: "No connection", signInName: "no-connection", subjectId: "person_no_connection", verifier: null });
+  const recipients = async (instanceId: string | null, connectorId = A.connectorId) => (await resolvePushRecipients({
+    connectorId, instanceId, store, log: { warn: () => undefined },
+  })).recipients;
+  assert.deepEqual(new Set(await recipients(null)), new Set([A.subject, B.subject]));
+  assert.deepEqual(await recipients(A.scheduleConnectionId), [A.subject]);
+  for (const field of ["removed_at", "paused_at"]) {
+    await sqlAll(`UPDATE people SET ${field} = ? WHERE subject_id = ? RETURNING subject_id`, [1, B.subject]);
+    try { assert.deepEqual(await recipients(null), [A.subject]); }
+    finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
+  }
+  const logs: string[] = [];
+  await sqlAll("UPDATE people SET paused_at = ? WHERE subject_id IN (?, ?) RETURNING subject_id", [1, A.subject, B.subject]);
+  try {
+    assert.deepEqual((await resolvePushRecipients({ connectorId: A.connectorId, instanceId: null, store, log: { warn: (s: string) => logs.push(s) } })).recipients, []);
+    assert.equal(logs.length, 1);
+  } finally {
+    await sqlAll("UPDATE people SET paused_at = NULL WHERE subject_id IN (?, ?) RETURNING subject_id", [A.subject, B.subject]);
+  }
+});
+
+test("scheduled connection admission rejects paused and removed owners without falling back", async () => {
+  const store = world.backend === "sqlite" ? createSqliteConnectorInstanceStore() : createPostgresConnectorInstanceStore();
+  const { A, B } = world.people;
+  const admit = (subject: string) => admitOwnerRunConnection({ connectorId: B.connectorId, connectorInstanceId: B.scheduleConnectionId, connectorInstanceStore: store, ownerSubjectId: subject });
+  assert.equal((await admit(B.subject)).ownerSubjectId, B.subject);
+  for (const field of ["removed_at", "paused_at"]) {
+    await sqlAll(`UPDATE people SET ${field} = ? WHERE subject_id = ? RETURNING subject_id`, [1, B.subject]);
+    try {
+      await assert.rejects(admit(B.subject), { code: "person_inactive" });
+      await assert.rejects(admit(A.subject));
+    } finally { await sqlAll(`UPDATE people SET ${field} = NULL WHERE subject_id = ? RETURNING subject_id`, [B.subject]); }
+  }
+});

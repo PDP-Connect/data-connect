@@ -1997,3 +1997,16 @@ test("fanoutPendingInteractionWebPush: recordOutcome callback fires with suppres
   });
   assert.deepEqual(outcomes, [{ reason: "channel_unavailable", state: "suppressed" }]);
 });
+
+test("connector-wide interaction push contains no run or account details", () => {
+  const payload = buildPendingInteractionPushPayload({
+    connectorDisplayName: "Example",
+    interaction: { kind: "manual_action", request_id: "private-request", message: "private-account" },
+    routeTo: "connector",
+    runId: "private-run",
+  });
+  const serialized = JSON.stringify(payload);
+  assert.equal(serialized.includes("private-"), false);
+  assert.equal(payload.url, "/deployment");
+  assert.match(payload.body, /action|input/u);
+});

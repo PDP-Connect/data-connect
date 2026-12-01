@@ -284,6 +284,7 @@ import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./own
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, readAuthorityMiddleware } from "./read-authority.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isPersonDisabled } from "./stores/people-store.ts";
+import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
 import { resolveOwnerExposurePosture } from "./owner-exposure-posture.ts";
 import {
@@ -10403,15 +10404,15 @@ function createReferenceSchedulerManager({
       // so a push delivery failure never crashes the scheduler loop.
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This protocol transition owns ordered state invariants that must remain local.
       onHumanRequiredStateEscalation: async ({ connectorId, connectorInstanceId, reason }) => {
-        const instance = await createRequestConnectorInstanceStore().get(connectorInstanceId ?? connectorId);
-        if (!instance || await isPersonDisabled(instance.ownerSubjectId)) return;
+        const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: connectorInstanceId ?? null, store: createRequestConnectorInstanceStore(), log: logger });
+        if (!recipients.length) return;
         let connectorDisplayName = connectorId;
         let connectionUrl = "/deployment";
         // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
         let renderedVerdict = null;
         const routeId = connectorInstanceId || connectorId;
         try {
-          const summary = await getConnectorSummaryForRoute(routeId, controller);
+          const summary = instanceOwner ? await getConnectorSummaryForRoute(routeId, controller) : null;
           if (summary) {
             connectorDisplayName = summary.display_name || summary.connector_display_name || connectorId;
             connectionUrl = `/sources/${encodeURIComponent(summary.connection_id || routeId)}`;
@@ -10424,11 +10425,11 @@ function createReferenceSchedulerManager({
           );
         }
         try {
-          await fanoutEscalationWebPush({
+          await Promise.all(recipients.map((ownerSubjectId) => fanoutEscalationWebPush({
             config: webPushConfig,
             connectionUrl,
             connectorDisplayName,
-            ownerSubjectId: instance.ownerSubjectId,
+            ownerSubjectId,
             reason,
             store: webPushSubscriptionStore,
             ...(renderedVerdict === null
@@ -10438,7 +10439,7 @@ function createReferenceSchedulerManager({
                     renderedVerdict as unknown as import("../server/web-push-notifications.ts").EscalationRenderedVerdict,
                 }),
             log: logger,
-          });
+          })));
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           logger?.warn?.(`[scheduler] §10-F escalation push failed for ${connectorId} (${reason}): ${message}`);
@@ -10460,15 +10461,16 @@ function createReferenceSchedulerManager({
         // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
         const runId = typeof interaction?.run_id === "string" ? (interaction.run_id as string) : null;
         const instanceId = interaction?.connector_instance_id;
-        const instance = typeof instanceId === "string" ? await createRequestConnectorInstanceStore().get(instanceId) : null;
-        if (runId && instance && !(await isPersonDisabled(instance.ownerSubjectId))) {
+        const connectorId = typeof interaction?.connector_id === "string" ? interaction.connector_id : "";
+        if (runId) {
+          const { ownerSubjectId: instanceOwner, recipients } = await resolvePushRecipients({ connectorId, instanceId: typeof instanceId === "string" ? instanceId : null, store: createRequestConnectorInstanceStore(), log: logger });
           try {
-            await fanoutPendingInteractionWebPush({
+            await Promise.all(recipients.map((ownerSubjectId) => fanoutPendingInteractionWebPush({
               config: webPushConfig,
-              connectorDisplayName,
+              connectorDisplayName: instanceOwner ? connectorDisplayName : (connectorId || "Connector"),
               interaction: interaction as import("../server/web-push-notifications.ts").PendingInteractionInput,
               log: logger,
-              ownerSubjectId: instance.ownerSubjectId,
+              ownerSubjectId,
               // Record the durable notification outcome on the structured
               // attention row the runtime writer just upserted. The attention
               // id is the runtime writer's default `att_<runId>_<requestId>`
@@ -10476,7 +10478,7 @@ function createReferenceSchedulerManager({
               // own the per-run writer instance) can address it. A non-default
               // factory is only used by tests, which do not flow through this
               // production push path.
-              recordOutcome: async ({ state, reason }) => {
+              recordOutcome: instanceOwner ? async ({ state, reason }) => {
                 const requestId =
                   // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
                   typeof interaction?.request_id === "string" ? (interaction.request_id as string) : null;
@@ -10493,15 +10495,15 @@ function createReferenceSchedulerManager({
                   outcome: state,
                   reason: reason || null,
                 });
-              },
+              } : null,
               // Scheduled interactions are immediately marked needs-human and
               // cancelled so the scheduler does not wait unattended. Notify the
               // owner, but route to the durable run context rather than a
               // transient stream that may already be closed.
-              routeTo: "run",
+              routeTo: instanceOwner ? "run" : "connector",
               runId,
               store: webPushSubscriptionStore,
-            });
+            })));
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             logger?.warn?.(`[scheduler] web push fire for run ${runId} failed: ${message}`);
