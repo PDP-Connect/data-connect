@@ -21,7 +21,7 @@ import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } fr
 import { listConnectorManifests } from "../../lib/rs-client.ts";
 import { clientCaption } from ".././client-caption.ts";
 
-import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceName } from "../app-access.ts";
+import { appNamesByClientId, UNKNOWN_APP_NAME, appSourceNamer } from "../app-access.ts";
 
 
 export const dynamic = "force-dynamic";
@@ -97,6 +97,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
       ...(manifest.connector_key ? ([[manifest.connector_key, manifest.icon]] as const) : []),
     ])
   );
+  const appSourceName = appSourceNamer(connectorManifests);
   const names = appNamesByClientId(result.data);
   const filterApps = [
     ...new Map(
@@ -234,6 +235,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
                       connectorIcons={connectorIcons}
                       detailHref={`/grants/${encodeURIComponent(id)}/technical`}
                       grant={grant}
+                      sourceName={appSourceName(grant.source)}
                       href={listHref(params, { peek: id })}
                       peeked={params.peek === id}
                     />
@@ -299,16 +301,20 @@ function GrantRow({
   href,
   detailHref,
   peeked,
+  sourceName,
 }: {
   connectorIcons: Readonly<Record<string, import("@pdpp/brand-react").ConnectorIconLike | null | undefined>>;
   grant: GrantSummary;
   href: string;
   detailHref: string;
   peeked: boolean;
+  sourceName: string | null;
 }) {
   const packageHref = grant.grant_package_id ? `/grants/packages/${encodeURIComponent(grant.grant_package_id)}` : null;
   const clientCaptionText = clientCaption(grant);
   const connectorId = grant.connector_id ?? (grant.source?.kind === "connector" ? grant.source.id : null);
+
+  const label = sourceName ?? grantRowLabel(grant);
 
   // Shared row content rendered inside both the mobile and desktop links.
   const rowContent = (
@@ -321,10 +327,10 @@ function GrantRow({
             <ConnectorMark
               {...(grant.connector_id ? { connectorId: grant.connector_id } : { sourceId: grant.source?.id ?? "" })}
               icon={connectorIcons[connectorId]}
-              name={grantRowLabel(grant)}
+              name={label}
             />
           ) : null}
-          <span className="truncate font-medium text-foreground">{grantRowLabel(grant)}</span>
+          <span className="truncate font-medium text-foreground">{label}</span>
           <StatusBadge status={grant.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           {clientCaptionText ? (
             <span
@@ -348,7 +354,7 @@ function GrantRow({
         {grant.source ? (
           <>
             <span className="text-muted-foreground/50">·</span>
-            <span>data source {appSourceName(grant.source)}</span>
+            <span>data source {sourceName}</span>
           </>
         ) : null}
       </div>

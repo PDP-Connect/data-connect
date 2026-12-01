@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mountRefAppAccess, type AppAccessRouteContext } from "../server/routes/ref-app-access.ts";
-import type { AppAccess } from "../lib/app-access.ts";
+import { type AppAccess, projectAppAccess } from "../lib/app-access.ts";
 
 function mount(apps: AppAccess[] = []) {
   const routes = new Map<string, unknown[]>();
@@ -14,6 +14,7 @@ function mount(apps: AppAccess[] = []) {
     requireOwnerSession: gate,
     ownerSubjectId: () => "owner",
     list: async () => apps,
+    listRegisteredConnectorManifests: async () => [],
     revokeGrant: async () => undefined,
     revokePackage: async () => undefined,
     getPackage: async () => null,
@@ -120,4 +121,29 @@ test("removing a web-address app ends all selected ids and no neighbouring produ
   const handler = routes.get("POST /_ref/app-access/remove")?.[1] as Handler;
   await handler({ body: { client_ids: ids }, headers: {} }, { json: () => undefined });
   assert.deepEqual(ended.sort(), ["chat1", "chat2"]);
+});
+
+test("the access list supplies the installed manifest name for a connector without an account", async () => {
+  const { routes, ctx } = mount();
+  const [app] = projectAppAccess([{
+    grant_id: "g",
+    client_id: "app",
+    status: "active",
+    issued_at: "2026-01-01T00:00:00Z",
+    expires_at: null,
+    grant_json: { source: { kind: "connector", id: "heb" } },
+    storage_binding_json: null,
+    trust_signal_json: null,
+    metadata_json: null,
+  }], [], [], [], "2026-01-02T00:00:00Z");
+  assert.ok(app);
+  ctx.list = async () => [app];
+  ctx.listRegisteredConnectorManifests = async () => [{
+    connector_id: "https://registry.pdpp.dev/connectors/heb",
+    display_name: "H-E-B",
+  }];
+
+  const handler = routes.get("GET /_ref/app-access")?.[1] as Handler;
+  const response = await handler({ headers: {} }, { json: (body) => body }) as { data: AppAccess[] };
+  assert.equal(response.data[0]?.sources[0]?.connector_display_name, "H-E-B");
 });

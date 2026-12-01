@@ -5253,6 +5253,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     requireOwnerSession: ownerAuth.requireOwnerSession,
     ownerSubjectId: (req: ReqLike) => getOwnerTokenSubjectId(req),
     list: listAppAccess,
+    listRegisteredConnectorManifests,
     revokeGrant,
     revokePackage: revokeGrantPackage,
     getPackage: getGrantPackageForOwner,

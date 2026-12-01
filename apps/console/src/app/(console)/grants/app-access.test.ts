@@ -196,3 +196,26 @@ test("kinds from an expired grant never join the kinds an active grant can read"
   second.sources[0]!.kinds = ["steam_profile"];
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
 });
+
+test("an app lists equivalent grant sources once across registrations", () => {
+  const bare = registration("bare");
+  const registry = registration("registry");
+  const [row] = registry.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/gmail";
+  row.source.connector_id = null;
+  const [app] = groupGrantAccessByApp([bare, registry]);
+  assert.deepEqual(app?.sources, ["Gmail"]);
+  assert.deepEqual(app?.sourceAccess[0]?.active_grant_ids, ["bare", "registry"]);
+});
+
+test("app access uses the installed connector's display name", () => {
+  const app = registration();
+  const [row] = app.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/heb";
+  row.source.connector_id = null;
+  row.connector_display_name = "H-E-B";
+  const [access] = groupGrantAccessByApp([app]);
+  assert.deepEqual(access?.sources, ["H-E-B"]);
+});

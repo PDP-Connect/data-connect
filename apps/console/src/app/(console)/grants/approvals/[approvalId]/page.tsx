@@ -12,6 +12,7 @@ import {
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
+import { appSourceNamer } from "../../app-access.ts";
 import { ApprovalReview } from "./approval-review.tsx";
 
 export const dynamic = "force-dynamic";
@@ -69,6 +70,7 @@ export default async function ApprovalReviewPage({
         denyAction={denyPendingApprovalAction}
         detail={detail}
         error={query.approval_error}
+        nameSource={appSourceNamer(connectorManifests)}
       />
     </RecordroomShellWithPalette>
   );

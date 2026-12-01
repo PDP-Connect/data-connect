@@ -1237,3 +1237,19 @@ test("Home never names apps from opaque or URL identifiers and stopped access is
     );
   }
 });
+
+test("Home names a service once when the app reads several accounts", () => {
+  const inputs = base({ grants: [grant("g", "Atlas")] });
+  const app = inputs.appRegistrations?.[0];
+  assert.ok(app);
+  const [row] = app.sources;
+  assert.ok(row);
+  const sources = ["heb", "https://registry.pdpp.dev/connectors/heb"].map((id, index) => ({
+    ...row,
+    connector_display_name: "H-E-B",
+    source: { kind: "connector" as const, id, connector_id: null, connection_id: `account-${index}` },
+  }));
+
+  const model = buildHomeViewModel({ ...inputs, appRegistrations: [{ ...app, sources }] });
+  assert.equal(model.apps[0]?.reads, "H-E-B");
+});

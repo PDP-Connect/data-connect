@@ -74,6 +74,7 @@ export default async function AppsPage({
                     key={key}
                     place={app?.place}
                     requests={requests}
+                    sourceName={apps.find((item) => item.pendingId === approval.approval_id)?.sources[0]}
                     reviewHref={demo ? "/consent?demo=one" : undefined}
                   />
                 ),

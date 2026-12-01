@@ -303,7 +303,12 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
   const sourceReadFailed = input.sourcePage.kind === "error";
   const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs,input.offset);
   const knownNames = appNamesByClientId([], input.ownerClientsFailed ? [] : input.ownerClients);
-  for (const app of groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime())) for (const id of app.clientIds) knownNames.set(id, app.name);
+  const groupedApps = groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime());
+  for (const app of groupedApps) {
+    for (const id of app.clientIds) {
+      knownNames.set(id, app.name);
+    }
+  }
   // Rows 1–3 are archived, disconnected or never set up. The direction keeps
   // those states on the data-sources page rather than treating them as active.
   const activeSources = preparedSources.filter(
@@ -341,8 +346,24 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     });
   const dataSources = sortedDataSources.slice(0, 12);
   const syncingSources = activeSources.filter((source) => source.status.row === 11);
-  const apps = input.grantsFailed ? [] : groupGrantAccessByApp(input.appRegistrations ?? [], input.now.getTime())
-    .filter((app) => app.state === "reading").map((app) => ({ clientId: app.clientIds[0] || "", href: input.hrefs.grant(app.hrefId), id: app.hrefId, name: app.name, reads: joinHuman(app.sources), lastRead: app.lastRead ? formatRelative(new Date(app.lastRead), input.now.getTime()) : null }));
+  const apps = input.grantsFailed ? [] : groupedApps.filter((app) => app.state === "reading").map((app) => {
+    const services = new Map<string, string>();
+    for (const row of app.sourceAccess) {
+      if (!row.in_force) {
+        continue;
+      }
+      const key = JSON.stringify([row.source.kind, row.source.id]);
+      services.set(key, appSourceName(row.source, row.connector_display_name) ?? "Data source");
+    }
+    return {
+      clientId: app.clientIds[0] || "",
+      href: input.hrefs.grant(app.hrefId),
+      id: app.hrefId,
+      name: app.name,
+      reads: joinHuman([...services.values()]),
+      lastRead: app.lastRead ? formatRelative(new Date(app.lastRead), input.now.getTime()) : null,
+    };
+  });
   const activeTokenCount = input.ownerClients.reduce((sum, client) => sum + Math.max(0, client.active_token_count), 0);
   // More owner-made clients than one page is not a failure: show what was read
   // and link to the full list instead of a count that may be short.

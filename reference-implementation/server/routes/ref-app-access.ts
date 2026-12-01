@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { type AppAccess, type AppAccessSourceIdentity, jsonObject } from "../../lib/app-access.ts";
+import { type AppAccess, type AppAccessSourceIdentity, connectorDisplayNamesFromManifests, jsonObject } from "../../lib/app-access.ts";
 import {
   AppAccessRemovalError,
   removeAppAccess,
@@ -26,6 +26,7 @@ export interface AppAccessRouteContext {
   requireOwnerSession: MiddlewareHandler;
   ownerSubjectId: (req: Request) => string;
   list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
+  listRegisteredConnectorManifests: () => Promise<readonly { display_name?: string | null }[]>;
   revokeGrant: (id: string, context: { request_id?: string }) => Promise<unknown>;
   revokePackage: (id: string, context: { request_id?: string }) => Promise<unknown>;
   getPackage: (id: string) => Promise<Record<string, unknown> | null>;
@@ -65,9 +66,21 @@ function parseInput(raw: unknown): RemoveAppAccessInput {
 export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
   app.get("/_ref/app-access", ctx.requireOwnerSession, async (req: Request, res: Response) => {
     try {
+      const apps = await ctx.list(ctx.ownerSubjectId(req));
+      if (apps.some((registration) => registration.sources.length)) {
+        const names = connectorDisplayNamesFromManifests(await ctx.listRegisteredConnectorManifests());
+        for (const registration of apps) {
+          for (const row of registration.sources) {
+            const name = row.source.connector_id && names.get(row.source.connector_id);
+            if (name) {
+              row.connector_display_name = name;
+            }
+          }
+        }
+      }
       return res.json({
         object: "list",
-        data: await ctx.list(ctx.ownerSubjectId(req)),
+        data: apps,
         has_more: false,
       });
     } catch (err) {
