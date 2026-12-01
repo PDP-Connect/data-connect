@@ -19,7 +19,9 @@ import type {
 import { connectionDisplayName, connectionNameDisambiguators } from "../../lib/connection-display-name.ts";
 import { lastSuccessfulSync } from "../../lib/schedule-words.ts";
 import { isUpToDateRow, type SourceStatusWords, sourceStatusWords } from "../../lib/source-status-words.ts";
-import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNames, homeMoreNeeds, homeNeedGroupLine, homeNeedsTitle, homeOldestLine, type HomeNeedKind } from "./home-copy.ts";
+import { joinHuman } from "../../lib/join-human.ts";
+import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
+import { ADD_SOURCE_INTRO, HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeNeedsTitle, homeOldestLine } from "./home-copy.ts";
 
 
 export interface HomeHrefs {
@@ -161,14 +163,6 @@ interface PreparedSource extends HomeSourceRow {
   sortAt: string | null;
 }
 
-/** Join source names without dropping any of them. */
-export function joinHuman(parts: readonly string[]): string {
-  const list = parts.filter(Boolean);
-  if (list.length <= 1) return list[0] ?? "";
-  if (list.length === 2) return `${list[0]} and ${list[1]}`;
-  return `${list.slice(0, -1).join(", ")}, and ${list.at(-1)}`;
-}
-
 /** Name the data source attached to an app's access. */
 export function grantReads(grant: GrantSummary): string {
   const source =
@@ -199,10 +193,6 @@ function oldestFirst<T>(items: T[], at: (item: T) => string | null): T[] {
     if (leftAt === rightAt) return 0;
     return leftAt < rightAt ? -1 : 1;
   });
-}
-
-function sourceActionSurface(source: RefConnectorSummary): string | null {
-  return source.rendered_verdict?.required_actions.find((action) => action.audience === "owner")?.surface?.kind ?? null;
 }
 
 function sourceSortTime(source: RefConnectorSummary): string | null {
@@ -257,26 +247,9 @@ function approvalRow(
   };
 }
 
-const NEED_ORDER = ["waiting", "sign_in", "install", "stopped", "collector"] as const;
 const HOME_NEEDS_LIMIT = 4;
 const HOME_SOURCE_LIMIT = 5;
 export const HOME_APP_LIMIT = 3;
-
-function needKind({ actionSurface, source, status }: PreparedSource): HomeNeedKind {
-  if (status.action?.kind === "install") {
-    return "install";
-  }
-  if (source.source_kind === "local_device" || actionSurface === "local_device") {
-    return "collector";
-  }
-  if (status.row === 2 || status.row === 9 || actionSurface === "provider_interaction") {
-    return "waiting";
-  }
-  if (status.action?.kind === "repair_sign_in" || ["browser_session", "stored_credential"].includes(actionSurface ?? "")) {
-    return "sign_in";
-  }
-  return "stopped";
-}
 
 function whenOlderThanAWeek(at: string | null, now: Date): string | null {
   return at && now.getTime() - Date.parse(at) > 7 * 86_400_000 ? relativeWhen(at, now) : null;
@@ -293,14 +266,10 @@ function sourceNeedGroup(kind: HomeNeedKind, sources: PreparedSource[], now: Dat
   const iconId = first.source.connector_id;
   if (others.length) {
     const when = whenOlderThanAWeek(ageAt(first), now);
-    const names = [first, ...others.slice(0, 2)].map(({ name }) => name);
-    if (others.length > 2) {
-      names.push(homeMoreNames(others.length - 2));
-    }
     return [{
-      actionHref: href, actionLabel: HOME_REVIEW, detail: joinHuman(names), groupSize: sources.length,
-      href, iconId, id: `group:${kind}`, kind: "group", name: homeNeedGroupLine(kind, sources.length,
-        sources.every(({ source }) => source.last_run?.status === "failed")),
+      actionHref: href, actionLabel: HOME_REVIEW, detail: needGroupNames([first, ...others].map(({ name }) => name)), groupSize: sources.length,
+      href, iconId, id: `group:${kind}`, kind: "group", name: needGroupLine(kind, sources.length,
+        groupKnownStopped(sources.map(({ source }) => source))),
       syncNote: when ? homeOldestLine(when) : null,
     }];
   }
