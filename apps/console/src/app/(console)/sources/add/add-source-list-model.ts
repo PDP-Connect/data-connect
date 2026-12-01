@@ -201,12 +201,16 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const { block, card } = addSourceOffer(entry, input.lifecycleFor(entry), input.catalogTransientlyUnavailable, input.keyStorage);
     const serviceAccounts = accounts.get(identity);
     const firstAccount = serviceAccounts?.entries().next().value;
+    const accountCount = serviceAccounts?.size ?? 0;
     const method = setupMethod(entry);
     const action = block
-      ? firstAccount && { href: existingSourceHref(firstAccount[1], firstAccount[0]), label: ADD_SOURCE_COPY.viewAccounts }
+      ? firstAccount && {
+        href: accountCount > 1 ? "/sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+        label: ADD_SOURCE_COPY.viewAccounts,
+      }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
     const row: AddSourceRow = {
-      accountCount: serviceAccounts?.size ?? 0,
+      accountCount,
       action: action ?? null,
       block,
       connectorKey: entry.connectorKey,
