@@ -265,6 +265,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   // Boots generated rename-collision stores on a from-scratch database per shape.
   "test/rename-collision-state-space.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.
+  // Re-runs the bootstrap backfill over ownerless legacy rows on one- and two-person installs.
+  "test/people-legacy-backfill-postgres.test.ts",
   "test/retired-connector-id-migration-postgres.test.ts",
   "test/rs-opaque-cursors.test.ts",
   // Drops the actor_type column and re-runs the bootstrap migration.
