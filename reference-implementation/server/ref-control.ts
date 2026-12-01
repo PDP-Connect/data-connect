@@ -159,6 +159,7 @@ import {
 } from "./connector-instance-canonicalization.ts";
 import { isLocalDeviceConnection, LOCAL_DEVICE_ACTOR_TYPE } from "./connector-instance-placement.ts";
 import { resolveClientTrust } from "./client-trust-registry.ts";
+import { currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
   type HeartbeatRow,
@@ -7701,7 +7702,7 @@ function connectorImplementationForSummary(
     return null;
   }
   const state = states === "failed" ? undefined : states.get(connectorId);
-  return { connector_id: connectorId, state: state ?? "unknown" };
+  return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
 // Project one configured connection into its summary, or `null` when the

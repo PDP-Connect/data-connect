@@ -198,6 +198,7 @@ import {
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
+import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
 import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
@@ -8720,6 +8721,7 @@ export async function startServer(
 
   const webPushConfig = opts.webPushConfig || await resolvePersistentWebPushConfig({ store: createRequestProviderAppConfigStore() });
   const webPushStore = opts.webPushSubscriptionStore || createWebPushSubscriptionStore();
+  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   // Reference-internal run-target registry, lifted out of buildAsApp so the
   // controller can hand the same instance the per-run nonce hooks it needs
   // for Mode-A (in-process runtime) streaming registration. The buildAsApp
@@ -8787,6 +8789,7 @@ export async function startServer(
       };
     },
     ownerSubjectId: ownerAuthSubjectId,
+    ...(connectorInstallService.catalogView ? { connectorCatalogView: connectorInstallService.catalogView } : {}),
     localConnectorSourceStore: createFileLocalConnectorSourceStore(),
     resolveOwnerSubjectIdForConnectorInstance: async (connectorInstanceId) =>
       (await createRequestConnectorInstanceStore().get(connectorInstanceId))?.ownerSubjectId ?? null,
@@ -9059,7 +9062,6 @@ export async function startServer(
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
 
-  const connectorInstallService = opts.connectorInstallService ?? createOwnerConnectorInstallService(dependencies.connectorRegistry);
   const asApp = buildAsApp({
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
     acceptedProviderNativeRevision: opts.acceptedProviderNativeRevision,
@@ -9294,6 +9296,30 @@ export async function startServer(
           ? {}
           : { reconcile: opts.reconcilePolyfillManifestsImpl }),
       });
+
+  if (!nativeConfig?.nativeManifest && connectorInstallService.reconcileMissingInstalls) {
+    try {
+      const instances = await listOwnerVisibleConnectorInstances(ownerAuthSubjectId);
+      const connectorIds = instances
+        .filter((instance) => (
+          (instance.status === "active" || instance.status === "paused") && !isLocalDeviceConnection(instance)
+        ))
+        .map((instance) => instance.connectorId);
+      // Listeners already serve stored records. The shared install locks
+      // fence owner installs and runs. Scheduler hydration follows this pass.
+      await connectorInstallService.reconcileMissingInstalls(connectorIds, (result) => {
+        if (result.status === "installed") {
+          invalidateConnectorSummariesCache();
+          logger.info(result, "restored catalog connector install on startup");
+        } else {
+          const { connectorId, digest, error } = result;
+          logger.warn({ connectorId, digest, err: error }, "catalog connector install deferred until a later start");
+        }
+      });
+    } catch (error) {
+      logger.warn({ err: error }, "could not reconcile catalog connector installs on startup");
+    }
+  }
 
   // Auto-enroll proven, env-wired connectors before the scheduler manager
   // hydrates. Idempotent: never overrides an existing schedule row, never

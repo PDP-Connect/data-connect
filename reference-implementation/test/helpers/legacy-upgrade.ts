@@ -190,8 +190,8 @@ export async function withLegacyServer(
   const server = (await startServer({
     asPort: 0,
     ...(options.service ? { connectorInstallService: options.service } : {}),
-    ...(options.serverOptions ?? {}),
     dbPath: ":memory:",
+    ...(options.serverOptions ?? {}),
     quiet: true,
     reconcilePolyfillManifests: false,
     rsPort: 0,
@@ -347,6 +347,65 @@ export function fakeCatalogFor(profile: Row): {
       writeFileSync(join(root, "provenance.json"), "{}\n");
     },
   };
+}
+
+export async function assertBootReconcilesMissingInstall(
+  backend: LegacyBackend,
+  dataDir: string,
+  databaseUrl?: string
+): Promise<void> {
+  const serverOptions = backend.name === "sqlite" ? { dbPath: join(dataDir, "upgrade.db") } : {};
+  mkdirSync(dataDir, { recursive: true });
+  let downloads = 0;
+  let offline = true;
+  const catalog = fakeCatalogFor(catalogGithubProfile());
+  const store = createFileConnectorInstallStore(dataDir);
+  const service = createConnectorInstallService({
+    catalogLoader: async () => [catalog.entry],
+    dataDir,
+    installArtifact: (root) => {
+      downloads += 1;
+      if (offline) {
+        throw new TypeError("fetch failed");
+      }
+      catalog.installArtifact(root);
+    },
+    registerManifest: (manifest) => registerConnector(manifest),
+    store,
+  });
+  const ownerSubjectId = "owner_local";
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+    await backend.insertConnector("github", JSON.stringify(legacyStoredManifest("github")));
+    const instances = backend.instanceStore();
+    await instances.upsert({
+      connectorId: "github",
+      connectorInstanceId: "cin_github_reconcile",
+      createdAt: NOW,
+      displayName: "Previous GitHub connection",
+      ownerSubjectId,
+      sourceBinding: { account_hint: "legacy" },
+      sourceBindingKey: "legacy",
+      sourceKind: "account",
+      updatedAt: NOW,
+    });
+    await instances.updateStatus("cin_github_reconcile", { status: "paused", updatedAt: NOW });
+  });
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+    assert.equal(await store.getActive("github"), null);
+    assert.equal(downloads, 1, "try the verified install once during an offline boot");
+  });
+  // Simulate a stop after publishing the artifact but before writing the active record.
+  catalog.installArtifact(join(dataDir, "connectors", "github", catalog.entry.digest));
+  offline = false;
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+    assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
+    assert.equal((await backend.instanceStore().get("cin_github_reconcile"))?.status, "paused");
+    assert.equal(downloads, 2, "retry on the next start");
+  });
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async () => {
+    assert.equal((await store.getActive("github"))?.digest, catalog.entry.digest);
+    assert.equal(downloads, 2, "keep an existing install on subsequent starts");
+  });
 }
 
 /** The checked-in 0.5.1 github profile: the same 7 streams as the c82718d4 0.5.0 manifest. */

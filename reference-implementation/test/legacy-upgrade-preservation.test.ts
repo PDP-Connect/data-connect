@@ -39,8 +39,9 @@ import {
   createFileConnectorInstallStore,
 } from "../server/connector-install/index.ts";
 import { createFileLocalConnectorSourceStore } from "../server/connector-install/local-source.ts";
-import { getDb } from "../server/db.ts";
+import { closeDb, getDb } from "../server/db.ts";
 import {
+  assertBootReconcilesMissingInstall,
   assertUpdatePreservesOwnerRows,
   assertUpdateWithoutCatalogEntryCreatesNothing,
   catalogGithubProfile,
@@ -197,6 +198,42 @@ test("install then activation keeps a paused instance paused", async () => {
         .get() as { revoked_at: string | null; status: string };
       assert.deepEqual(row, { revoked_at: null, status: "paused" });
     });
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("a configured legacy connection gets the pinned catalog install on restart", async () => {
+  const dir = scratchDir("boot-reconcile");
+  try {
+    await assertBootReconcilesMissingInstall(sqliteBackend, dir);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("a legacy connector id resolves the current id's verified install", async () => {
+  const dir = scratchDir("install-alias");
+  try {
+    const store = createFileConnectorInstallStore(dir);
+    const catalog = fakeCatalogFor({
+      ...catalogGithubProfile(),
+      connector_id: "apple-contacts",
+      connector_key: "apple-contacts",
+    });
+    const service = createConnectorInstallService({
+      catalogLoader: async () => [catalog.entry],
+      dataDir: dir,
+      installArtifact: catalog.installArtifact,
+      registerManifest: () => Promise.resolve(),
+      store,
+    });
+    const record = await service.install("apple-contacts", catalog.entry.digest);
+    const path = await resolveActiveInstallFirstConnectorPath(
+      "apple_contacts", undefined, undefined, createFileLocalConnectorSourceStore(dir), store
+    );
+    assert.equal(path, join(record.root, "dist", "collection-profile.mjs"));
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

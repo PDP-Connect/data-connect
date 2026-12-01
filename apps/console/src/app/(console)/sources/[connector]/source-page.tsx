@@ -142,7 +142,7 @@ function buildDemoSourceUpdate(shared: boolean): SourceUpdateModel {
 function canStartSyncFromSummary(source: RefConnectorSummary): boolean {
   return source.source_kind !== "local_device" &&
     source.source_kind !== "manual" &&
-    source.connector_implementation?.state !== "not_installed" &&
+    !isConnectorNotInstalled(source) &&
     source.status !== "paused" &&
     source.status !== "revoked" &&
     source.source_visibility !== "setup_failed" &&

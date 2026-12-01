@@ -140,6 +140,15 @@ test("row 1 words an archived source", () => assertRow(1, "Archived", "faint"));
 // DIRECTION.md, "One status table": row 2 is faint with an outlined action.
 test("row 2 words a setup that never completed", () => assertRow(2, "Example source was never connected.", "faint", { kind: "continue_setup", label: "Set up again", filled: true }));
 test("row 3 words a revoked source", () => assertRow(3, "Disconnected", "faint", { kind: "set_up_again", label: "Set up again", filled: false }));
+test("row 4 keeps records visible and offers no install for an unpublished connector", () => {
+  const result = sourceStatusWords(source({
+    connector_implementation: { connector_id: "sample", state: "not_published" },
+    status: "paused",
+  }), { now: NOW });
+  assert.equal(result.words, "Example source can't sync in this version of DataConnect yet. Your records are kept.");
+  assert.equal(result.action, null);
+});
+
 test("row 4 words a source whose collector is not installed", () => assertRow(4, "The Example source connection in DataConnect is no longer installed. It must be installed again before Example source can sync.", "attention", { kind: "install", label: "Install again", filled: true }));
 test("row 5 uses the server action or starts a sync when no server action exists", () => {
   const status = sourceStatusWords(fixture(5), { now: NOW });

@@ -20,6 +20,7 @@ import { closeDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import {
+  assertBootReconcilesMissingInstall,
   assertUpdatePreservesOwnerRows,
   assertUpdateWithoutCatalogEntryCreatesNothing,
   postgresBackend,
@@ -68,5 +69,11 @@ test("Postgres: registering slack 0.7.1 over a c82718d4 slack 0.6.0 registration
 }, async () => {
   await withFreshPostgres("slack", (_dataDir, databaseUrl) =>
     assertSlackPathPreservesOwnerData(postgresBackend, databaseUrl)
+  );
+});
+
+test("Postgres: a configured legacy connection gets the pinned catalog install on restart", { skip: SKIP }, async () => {
+  await withFreshPostgres("boot-reconcile", (dataDir, databaseUrl) =>
+    assertBootReconcilesMissingInstall(postgresBackend, dataDir, databaseUrl)
   );
 });
