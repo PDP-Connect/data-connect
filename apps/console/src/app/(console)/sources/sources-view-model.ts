@@ -827,7 +827,8 @@ export function toSourceInstanceView(
     revoked,
     fusedStatus,
     setupFailed,
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed,
+    // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
+    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
     ...splitRowName(displayName, kind),

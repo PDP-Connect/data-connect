@@ -260,7 +260,7 @@ test("Connect apps stays a read-access page that points setup to Sources", async
 test("every unfinished setup shows as a row with Continue", () => {
   const sample = (["mixed", "healthy", "attention"] as const).flatMap(buildSourcesDemoSummaries).find((source) => source.connection_id === statusSampleConnectionId(9));
   assert.ok(sample);
-  const empty = { ...sample, connection_id: "retired-attempt", total_records: 0, total_records_state: "known_zero" as const, stream_records: [], connection_health: { ...sample.connection_health, conditions: [] } };
+  const empty = { ...sample, last_run: null, connection_id: "retired-attempt", total_records: 0, total_records_state: "known_zero" as const, stream_records: [], connection_health: { ...sample.connection_health, conditions: [] } };
   const withRecords = { ...empty, connection_id: "with-records", total_records: 3, total_records_state: "known" as const };
   const another = { ...withRecords, connection_id: "same-kind" };
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
@@ -273,6 +273,8 @@ test("every unfinished setup shows as a row with Continue", () => {
   assert.match(retired, /data-source-row="retired-attempt"/);
   assert.match(retired, />Continue</);
   assert.doesNotMatch(retired, /No data sources yet/);
+  // A first sync that ran and found nothing is a result, not an unfinished setup.
+  assert.doesNotMatch(render([{ ...empty, last_run: sample.last_run }]), /Setup unfinished/);
   const mixed = render([empty, withRecords, another]);
   assert.match(mixed, /Setup unfinished · 3/);
   for (const id of ["retired-attempt", "with-records", "same-kind"]) assert.match(mixed, new RegExp(`data-source-row="${id}"`));
