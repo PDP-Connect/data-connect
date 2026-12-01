@@ -7,7 +7,7 @@ import { PendingButton } from "./pending-button.tsx";
 
 export type FilterField =
   | { kind: "search"; name: string; label: string; placeholder: string; value?: string | undefined }
-  | { kind: "select"; name: string; label: string; placeholder: string; value?: string | undefined; options: { label: string; value: string }[] };
+  | { kind: "select"; name: string; label: string; placeholder: string; value?: string | undefined; options: readonly { label: string; value: string }[] };
 
 /**
  * One line of filters over a technical list: each field, then a single Apply (and Clear when
@@ -22,7 +22,7 @@ export function FilterLine({
 }: {
   action: string;
   clearHref: string;
-  fields: FilterField[];
+  fields: readonly FilterField[];
   keep?: Record<string, string | undefined>;
 }) {
   const active = fields.some((field) => field.value);

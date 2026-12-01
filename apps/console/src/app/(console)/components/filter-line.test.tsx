@@ -14,7 +14,7 @@ const fields = [
 ] as const;
 
 test("a filter line has every field and exactly one Apply", () => {
-  const html = renderToStaticMarkup(<FilterLine action="/x" clearHref="/x" fields={[...fields]} keep={{ demo: "atlas" }} />);
+  const html = renderToStaticMarkup(<FilterLine action="/x" clearHref="/x" fields={fields} keep={{ demo: "atlas" }} />);
   assert.equal(html.match(/>Apply</g)?.length, 1);
   assert.match(html, /name="q"/);
   assert.match(html, /name="status"/);
