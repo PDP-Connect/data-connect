@@ -23,6 +23,7 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { LIVE_TOPICS, type LiveTopic } from "pdpp-reference-implementation/live-topics"
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react"
+import { clearUnreachableMarker } from "./server-unreachable-state.ts"
 import { mintLiveChannelAction } from "../lib/live-channel-actions.ts"
 import {
   changedTopics,
@@ -181,6 +182,10 @@ export function LiveProvider({
       onState: setState,
     })
   }, [active, mint, queryClient])
+
+  useEffect(() => {
+    if (state === "live") clearUnreachableMarker()
+  }, [state])
 
   // Machine-readable state for tests and agents: `<html data-live-state>`.
   useEffect(() => {

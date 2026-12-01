@@ -24,11 +24,13 @@ const lifecycles: Record<string, ReturnType<typeof installed>> = {
   chase: { ...installed("chase"), catalog: { bindings: {}, connector_id: "chase", connector_key: "chase", digest: "sha256:bbbb", latest: true, version: "1.3.0" } as never },
   ynab: notInstalled("ynab"),
 };
-const rows = buildPackageRows({
+const packageInput = {
   catalog: ALL_ENTRIES,
   existingConnectionCounts: { amazon: 1 },
-  lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
-});
+  lifecycleFor: (entry: (typeof ALL_ENTRIES)[number]) =>
+    lifecycles[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null },
+};
+const rows = buildPackageRows(packageInput);
 
 // Design "Data source packages": a plain table; Update when there is one, Uninstall when nothing uses it.
 test("rows are the services with a package on this computer, A to Z", () => {
@@ -45,15 +47,15 @@ test("Update shows only when a newer version exists; Uninstall only when no data
 });
 
 // Design banned list 2: package, version, update, uninstall (and version numbers) are allowed on this page only.
-test("the packages table uses only the allowed words, no badges, and no fold", async () => {
+test("closed package rows show update and version while uninstall stays in the details", async () => {
   const { PackageTable } = await tableModule;
-  // GRAMMAR.md 3: a row has one trailing button, so each action is checked on a row that has only it.
-  const single = rows.flatMap((row) => row.updateTo && row.canUninstall ? [{ ...row, canUninstall: false }, { ...row, connectorKey: `${row.connectorKey}-2`, updateTo: null }] : [row]);
-  const html = renderToStaticMarkup(createElement(PackageTable, { rows: single }));
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
   assert.deepEqual(bannedCopyProblems(html, { allowWords: ["package", "version number"] }), []);
   assert.match(html, />Update</);
-  assert.match(html, />Uninstall</);
-  assert.match(html, /1\.2\.3/);
+  assert.doesNotMatch(html, />Uninstall</);
+  assert.match(html, /1\.2\.3 → 1\.3\.0/);
+  assert.doesNotMatch(html, /1 account uses it/);
+  assert.equal((html.match(/aria-expanded="false"/g) ?? []).length, rows.length);
   const empty = renderToStaticMarkup(createElement(PackageTable, { rows: [] }));
   assert.deepEqual(bannedCopyProblems(empty, { allowWords: ["package"] }), []);
 });
@@ -81,4 +83,38 @@ test("an unknown account inventory cannot prove that a package is unused", () =>
   const unknown = buildPackageRows({ catalog: ALL_ENTRIES, existingConnectionCounts: {}, existingAccountsUnavailable: true, lifecycleFor: (entry) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null });
   assert.ok(unknown.length);
   assert.ok(unknown.every(row => !row.canUninstall));
+});
+
+test("package rows explain uninstalling and identify a package confirmed to be current", async () => {
+  const { PackageTable } = await tableModule;
+  const html = renderToStaticMarkup(createElement(PackageTable, { rows }));
+  assert.ok(!html.includes("Uninstalling keeps your records, and you’ll need to reinstall before you can sync again."));
+  assert.equal(html.split("Up to date").length - 1, 1);
+  const stale = buildPackageRows({ ...packageInput, catalogNotFresh: { fetchedAt: null } });
+  const unknown = renderToStaticMarkup(createElement(PackageTable, { rows: stale }));
+  assert.ok(!unknown.includes("Up to date"));
+
+  const noLatest = buildPackageRows({
+    ...packageInput,
+    lifecycleFor: (entry) => {
+      const lifecycle = packageInput.lifecycleFor(entry);
+      return { ...lifecycle, catalog: lifecycle.catalog ? { ...lifecycle.catalog, latest: false } : null };
+    },
+  });
+  assert.ok(noLatest.every((row) => !row.upToDate));
+});
+
+test("an update blocked by the server still shows its reported target and can explain uninstall independently", () => {
+  const chase = lifecycles.chase!;
+  const blocked = buildPackageRows({
+    catalog: ALL_ENTRIES,
+    existingConnectionCounts: { chase: 2 },
+    lifecycleFor: (entry) => entry.connectorKey === "chase"
+      ? { ...chase, catalog: { ...chase.catalog!, bindings: { browser: { available: false } } } }
+      : null,
+  })[0];
+  assert.equal(blocked?.canUpdate, false);
+  assert.equal(blocked?.updateTo, "1.3.0");
+  assert.equal(blocked?.updateBlock, "This server can't run the new version.");
+  assert.equal(blocked?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
 });

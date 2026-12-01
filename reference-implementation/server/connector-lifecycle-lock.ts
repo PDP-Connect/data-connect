@@ -23,8 +23,12 @@ function lifecycleMarkerPath(dataDir: string, connectorId: string): string {
   return resolve(dataDir, ".connector-lifecycle-locks", `${markerKey}.uninstalled`);
 }
 
+export function isConnectorLifecycleUninstalled(dataDir: string, connectorId: string): boolean {
+  return existsSync(lifecycleMarkerPath(dataDir, connectorId));
+}
+
 export function assertConnectorLifecycleAvailable(dataDir: string, connectorId: string): void {
-  if (existsSync(lifecycleMarkerPath(dataDir, connectorId))) {
+  if (isConnectorLifecycleUninstalled(dataDir, connectorId)) {
     throw new Error("Connector is not installed.");
   }
 }

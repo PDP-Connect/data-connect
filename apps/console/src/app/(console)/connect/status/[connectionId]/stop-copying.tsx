@@ -42,7 +42,7 @@ export function StopCopying({
 		<div>
 			{message ? (
 				<>
-					<p role="alert">The copy could not be stopped. Try again.</p>
+					<p role="alert">Couldn’t stop the sync. Try again.</p>
 					<WentWrong message={message} />
 				</>
 			) : null}
@@ -78,13 +78,12 @@ export function StopCopyingQuestion({
 }) {
 	return (
 		<div
-			aria-label={`Stop copying ${name}?`}
+			aria-label={`Stop syncing ${name}?`}
 			className="grid gap-3 rounded-md border border-border p-4"
 			role="alertdialog"
 		>
 			<p>
-				Stop copying {name}? What has been copied so far is kept. You can start
-				again any time.
+				Stop syncing {name}? DataConnect keeps the records already copied.
 			</p>
 			<div className="flex gap-2">
 				<Button tone="danger"

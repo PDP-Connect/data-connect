@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { bannedCopyProblems, visibleText } from "../../../sources/add/banned-copy.ts";
 import type { ConnectionSetupStatus } from "../../../lib/ref-client.ts";
 import { resolveSyncCause } from "../../../lib/sync-cause.ts";
-import { type FirstSyncFacts, firstSyncOutcome, headlineFor, scheduleSentence } from "./first-sync-outcome.ts";
+import { type FirstSyncFacts, firstSyncOutcome, awaitsBrowserLogin, headlineFor, scheduleReadApplies, scheduleSentence, stepLabelFor } from "./first-sync-outcome.ts";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
@@ -225,7 +225,7 @@ test("needs-you goes to the code page or the same-copy details form, not back to
 test("copying stop asks before stopping and preserves copied data in its explanation", async () => {
   const { StopCopyingQuestion } = await import("./stop-copying.tsx");
   const html = renderToStaticMarkup(createElement(StopCopyingQuestion, { name: "Northwind", onKeepGoing() {}, onStop() {} }));
-  assert.match(visibleText(html), /Stop copying Northwind\? What has been copied so far is kept\. You can start again any time\./);
+  assert.match(visibleText(html), /Stop syncing Northwind\? DataConnect keeps the records already copied\./);
   assert.match(html, /role="alertdialog"/);
   assert.match(visibleText(html), /Keep going/);
 });
@@ -488,4 +488,25 @@ test("detail evidence of partial success survives an empty gap projection", () =
   const outcome = firstSyncOutcome(status(), "Amazon", { ...withOrders, gaps: [], runStatus: "succeeded_with_gaps" });
   assert.equal(outcome.kind, "partial");
   if (outcome.kind === "partial") assert.match(outcome.missing[0]!.message, /Some data may be missing/);
+});
+
+test("an instance still in setup has no schedule to read, so its page can say what is happening instead of failing", () => {
+  assert.equal(scheduleReadApplies(status({ status: "draft" })), false);
+  assert.equal(scheduleReadApplies(status({ status: "active" })), true);
+  const inSetup = status({ pending: false, running: true, setup_state: "first_sync_running", status: "draft" });
+  const outcome = firstSyncOutcome(inSetup, "Amazon", { kinds: null, schedule: undefined });
+  assert.equal(outcome.kind, "running");
+});
+
+test("a connection waiting on its browser sign-in is told apart from one that is copying", () => {
+  assert.equal(awaitsBrowserLogin("awaiting_browser_login"), true);
+  assert.equal(awaitsBrowserLogin("first_sync_running"), false);
+  assert.equal(awaitsBrowserLogin(undefined), false);
+});
+
+test("a browser sign-in still open is step 1 of 2, and step 2 is said only once the person is signed in", () => {
+  const running = status({ running: true, setup_state: "first_sync_running" });
+  assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: false })), "Step 1 of 2: sign in");
+  assert.equal(stepLabelFor(firstSyncOutcome(running, "Amazon", { ...withOrders, signedIn: true })), "Step 2 of 2: copy your data");
+  assert.equal(stepLabelFor(firstSyncOutcome(status({ setup_kind: "static_secret", running: true, setup_state: "first_sync_running" }), "Amazon", withOrders)), undefined);
 });

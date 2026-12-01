@@ -18,9 +18,9 @@ export const gettingReadyCopy = {
 
 export const signInCopy = {
   lead: (name: string) =>
-    `DataConnect signs in to ${name} for you, in a browser you can watch. If ${name} asks for a code, you type it there.`,
+    `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string) =>
-    `Your password is stored encrypted on the computer that runs DataConnect. It is sent only to ${name}.`,
+    `DataConnect encrypts your password on the computer it runs on and sends it only to ${name}.`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
   button: connectHeading,
 } as const;
@@ -45,9 +45,9 @@ export const fileCopy = {
 } as const;
 
 export const programCopy = {
-  lead: "This one runs on the computer that has the data.",
-  terminal: "Open a terminal on that computer, paste this command and press Enter.",
-  needsNode: "It needs Node.js.",
+  lead: "This setup uses the command line.",
+  terminal: "Run this command in a terminal on the computer that has the data.",
+  needsNode: "The command requires Node.js.",
   waiting: "Waiting for it to check in…",
   checkedIn: (name: string) => `${name} checked in.`,
   seeData: "See your data",

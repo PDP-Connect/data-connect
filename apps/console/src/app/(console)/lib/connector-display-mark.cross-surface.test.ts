@@ -10,15 +10,32 @@
  */
 
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { mock, test, type TestContext } from "node:test";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { resolveCommittedManifestsDirForTests } from "./connector-manifests-dir.ts";
 
 // The vendored renderer relies on the classic JSX runtime.
 (globalThis as { React?: typeof React }).React = React;
 
 // rs-client reaches `server-only`, which throws outside a server component.
 mock.module("server-only", { namedExports: {} });
+
+async function serveManifestFixtures(t: TestContext) {
+  const dir = resolveCommittedManifestsDirForTests();
+  const files = (await readdir(dir)).filter((file) => file.endsWith(".json"));
+  const data = await Promise.all(files.map(async (file) => JSON.parse(await readFile(join(dir, file), "utf8"))));
+  t.mock.method(globalThis, "fetch", (input: RequestInfo | URL) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === "/owner/session") {
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    assert.equal(pathname, "/_ref/connector-manifests");
+    return Promise.resolve(Response.json({ object: "list", data }));
+  });
+}
 
 const AMAZON = "https://registry.pdpp.dev/connectors/amazon";
 const imports = Promise.all([
@@ -35,7 +52,8 @@ function mark(
   return renderToStaticMarkup(createElement(ConnectorMark, { connectorId: AMAZON, icon, name: "Amazon" }));
 }
 
-test("setup, summary and manifest-less surfaces paint the same backdrop behind a white glyph", async () => {
+test("setup, summary and manifest-less surfaces paint the same backdrop behind a white glyph", async (t) => {
+  await serveManifestFixtures(t);
   const [{ ConnectorMark }, { findManifestForConnectorId }, { buildConnectorIconMap }, { listConnectorManifests }] =
     await imports;
   const manifests = await listConnectorManifests();
@@ -56,7 +74,8 @@ test("setup, summary and manifest-less surfaces paint the same backdrop behind a
   assert.equal(setup, withoutManifests);
 });
 
-test("for every installed manifest the summary map and the setup mark are the same mark", async () => {
+test("for every installed manifest the summary map and the setup mark are the same mark", async (t) => {
+  await serveManifestFixtures(t);
   const [, , { buildConnectorIconMap }, { listConnectorManifests }] = await imports;
   const manifests = await listConnectorManifests();
   assert.ok(manifests.length > 0);
