@@ -5,7 +5,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, unknownSyncStop, type SyncCause } from "./sync-cause.ts";
-import { isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync } from "./schedule-words.ts";
 import { personDay } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatConnectorKeyForDisplay, formatRelative } from "@pdpp/display";
@@ -165,7 +165,9 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
     const next = `Next sync ${formatRelative(new Date(nextDue), now.getTime())}`;
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
-  return { row: 17, words: when ? `A refresh is due · last synced ${when}` : "A refresh is due", tone: "plain", action: syncAction(source), sentence: { text: `A refresh is due.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
+  const cadence = formatSourceRowSchedule(source.schedule ?? null);
+  const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
+  return { row: 17, words: when ? (when.endsWith(" ago") ? `Hasn’t synced in ${when.slice(0, -4)}` : `Last synced ${when}`) : "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
 }
 
 export const REINSTALL_SOURCE = "Reinstall";
@@ -219,15 +221,15 @@ function lifecycleRow(
         : fallbackAction;
       return {
         row: 5,
-        words: firstSyncWords.unverified,
+        words: firstSyncWords.noneConfirmed(name),
         tone: "attention",
         action: renderableServerAction
           ? action("review_setup", "Review setup", true)
           : firstSyncAction ? { ...firstSyncAction, filled: true } : null,
-      sentence: { text: firstSyncWords.unverified, slot: "what_you_can_do" }, problem: true };
+      sentence: { text: firstSyncWords.noneConfirmed(name), slot: "what_you_can_do" }, problem: true };
     }
     case "unverified_zero":
-      return { row: 6, words: firstSyncWords.unverified, tone: "attention", action: action("retry_first_sync", "Try again", true) , sentence: { text: `${firstSyncWords.unverified} ${EMPTY_FIRST_SYNC_CHECK}`, slot: "what_you_can_do" }, problem: true };
+      return { row: 6, words: firstSyncWords.noneConfirmed(name), tone: "attention", action: action("retry_first_sync", "Try again", true) , sentence: { text: `${firstSyncWords.noneConfirmed(name)} ${EMPTY_FIRST_SYNC_CHECK}`, slot: "what_you_can_do" }, problem: true };
     case "verified_empty":
       return { row: 7, words: firstSyncWords.empty(name).replace(FINAL_STOP, ""), tone: "plain", action: action("review_result", "Review result", false) , sentence: { text: firstSyncWords.empty(name), slot: "what_you_can_do" }, problem: false };
   }
@@ -684,6 +686,7 @@ export const firstSyncWords = {
   empty: (name: string | null) => name ? `No records found in ${name}.` : "No records found.",
   checkAccount: "Check that you signed in to the account you meant to add.",
   unverified: "DataConnect couldn’t verify what was copied.",
+  noneConfirmed: (name: string | null) => name ? `No ${name} records were confirmed.` : "No records were confirmed.",
   unavailable: "Couldn’t load the sync result.",
   signInFailed: (name: string | null) => name ? `Couldn’t sign in to ${name}.` : "Couldn’t sign in.",
   browserFailed: (name: string | null) => name ? `Couldn’t open the sign-in page for ${name}.` : "Couldn’t open the sign-in page.",

@@ -249,7 +249,7 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   assert.deepEqual([auth.title, copy.title, unknown.title], ["Couldn’t sign in to Amazon.", "Couldn’t copy Amazon records.", "Setup for Amazon didn’t finish."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
-  assert.equal(copy.note, "The last sync stopped for a reason DataConnect could not name. Records already copied are kept.");
+  assert.equal(copy.note, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).title, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
 });

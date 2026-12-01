@@ -10,7 +10,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { RecordRow } from "../../components/record-row.tsx";
 import { readPersonOffset } from "../../history/server-day.ts";
 import { buttonClass } from "../../components/button.tsx";
-import { emptyKindsLine, sourceKindLine } from "../../lib/source-kind-line.ts";
+import { emptyKindsLine, kindPlacement, sourceKindLine } from "../../lib/source-kind-line.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 import { sourceRecordLabel } from "../../lib/source-record-label.ts";
 import { SourceApps, SourceAppsList } from "./source-apps.tsx";
@@ -934,7 +934,6 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {!archived && !neverConnected && !/synced|syncing|imported|last updated|last successful sync/i.test(stateSentence.text) && sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at) ? <p className="rr-g-second">Last updated {sourceTimeLabel(source.connection_health.last_success_at ?? source.last_successful_run?.last_at)}.</p> : null}
       <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} updates={updates} version={null} />
       </Suspense>
@@ -1031,8 +1030,8 @@ function SourceRecords({ model }: { model: ConnectorPageModel }) {
   };
   const label = (name: string) => sourceRecordLabel(name, manifest.streams as StreamManifestEntry[]);
   const lines = uniqueStreams.map(stream => ({ stream, kind: sourceKindLine(source, stream.name) }));
-  const isEmpty = ({ kind }: (typeof lines)[number]) => (kind.count === null || kind.count === 0) && !kind.missing;
-  const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && !isEmpty(line)).map(({ stream, kind }) => {
+  const isEmpty = ({ kind }: (typeof lines)[number]) => kindPlacement(kind) === "empty";
+  const rows = (streams: typeof uniqueStreams) => lines.filter(line => streams.includes(line.stream) && kindPlacement(line.kind) === "row").map(({ stream, kind }) => {
     const newest = kind.count !== null && kind.count > 0 ? recordDateLabel(stream.last_updated) : null;
     return <Row href={`/explore?connection=${encodeURIComponent(connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} label="kind" name={label(stream.name)} second={`${kind.line}${newest ? ` · newest ${newest}` : ""}`} />;
   });

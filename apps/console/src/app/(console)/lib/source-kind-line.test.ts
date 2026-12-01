@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import {sourceKindLine} from "./source-kind-line.ts";
+import {kindPlacement, sourceKindLine} from "./source-kind-line.ts";
 import {agreementPractice} from "../sources/[connector]/agreement-practice.ts";
 for(const [state,line] of [["zero-summary-positive-tally","1 record"],["retry-partial","207 records so far. Some are not copied."],["archived-partial","428 records so far. Some are not copied."]] as const) { test(`kind count and line: ${state}`,()=>{
  const model=agreementPractice(state);assert.ok(model);const {source}=model;
@@ -34,4 +34,11 @@ test("no count for a kind says 'Nothing yet' and keeps the count null; a measure
  assert.deepEqual(sourceKindLine(base,"empty"),{count:null,line:"Nothing yet",missing:false});
  const zero={...base,stream_records:[{stream:"empty",record_count:0,retained_record_count:0,count_state:"known_zero" as const,last_updated:null}]};
  assert.deepEqual(sourceKindLine(zero,"empty"),{count:0,line:"None",missing:false});
+});
+
+test("only a measured zero is empty; an unknown count makes no claim of emptiness", () => {
+  assert.equal(kindPlacement({ count: 0, missing: false }), "empty");
+  assert.equal(kindPlacement({ count: null, missing: false }), "unknown");
+  assert.equal(kindPlacement({ count: null, missing: true }), "row");
+  assert.equal(kindPlacement({ count: 3, missing: false }), "row");
 });

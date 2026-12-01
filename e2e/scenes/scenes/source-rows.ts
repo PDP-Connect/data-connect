@@ -15,7 +15,7 @@ const ok = steam("a", steamRun(2))
 export const sourceRowScenes = [
   sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
   sourceRow("row-4-not-installed", "Steam: its program is not installed any more", [ok, { uninstall: "a" }], "Reinstall"),
-  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "couldn’t verify what was copied", "Steam"),
+  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed", "Steam"),
   sourceRow(
     "row-8-waiting-for-code",
     "Venmo: first sync waits for a security code",
@@ -31,7 +31,7 @@ export const sourceRowScenes = [
     "row-13-count-mismatch",
     "Steam: the program reported more records than it sent",
     [ok, { run: "a", script: { messages: [steamProfile, steamGame(1), done(5)] }, via: "owner" }],
-    "stopped for a reason DataConnect could not name",
+    "stopped and DataConnect doesn’t know why",
     "Steam"
   ),
   sourceRow(
@@ -62,6 +62,6 @@ export const sourceRowScenes = [
     "Not copied",
     "Steam"
   ),
-  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "A refresh is due", "Steam"),
+  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "Hasn’t synced in 10 days", "Steam"),
   sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
 ]

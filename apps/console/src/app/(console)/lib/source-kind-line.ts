@@ -29,3 +29,9 @@ export function sourceKindLine(source:Pick<RefConnectorSummary,"stream_records"|
 export function emptyKindsLine(labels: readonly string[]): string | null {
   return labels.length === 0 ? null : `Nothing yet in ${joinHuman(labels.map((label) => label.replace(/^Your /, "your ")))}.`;
 }
+
+/** Where a kind goes on the source page: a row of its own, the closing "Nothing yet" line (only a measured zero), or nowhere (a count that is not known makes no claim of emptiness). */
+export function kindPlacement(kind: { count: number | null; missing: boolean }): "row" | "empty" | "unknown" {
+  if (kind.missing || (kind.count !== null && kind.count > 0)) return "row";
+  return kind.count === 0 ? "empty" : "unknown";
+}

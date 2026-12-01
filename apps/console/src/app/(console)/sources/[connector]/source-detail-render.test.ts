@@ -295,12 +295,12 @@ test("the main device steps keep exactly the technical page's resolved commands"
 });
 
 
-test("a kind with no count is never 'Not counted yet': it joins the one closing line", async () => {
+test("a kind with no count is never 'Not counted yet' and never called empty: it is left out", async () => {
   const document = (await renderDemo("uncounted-kind")).window.document;
   assert.equal(document.querySelector('a[href$="stream=sessions"]'), null);
   const text = document.body.textContent ?? "";
   assert.doesNotMatch(text, /Not counted yet/);
-  assert.match(document.querySelector('[data-testid="empty-kinds"]')?.textContent ?? "", /Nothing yet in .*Sessions/);
+  assert.doesNotMatch(text, /Nothing yet in .*Sessions/);
 });
 
 test("unknown counts are omitted while known zero remains a fact", async () => {
@@ -402,7 +402,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.doesNotMatch(visibleOutsideDetails(raw), /offset=|refusing_to_advance|machine_failure/);
   assert.match(visibleOutsideDetails(raw), /Not copied: messages/);
   const waiting = await renderDemo("waiting-unknown");
-  assert.match(visibleOutsideDetails(waiting), /The last sync stopped for a reason DataConnect could not name/);
+  assert.match(visibleOutsideDetails(waiting), /The last sync stopped and DataConnect doesn’t know why/);
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
@@ -448,7 +448,7 @@ test("short service names stay in sentences and other accounts exclude this sour
 
 test("timing and controls follow disconnected, paused and running states", async () => {
   const signedIn = (await renderDemo("status-8")).window.document;
-  assert.equal((signedIn.body.textContent ?? "").match(/Last updated|Last successful sync/gu)?.length, 1);
+  assert.doesNotMatch(signedIn.body.textContent ?? "", /Last updated/);
   const disconnected = (await renderDemo("status-3")).window.document;
   const schedule = [...disconnected.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /Change/);
