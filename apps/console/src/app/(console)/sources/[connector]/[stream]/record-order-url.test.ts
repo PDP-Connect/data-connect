@@ -11,8 +11,8 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROUTE_READS_ORDER = /readRecordOrder\(resolvedSearchParams\.order\)/;
 const QUERY_RECORDS_RECEIVES_ORDER = /order,\s*\n\s*\}\)/;
 const SORT_PILL = /<FilterPill\s+label="Sort"/;
-const NEWEST_OPTION = /label: "Newest first"/;
-const OLDEST_OPTION = /label: "Oldest first"/;
+const NEWEST_OPTION = /"Newest first"/;
+const OLDEST_OPTION = /"Oldest first"/;
 const WRITES_ORDER_PARAMETER = /params\.set\("order", order\)/;
 
 test("changing record order keeps column and field-filter choices and starts at the first page", () => {

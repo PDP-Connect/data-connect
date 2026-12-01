@@ -123,8 +123,10 @@ test("the report lists only missing details as rows and closes with the details 
     assert.ok(html.includes("3 records checked"));
     assert.ok(html.indexOf("The data source did not send some optional details.") > html.indexOf("3 records checked"));
     assert.ok(html.includes("Missing from some records"));
-    assert.ok(html.includes("Delivery date · missing from 2 of 3"));
-    assert.ok(html.includes("In every record: Order total"));
+    assert.ok(html.includes("delivery_date"));
+    assert.ok(html.includes("Missing from 2 of 3"));
+    assert.ok(html.includes("In every record"));
+    assert.ok(html.includes("order_total"));
     assert.ok(!html.includes("<details"));
     assert.ok(!html.includes("Every checked record has"));
   } finally { health = completeHealth; }

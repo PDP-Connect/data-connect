@@ -40,7 +40,7 @@ import { fileURLToPath } from "node:url";
 import { buildRecordPreview, classifyRecordKind, type RecordPreview } from "@pdpp/display";
 import { exploreRecordRow } from "../../../explore/explore-presentation.ts";
 import type { CanonicalReadWarning } from "../../../lib/read-envelope.ts";
-import { partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
+import { emptyListNote, partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}page.tsx`;
@@ -59,7 +59,7 @@ const HUMAN_PAGE_TITLE_RE = /title=\{streamLabel\}/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const DETAILS_WRAP_EVIDENCE_RE = /const evidence = \([\s\S]*?<StreamEvidenceSection[\s\S]*?technicalFold=\{evidence\}/;
 const REMOVED_DUPLICATE_SOURCE_LINK_RE = /value="Open source"/;
-const KIND_MAIN_COPY_RE = /<ThingPage state=[\s\S]*?(?=\{partialReadMessage)/;
+const KIND_MAIN_COPY_RE = /<ThingPage title={streamLabel}[\s\S]*?(?=\{partialReadMessage)/;
 const BANNED_VISIBLE_KIND_WORDS_RE = /\b(?:stream|run|connector|manifest|cursor|grant|trace|projection)\b|Raw JSON|Source-scoped Syncs/i;
 const BULLET_RE = /•/;
 const PARTIAL_WARNING_USE_RE = /partialReadSentence\(page\.warnings\)/;
@@ -70,7 +70,7 @@ const EXPLORE_PRESENTATION_USE_RE = /const row = exploreRecordRow\(\{[\s\S]*?pre
 const RECORD_TITLE_LINK_RE = /<Link\n\s+aria-label=\{`Open \$\{row\.title\}[\s\S]*?<\/Link>/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /<span className="rr-x-row__title text-\[15px\]">\{row\.title\}<\/span>/;
-const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta truncate text-\[13px\] text-muted-foreground">\s*\{row\.source\}\s*<\/span>/;
+const EXPLORE_ROW_SOURCE_RE = /<span className="rr-x-row__meta truncate text-\[13px\] text-muted-foreground">\s*\{exploreRecordSecond\(/;
 const EXPLORE_ROW_TIME_RE = /<span className="rr-x-row__time text-\[13px\]">\{row\.time\}<\/span>/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
@@ -111,7 +111,10 @@ test("the kind page uses outlined view controls and sentence-case paging copy", 
   const src = await readFile(PAGE_FILE, "utf8");
 
   // DIRECTION.md, “Values”: buttons are outlined unless they are the page's one main action.
-  assert.equal(src.match(/className=\{buttonClass\(\{ tone: "outlined" \}\)\}/g)?.length, 3);
+  // The sort is the shared pill and the two view links are quiet; no drop-down or outlined button remains.
+  assert.match(src, /<FilterPill\s+label="Sort"/);
+  assert.equal(src.match(/className=\{buttonClass\(\{ tone: "quiet" \}\)\}/g)?.length, 2);
+  assert.doesNotMatch(src, /tone: "outlined"|RecordOrderSelect/);
   // DIRECTION.md, “Values”: section and control labels use sentence case.
   const count = await readFile(new URL("./stream-page-count.ts", import.meta.url), "utf8");
   assert.match(count, /const pagePrefix = `Page \$\{input\.pageNumber\} · \$\{input\.shown\}`/);
@@ -218,6 +221,21 @@ test("the page keeps warning details folded and renders Explore-style links as t
   assert.doesNotMatch(src, /\{row\.kind\} · \{row\.source\}/);
   // DIRECTION.md, “The look is for” 5: the row carries its relative time.
   assert.match(src, EXPLORE_ROW_TIME_RE);
+});
+
+test("an empty list is called empty only after a complete read", () => {
+  const partialWarning = { code: "partial_results" } as Parameters<typeof partialReadSentence>[0][number];
+  const otherWarning = { code: "something_else" } as Parameters<typeof partialReadSentence>[0][number];
+  // Zero items with a partial-read warning: the records could not all be read, not "No records."
+  assert.equal(emptyListNote([partialWarning]), "Some records could not be read.");
+  // Zero items from a complete read, with or without unrelated warnings: empty.
+  assert.equal(emptyListNote([]), "No records.");
+  assert.equal(emptyListNote([otherWarning]), "No records.");
+  // The page asks the helper instead of hard-coding the empty line.
+  return readFile(PAGE_FILE, "utf8").then((src) => {
+    assert.match(src, /<EmptyRows note=\{emptyListNote\(page\.warnings\)\} \/>/);
+    assert.doesNotMatch(src, /note="No records\."/);
+  });
 });
 
 test("the kind page keeps Columns at list level and relationships on the record page", async () => {
