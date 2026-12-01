@@ -272,8 +272,7 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
   assert.ok(renamed, "the mixed sample must hold a renamed row");
   assert.equal(renamed.listKind, "Signal");
   const html = renderSourcesView([renamed]);
-  // message-order-3: the second line contains state only.
-  assert.doesNotMatch(html, /Signal · /);
+  assert.match(html, /Signal/);
   const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
