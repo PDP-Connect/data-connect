@@ -5,7 +5,7 @@ import test from "node:test";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { homeRecordRows } from "../components/views/new-records.tsx";
 
-test("Today requires the action date", async () => {
+test("Today uses each record's resolved date", async () => {
   const streams = [
     {name: "dated", display: {feed_role: "row"}, consent_time_field: "acted_at", schema: {properties: {acted_at: {type: "string", x_pdpp_role: "event-time"}}}},
     {name: "fallback", display: {feed_role: "row"}},
@@ -14,5 +14,17 @@ test("Today requires the action date", async () => {
   ];
   const records = streams.map(({name}) => ({connector_id: "test", connector_instance_id: "test", stream: name, data: {acted_at: "2026-11-28T12:00:00Z", published_at: "2026-11-28T12:00:00Z"}, record_key: name, emitted_at: "2026-11-28T12:00:00Z", object: "timeline_record" as const}));
   const entries = await presentTimelineRecords(records, [], {listConnectorManifests: async () => [{connector_id: "test", streams}]} as never);
-  assert.deepEqual(homeRecordRows(entries, 0).map(({entry}) => entry.stream), ["dated"]);
+  assert.deepEqual(homeRecordRows(entries, 0).map(({entry}) => entry.stream), ["dated", "fallback"]);
+});
+
+test("Today hides only opted-out connection and kind pairs, and shows them again when enabled", () => {
+  const entries = [
+    { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "a", preview: {}, source: "mail" },
+    { connectionId: "two", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "b", preview: {}, source: "mail" },
+  ] as never[];
+  const hidden = [{ connectionId: "one", stream: "messages" }];
+  assert.deepEqual(homeRecordRows(entries, 0, hidden).map(({ entry }) => entry.connectionId), ["two"]);
+  assert.equal(homeRecordRows(entries, 0, []).length, 2);
+  assert.equal(homeRecordRows(entries, 0, hidden).length, 1);
+  assert.equal(homeRecordRows([], 0, hidden).length, 0);
 });

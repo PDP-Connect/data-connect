@@ -23,6 +23,7 @@ import { liveDashboardDataSource } from "./lib/data-source.ts";
 import { readAddSourceCatalog } from "./sources/add/add-source-catalog-read.ts";
 import { buildAddSourceList } from "./sources/add/add-source-list-model.ts";
 import { getReferencePublicOrigin } from "./lib/owner-token.ts";
+import { listHiddenTodayKinds } from "./lib/show-on-today.ts";
 import {
   type DatasetSummary,
   type AppAccess,
@@ -195,9 +196,10 @@ export default async function DashboardPage({
     const page = await liveDashboardDataSource.listExploreTimeline({ limit: HOME_RECORD_SAMPLE + 1 });
     return presentTimelineRecords(page.data, inputs.sourcePage.sources, liveDashboardDataSource);
   }, []);
+  const hiddenTodayKinds = setup ? [] : await listHiddenTodayKinds().catch(() => []);
   return (
     <RecordroomShellWithPalette host={host}>
-      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} now={inputs.now.getTime()} timezoneOffset={-offset} />}
+      {setup ? <HomeSetup data={data} /> : <StandingOverview data={data} notice={notice} records={recent.value} recordsFailed={recent.issue !== null} hiddenTodayKinds={hiddenTodayKinds} now={inputs.now.getTime()} timezoneOffset={-offset} />}
     </RecordroomShellWithPalette>
   );
 }

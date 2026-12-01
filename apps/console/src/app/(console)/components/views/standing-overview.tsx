@@ -257,7 +257,7 @@ function AppsBlock({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsFailed = false, now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; now?: number; timezoneOffset?: number }) {
+export function StandingOverview({ data, notice, records = [], recordsFailed = false, hiddenTodayKinds = [], now = Date.now(), timezoneOffset = new Date().getTimezoneOffset() }: { data: HomeData; notice?: string; records?: ExplorerFeedEntry[]; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; now?: number; timezoneOffset?: number }) {
   // Today leads with the next setup action and what it does. Once setup is complete,
   // show what needs attention, recent records, data sources, then app access.
   const addSourceFirst = data.firstRun || data.noSources;
@@ -289,7 +289,7 @@ export function StandingOverview({ data, notice, records = [], recordsFailed = f
         <div className="min-w-0">
           <NeedsBlock data={data} />
           {!addSourceFirst || recordsFailed || records.length > 0 ? (
-            <NewRecords entries={records} failed={recordsFailed} now={now} timezoneOffset={timezoneOffset} />
+            <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} now={now} timezoneOffset={timezoneOffset} />
           ) : null}
           {addSourceFirst ? null : <DataSourcesBlock data={data} />}
         </div>
