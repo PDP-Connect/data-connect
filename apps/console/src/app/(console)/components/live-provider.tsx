@@ -200,10 +200,10 @@ export function LiveProvider({
 }
 
 /** Read a live topic. Mounting it keeps the channel open while the tab is visible. */
-export function useLiveQuery<T>(topic: LiveTopic, queryFn: () => Promise<T>) {
+export function useLiveQuery<T>(topic: LiveTopic, queryFn: () => Promise<T>, scope: readonly string[] = []) {
   const retain = useContext(LiveContext)?.retain
   useEffect(() => retain?.(), [retain])
-  return useQuery({ queryFn, queryKey: [topic] })
+  return useQuery({ queryFn, queryKey: [topic, ...scope] })
 }
 
 /**

@@ -205,6 +205,7 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
+  source?: { id?: string } | null;
   streams?: Array<{ name: string; [k: string]: unknown }>;
 }
 

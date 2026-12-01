@@ -84,7 +84,7 @@ export type SceneStep =
    * `as` names the grant for a later `revokeGrant`. Set `allConnections` to request all
    * accounts of this service added earlier in the scene.
    */
-  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string } }
+  | { readonly grant: { readonly allConnections?: true; readonly client: string; readonly source: ConnectorKey; readonly streams: readonly string[]; readonly as: string; readonly readStream?: string } }
   /**
    * The owner fills the connector's own setup form in the console and presses its button, as a person
    * does. The scene connector answers the first sync with `first` (a failed DONE is a rejected key).
@@ -135,6 +135,8 @@ export interface ScenePage {
   readonly expect: string
   /** Press this button before the shot. Each size and theme starts with a fresh world. */
   readonly press?: string
+  /** Approve while the Connect page is open, then optionally read as the app. */
+  readonly approveRequest?: { readonly as: string; readonly readStream?: string }
   readonly name?: string
   /**
    * Console messages this page prints on purpose in this scene, with why. A message that
