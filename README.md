@@ -35,7 +35,7 @@ docker run -d --name pdpp --restart unless-stopped \
   -e PDPP_REFERENCE_ORIGIN=http://localhost:7662 \
   -e PDPP_TRUSTED_HOSTS=localhost,127.0.0.1 \
   -v pdpp_data:/var/lib/pdpp \
-  ghcr.io/pdp-connect/data-connect/core:0.9.10 && docker logs -f pdpp
+  ghcr.io/pdp-connect/data-connect/core:latest && docker logs -f pdpp
 ```
 
 On the Docker host, open <http://localhost:7662/setup>, enter the
