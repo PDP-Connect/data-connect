@@ -16,6 +16,8 @@ import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps } from "./load-apps.ts";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
 export const dynamic = "force-dynamic";
+/** The time a page is drawn at; named so the clock is read in one place, outside the component. */
+const currentTime = () => Date.now();
 export default async function AppsPage({
   searchParams,
 }: {
@@ -23,7 +25,7 @@ export default async function AppsPage({
 }) {
   const query = await searchParams;
   const demo = process.env.NODE_ENV === "production" ? undefined : query.demo;
-  async function denyPracticeAction(_formData: FormData) {
+  async function denyPracticeAction() {
     "use server";
   }
   const { apps, approvals, connectorDetailsUnavailable } = await loadApps(demo);
@@ -36,7 +38,7 @@ export default async function AppsPage({
   const keyPage = demo ? { data: [], has_more: false } : await listOwnerIssuedClients().catch((error) => { unstable_rethrow(error); return null; });
   const keys = keyPage?.data.filter(client => client.active_token_count > 0) ?? [];
   const keysIncomplete = keyPage === null || keyPage.has_more === true;
-  const now = Date.now();
+  const now = currentTime();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   const fullAccess: ListGroupData = {
     id: "full-access",
@@ -62,7 +64,6 @@ export default async function AppsPage({
           </Link>
         )}
         intro={empty ? "Apps you’ve allowed to read your data." : undefined}
-        rows={[fullAccess]}
         technical="/grants/technical"
         title="Apps"
       >
@@ -76,9 +77,10 @@ export default async function AppsPage({
             <EmptyRows note="No app can read your data yet." />
           </RowGroup>
         ) : null}
-        {!empty && (apps.length > 0 || approvals.length > 0) ? (
+        {!empty && (apps.length > 0 || approvals.length > 0 || keys.length > 0) ? (
           <AppsGroups
             apps={apps}
+            fullAccess={fullAccess}
             demo={demo}
             now={now}
             waiting={[...waiting.entries()].map(([key, requests]) => {

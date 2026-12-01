@@ -10,7 +10,14 @@ import { buildAppPractice } from "./app-practice.ts";
 test("whole app rows open the app, name its data, and have no actions menu", () => {
   const apps = buildAppPractice("one").apps.map(app => ({ ...app, lastRead: "2026-11-30T12:00:00Z" }));
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps }));
-  assert.match(html, /ChatGPT/); assert.match(html, />Gmail</); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/grants\/practice-access"/); assert.doesNotMatch(html, /More actions/);
+  assert.match(html, /ChatGPT/); assert.match(html, /Gmail/); assert.match(html, /Read 1 hour ago/); assert.match(html, /href="\/grants\/practice-access"/); assert.doesNotMatch(html, /More actions/);
+});
+test("every app row says when it last read, or Never read, and ends in a chevron", () => {
+  const [app] = buildAppPractice("one").apps; assert.ok(app);
+  const html = renderToStaticMarkup(React.createElement(AppAccessList, { now: Date.parse("2026-11-30T13:00:00Z"), apps: [{ ...app, lastRead: "2026-11-30T12:00:00Z" }, { ...app, hrefId: "other", name: "Other", lastRead: null }] }));
+  assert.equal(html.match(/rr-g-row__chevron/g)?.length, 2);
+  assert.match(html, /Read 1 hour ago/); assert.match(html, /Never read/);
+  assert.doesNotMatch(html, /rr-g-row__time/);
 });
 test("stopped rows do not promise present access", () => {
   const apps = buildAppPractice("one").apps; for (const app of apps) { app.state = "stopped"; app.stoppedReason = "removed"; }
@@ -21,7 +28,7 @@ test("stopped rows do not promise present access", () => {
 test("an unverified app is marked only when the rest are verified, with reading at the right", () => {
   const apps = buildAppPractice("one").apps.map(app=>({...app,verified:false}));
   const marked=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps, markUnverified: true}));
-  assert.match(marked,/Not verified/); assert.match(marked,/rr-g-row__time/);
+  assert.match(marked,/Not verified/); assert.match(marked,/rr-g-row__chevron/);
   assert.doesNotMatch(marked,/this computer|Has not read anything yet|Your owned games/);
   const plain=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps}));
   assert.doesNotMatch(plain,/Not verified/);

@@ -5,7 +5,7 @@ import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { Row, RowGroup } from "../components/row.tsx";
+import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
@@ -18,10 +18,13 @@ import { Button } from "../components/button.tsx";
 export function AppsGroups({
   apps,
   demo,
+  fullAccess,
   now,
   waiting,
 }: {
   apps: AppAccess[];
+  /** The Full access keys, drawn under the filter so one box searches every group. */
+  fullAccess?: ListGroupData;
   demo?: string;
   now: number;
   waiting?: { name: string; place: string; node: React.ReactNode }[];
@@ -72,6 +75,7 @@ export function AppsGroups({
       {apps.length > 10 ? (
         <FilterBox id="apps-filter" label="Find an app" onChange={setQuery} placeholder="Find an app" value={query} />
       ) : null}
+      {fullAccess ? <RowGroups groups={[{ ...fullAccess, rows: fullAccess.rows.filter(row => `${row.title} ${row.second ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())) }]} /> : null}
       {waiting?.length ? (
         <RowGroup id="pending-approvals" label="Waiting for you">
           {waiting

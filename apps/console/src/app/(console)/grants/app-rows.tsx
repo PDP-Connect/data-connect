@@ -30,18 +30,23 @@ export function unverifiedIsNormal(apps: readonly Pick<AppAccess, "verified">[])
   return apps.length > 0 && apps.filter((app) => !app.verified).length * 2 > apps.length;
 }
 
+/** When an app last read, in the words a row shows: a time, or "Never read". */
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number): string {
+  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now)}` : "Never read";
+}
+
+/** Every row of the list says when the app last read (or that it never did) and what it can read, and ends in a chevron. */
 export function appRowData(
   app: AppAccess,
   options: { demo?: string | undefined; now: number; stopped?: boolean; markUnverified?: boolean }
 ): ListRowData {
   const { demo, now, stopped = false, markUnverified = false } = options;
-  const reads = appReadsPhrase(app);
+  const detail = `${appLastReadPhrase(app, now)} · ${appReadsPhrase(app)}`;
   const second = stopped
     ? `${app.stoppedReason === "expired" ? "Ended" : "Removed"}${app.stoppedAt ? ` ${formatAppLastRead(app.stoppedAt, now)}` : ""}`
     : markUnverified && !app.verified
-      ? <span><StateMark tone="attention">Not verified</StateMark>{` · ${reads}`}</span>
-      : reads;
+      ? <span><StateMark tone="attention">Not verified</StateMark>{` · ${detail}`}</span>
+      : detail;
   const href = `/grants/${encodeURIComponent(app.hrefId)}${demo ? `?demo=${encodeURIComponent(demo)}` : ""}`;
-  const base = { id: app.hrefId, title: app.name, second, href, label: "app" };
-  return !stopped && app.lastRead ? { ...base, time: `Read ${formatAppLastRead(app.lastRead, now)}` } : base;
+  return { id: app.hrefId, title: app.name, second, href, label: "app" };
 }
