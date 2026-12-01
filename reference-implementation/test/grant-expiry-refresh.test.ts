@@ -24,6 +24,7 @@ import test from "node:test";
 
 import {
 	approveGrant,
+	consentExchangeGrantIsLive,
 	consumeConsentExchangeCode,
 	createConsentExchangeCode,
 	exchangeOAuthAuthorizationCode,
@@ -34,7 +35,7 @@ import {
 	issueToken,
 } from "../server/auth.ts";
 import { executeAsConsentExchange } from "../operations/as-consent-exchange/index.ts";
-import { hasLivePackageMember } from "../server/grant-lifecycle.ts";
+import { hasLivePackageMember, isGrantLive } from "../server/grant-lifecycle.ts";
 import { getDb } from "../server/db.ts";
 import {
 	closePostgresStorage,
@@ -438,6 +439,84 @@ for (const backend of ["sqlite", "postgres"] as const) {
 			}),
 	);
 }
+
+const END_MS = Date.parse("2026-01-01T00:00:00Z");
+const END_DATE = new Date(END_MS).toISOString();
+const NOT_TEXT_ERROR = /must be text or null, got Date/;
+
+for (const backend of ["sqlite", "postgres"] as const) {
+	const skip =
+		backend === "postgres" && !POSTGRES_URL
+			? "PDPP_TEST_POSTGRES_URL unset"
+			: false;
+
+	test(
+		`refresh is allowed at the grant's exact end instant and refused one millisecond later [${backend}]`,
+		{ skip },
+		(t) => {
+			t.mock.timers.enable({ apis: ["Date"], now: END_MS - 1000 });
+			return withStorage(backend, async (spec) => {
+				const app = await appWithRefreshToken(spec);
+				await setGrantEndDate(spec, app.grantId, END_DATE);
+
+				// now === expires_at: the end is exclusive, so the grant is still live.
+				t.mock.timers.setTime(END_MS);
+				const refreshed = await refresh(app.refreshToken);
+				assert.ok(refreshed.access_token);
+
+				t.mock.timers.setTime(END_MS + 1);
+				await assert.rejects(
+					() => refresh(refreshed.refresh_token as string),
+					(error: unknown) => (error as { code?: string }).code === "invalid_grant",
+				);
+			}).finally(() => t.mock.timers.reset());
+		},
+	);
+}
+
+test("consent redemption reads a grant's end date with the same boundary as refresh", (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: END_MS });
+	const row = (status: string, expiresAt: string | null) => ({ grant_expires_at: expiresAt, status });
+	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), true, "live at the end instant");
+	assert.equal(consentExchangeGrantIsLive(row("active", null)), true, "no end date is live");
+	assert.equal(consentExchangeGrantIsLive(row("revoked", null)), false);
+	t.mock.timers.setTime(END_MS + 1);
+	assert.equal(consentExchangeGrantIsLive(row("active", END_DATE)), false, "refused one millisecond later");
+	assert.equal(isGrantLive("active", END_DATE, END_MS), true);
+	assert.equal(isGrantLive("active", END_DATE, END_MS + 1), false);
+});
+
+test(
+	"the PostgreSQL codec returns grants.expires_at as text, and the consent check refuses any other type",
+	{ skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" },
+	() =>
+		withStorage("postgres", async (spec) => {
+			const app = await appWithRefreshToken(spec);
+			const endDate = new Date(Date.now() + HOUR_MS).toISOString();
+			await setGrantEndDate(spec, app.grantId, endDate);
+			const [stored] = (
+				await postgresQuery<{ grant_expires_at: unknown; status: string }>(
+					"SELECT expires_at AS grant_expires_at, status FROM grants WHERE grant_id = $1",
+					[app.grantId],
+				)
+			).rows;
+			assert.ok(stored);
+			assert.equal(typeof stored.grant_expires_at, "string");
+			assert.equal(consentExchangeGrantIsLive(stored), true);
+
+			// A timestamp column would come back from the codec as a Date.
+			const [asDate] = (
+				await postgresQuery<{ grant_expires_at: unknown }>(
+					"SELECT (now() - interval '1 day') AS grant_expires_at",
+				)
+			).rows;
+			assert.ok(asDate?.grant_expires_at instanceof Date);
+			assert.throws(
+				() => consentExchangeGrantIsLive({ grant_expires_at: asDate.grant_expires_at, status: "active" }),
+				NOT_TEXT_ERROR,
+			);
+		}),
+);
 
 test("package liveness requires an active member, grant, and token", () => {
 	const now = Date.parse("2026-01-01T00:00:00Z");

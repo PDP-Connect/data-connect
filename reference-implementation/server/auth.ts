@@ -11837,12 +11837,19 @@ function loadConsentExchangeBoundGrant(row: BoundConsentExchangeRow, grantRow: D
   }
 }
 
-function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
+/**
+ * `grants.expires_at` is TEXT on both backends, so the pg codec and SQLite both
+ * hand back a string (or null). Any other type is a schema drift: refuse to
+ * guess. Reading it as "" would mean "no end date" and keep the grant live.
+ */
+export function consentExchangeGrantIsLive(grantRow: DbRow): boolean {
   const status = typeof grantRow.status === "string" ? grantRow.status : "";
-  const expiresAt =
-    typeof grantRow.grant_expires_at === "string" || grantRow.grant_expires_at === null
-      ? grantRow.grant_expires_at
-      : "";
+  const expiresAt = grantRow.grant_expires_at;
+  if (typeof expiresAt !== "string" && expiresAt !== null && expiresAt !== undefined) {
+    throw new TypeError(
+      `grants.expires_at must be text or null, got ${expiresAt instanceof Date ? "Date" : typeof expiresAt}`
+    );
+  }
   return isGrantLive(status, expiresAt, Date.now());
 }
 
