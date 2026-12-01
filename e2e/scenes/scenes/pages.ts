@@ -118,7 +118,10 @@ export const pageScenes = [
     dials: { catalogue: "down" },
     id: "add-picker-catalog-down",
     journey: "add-source",
-    pages: [{ expect: "Add a data source", path: "/sources/add" }],
+    pages: [
+      { expect: "Add a data source", name: "failed-list", path: "/sources/add" },
+      { expect: "Add a data source", name: "failed-search", path: "/sources/add?source_q=unlisted-service" },
+    ],
     steps: [],
     title: "Add a data source: the service list could not be checked",
   }),
@@ -127,7 +130,8 @@ export const pageScenes = [
     id: "add-picker-kept-catalog",
     journey: "add-source",
     pages: [{ expect: "Add a data source", path: "/sources/add" }],
-    steps: [{ catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }] }],
+    // Expire the freshly fetched list before the outage, so the server uses its saved copy.
+    steps: [{ catalog: [{ available: "1.0.0", connector: "steam", installed: "1.0.0" }] }, { clock: "+6m" }],
     title: "Add a data source: the last available list",
   }),
   defineScene({
