@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { approveOwnerDeviceAuthorization } from "../server/auth.ts";
 import { getDb } from "../server/db.ts";
+import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { SIGN_IN_NAMES, startPeopleWorld } from "./helpers/people/world.ts";
 
 test("an unsigned login hint cannot choose who approves a device", async () => {
@@ -17,13 +18,21 @@ test("an unsigned login hint cannot choose who approves a device", async () => {
     });
     assert.equal(response.status, 200);
     const body = (await response.json()) as { user_code: string };
-    const subject = () =>
-      getDb()
+    const subject = async () => {
+      if (isPostgresStorageBackend()) {
+        const { rows } = await postgresQuery<{ subject_id: string | null }>(
+          "SELECT subject_id FROM owner_device_auth WHERE user_code = $1",
+          [body.user_code]
+        );
+        return rows[0]?.subject_id;
+      }
+      return getDb()
         .prepare("SELECT subject_id FROM owner_device_auth WHERE user_code = ?")
         .get<{ subject_id: string | null }>(body.user_code)?.subject_id;
-    assert.equal(subject(), null);
+    };
+    assert.equal(await subject(), null);
     await approveOwnerDeviceAuthorization(body.user_code, world.people.A.subject);
-    assert.equal(subject(), world.people.A.subject);
+    assert.equal(await subject(), world.people.A.subject);
   } finally {
     await world.close();
   }
