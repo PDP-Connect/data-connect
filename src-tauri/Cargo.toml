@@ -124,6 +124,9 @@ windows-sys = { version = "0.61", features = [
 # wayland_titlebar module can call GtkWindowExt on the window tauri returns.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# Keyring preserves Linux initialization errors as boxed Secret Service errors.
+secret-service = { version = "5.2", default-features = false }
+zbus = { version = "5.19", default-features = false }
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 # Must match the soup3 that webkit2gtk links against: webview_cookies.rs passes
 # a soup::Cookie into webkit2gtk's CookieManager. webkit2gtk 2.0.2 (latest, and
