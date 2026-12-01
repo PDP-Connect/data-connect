@@ -37,7 +37,8 @@ import {
   getCumulativeClientAccess,
   getGrantPackage,
 } from "../../../lib/ref-client.ts";
-import { listConnectorManifests } from "../../../lib/rs-client.ts";
+import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
+import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
 import { technicalClientCaption } from "../../client-caption.ts";
 import { activePackageAccesses, appSourceNamer, UNKNOWN_APP_NAME } from "../../app-access.ts";
 import { RemovePackageAccess } from "../../remove-access-confirmation.tsx";
@@ -67,7 +68,7 @@ export default async function GrantPackageDetailPage({
   const sp = await searchParams;
 
   let pkg: Awaited<ReturnType<typeof getGrantPackage>>;
-  const connectorManifests = await listConnectorManifests();
+  const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = await loadGrantConnectorManifests();
   const connectorIcons = Object.fromEntries(
     connectorManifests.flatMap((manifest) => [
       [manifest.connector_id, manifest.icon] as const,
@@ -131,6 +132,8 @@ export default async function GrantPackageDetailPage({
   return (
     <RecordroomShellWithPalette>
       <ThingPage title={appName} trail={navTrail("/grants", { label: appName })}>
+
+      {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
       {sp.revoke_error ? (
         <p className="mb-4 text-[13px] text-destructive">Access could not be removed. Try again.</p>
