@@ -495,10 +495,11 @@ export interface BrowserSurfaceRunProjection extends BrowserSurfaceProjection {
  * if they no longer match). `built_in` means the path resolver supplies code
  * without an install (the reference fixture seed, or an injected resolver).
  * `not_installed` is the state in which `runNow` refuses with
- * `connector_not_installed`.
+ * `connector_not_installed`. `restoring` means the install service has
+ * admitted an automatic restore for the missing connector.
  */
 export type ConnectorImplementationState =
-  | "built_in" | "installed" | "local_source" | "not_installed" | "not_published" | "catalog_unavailable";
+  | "built_in" | "installed" | "local_source" | "restoring" | "not_installed" | "not_published" | "catalog_unavailable";
 
 export type ConnectorPathResolver = (
   connectorId: string,
@@ -559,6 +560,7 @@ export interface ControllerOptions {
   /** Operator-authorized connector IDs that may receive ambient proxy aliases. */
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
+  isConnectorRestorePending?: (connectorId: string) => boolean;
   peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
@@ -4216,15 +4218,17 @@ export function createController(opts: ControllerOptions = {}): Controller {
         states.set(connectorId, path ? "built_in" : "not_installed");
       }
     }
-    if (opts.peekVerifiedConnectorCatalog && [...states.values()].includes("not_installed")) {
-      const view = opts.peekVerifiedConnectorCatalog();
+    if ([...states.values()].includes("not_installed")) {
+      const view = opts.peekVerifiedConnectorCatalog?.();
       for (const [connectorId, state] of states) {
         if (state !== "not_installed") {
           continue;
         }
-        if (!view?.fresh) {
+        if (opts.isConnectorRestorePending?.(connectorId)) {
+          states.set(connectorId, "restoring");
+        } else if (opts.peekVerifiedConnectorCatalog && !view?.fresh) {
           states.set(connectorId, "catalog_unavailable");
-        } else if (!connectorCatalogInstallTarget(view.entries, currentConnectorInstallId(connectorId))) {
+        } else if (view?.fresh && !connectorCatalogInstallTarget(view.entries, currentConnectorInstallId(connectorId))) {
           states.set(connectorId, "not_published");
         }
       }

@@ -1031,6 +1031,8 @@ export interface ConnectorInstallService {
   catalogView?: () => Promise<ConnectorCatalogView>;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
+  /** Whether reconciliation has admitted an automatic restore for this connector. */
+  isConnectorRestorePending?: (connectorId: string) => boolean;
   reconcileMissingInstalls?: (
     connectorIds: readonly string[],
     report: (result: ReconciledInstall) => void,
@@ -1094,6 +1096,7 @@ export function createConnectorInstallService(options: {
   // Local sources are owner state, read by the run path from PDPP_DATA_DIR, not
   // preloaded install state: do not follow PDPP_CONNECTOR_PRELOAD_DIR here.
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
+  const pendingRestores = new Map<string, { signal: AbortSignal | undefined }>();
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
@@ -1412,23 +1415,32 @@ export function createConnectorInstallService(options: {
       throw new Error("A fresh verified connector catalog is required.", { cause: registryReachFailure });
     }
 
-    // The install fence covers one artifact at a time. On failure, leave the
-    // connection alone and let the next boot try the same admission again.
-    for (const connectorId of missing) {
-      signal?.throwIfAborted();
+    // Admit only published targets, including those waiting behind another install.
+    const pending = missing.flatMap((connectorId) => {
       const entry = connectorCatalogInstallTarget(view.entries, connectorId);
-      if (!entry) {
-        continue;
-      }
-      const { digest } = entry;
-      try {
-        // biome-ignore lint/performance/noAwaitInLoops: Install under the shared one-install-at-a-time fence.
-        const record = await installEntry(connectorId, entry, true, signal);
-        if (record) {
-          report({ connectorId, digest, status: "installed" });
+      return entry ? [{ connectorId, entry }] : [];
+    });
+    const admission = { signal };
+    for (const { connectorId } of pending) pendingRestores.set(connectorId, admission);
+    try {
+      // The install fence covers one artifact at a time. On failure, leave the
+      // connection alone and let the next boot try the same admission again.
+      for (const { connectorId, entry } of pending) {
+        signal?.throwIfAborted();
+        const { digest } = entry;
+        try {
+          // biome-ignore lint/performance/noAwaitInLoops: Install under the shared one-install-at-a-time fence.
+          const record = await installEntry(connectorId, entry, true, signal);
+          if (record) report({ connectorId, digest, status: "installed" });
+        } catch (error) {
+          report({ connectorId, digest, error, status: "failed" });
+        } finally {
+          if (pendingRestores.get(connectorId) === admission) pendingRestores.delete(connectorId);
         }
-      } catch (error) {
-        report({ connectorId, digest, error, status: "failed" });
+      }
+    } finally {
+      for (const { connectorId } of pending) {
+        if (pendingRestores.get(connectorId) === admission) pendingRestores.delete(connectorId);
       }
     }
   };
@@ -1589,6 +1601,11 @@ export function createConnectorInstallService(options: {
     catalogView,
     peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
+    isConnectorRestorePending: (connectorId) => {
+      const id = currentConnectorInstallId(connectorId);
+      const admission = pendingRestores.get(id);
+      return Boolean(admission && !admission.signal?.aborted && !isConnectorLifecycleUninstalled(dataDir, id));
+    },
     reconcileMissingInstalls,
     resolveManifestFromCatalog,
     listLocalSources: () => localSourceStore.list(),
