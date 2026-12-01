@@ -65,9 +65,13 @@ async function readFacts(status: Awaited<ReturnType<typeof getConnectionSetupSta
   const runId = status.run?.run_id;
   // Same read the data source's own page makes. A failed read stays unknown
   // (undefined); the server having no schedule is null, which the list calls "Manual".
+  // The schedule route resolves only active connections. Drafts can have a real
+  // copy result before they have an account that the schedule route can read.
   const [timelineRead, scheduleRead, runStatusRead] = await Promise.all([
     readResult(runId ? getRunTimeline(runId) : Promise.resolve(null)),
-    readResult(getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })),
+    readResult(status.status === "active"
+      ? getConnectorSchedule(status.connector_id, { connectorInstanceId: status.connection_id })
+      : Promise.resolve(undefined)),
     readResult(runId ? getRunStatus(runId) : Promise.resolve(null)),
   ]);
   const timeline = timelineRead.available ? timelineRead.data : null;
