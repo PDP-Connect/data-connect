@@ -256,3 +256,7 @@ for (const state of ["mixed", "paused", "none"]) {
     if (state === "paused") assert.equal(document.querySelectorAll("li").length, 32);
   });
 }
+
+test("hourly schedules say about every hour", () => {
+  assert.equal(formatIntervalWords(3600), "About every hour");
+});

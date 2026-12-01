@@ -163,7 +163,7 @@ export const REINSTALL_SOURCE = "Reinstall";
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
   return installedFilesInvalid
     ? `DataConnect couldn't verify the installed files for ${name}.`
-    : `${name} needs to be installed again before it can sync.`;
+    : `The DataConnect package for ${name} needs to be installed again before it can sync.`;
 }
 
 function lifecycleRow(
@@ -512,7 +512,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
       return retryingStatus(source, options, name);
     }
     const stopped = unknownSyncStop(name);
-    return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: `${stopped} Records already copied are kept.`, slot: null }, problem: true };
+    return { row: 13, words: stopped, tone: "plain", action: source.last_run?.status !== "failed" && source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") ? null : retryAfterFailure(source), sentence: { text: stopped, slot: null }, problem: true };
   }
   if (source.last_run?.status === "failed") {
     return failedRunAnswer(source, options, name, true)!;
@@ -535,7 +535,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
   }
   if (resolver === "system_degraded") {
     const label = source.rendered_verdict?.pill.label;
-    // "Something stopped" is the server's answer for a cause it did not name; the run may name it.
+    // The run may name a cause even when the server did not.
     if (label !== "Missing optional data" && label !== "Some records stuck") {
       const known = failedRunAnswer(source, options, name);
       if (known) {
@@ -548,7 +548,7 @@ function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOpt
     } else if (label === "Some records stuck") {
       base = "Some records are stuck";
     }
-    return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base.startsWith("Something stopped") ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base.startsWith("Something stopped") ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
+    return { row: label === "Missing optional data" ? 14 : label === "Some records stuck" ? 15 : 16, words: base === unknownSyncStop(name) ? base : withWhen(base), tone: "plain", action: label !== "Missing optional data" && label !== "Some records stuck" && !source.rendered_verdict?.required_actions.some(item => item.audience !== "owner") && canStartSync(source) ? action("sync_now", "Try again", true) : null , sentence: { text: base === unknownSyncStop(name) ? base : `${base}.${when ? ` Last synced ${when}.` : ""}`, slot: null }, problem: true };
   }
   if (resolver === "refresh_due") {
     return refreshRow(source, name, when);
