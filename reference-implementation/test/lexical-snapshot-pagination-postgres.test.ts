@@ -31,9 +31,10 @@ import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_DCR_INITIAL_ACCESS_TOKEN = "pdpp-reference-test-initial-access-token";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 type StartedServer = Awaited<ReturnType<typeof startServer>>;
 

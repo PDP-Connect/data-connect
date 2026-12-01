@@ -32,8 +32,9 @@ import test from "node:test";
 import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { CONFORMANCE_CONNECTOR_ID, runAggregationRowsConformance } from "./helpers/aggregation-rows-conformance.ts";
 import { createPostgresAggregationRowsDriver } from "./helpers/postgres-aggregation-rows-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   // Instance ids must be unique per run to avoid cross-test pollution when

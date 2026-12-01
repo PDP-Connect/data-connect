@@ -34,8 +34,9 @@ import test from "node:test";
 
 import { runConnectorStateSchedulerConformance } from "./helpers/connector-state-scheduler-conformance.ts";
 import { createPostgresConnectorStateSchedulerDriver } from "./helpers/postgres-connector-state-scheduler-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   runConnectorStateSchedulerConformance({

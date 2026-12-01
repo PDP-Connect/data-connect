@@ -44,6 +44,7 @@ import {
 import { rebuildRetainedSize as rebuildRetainedSizeTyped } from "../server/retained-size-read-model.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-07-16T12:00:00.000Z";
@@ -91,7 +92,7 @@ const MANIFEST: any = withFixtureSourceDeclaration(
 );
 
 const MANIFEST_JSON = JSON.stringify(MANIFEST);
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function requirePostgresUrl(): string {
   assert.ok(POSTGRES_URL, "PDPP_TEST_POSTGRES_URL is required for this test");
