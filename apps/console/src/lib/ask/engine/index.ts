@@ -32,7 +32,7 @@ async function headSize(url: string): Promise<number> {
  * calls `refresh()` (device check) or `load()`; the engine itself is imported
  * and started only when a model is loaded, downloaded or checked.
  */
-export function createEngineModelProvider(): EngineModelProvider {
+export function createEngineModelProvider(host = createWebgllmHost()): EngineModelProvider {
 	return createModelManager({
 		device: createDeviceProbe(),
 		fetchSize: headSize,
@@ -42,7 +42,7 @@ export function createEngineModelProvider(): EngineModelProvider {
 				? undefined
 				: e.quota - e.usage;
 		},
-		host: createWebgllmHost(),
+		host,
 		settings: createSettingsStore(localStorage),
 	});
 }

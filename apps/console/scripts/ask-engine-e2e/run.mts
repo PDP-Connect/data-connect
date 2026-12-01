@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:https";
 import { homedir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -32,10 +32,13 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 
 import { realServerTransport } from "../../src/lib/ask/harness/testing/real-server.ts";
+import { runBenchmark } from "./run-benchmark.mts";
 import type { RunArgs, RunReport } from "./page.ts";
 
 const { values: opts } = parseArgs({
 	options: {
+		benchmark: { type: "boolean" },
+		"short-tools": { type: "boolean" },
 		headed: { type: "boolean" },
 		model: { type: "string" },
 		models: { type: "string" },
@@ -50,10 +53,14 @@ if (!opts.models || !opts.model) {
 	throw new Error("Pass --models <dir> and --model <folder>/<file>.gguf");
 }
 
+if (opts.benchmark && (opts.profile || basename(opts.model) !== "LFM3-1.7B-QAD-Q4_0.gguf")) {
+	throw new Error("Benchmark the stock weights in a fresh browser profile.");
+}
+
 const here = fileURLToPath(new URL(".", import.meta.url));
 const work = mkdtempSync(join(homedir(), ".tmp", "ask-engine-e2e-"));
 mkdirSync(work, { recursive: true });
-const cleanup: (() => void)[] = [
+const cleanup: (() => void | Promise<void>)[] = [
 	() => rmSync(work, { force: true, recursive: true }),
 ];
 
@@ -62,7 +69,7 @@ await build({
 	build: {
 		emptyOutDir: true,
 		lib: {
-			entry: join(here, "page.ts"),
+			entry: join(here, opts.benchmark ? "benchmark.tsx" : "page.ts"),
 			fileName: () => "page.js",
 			formats: ["es"],
 		},
@@ -70,6 +77,10 @@ await build({
 		outDir: join(work, "dist"),
 	},
 	configFile: false,
+	...(opts.benchmark ? {
+		define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
+		resolve: { alias: { "react-dom/client": "react-dom/profiling", "@": resolve(here, "../../src") } },
+	} : {}),
 	logLevel: "warn",
 	root: resolve(here, "../.."),
 	worker: { format: "es" },
@@ -106,6 +117,19 @@ const rsFetch = (async (input: string | URL | Request) => {
 			headers: { "content-type": "application/json" },
 			status,
 		});
+	if (opts.benchmark && url.pathname === "/v1/schema") {
+		return json({ data: {
+			object: "schema", connector_count: 1, stream_count: 1,
+			connectors: [{
+				object: "connector", connector_id: "amazon", connector_key: "amazon",
+				source: { kind: "connector", id: "amazon", display_name: "Amazon" },
+				stream_count: 1, streams: [{
+					object: "stream_metadata", name: "orders", connection_id: "cin_a",
+					display_name: "Amazon", fields: { title: {}, quantity: {}, order_date: {} },
+				}],
+			}],
+		} });
+	}
 	if (url.pathname === "/v1/search") {
 		return json({
 			hits: [
@@ -129,31 +153,25 @@ const rsFetch = (async (input: string | URL | Request) => {
 			object: "list",
 		});
 	}
-	const record = url.pathname.match(/^\/v1\/streams\/orders\/records\/(o\d)$/);
-	if (record) {
-		const titles: Record<string, string> = {
-			o1: "Melitta cone coffee filters #4, 100 ct",
-			o2: "Chemex bonded filters, 100 ct",
-		};
-		return json({
-			connection_id: "cin_a",
-			connector_key: "amazon",
-			data: {
-				order_date: "2026-08-02",
-				quantity: 1,
-				title: titles[record[1] as string],
-			},
-			id: record[1],
-			object: "record",
-			stream: "orders",
-		});
+	const orders = [
+		{ id: "o1", title: "Melitta cone coffee filters #4, 100 ct" },
+		{ id: "o2", title: "Chemex bonded filters, 100 ct" },
+	].map(({ id, title }) => ({
+		connection_id: "cin_a", connector_key: "amazon", id, object: "record", stream: "orders",
+		data: { order_date: "2026-08-02", quantity: 1, title },
+	}));
+	if (opts.benchmark && url.pathname === "/v1/streams/orders/records" && !url.searchParams.has("filter")) {
+		return json({ object: "list", data: orders.slice(0, Number(url.searchParams.get("limit") ?? 25)), has_more: false });
 	}
+	const record = orders.find((order) => url.pathname === `/v1/streams/orders/records/${order.id}`);
+	if (record) return json(record);
 	return json({ error: { code: "not_found", type: "not_found" } }, 404);
 }) as typeof fetch;
 const mcp = realServerTransport(rsFetch);
 
 const types: Record<string, string> = {
 	".html": "text/html",
+	".css": "text/css",
 	".js": "text/javascript",
 	".mjs": "text/javascript",
 	".json": "application/json",
@@ -187,15 +205,20 @@ const server = createServer(
 			res.end(Buffer.from(await response.arrayBuffer()));
 			return;
 		}
-		const file =
-			path === "/"
+		const modelAsset = opts.benchmark && req.headers.host?.split(":")[0] === "huggingface.co";
+		const asset = /^\/LiquidAI\/LFM3-1\.7B(?:-GGUF)?\/resolve\/main\/([^/]+)$/.exec(path);
+		if (modelAsset && !asset) { res.writeHead(404).end(); return; }
+		const file = modelAsset && asset
+			? join(opts.models as string, dirname(opts.model as string), asset[1] as string)
+			:			path === "/"
 				? undefined
 				: path.startsWith("/m/")
 					? join(opts.models as string, path.slice(3))
 					: join(work, "dist", path);
 		if (path === "/") {
 			res.setHeader("content-type", "text/html");
-			res.end('<!doctype html><script type="module" src="/page.js"></script>');
+			const css = opts.benchmark ? '<link rel="stylesheet" href="/pdpp-console.css">' : "";
+			res.end(`<!doctype html><meta charset="utf-8">${css}<script type="module" src="/page.js"></script>`);
 			return;
 		}
 		let st: ReturnType<typeof statSync> | undefined;
@@ -231,7 +254,7 @@ const server = createServer(
 	},
 );
 await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
-cleanup.push(() => server.close());
+cleanup.push(() => new Promise<void>((done) => server.close(() => done())));
 const port = (server.address() as { port: number }).port;
 
 // 4. Chrome, with a fresh profile unless one is named (a named profile keeps the engine's disk cache).
@@ -245,18 +268,21 @@ const context = await chromium.launchPersistentContext(profile, {
 	args: [
 		"--no-sandbox",
 		"--ignore-certificate-errors",
+		...(opts.benchmark ? [`--host-resolver-rules=MAP huggingface.co 127.0.0.1:${port}`, "--no-proxy-server"] : []),
 		...(opts["no-webgpu"] ? [] : gpuFlags),
 	],
 	executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome",
 	headless: !opts.headed,
 });
-cleanup.push(() => void context.close());
+cleanup.push(() => context.close());
 try {
 	const page = await context.newPage();
+	page.on("pageerror", (error) => console.error("[page error]", error));
 	page.on("console", (m) => {
 		if (m.type() === "error" || m.type() === "warning")
 			console.error("[page]", m.text().slice(0, 300));
 	});
+	await page.bringToFront();
 	await page.goto(`https://127.0.0.1:${port}/`);
 	const args: RunArgs = {
 		maxQuestions: 2,
@@ -267,41 +293,45 @@ try {
 		sha256: opts.sha256,
 		thinking: opts.thinking === undefined ? undefined : opts.thinking === "on",
 	};
-	const report = (await page.evaluate(
-		(a) =>
-			(
-				window as unknown as { runAsk: (a: RunArgs) => Promise<RunReport> }
-			).runAsk(a),
-		args,
-	)) as RunReport;
-	for (const [i, ex] of report.exchanges.entries()) {
-		console.log(`\nQ${i + 1}: ${ex.question}`);
-		for (const part of ex.parts) {
-			if (part.type === "tool")
-				console.log(
-					`  call ${part.name} ${part.argumentsText}${part.isError ? "  [error]" : ""}`,
-				);
-			else console.log(`  answer: ${part.text}`);
+	if (opts.benchmark) {
+		await runBenchmark(page, args.questions, args.thinking, Boolean(opts["short-tools"]));
+	} else {
+		const report = (await page.evaluate(
+			(a) =>
+				(
+					window as unknown as { runAsk: (a: RunArgs) => Promise<RunReport> }
+				).runAsk(a),
+			args,
+		)) as RunReport;
+		for (const [i, ex] of report.exchanges.entries()) {
+			console.log(`\nQ${i + 1}: ${ex.question}`);
+			for (const part of ex.parts) {
+				if (part.type === "tool")
+					console.log(
+						`  call ${part.name} ${part.argumentsText}${part.isError ? "  [error]" : ""}`,
+					);
+				else console.log(`  answer: ${part.text}`);
+			}
+			console.log(
+				`  status: ${ex.status}${ex.message ? ` (${ex.message})` : ""}`,
+			);
 		}
+		console.log("\nmodel turns:");
+		for (const [i, t] of report.turns.entries())
+			console.log(
+				`  turn ${i + 1}:`,
+				JSON.stringify(t.usage),
+				t.events.map((e) => e.slice(0, 160)).join(" | "),
+			);
+		console.log("engine stats per turn:", JSON.stringify(report.turnStats));
 		console.log(
-			`  status: ${ex.status}${ex.message ? ` (${ex.message})` : ""}`,
+			"status trail:",
+			report.statusTrail.join(" > "),
+			`(download progress updates: ${report.downloadSamples})`,
 		);
+		console.log("backend:", report.backend);
+		console.log("device:", JSON.stringify(report.device));
 	}
-	console.log("\nmodel turns:");
-	for (const [i, t] of report.turns.entries())
-		console.log(
-			`  turn ${i + 1}:`,
-			JSON.stringify(t.usage),
-			t.events.map((e) => e.slice(0, 160)).join(" | "),
-		);
-	console.log("engine stats per turn:", JSON.stringify(report.turnStats));
-	console.log(
-		"status trail:",
-		report.statusTrail.join(" > "),
-		`(download progress updates: ${report.downloadSamples})`,
-	);
-	console.log("backend:", report.backend);
-	console.log("device:", JSON.stringify(report.device));
 } finally {
-	for (const fn of cleanup.reverse()) fn();
+	for (const fn of cleanup.reverse()) await fn();
 }
