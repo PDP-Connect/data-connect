@@ -401,20 +401,28 @@ export async function assertBootReconcilesMissingInstall(
     });
     await instances.updateStatus("cin_github_reconcile", { status: "paused", updatedAt: NOW });
   });
-  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async (_urls, server) => {
+  await withLegacyServer({ backend, databaseUrl, serverOptions, service }, async ({ asUrl }, server) => {
     const signal = await downloadStarted;
     try {
       assert.equal(signal.aborted, false, "startup returned while the install was still pending");
       assert.ok(server.schedulerManager, "the scheduler is available while the install is pending");
       assert.ok(server.controller.inspectConnectorImplementations);
       const states = await server.controller.inspectConnectorImplementations([{ connectorId: "github" }]);
-      assert.equal(states.get("github"), "not_installed");
+      assert.equal(states.get("github"), "restoring");
+      const list = await fetchJson(`${asUrl}/_ref/connectors?limit=50`);
+      assert.equal(list.status, 200);
+      const row = list.body.data.find((item: Row) => item.connector_instance_id === "cin_github_reconcile");
+      assert.deepEqual(row?.connector_implementation, { connector_id: "github", state: "restoring" });
       assert.equal(await store.getActive("github"), null);
       assert.equal(downloads, 1, "try the verified install once during an offline boot");
     } finally {
       releaseDownload?.();
       await server.startupConnectorInstallReconciliationDone;
     }
+    const list = await fetchJson(`${asUrl}/_ref/connectors?limit=50`);
+    assert.equal(list.status, 200);
+    const row = list.body.data.find((item: Row) => item.connector_instance_id === "cin_github_reconcile");
+    assert.deepEqual(row?.connector_implementation, { connector_id: "github", state: "not_installed" });
   });
   // Simulate a stop after publishing the artifact but before writing the active record.
   catalog.installArtifact(join(dataDir, "connectors", "github", catalog.entry.digest));

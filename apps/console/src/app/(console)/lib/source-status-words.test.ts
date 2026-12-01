@@ -149,7 +149,19 @@ test("row 4 keeps records visible and offers no install for an unpublished conne
   assert.equal(result.action, null);
 });
 
-test("row 4 words a source whose collector is not installed", () => assertRow(4, "Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
+test("row 4 asks the owner to wait during an automatic restore", () => {
+  const value = source({
+    ...fixture(4),
+    connector_implementation: { connector_id: "sample", state: "restoring" },
+  });
+  const copy = "Restoring the Example source connection…";
+  assert.deepEqual(sourceStatusWords(value, { now: NOW }), {
+    row: 4, words: copy, tone: "faint", action: null, needsYou: false,
+  });
+  assert.deepEqual(sourceStateSentence(value, { now: NOW, name: "Example source" }), { text: copy, slot: null });
+  assert.ok(!sourceRowMenuItems(toSourceInstanceView(value, { now: NOW })).some((item) => item.kind === "sync"));
+});
+test("row 4 offers Reinstall for a missing or deliberately uninstalled connector", () => assertRow(4, "Example source needs to be installed again before it can sync.", "attention", { kind: "install", label: "Reinstall", filled: true }));
 test("row 5 uses the server action or starts a sync when no server action exists", () => {
   const status = sourceStatusWords(fixture(5), { now: NOW });
   // DIRECTION.md, one status table row 5: the needs-you status has one next action.
@@ -808,4 +820,83 @@ test("stalled local work and partial scope never offer a remote sync", () => {
     ]),
   });
   assert.equal(sourceAnswer(partial, { now: NOW }).action, null);
+});
+
+function sourceWithOlderGap(retry: "pending" | "exhausted"): RefConnectorSummary {
+  const entry = {
+    checkpoint: "committed",
+    collected: 2,
+    considered: "unknown",
+    coverage_condition: retry === "pending" ? "retryable_gap" : "terminal_gap",
+    forward_disposition: retry === "pending" ? "resumable" : "terminal",
+    pending_detail_gaps: retry === "pending" ? 1 : 0,
+    detail_gap_retry: retry,
+    skipped: null,
+    stream: "mail_stream",
+  } as const;
+  const { schedule } = fixture(12);
+  assert.ok(schedule);
+  return source({
+    schedule: { ...schedule, scheduler_backoff: null, next_due_at: "2026-11-24T12:10:00.000Z" },
+    owner_state: { ...healthyState, resolver: retry === "pending" ? "system_degraded" : "blocked_maintainer" },
+    rendered_verdict: verdict("Missing data", retry === "pending"
+      ? [requiredAction({ audience: "none", kind: "wait", surface: { kind: "none" }, satisfied_when: { kind: "none" } })]
+      : [requiredAction({ audience: "maintainer", kind: "code_fix", affects: [entry.stream], surface: { kind: "maintainer" }, satisfied_when: { kind: "none" }, terminal: true })]),
+    collection_report: [entry],
+    last_run: partialRun([], "succeeded"),
+    last_successful_run: partialRun([], "succeeded"),
+  });
+}
+
+test("an older gap with a scheduled retry stays out of Needs you", () => {
+  const value = sourceWithOlderGap("pending");
+  const answer = sourceAnswer(value, { now: NOW });
+  assert.equal(answer.words, "Up to date. A few older items are still being copied.");
+  assert.equal(answer.sentence.text, answer.words);
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+  assert.notEqual(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).words, answer.words);
+});
+
+test("an older quarantined gap offers Try again and needs the person", () => {
+  const streams = [{ name: "mail_stream", display: { label: "Messages" } }];
+  const answer = sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW, streams });
+  assert.equal(answer.words, "Some older messages could not be copied.");
+  assert.equal(answer.sentence.text, answer.words);
+  assert.deepEqual(answer.action, { kind: "sync_now", label: "Try again", filled: true, retryOlderItems: true });
+  assert.equal(answer.needsYou, true);
+  assert.equal(sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW }).words, "Some older items could not be copied.");
+});
+
+test("a past dispatch time leaves an older item pending without promising recovery", () => {
+  const value = sourceWithOlderGap("pending");
+  const { schedule } = value;
+  assert.ok(schedule);
+  const answer = sourceAnswer({ ...value, schedule: { ...schedule, next_due_at: SUCCESS } }, { now: NOW, scheduleConfirmed: true });
+  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+});
+
+test("a failed fresh schedule read leaves an older item pending despite a saved future dispatch", () => {
+  const answer = sourceAnswer(sourceWithOlderGap("pending"), { now: NOW, scheduleConfirmed: false });
+  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+});
+
+test("an explicit owner retry remains actionable until a future retry is confirmed", () => {
+  const value = sourceWithOlderGap("pending");
+  value.owner_state = { ...healthyState, resolver: "needs_owner" };
+  value.rendered_verdict = verdict("Missing data", [requiredAction({ kind: "retry_gap" })]);
+  const unconfirmed = sourceAnswer(value, { now: NOW, scheduleConfirmed: false });
+  assert.equal(unconfirmed.needsYou, true);
+  assert.ok(unconfirmed.action);
+  const scheduled = sourceAnswer(value, { now: NOW, scheduleConfirmed: true });
+  assert.equal(scheduled.words, "Up to date. A few older items are still being copied.");
+  assert.equal(scheduled.needsYou, false);
+  assert.equal(scheduled.action, null);
 });

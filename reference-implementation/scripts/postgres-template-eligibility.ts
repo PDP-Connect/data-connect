@@ -39,6 +39,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/app-access.test.ts",
   "test/app-history.test.ts",
   "test/history-date-bounds.test.ts",
+  "test/ref-app-history.test.ts",
   "test/sync-history.test.ts",
   "test/web-push-key-config-postgres.test.ts",
   "test/approval-review-seam.test.ts",
