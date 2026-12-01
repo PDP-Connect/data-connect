@@ -214,6 +214,15 @@ export async function provisionTestDatabase(databaseUrl: string): Promise<void> 
 }
 
 /**
+ * Check the marker before test setup can open a write connection. Checking for existing
+ * records remains part of storage admission, since a test can provision a child
+ * database from a scratch database it has already populated.
+ */
+export async function assertTestDatabaseMarker(databaseUrl: string): Promise<void> {
+  await withClient(databaseUrl, (client) => assertProvisionedTestDatabase(client, describeTarget(databaseUrl)));
+}
+
+/**
  * Admit `databaseUrl` for test use, or throw.
  *
  * Throws `ProductionDatabaseRefusedError` when the target lacks the sentinel

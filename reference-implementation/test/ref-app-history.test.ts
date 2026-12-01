@@ -8,6 +8,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { mountRefAppHistory } from "../server/routes/ref-app-history.ts";
 import type { HistoryHandler } from "../server/routes/ref-sync-history.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 test("app history uses the owner gate and rejects invalid UTC distances before reading", async () => {
   const gate = () => undefined;
   let handlers: unknown[] = [];
@@ -81,14 +82,12 @@ test("SQLite recent app reads are owner scoped, deduplicated, and newer reads wi
   }
 });
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
-
-test("Postgres recent app reads match the owner-scoped SQLite response", { skip: !postgresUrl }, async () => {
-  if (!postgresUrl) {
+test("Postgres recent app reads match the owner-scoped SQLite response", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  if (!configuredPostgresTestUrl) {
     assert.fail("The PostgreSQL test needs a private database");
   }
   await withTemporaryPostgresDatabase({
-    connectionString: postgresUrl,
+    connectionString: configuredPostgresTestUrl,
     databaseName: `dc_app_records_test_${randomUUID().replaceAll("-", "")}`,
     closeConnections: closePostgresStorage,
   }, async databaseUrl => {
