@@ -275,14 +275,15 @@ export default async function TraceDetailPage({
     matchedTrace = traceSummary;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
+      const desktop = isManagedDesktopHost(null);
       return (
         <RecordroomShellWithPalette>
           <ServerUnreachableView
             appVersion={getProductIdentity().version}
-            desktop={isManagedDesktopHost(null)}
+            desktop={desktop}
             launchId={process.env.PDPP_DESKTOP_LAUNCH_ID ?? ""}
             restartViaNavigation={process.env.PDPP_DESKTOP_RESTART_VIA_NAVIGATION === "1"}
-            url={getAsInternalUrl()}
+            url={desktop ? "" : getAsInternalUrl()}
           />
         </RecordroomShellWithPalette>
       );
