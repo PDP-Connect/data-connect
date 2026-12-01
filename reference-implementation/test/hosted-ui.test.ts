@@ -286,7 +286,8 @@ test("hosted-ui: /device approval page uses the shared hosted-UI layer", async (
     assert.doesNotMatch(html, /expires_at|\d{4}-\d{2}-\d{2}T\d{2}:/);
     assert.match(html, /name="_csrf"/);
     assert.match(html, /formaction="\/device\/deny"/);
-    assert.match(html, />Approve<\/button>/);
+    assert.match(html, />Allow this device<\/button>/);
+    assert.match(html, />Don't allow<\/button>/);
   });
 });
 

@@ -371,9 +371,11 @@ function deviceStatus({
   };
 }
 
+const SERVER_NOTIFICATION_SETUP = "Notifications need to be set up on this server. Contact the person who runs it.";
+
 export function unavailableSentence(reason: string, serverNotReady = false): string {
   if (serverNotReady) {
-    return "This server needs its notification keys set in its environment.";
+    return SERVER_NOTIFICATION_SETUP;
   }
   const normalized = reason.toLowerCase();
   if (normalized.includes("https") || normalized.includes("localhost")) return "Notifications need a secure address. Turn on remote access in Settings to get one.";
@@ -381,7 +383,7 @@ export function unavailableSentence(reason: string, serverNotReady = false): str
     return "Notifications are blocked in your browser or device settings; allow them there, then return here.";
   }
   if (normalized.includes("vapid") || normalized.includes("key") || normalized.includes("server")) {
-    return "This server needs its notification keys set in its environment.";
+    return SERVER_NOTIFICATION_SETUP;
   }
   return "This browser can’t receive notifications. Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.";
 }
@@ -849,8 +851,9 @@ export function WebPushSettings({
     const unsupported = practice ? ["unsupported", "insecure"].includes(practice) : Boolean(unavailable) && !blocked;
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
     const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone" }, { endpoint: "practice-tablet", device_label: "Tablet" }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
+    const setupNotice = config.enabled && config.public_key ? null : <p>{SERVER_NOTIFICATION_SETUP}</p>;
     return <section aria-label="Notification settings" className="grid gap-4">
-      {!config.enabled ? <p>Notifications are not available on this install yet.</p> : blocked ? <>
+      {setupNotice ?? (blocked ? <>
         <p>This browser is blocking notifications from DataConnect.</p>
         <p className="text-sm text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
@@ -863,7 +866,7 @@ export function WebPushSettings({
       </> : <>
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
-      </>}
+      </>)}
       {cleanupNotice}
       {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}

@@ -90,7 +90,7 @@ const BUDGET: Record<string, readonly [number, number, number, number, number]> 
   "(console)/settings/sign-in/page.tsx": [15, 6, 0, 0, 5],
   "(console)/settings/technical/page.tsx": [113, 81, 0, 0, 23],
   "(console)/sources/[connector]/[stream]/[recordKey]/page.tsx": [5, 4, 0, 2, 0],
-  "(console)/sources/[connector]/[stream]/health/page.tsx": [24, 15, 3, 0, 0],
+  "(console)/sources/[connector]/[stream]/health/page.tsx": [11, 6, 0, 0, 0],
   "(console)/sources/[connector]/[stream]/page.tsx": [43, 23, 3, 0, 0],
   "(console)/sources/[connector]/page.tsx": [182, 171, 2, 12, 16],
   "(console)/sources/[connector]/technical/page.tsx": [182, 171, 2, 12, 16],
@@ -133,7 +133,7 @@ const PAGE_FILE_NOT_CLEAN: Record<string, string> = {
   "(console)/grants/packages/[packageId]/page.tsx": "a developer page whose file holds its own package panels; not split yet",
   "(console)/grants/packages/page.tsx": "a developer page whose file holds its own package list; not split yet",
   "(console)/search/page.tsx": "the page file holds its own ID search form and result lists; not split yet",
-  "(console)/sources/[connector]/[stream]/health/page.tsx": "the page file holds the check tables; not split yet",
+  "(console)/sources/[connector]/[stream]/health/page.tsx": "the source mark and unavailable state set their own spacing",
   "(console)/sources/[connector]/[stream]/page.tsx": "the page file holds the record list and pager; not split yet",
 };
 
