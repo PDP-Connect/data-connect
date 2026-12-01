@@ -230,7 +230,18 @@ async function capture(
             shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
             for (const proxy of stack.proxies) proxy.delayMs = 0
           } else {
-            const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
+            if (scenePage.holdFirstAction) {
+              let held = false
+              await page.route(`${stack.baseUrl}${path}`, route => {
+                if (!held && route.request().method() === "POST" && route.request().headers()["next-action"]) {
+                  held = true
+                  return
+                }
+                return route.continue()
+              })
+            }
+            const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
+            const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
             status = response?.status() ?? null
             // Streaming pages can settle the network before their content arrives.
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)

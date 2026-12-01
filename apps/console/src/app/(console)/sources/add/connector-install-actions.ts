@@ -6,6 +6,7 @@
 import { revalidatePath } from "next/cache";
 import {
   addConnectorLocalSource,
+  ConnectorDownloadError,
   installConnector,
   listConnectorInstallCatalog,
   reloadConnectorLocalSource,
@@ -25,7 +26,7 @@ function actionMessage(err: unknown): string {
 export async function installConnectorAction(
   connectorId: string,
   digest: string
-): Promise<ConnectorInstallActionResult> {
+): Promise<ConnectorInstallActionResult | { downloadFailed: true; message: string; ok: false }> {
   await requireDashboardAccess("/sources/add");
   const normalizedConnectorId = connectorId.trim();
   const normalizedDigest = digest.trim();
@@ -69,7 +70,8 @@ export async function installConnectorAction(
     revalidatePath("/sources/add");
     return { ok: true };
   } catch (err) {
-    return { message: actionMessage(err), ok: false };
+    const message = actionMessage(err);
+    return err instanceof ConnectorDownloadError ? { downloadFailed: true, message, ok: false } : { message, ok: false };
   }
 }
 

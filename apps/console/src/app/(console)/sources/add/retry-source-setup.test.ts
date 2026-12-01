@@ -53,7 +53,7 @@ async function mount() {
 }
 
 for (const result of ["ready", "needs setup"] as const) {
-	test(`Try again stays pending until the refreshed ${result} plan renders`, async () => {
+	test(`Check again stays pending until the refreshed ${result} plan renders`, async () => {
 		const response = deferred<string>();
 		let calls = 0;
 		refresh = () => {
@@ -92,7 +92,7 @@ test("an unavailable refreshed plan returns to the enabled retry state", async (
 
 	await act(async () => response.resolve("unchecked"));
 	assert.match(container.textContent ?? "", /Couldn't check this source's setup\./);
-	assert.equal(button()?.textContent, "Try again");
+	assert.equal(button()?.textContent, "Check again");
 	assert.equal(button()?.disabled, false);
 	await act(async () => root.unmount());
 	dom.window.close();

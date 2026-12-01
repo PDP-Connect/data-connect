@@ -70,6 +70,8 @@ export type SceneStep =
    * dependency answering; the scene's `dials` apply once the steps are done.
    */
   | { readonly dial: string }
+  /** Turn on the experimental data source setting in this browser. */
+  | { readonly enableDeveloperMode: true }
   /** Make these connectors known to the server (the catalog lists them) without adding a source. */
   | { readonly register: readonly ConnectorKey[] }
   /** Another run of a connection: "owner" is Sync now; "schedule" lets the scheduler start it. */

@@ -12,25 +12,45 @@ import {
   ADD_SOURCE_COPY,
   type AddSourceListModel,
   type AddSourceRow,
-  cannotAddCopy,
   noMatchCopy,
-  notFreshCopy,
   searchAddSourceList,
 } from "./add-source-list-model.ts";
-import { formatLocalTime } from "../../settings/plain-text.ts";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { Button } from "../../components/button.tsx";
+import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+import { keyStorageSettings } from "./connect-copy.ts";
+import { RetrySourceSetup } from "./retry-source-setup.tsx";
+import { SourceSetupLink } from "./source-setup-link.tsx";
+import { useDeveloperMode } from "./use-developer-mode.ts";
 
-function Row({ row }: { row: AddSourceRow }) {
+function ServiceRow({ row }: { row: AddSourceRow }) {
+  const { action, block } = row;
+  const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
-      <Link className="flex min-h-11 min-w-0 items-center gap-3 rounded-md px-2 py-2 hover:bg-muted/40" href={row.href}>
-        <ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-foreground">{row.displayName}</span>
-          {row.blockedNote ? <span className="pdpp-caption block text-muted-foreground">{row.blockedNote}</span> : null}
-        </span>
-        {row.added ? <span className="pdpp-caption text-muted-foreground">Added</span> : null}
-      </Link>
+      <Row
+        action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+        href={isSimpleLink ? action.href : undefined}
+        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+        name={row.displayName}
+        prefetch={false}
+        second={row.method || row.accountCount > 0 ? (
+          <>
+            {row.method ? <span className="block">{row.method}</span> : null}
+            {row.accountCount > 0 ? <span className="block tabular-nums">{row.accountCount} connected</span> : null}
+          </>
+        ) : undefined}
+      >
+        {block ? (
+          <div className="rr-g-stack">
+            <p className="rr-g-second">{block.message}</p>
+            {block.settings?.length ? <p className="rr-g-second break-words">{keyStorageSettings(block.settings)}</p> : null}
+            <div className="rr-g-buttons">
+              {block.links.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+              {block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+            </div>
+          </div>
+        ) : null}
+      </Row>
     </li>
   );
 }
@@ -67,16 +87,18 @@ export function AddSourceList({
   const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const result = searchAddSourceList(model, searchText);
+  const developerMode = useDeveloperMode();
+  const result = searchAddSourceList(model, searchText, developerMode);
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {notFresh ? (
-        // Formatted in the browser so the time is the person's own, not the server's.
-        <p className="pdpp-caption text-muted-foreground" data-testid="add-source-not-fresh" role="status" suppressHydrationWarning>
-          {notFreshCopy(notFresh.fetchedAt ? formatLocalTime(notFresh.fetchedAt) : null)}
-        </p>
-      ) : null}
-      {model.accountsNotInCatalog || model.existingAccountsUnavailable ? <p role="status">{model.existingAccountsUnavailable ? "Some connected sources could not be checked." : "Some connected sources aren't in this catalog."} <Link href="/sources">View Sources</Link></p> : null}
+        <div className="rr-g-buttons" data-testid="add-source-not-fresh">
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
+          <RetrySourceSetup tone="plain" />
+        </div>
+      ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed /> : null}
+      {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
+      {model.accountsNotInCatalog ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
       <label className="sr-only" htmlFor="source_q">
         {ADD_SOURCE_COPY.searchPlaceholder}
       </label>
@@ -91,34 +113,45 @@ export function AddSourceList({
         type="search"
         value={searchText}
       />
-      {result.kind === "rows" ? (
-        <ul className="md:columns-2 md:gap-x-8" data-testid="add-source-list">
-          {result.rows.map((row) => (
-            <Row key={row.connectorKey} row={row} />
-          ))}
-        </ul>
+      {result.kind === "no-match" ? (
+        <p className="rr-g-second" data-testid="add-source-empty" role="status">
+          {noMatchCopy(result.query)}
+        </p>
       ) : (
-        <div className="grid justify-items-start gap-2 py-2" data-testid="add-source-empty" role="status">
-          <p className="pdpp-caption text-muted-foreground">
-            {result.kind === "cannot-add" ? cannotAddCopy(result.name) : noMatchCopy(result.query)}
-          </p>
-        </div>
+        <>
+          {result.rows.length ? (
+            <ul className={LIST_COLUMNS} data-testid="add-source-list">
+              {result.rows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+            </ul>
+          ) : !result.blocked.length && !notFresh && !model.catalogTransientlyUnavailable ? (
+            <div className="grid justify-items-start">
+              <EmptyRows note={ADD_SOURCE_COPY.empty} />
+              <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="plain" />
+            </div>
+          ) : null}
+          {result.blocked.length ? (
+            <RowGroup label={ADD_SOURCE_COPY.unavailable}>
+              <ul className={LIST_COLUMNS}>{result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}</ul>
+            </RowGroup>
+          ) : null}
+        </>
       )}
       {searchText.trim() ? <div>
-        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.showAll}</Button>
+        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.clearSearch}</Button>
       </div> : null}
     </div>
   );
 }
 
-export function AddSourceLoadFailed({ message = ADD_SOURCE_COPY.loadFailed, href = "/sources/add" }: { message?: string; href?: string }) {
+export function AddSourceLoadFailed({ onRetry }: { onRetry?: () => void } = {}) {
   return (
-    <div className="grid gap-2 py-3" data-testid="add-source-load-failed">
-      <p className="pdpp-caption text-muted-foreground" role="alert">{message}</p>
-      <div>
-        <Link className={buttonClass({ tone: "outlined" })} href={href}>
-          {ADD_SOURCE_COPY.retry}
-        </Link>
+    <div className="rr-g-stack" data-testid="add-source-load-failed">
+      <p className="rr-g-second" role="alert">{ADD_SOURCE_COPY.loadFailed}</p>
+      <div className="rr-g-buttons">
+        {onRetry ? (
+          <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
+        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} />}
+        <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="outlined" />
       </div>
     </div>
   );
