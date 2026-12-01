@@ -149,6 +149,8 @@ function run() {
   for (const error of ['author name missing', 'authored by', 'authority unavailable']) {
     assert.notEqual(legacyErrorClass(error), 'auth_failed', `expected no auth_failed for ${JSON.stringify(error)}`);
   }
+  assert.equal(legacyErrorClass('log ingestion rate limit'), 'rate_limited', 'a word that only starts with "log in" is not a sign-in failure');
+  assert.equal(legacyErrorClass('Log in to continue'), 'auth_failed');
 
   const malformedLegacySuccess = normalizeConnectorResult(
     {
