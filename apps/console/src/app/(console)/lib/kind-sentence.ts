@@ -4,16 +4,12 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 
 /**
- * What a kind's declared name says when a record has no title of its own: the declared name
- * ("Your GitHub profile") followed by what happened. A plural name ("Your balances") takes "were".
- * An undeclared name is never made into a sentence.
+ * What a kind's declared name says when a record has no title of its own: the declared name itself
+ * ("Your GitHub profile"). The data cannot tell a record copied for the first time from one that changed,
+ * so the name carries no verb. An undeclared name is never made into a sentence.
  */
 export function kindSentence(declaredLabel: string | undefined): string | null {
-  const label = declaredLabel?.trim();
-  if (!label) return null;
-  const last = label.split(/\s+/).at(-1)?.toLowerCase() ?? "";
-  const plural = last.endsWith("s") && !/(ss|us|is)$/.test(last);
-  return `${label} ${plural ? "were" : "was"} updated`;
+  return declaredLabel?.trim() || null;
 }
 
 export const kindSentenceKey = (connectorId: string, stream: string): string => JSON.stringify([connectorId, stream]);

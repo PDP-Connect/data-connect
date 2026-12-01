@@ -35,8 +35,7 @@ export function readSourceName(sources: HistorySource[], id: string | null, conn
   const serviceName = known.serviceName ?? known.name;
   const parts = known.name.split(" - ");
   const account = parts.length > 1 ? parts[parts.length - 1]!.trim() : "";
-  const short = account.length > ACCOUNT_LABEL_MAX ? `${account.slice(0, ACCOUNT_LABEL_MAX - 1).trimEnd()}…` : account;
-  return account && account !== serviceName ? `${serviceName} (${short})` : known.name;
+  return account && account !== serviceName ? `${serviceName} (${account})` : known.name;
 }
 
 /** The sources Home has already read, in the shape the shared source names take. */
@@ -50,5 +49,3 @@ export function historySourcesOf(rows: readonly { connection_id: string; connect
   }));
 }
 
-/** A long account name (an email address) must not stretch a line that only needs to tell accounts apart. */
-const ACCOUNT_LABEL_MAX = 24;

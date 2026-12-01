@@ -142,6 +142,6 @@ test("'and N more from' names the service only when the person has one account f
   assert.ok(one.includes("and 1 more from Gmail<"), one);
   assert.ok(!/more from[^<]*avery/.test(one));
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail (avery.rivera-with-a-lon…)"), several);
-  assert.ok(!/more from[^<]*account-name@example/.test(several));
+  assert.ok(several.includes("and 1 more from Gmail (avery.rivera-with-a-long-account-name@example.com)"), several);
+  // The name stays whole in the page; the row trims it on screen with CSS.
 });

@@ -22,7 +22,7 @@ export function RecordRow({ entry, now, underDayHeading = false, clockTime, deta
   const time = underDayHeading ? null : relativeTime;
   return (
     <Row
-      name={<span className="rr-g-record-name">{kindSentence && isBareKindTitle(entry) ? kindSentence : row.title}</span>}
+      name={kindSentence && isBareKindTitle(entry) ? <span>{kindSentence}</span> : <span className="rr-g-record-name">{row.title}</span>}
       second={detail ?? exploreRecordSecond(entry)}
       mark={<ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={`/sources/${encodeURIComponent(entry.connectionId ?? entry.connectorId)}/${encodeURIComponent(entry.stream)}/${encodeURIComponent(entry.recordId)}`}

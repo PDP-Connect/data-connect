@@ -9,10 +9,9 @@ import { RecordRow } from "../components/record-row.tsx";
 import { kindSentence, kindSentenceKey, kindSentencesFor } from "./kind-sentence.ts";
 Object.assign(globalThis, { React });
 
-test("a kind's declared name becomes the sentence; plural names take 'were'", () => {
-  assert.equal(kindSentence("Your GitHub profile"), "Your GitHub profile was updated");
-  assert.equal(kindSentence("Your balances"), "Your balances were updated");
-  assert.equal(kindSentence("Your status"), "Your status was updated");
+test("a kind's declared name is the sentence, with no verb the data cannot back", () => {
+  assert.equal(kindSentence("Your GitHub profile"), "Your GitHub profile");
+  assert.equal(kindSentence("Your balances"), "Your balances");
   assert.equal(kindSentence(undefined), null);
   assert.equal(kindSentence("  "), null);
 });
@@ -22,7 +21,7 @@ test("sentences come from each connector's declared stream names, with no connec
   const map = kindSentencesFor(manifests as never, [
     { connectorId: "github", stream: "user" }, { connectorId: "github", stream: "events" }, { connectorId: "other", stream: "user" },
   ]);
-  assert.deepEqual([...map], [[kindSentenceKey("github", "user"), "Your GitHub profile was updated"]]);
+  assert.deepEqual([...map], [[kindSentenceKey("github", "user"), "Your GitHub profile"]]);
 });
 
 const bare = (preview?: ExplorerFeedEntry["preview"]): ExplorerFeedEntry => ({
@@ -34,8 +33,10 @@ const show = (entry: ExplorerFeedEntry, kindSentenceText?: string) => renderToSt
 );
 
 test("a record titled only by its kind shows the kind's sentence; a titled record keeps its title", () => {
-  assert.ok(show(bare(), "Your GitHub profile was updated").includes(">Your GitHub profile was updated<"));
+  assert.ok(show(bare(), "Your GitHub profile").includes(">Your GitHub profile<"));
   assert.ok(show(bare()).includes(">User<"));
-  const titled = show(bare({ kind: "generic", title: "octocat" }), "Your GitHub profile was updated");
-  assert.ok(titled.includes(">octocat<") && !titled.includes("was updated"));
+  // The sentence may wrap to a second line: it never carries the one-line trim class.
+  assert.ok(!show(bare(), "Your GitHub profile").includes("rr-g-record-name"));
+  const titled = show(bare({ kind: "generic", title: "octocat" }), "Your GitHub profile");
+  assert.ok(titled.includes(">octocat<") && !titled.includes("Your GitHub profile"));
 });
