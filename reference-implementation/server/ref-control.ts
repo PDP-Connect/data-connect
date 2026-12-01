@@ -6751,9 +6751,10 @@ interface ConnectorSummarySynthesisInput {
 export function sourceWorkForUnknownFailure(input: { run: ConnectorRunSummary | null; schedule: unknown; streak: number | null; nowIso: string; fallback: SourceWorkGroup }): SourceWorkGroup {
   const { run, fallback } = input;
   if (!run || run.status !== "failed" || !["system_issue", "none", "not_measured"].includes(fallback) || resolveSyncCause({ reason: run.failure_reason ?? run.terminal_reason, connector_error: run.connector_error }, "Source").known) return fallback;
-  const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null; next_due_at?: string | null; scheduler_backoff?: { next_run_at?: string | null } | null } | null;
-  const next = schedule?.scheduler_backoff?.next_run_at ?? schedule?.next_due_at;
-  const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason && Date.parse(next ?? "") > Date.parse(input.nowIso);
+  const schedule = input.schedule as { enabled?: boolean; effective_mode?: string; human_attention_needed?: boolean; ineligibility_reason?: string | null } | null;
+  // "Scheduled" means the row is armed for automatic runs. Whether the next
+  // check is due or overdue does not change that; the scheduler still retries.
+  const scheduled = schedule?.enabled === true && schedule.effective_mode === "automatic" && !schedule.human_attention_needed && !schedule.ineligibility_reason;
   return !scheduled || (input.streak ?? 0) >= 3 ? "needs_owner" : "system_issue";
 }
 
