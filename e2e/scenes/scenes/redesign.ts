@@ -35,6 +35,20 @@ export const redesignScenes = [
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
     pages: assistantPage("Review the request"),
   }),
+  ...([
+    ["approved", "approved", "ChatGPT can read your data now"],
+    ["refused", "denied", "You did not allow ChatGPT"],
+    ["expired", "expired", "That request ran out"],
+  ] as const).map(([name, status, expect]) => defineScene({
+    id: `assistant-outcome-${name}`,
+    title: `Connect: a ${name} request`,
+    publicOrigin,
+    // Approval goes through the real approve route, so it creates the grant the outcome page lists.
+    // Refused and expired only set the status: no grant exists for them.
+    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } },
+      ...(status === "approved" ? [] : [{ store: "outcome", why: "Show the outcome of the scene's only request after its decision", sql: [`UPDATE pending_consents SET status = '${status}'`] }])],
+    pages: [{ path: "/connect?app=chatgpt&request={approval:r}", expect, ...(status === "approved" ? { approveRequest: { as: "r" } } : {}) }],
+  })),
   defineScene({
     id: "assistant-existing-grant",
     title: "An earlier app grant is listed separately",
