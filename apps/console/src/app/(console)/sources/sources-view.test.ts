@@ -451,3 +451,12 @@ test("Data sources leaves out retired setup attempts and still opens live source
   assert.ok(!html.includes('href="/sources/retired-attempt"'), "retired setup attempt has a source detail link");
   assert.ok(html.includes(`href="/sources/${live.connection_id}"`));
 });
+
+test("an unknown scheduled failure shows its quiet Try again action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const instance = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const html = renderSourcesView([instance]);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /Needs you · 1/);
+});
