@@ -60,6 +60,42 @@ const A = () => world.people.A;
 const B = () => world.people.B;
 const asB = () => actAs(world, personActor(world, "B"));
 
+peopleTest("sign-out-removes-this-browsers-push-registration", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const before = await a.as("/_ref/web-push/subscriptions");
+	assert.ok(before.text.includes(A().pushEndpoint), "control: A's browser is registered");
+	const cookie = await signInAs(world.asUrl, "ada", OWNER_PASSWORD);
+	const logout = await fetch(`${world.asUrl}/owner/logout`, {
+		method: "POST", body: "{}", headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie },
+	});
+	assert.equal(logout.status, 204, "control: A signs out");
+	const after = await a.as("/_ref/web-push/subscriptions");
+	assert.equal(after.status, 200, "control: A's other session still works");
+	assert.ok(!after.text.includes(A().pushEndpoint), "sign-out left this browser's push registration active");
+});
+
+test("push registration does not reveal another person's existing endpoint", async () => {
+	const a = actAs(world, personActor(world, "A"));
+	const before = await a.as("/_ref/web-push/subscriptions");
+	assert.equal(before.status, 200);
+	assert.ok(before.text.includes(A().pushEndpoint), "control: A owns the endpoint");
+	const register = (endpoint: string) => asB().as("/_ref/web-push/subscriptions", {
+		method: "POST", body: { subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } } },
+	});
+	const fresh = await register("https://push.example.invalid/sub/review-new-b");
+	const existing = await register(A().pushEndpoint);
+	assert.equal(fresh.status, 201, "control: B can register a fresh endpoint");
+	assert.equal(existing.status, fresh.status, "registration reveals another person's prior endpoint");
+	const normalized = (body: unknown) => {
+		const result = structuredClone(body) as { subscription: Record<string, unknown> };
+		for (const field of ["id", "endpoint", "endpoint_redacted", "created_at", "updated_at"]) delete result.subscription[field];
+		return result;
+	};
+	assert.deepEqual(normalized(existing.body), normalized(fresh.body), "the responses differ beyond B's own endpoint and new metadata");
+	const after = await a.as("/_ref/web-push/subscriptions");
+	assert.deepEqual(after.body, before.body, "B must not move or change A's subscription");
+});
+
 test("historical ownership cannot authorize another person's live run", async () => {
 	const run = "run_history_live_collision";
 	await emitSpineEvent({

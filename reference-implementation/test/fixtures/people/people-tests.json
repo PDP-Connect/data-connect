@@ -1,5 +1,12 @@
 {
 	"tests": {
+		"sign-out-removes-this-browsers-push-registration": {
+			"failsWith": "sign-out left this browser's push registration active",
+			"file": "people-risks.test.ts",
+			"reason": "Sign-out does not receive the browser's push endpoint and leaves that person's registration active for the browser.",
+			"slice": "S5",
+			"status": "known_red"
+		},
 		"review-10-live-token-belongs-to-its-active-maker": {
 			"failsWith": "live attach token is usable by another person or after its owner was removed",
 			"file": "people-risks.test.ts",

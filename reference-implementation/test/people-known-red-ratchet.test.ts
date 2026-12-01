@@ -115,6 +115,7 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"sign-out-removes-this-browsers-push-registration",
 	"review-10-live-token-belongs-to-its-active-maker",
 	"review-12-saved-explore-views-do-not-survive-sign-out",
 	"review-8-uninstall-does-not-disclose-foreign-run",

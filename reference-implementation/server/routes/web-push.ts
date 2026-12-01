@@ -141,8 +141,8 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
       res.status(201).json({ object: "web_push_subscription", subscription: record });
     } catch (err) {
       const e = err as { status?: number; code?: string; message?: string } | null;
-      if (e?.status === 400 || e?.status === 409) {
-        ctx.pdppError(res, e.status, e.code || "invalid_request", e.message);
+      if (e?.status === 400) {
+        ctx.pdppError(res, 400, e.code || "invalid_request", e.message);
         return;
       }
       ctx.handleError(res, err);
