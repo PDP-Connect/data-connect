@@ -81,13 +81,17 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
   return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }
 
+export function countPackageUpdates(input: PackageRowsInput): number {
+  return buildPackageRows(input).filter((row) => row.canUpdate).length;
+}
+
 export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">): string | null {
   if (row.version && row.updateTo) return `${row.version} → ${row.updateTo}`;
   return row.version || (row.updateTo ? `Update to ${row.updateTo}` : null);
 }
 
 export const packagesCopy = {
-  availableFor: (count: number) => `Updates available for ${count} ${count === 1 ? "service" : "services"}`,
+  availableFor: (count: number) => `Updates are ready for ${count} data ${count === 1 ? "source" : "sources"}.`,
   catalogUnavailable: "DataConnect couldn't reach the update catalog.",
   catalogBusy: "DataConnect is already checking for updates.",
   empty: "Every data source is up to date.",
