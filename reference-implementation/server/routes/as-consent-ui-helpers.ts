@@ -1467,7 +1467,7 @@ function renderSingleConsentIdentity(
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
 
 function renderApprovalDuration(text: string, ui: ConsentUiRenderer): string {
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol"><p data-hosted-approval-duration><bdi>${ui.escapeHtml(text)}</bdi></p></div></section>`;
 }
 
 function consentStreamLabel(name: string, display?: ConsentDeclarationDisplay): string {
@@ -1512,7 +1512,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
         recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
         dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
       ].join("");
-      return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi>${limits}</div></div>`;
+      return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
     }).join("");
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}${accountId ? `<p class="pdpp-caption">Account <bdi>${ui.escapeHtml(accountId)}</bdi></p>` : ""}</div></div>${breadth}${types}</div>`;
@@ -2498,7 +2498,7 @@ function renderBatchDuration(
     const tracking = live && card ? ` data-approval-source-fact="${card.index}"` : "";
     return `<p${tracking}><bdi>${ui.escapeHtml(sources[index]?.name)}</bdi> · ${ui.escapeHtml(duration)}</p>`;
   }).join("");
-  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2>${facts}</section>`;
+  return `<section class="hosted-ui-consent-duration hosted-ui-surface"><h2 class="pdpp-title">${approvalLabels.duration}</h2><div data-authorship="protocol">${facts}</div></section>`;
 }
 
 function renderBatchCopies(
