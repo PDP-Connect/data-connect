@@ -43,6 +43,7 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		signal: AbortSignal,
 	): Promise<{ message: string; source: "diagnostic" | "provider" } | undefined> {
 		return new Promise((resolve) => {
+			const initial = status();
 			let started = false;
 		const finish = (reason?: { message: string; source: "diagnostic" | "provider" }) => {
 				off();
@@ -53,9 +54,9 @@ export function createModelGate(provider: EngineModelProvider): ModelGate {
 		const onAbort = () => finish({ message: "Stopped.", source: "diagnostic" });
 			const check = () => {
 				const s = status();
-				if (s.kind === "downloading" || s.kind === "verifying") started = true;
+				if (s.kind === "checking-storage" || s.kind === "downloading" || s.kind === "verifying") started = true;
 				if (s.kind === "on-device" || s.kind === "ready") finish();
-				else if (started && s.kind === "error") {
+				else if (s.kind === "error" && s !== initial) {
 					finish({ message: s.message, source: "provider" });
 				}
 				else if (started && (s.kind === "paused" || s.kind === "absent")) {

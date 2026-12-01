@@ -264,6 +264,11 @@ describe("capability scoping of app commands", () => {
         "notification:default",
       ],
     },
+    "startup.json": {
+      identifier: "startup",
+      windows: ["startup"],
+      permissions: ["core:default", "core:event:allow-listen"],
+    },
     "mcp-bridge.json": {
       identifier: "mcp-bridge",
       windows: ["main", "connector-*"],
@@ -389,6 +394,7 @@ describe("capability scoping of app commands", () => {
     'src-tauri/src/unified.rs: "owner-password"',
     'src-tauri/src/unified.rs: CONSOLE_WINDOW_LABEL',
     'src-tauri/src/unified.rs: RECOVERY_WINDOW_LABEL',
+    'src-tauri/src/unified.rs: STARTUP_WINDOW_LABEL',
     'src-tauri/src/winclose_repro.rs: "winclose-repro"',
   ]
 

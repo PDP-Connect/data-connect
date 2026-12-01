@@ -9,6 +9,7 @@ import {
 } from "@pdpp/display";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { mergeAppAccessSources } from "pdpp-reference-implementation/app-access";
+import { LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "pdpp-reference-implementation/reference-local-defaults";
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 export interface AppAccess {
@@ -29,6 +30,7 @@ export interface AppAccess {
   sourceAccess: (import("../lib/ref-client.ts").AppAccessSource & {
     name?: string;
     kindNames?: string[];
+    accountNames?: string[];
     neverRead?: boolean;
   })[];
   sources: string[];
@@ -37,6 +39,19 @@ export interface AppAccess {
   stoppedAt: string | null;
   stoppedReason: "removed" | "expired" | null;
   verified: boolean;
+}
+
+/** Active permissions can be pinned to one connection or cover several accounts of a service. */
+export function appConnectionIds(app: Pick<AppAccess, "sourceAccess">): Set<string> {
+  return new Set(app.sourceAccess.filter(row => row.in_force).flatMap(row =>
+    row.source.connection_id ? [row.source.connection_id] : row.connection_ids ?? []
+  ));
+}
+
+export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): string[] {
+  return [...new Set(app.sourceAccess
+    .filter(row => app.state !== "reading" || row.in_force)
+    .flatMap(row => row.accountNames?.length ? row.accountNames : [row.name || "Data source"]))];
 }
 
 /** Current app access with successful local removals applied before refresh. */
@@ -56,9 +71,16 @@ export function deriveAppReadingView(app: Pick<AppAccess, "state" | "sourceAcces
   };
 }
 
-export function appSourceName(source: SourceDisplayInput | null | undefined): string | null {
+export function appSourceName(
+  source: SourceDisplayInput | null | undefined,
+  sourceNames?: ReadonlyMap<string, string>,
+): string | null {
   if (!source) {
     return null;
+  }
+  const name = source.connection_id ? sourceNames?.get(source.connection_id) : undefined;
+  if (name) {
+    return name;
   }
   const connectorId = source.connector_id ?? source.id;
   const service = formatConnectorNameForDisplay({ connectorId });
@@ -115,18 +137,22 @@ export function groupGrantAccessByApp(
   registrations: readonly import("../lib/ref-client.ts").AppAccess[],
   now = Date.now(),
   pending: readonly import("../lib/ref-client.ts").PendingApproval[] = [],
-  sourceNames: ReadonlyMap<string, string> = new Map()
+  sourceNames: ReadonlyMap<string, string> = new Map(),
+  { includeOwnerKey = false } = {}
 ): AppAccess[] {
   const groups = new Map<string, AppAccess>();
   for (const registration of registrations) {
+    const ownerKey = registration.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID;
+    if (ownerKey && !includeOwnerKey) continue;
     const suppliedName = registration.client_name.trim();
-    const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
-      ? "" : suppliedName;
+    const name = ownerKey ? LEGACY_POLYFILL_OWNER_KEY_LABEL
+      : registration.client_name_source === "client_id" && suppliedName === registration.client_id
+        ? "" : suppliedName;
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host || "no address given";
     const key =
-      registration.client_name_source !== "client_id" &&
+      !ownerKey && registration.client_name_source !== "client_id" &&
       (name || registration.return_host || registration.returns_to_this_computer)
         ? JSON.stringify([name, place])
         : registration.client_id;
@@ -194,7 +220,7 @@ export function groupGrantAccessByApp(
           ...row,
           name: row.all_accounts
             ? `All ${appSourceName(row.source)} accounts`
-            : sourceNames.get(row.source.connection_id || "") || appSourceName(row.source) || "Data source",
+            : appSourceName(row.source, sourceNames) || "Data source",
           in_force: inForce,
           kinds: [...row.kinds],
           grant_ids: [...row.grant_ids],
@@ -211,19 +237,16 @@ export function groupGrantAccessByApp(
     app.state = current.length ? "reading" : "stopped";
     app.status = current.length ? null : "Removed";
     const visible = current.length ? current : app.sourceAccess;
-    app.sources = visible.map((row) => row.name || appSourceName(row.source) || "Data source");
+    const connections = appConnectionIds(app);
     app.readsAllSources =
-      sourceNames.size > 0 &&
-      [...sourceNames.keys()].every((id) =>
-        current.some((row) => row.source.connection_id === id || row.connection_ids?.includes(id))
-      );
+      sourceNames.size > 0 && [...sourceNames.keys()].every(id => connections.has(id));
     if (sourceNames.size) {
       const expanded = app.sourceAccess.flatMap(row => {
         const ids = row.all_accounts ? (row.connection_ids ?? []).filter(id => sourceNames.has(id)) : [];
         if (!ids.length) { return row.source.connection_id && sourceNames.has(row.source.connection_id) ? [row] : []; }
         return ids.map(id => ({ ...row, all_accounts: false, connection_ids: [id], source: { ...row.source, connection_id: id } }));
       });
-      let rows = mergeAppAccessSources(expanded.filter(row=>app.state !== "reading" || row.in_force)).map(row => ({...row, name: sourceNames.get(row.source.connection_id || "") || appSourceName(row.source) || "Data source"}));
+      let rows: AppAccess["sourceAccess"] = mergeAppAccessSources(expanded.filter(row=>app.state !== "reading" || row.in_force)).map(row => ({...row, name: appSourceName(row.source, sourceNames) || "Data source"}));
       if (!app.readsAllSources) {
         for (const wide of app.sourceAccess.filter(row => row.all_accounts && (app.state !== "reading" || row.in_force))) {
           const ids = (wide.connection_ids ?? []).filter(id => sourceNames.has(id));
@@ -232,12 +255,16 @@ export function groupGrantAccessByApp(
           const [combined] = mergeAppAccessSources(accounts.map(row => ({...row, source: {...wide.source, connection_id: null}})));
           if (!combined) { continue; }
           rows = rows.filter(row => !ids.includes(row.source.connection_id || ""));
-          rows.push({...combined, all_accounts: true, connection_ids: ids, name: `All ${appSourceName(wide.source)} accounts`});
+          rows.push({
+            ...combined, all_accounts: true, connection_ids: ids,
+            accountNames: [...new Set(ids.flatMap(id => sourceNames.get(id) ?? []))],
+            name: `All ${appSourceName(wide.source)} accounts`,
+          });
         }
       }
       app.sourceAccess = rows;
-      app.sources = rows.filter(row => app.state !== "reading" || row.in_force).map(row=>row.name);
     }
+    app.sources = appSourceNames(app);
     app.since = visible.map((row) => row.first_issued_at).sort()[0] || null;
     app.lastRead =
       visible

@@ -41,6 +41,10 @@ function claimsLabel(claims: { commitments: string[] } | null): string {
   return claims ? claims.commitments.join("; ") : "None";
 }
 
+export function hostedApprovalHref(approvalId: string): string {
+  return `/consent?approval_id=${encodeURIComponent(approvalId)}`;
+}
+
 function safeHref(value: string | null | undefined): string | null {
   if (!value) {
     return null;
@@ -364,9 +368,12 @@ export function ApprovalReview({
   }
   if (detail.kind === "consent" && isBatch) {
     decisionControl = (
-      <p>
-          Open this request in the hosted approval page to choose which data sources to share.
-      </p>
+      <>
+        <p>Open this request in the hosted approval page to choose which data sources to share.</p>
+        <a className={buttonClass({ tone: "outlined" })} href={hostedApprovalHref(detail.approval_id)}>
+          Review what to share
+        </a>
+      </>
     );
   }
 

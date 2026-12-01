@@ -71,7 +71,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
     ["L5 disconnected group", /label="Disconnected"/],
     ["L6 archived group", /label="Archived"/],
-    ["L7 setup group", /label="Setup never completed"/],
+    ["L7 setup group", /label="Setup unfinished"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],
@@ -82,7 +82,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L14 details", /Open this data source/],
     ["L15 revoke", /Confirm revoke/],
     ["L16 reactivate", /Reactivate resumes collection/],
-    ["L17 sync link", /See this sync/],
+    ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
     ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],
     ["L19/L20 paging", /<ConnectorSummaryPager/],
@@ -158,7 +158,7 @@ test("the Add page builds one list of connectable services from the catalog", as
   assert.match(read, LIST_CONNECTOR_MANIFESTS_RE);
   assert.match(read, LIST_OWNER_CONNECTOR_TEMPLATES_RE);
   assert.match(read, BUILD_CONNECTOR_CATALOG_RE);
-  assert.match(page, /readAddSourceCatalog\(\)/);
+  assert.match(page, /readAddSourceCatalog\(\{ checkKeyStorage: true \}\)/);
   assert.match(page, /buildAddSourceList\(/);
   assert.match(page, /<AddSourceList /);
   assert.match(page, /<AddSourceTask>/);

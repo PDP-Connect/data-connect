@@ -220,7 +220,9 @@ switcher; the worlds keep running (`scenes ls`, `scenes down <id>`).
 
 Exit codes: 0 ok; 1 findings or uncovered states; 2 usage; 3 environment (build, ports 18700-18749,
 Chromium); 4 a scene failed against the server (a validator rejected it, its `expect` text is
-missing, or its declared row differs from the observed row). Errors go to stderr as
+missing, or its declared row differs from the observed row). An application error screen or a page
+still showing only loading placeholders is reported in the manifest without a picture. Explicit
+`--loading` shots can still show placeholders. Errors go to stderr as
 `{"error":{"code","message","hint"}}`; the hint is the next command to run.
 
 ## Add a scene

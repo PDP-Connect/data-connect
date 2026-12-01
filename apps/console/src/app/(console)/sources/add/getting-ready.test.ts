@@ -74,12 +74,12 @@ test("getting ready: a service already on this computer skips the install call",
   assert.equal(installs, 0);
 });
 
-// Design "Getting ready: Failed": the server's message is kept for "What went wrong".
-test("getting ready: a failed install ends as failed and keeps the server's message", async () => {
+// Design 6B: only a confirmed download failure gets download wording.
+test("getting ready: a known download failure gets a distinct outcome", async () => {
   const outcome = await getServiceReady(
-    deps({ check: async () => ({ state: "waiting" }), install: async () => ({ message: "registry unreachable", ok: false }) })
+    deps({ check: async () => ({ state: "waiting" }), install: async () => ({ downloadFailed: true, ok: false }) })
   );
-  assert.deepEqual(outcome, { detail: "registry unreachable", kind: "failed" });
+  assert.deepEqual(outcome, { kind: "download-failed" });
 });
 
 test("getting ready: still waiting after the limit ends as failed instead of waiting forever", async () => {
@@ -94,7 +94,7 @@ test("getting ready: still waiting after the limit ends as failed instead of wai
       maxWaitMs: 5000,
     })
   );
-  assert.equal(outcome.kind, "failed");
+  assert.equal(outcome.kind, "unconfirmed");
   assert.ok(checks >= 5 && checks <= 7, `checked ${checks} times`);
 });
 
@@ -106,29 +106,29 @@ test("getting ready: a read that throws ends as failed", async () => {
       },
     })
   );
-  assert.deepEqual(outcome, { detail: "Cannot reach resource server", kind: "failed" });
+  assert.deepEqual(outcome, { kind: "unconfirmed" });
 });
 
-// Design "Getting ready": the three things on screen.
-test("getting ready: waiting view says the name once and 'This can take a minute.'", async () => {
+// Design 6B: checking is distinct from installing.
+test("getting ready: checking view gives the service and the current step", async () => {
   const { GettingReadyBody } = await bodyModule;
-  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "waiting" } }));
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
   const text = visibleText(html).replace(/\s+/g, " ");
-  assert.match(text, /Getting Amazon ready…/);
-  assert.match(text, /This can take a minute\./);
+  assert.match(text, /Checking that Amazon is ready…/);
   assert.doesNotMatch(html, /<button/);
   assert.deepEqual(bannedCopyProblems(html), []);
 });
 
-test("getting ready: failed view has the sentence, 'Try again', and authored words for the cause only under 'What went wrong'", async () => {
+test("getting ready: failed view shows the cause before the retry button", async () => {
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(
-    createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { detail: "registry unreachable", kind: "failed" } })
+    createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "download-failed" } })
   );
   const text = visibleText(html).replace(/\s+/g, " ");
-  assert.match(text, /Amazon couldn't be set up\. Check that this computer is online, then try again\./);
+  assert.match(text, /Couldn't download support for Amazon\./);
   assert.match(html, />Try again</);
-  assert.match(html, /<summary[^>]*>\s*What went wrong\s*<\/summary>\s*<p[^>]*>DataConnect could not reach the service\.<\/p>/);
+
+  assert.ok(!html.includes("<details"));
   assert.doesNotMatch(html, /registry unreachable/);
   assert.deepEqual(bannedCopyProblems(html), []);
 });
@@ -144,7 +144,54 @@ test("getting ready: an unavailable catalog stops polling and offers retry", asy
     sleep: async () => assert.fail("retry must not wait"),
   }));
   assert.equal(checks, 1);
-  assert.equal(outcome.kind, "failed");
-  assert.ok(outcome.kind === "failed");
-  assert.match(outcome.detail, /Couldn't check/);
+  assert.equal(outcome.kind, "unconfirmed");
+
+});
+
+test("a readiness retry checks before install and skips it when ready", async () => {
+  const calls: string[] = [];
+  const outcome = await getServiceReady(deps({
+    checkFirst: true,
+    check: async () => {
+      calls.push("check");
+      return { href: "/ready", state: "ready" };
+    },
+    install: async () => {
+      calls.push("install");
+      return { ok: true };
+    },
+  }));
+  assert.deepEqual(calls, ["check"]);
+  assert.deepEqual(outcome, { href: "/ready", kind: "ready" });
+});
+
+test("installation and readiness show distinct progress", async () => {
+  const { GettingReadyBody } = await bodyModule;
+  const installing = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "installing" } }));
+  const checking = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "checking" } }));
+  assert.match(installing, /Installing support for Amazon…/);
+  assert.match(checking, /Checking that Amazon is ready…/);
+});
+
+test("a retry uses the current install target only when the check still requires it", async () => {
+  const target = { connectorId: "example", digest: "sha256:abcd" };
+  const calls: unknown[] = [];
+  let checks = 0;
+  const outcome = await getServiceReady(deps({
+    checkFirst: true,
+    check: async () => (++checks === 1 ? { state: "install", target } : { href: "/ready", state: "ready" }),
+    install: async (selected) => {
+      calls.push(selected);
+      return { ok: true };
+    },
+  }));
+  assert.deepEqual(calls, [target]);
+  assert.deepEqual(outcome, { href: "/ready", kind: "ready" });
+});
+
+test("an unconfirmed registration offers a check action without a download verdict", async () => {
+  const { GettingReadyBody } = await bodyModule;
+  const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "unconfirmed" } }));
+  assert.match(visibleText(html), /DataConnect hasn't confirmed Amazon is ready\./);
+  assert.match(html, />Check again</);
 });

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "../../../components/recordroom-shell-with-palette.tsx";
 import {
   type ApprovalReview as ApprovalReviewData,
@@ -12,7 +12,7 @@ import {
 import { listConnectorManifests } from "../../../lib/rs-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
-import { ApprovalReview } from "./approval-review.tsx";
+import { ApprovalReview, hostedApprovalHref } from "./approval-review.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +41,9 @@ export default async function ApprovalReviewPage({
         <DamagedRequestPage approvalId={approvalId} denyAction={denyPendingApprovalAction} />
       </RecordroomShellWithPalette>
     );
+  }
+  if (listed?.kind === "consent" && listed.batch) {
+    redirect(hostedApprovalHref(approvalId));
   }
   const connectorManifests = await listConnectorManifests();
   const connectorIcons = Object.fromEntries(

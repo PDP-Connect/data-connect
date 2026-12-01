@@ -13,8 +13,8 @@ test("practice inputs cover mixed, 32 paused, and empty schedules", () => {
 test("paused prints one sentence; local devices have no schedule choice", () => {
   const rows = buildSchedulePractice("mixed")!;
   assert.equal(scheduleSentence(rows[4]!), "Paused");
-  assert.equal(scheduleSentence(rows[3]!), "Only when you press Sync now");
-  assert.match(scheduleSentence(rows[5]!), /^Syncs from /);
+  assert.equal(scheduleSentence(rows[3]!), "Only when you choose Sync now");
+  assert.match(scheduleSentence(rows[5]!), /^Syncs when /);
   assert.equal(scheduleChoices(rows[5]!).length, 0);
 });
 test("choices respect recommendation and retain unusual present intervals", () => {
@@ -31,7 +31,7 @@ test("a paused data source without a schedule says Paused alone", () => {
 });
 
 test("collector schedule sentences name the device when the server supplies it", () => {
-  assert.equal(scheduleSentence(buildSchedulePractice("mixed")![5]!, Date.now(), "Work computer"), "Syncs from Work computer when that computer runs it");
+  assert.equal(scheduleSentence(buildSchedulePractice("mixed")![5]!, Date.now(), "Work computer"), "Syncs when Work computer sends records");
 });
 
 test("automatic timing stays honest when the next run is not known", () => {

@@ -50,8 +50,9 @@ import {
 } from "../../packages/collector-runtime/src/collector-runner.ts";
 import { LocalDeviceClient } from "../../packages/collector-runtime/src/local-device-client.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "../../packages/collector-runtime/src/local-device-outbox.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const RUN_CHECKPOINT_RESTORE_DRILL = process.env.PDPP_RUN_CHECKPOINT_RESTORE_DRILL === "1";
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const execFileAsync = promisify(execFile);

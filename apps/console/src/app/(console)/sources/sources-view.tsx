@@ -13,6 +13,8 @@ import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RunNowResult } from "./actions.ts";
+import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
+import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
 import { buildDuplicateSourceReview, collapseSetupFailedSources, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
@@ -32,13 +34,13 @@ interface SourcesViewProps {
   runNowAction: RunNowAction;
   runtimeAdvisory?: SourcesRuntimeAdvisory | null;
   updatesReady?: Promise<UpdatesReadyModel | null | "unavailable">;
-  updatesReadyDemo?: { initialResult: string | null; model: UpdatesReadyModel };
+  updatesReadyDemo?: UpdatesReadyModel;
 }
 
 type ToastState =
   | { kind: "none" }
   | { kind: "ok"; message: string; syncHref?: string }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; setupHref?: string };
 
 type FormAction = (formData: FormData) => void | Promise<void>;
 type RunNowAction = (connectorId: string, connectionId?: string | null) => Promise<RunNowResult>;
@@ -77,14 +79,15 @@ export function SourcesView({
     );
   }
 
+  const needsRows = filteredRows.filter(instance => instance.statusWords.needsYou);
+  const otherRows = filteredRows.filter(instance => !instance.statusWords.needsYou);
+
   return (
     <>
       {updatesReady || updatesReadyDemo ? (
         <Suspense fallback={null}>
           <UpdatesReadySlot
-            demoModel={updatesReadyDemo?.model}
-            initialResult={updatesReadyDemo?.initialResult}
-            interactive={interactive}
+            demoModel={updatesReadyDemo}
             updates={updatesReady}
           />
         </Suspense>
@@ -114,33 +117,43 @@ export function SourcesView({
         ) : null}
 
 
-        {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
-        {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
-        <ul className="rr-s-list">
-          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance, index) => (
-            <SourceRow
-              instance={instance}
-              primary={needsYou && index === 0}
-              interactive={interactive}
-              key={instance.id}
-              reactivateAction={reactivateAction}
-              resumeAction={resumeAction}
-              resumeScheduleAction={resumeScheduleAction}
-              resumeSetupAction={resumeSetupAction}
-              revokeAction={revokeAction}
-              runNowAction={runNowAction}
-            />
-          ))}
-          {!needsYou && filteredRows.length === 0 ? (
-            <li className="rr-s-no-results">
-              {query ? "No data sources match that filter." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
-            </li>
-          ) : null}
-        </ul></RowGroup> : null}</div>)}
+        {[needsRows, otherRows].map((rows) => {
+          const needsYou = rows === needsRows;
+          if (needsYou && rows.length === 0) {
+            return null;
+          }
+          return (
+            <div className={needsYou ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
+              <RowGroup label={needsYou ? sourcesNeedsLabel(pagingInPlay ? null : rows.length) : undefined}>
+                <ul className="rr-s-list">
+                  {rows.map((instance, index) => (
+                    <SourceRow
+                      instance={instance}
+                      primary={needsYou && index === 0}
+                      interactive={interactive}
+                      key={instance.id}
+                      reactivateAction={reactivateAction}
+                      resumeAction={resumeAction}
+                      resumeScheduleAction={resumeScheduleAction}
+                      resumeSetupAction={resumeSetupAction}
+                      revokeAction={revokeAction}
+                      runNowAction={runNowAction}
+                    />
+                  ))}
+                  {!needsYou && filteredRows.length === 0 ? (
+                    <li className="rr-s-no-results">
+                      {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                    </li>
+                  ) : null}
+                </ul>
+              </RowGroup>
+            </div>
+          );
+        })}
 
       <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
-      <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup never completed" note="These setup attempts did not finish. No records were collected. Continue setup to try again." />
-      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Their records stay available. Set up again to start collecting again." />
+      <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup unfinished" note="No records were collected." />
+      <SourceGroup instances={disconnected} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Disconnected" note="Your records stay available." />
       </section>
     </>
   );
@@ -180,7 +193,7 @@ function SourceRow({
       if (result.ok) {
         setToast({
           kind: "ok",
-          message: reprocess ? "Reprocessing all exports started." : "Sync started.",
+          message: reprocess ? "Import started." : "Sync started.",
           syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined,
         });
         router.refresh();
@@ -188,12 +201,12 @@ function SourceRow({
         setToast({ kind: "ok", message: result.message, syncHref: result.run_id ? `/syncs/${encodeURIComponent(result.run_id)}` : undefined });
         router.refresh();
       } else {
-        setToast({ kind: "error", message: result.reason === "connector_not_installed"
-          ? "This data source needs its collector installed before it can sync. Open the data source to install it."
-          : result.message });
+        setToast(result.reason === "connector_not_installed" || result.reason === "connector_install_invalid"
+          ? { kind: "error", message: connectorReinstallWords(instance.displayName, result.reason === "connector_install_invalid"), setupHref: instance.detailHref }
+          : { kind: "error", message: result.message });
       }
     });
-  }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, router, runNowAction]);
+  }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   return (
     <li className="rr-s-shared-row" data-source-row={instance.id}>
       <Row href={instance.detailHref} showChevron={false} name={instance.displayName}
@@ -224,7 +237,8 @@ function SourceRow({
       />
       {toast.kind !== "none" ? (
         <p aria-live="polite" className="rr-s-row__toast" data-tone={toast.kind} role="status">
-          {toast.message}{toast.kind === "ok" && toast.syncHref ? <> <Link href={toast.syncHref}>See this sync</Link></> : null}
+          {toast.message}{toast.kind === "ok" && toast.syncHref ? <> <Link href={toast.syncHref}>{VIEW_SYNC_LABEL}</Link></> : null}
+          {toast.kind === "error" && toast.setupHref ? <> <Link href={toast.setupHref}>Open data source</Link></> : null}
           {pending ? " Starting…" : null}
         </p>
       ) : null}
@@ -412,12 +426,12 @@ function SourceGroup({ instances, interactive, reactivateAction, resumeAction, r
   revokeAction: FormAction;
   runNowAction: RunNowAction;
   label: string;
-  note: string;
+  note?: string;
 }) {
   if (instances.length === 0) return null;
   return (
     <RowGroup label={label === "Disconnected" ? label : `${label} · ${instances.length.toLocaleString()}`}>
-      <Text as="p" className="rr-s-folded__note" color="muted">{note}</Text>
+      {note ? <Text as="p" className="rr-s-folded__note" color="muted">{note}</Text> : null}
       <ul className="rr-s-folded__list">
         {instances.map((instance) => (
           <SourceRow

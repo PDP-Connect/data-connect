@@ -126,6 +126,7 @@ import {
 } from "./browser-surface-selection.ts";
 import { deriveCadenceLateness } from "./cadence-lateness.ts";
 import { mapWithConcurrency as runWithConcurrency } from "./concurrency.ts";
+import { connectorLifecycleDataDir, isConnectorLifecycleUninstalled } from "./connector-lifecycle-lock.ts";
 import {
   classifyConnectorIntentModality,
   manualUploadSetupFromManifest,
@@ -159,6 +160,7 @@ import {
 } from "./connector-instance-canonicalization.ts";
 import { isLocalDeviceConnection, LOCAL_DEVICE_ACTOR_TYPE } from "./connector-instance-placement.ts";
 import { resolveClientTrust } from "./client-trust-registry.ts";
+import { currentConnectorInstallId } from "./connector-id-rename-migration.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import {
   type HeartbeatRow,
@@ -2297,6 +2299,38 @@ export async function listRegisteredConnectorRows(): Promise<readonly ConnectorR
   }
   // REVIEWED-BOUNDED: connectors table is O(registered providers); whole-table scan is acceptable.
   return allowUnboundedReadAcknowledged<ConnectorRow>(referenceQueries.listRegisteredConnectors);
+}
+
+/** Installed connector declarations in the catalog's stable order. */
+export async function listRegisteredConnectorManifests(): Promise<{
+  data: ConnectorManifest[];
+  unreadable_connector_ids: string[];
+}> {
+  const rows = await listRegisteredConnectorRows();
+  const dataDir = connectorLifecycleDataDir();
+  const data: ConnectorManifest[] = [];
+  const unreadableConnectorIds: string[] = [];
+  for (const row of rows) {
+    // Uninstall retains the declaration in the registration catalog.
+    if (isConnectorLifecycleUninstalled(dataDir, row.connector_id)) {
+      continue;
+    }
+    const { declarationState, manifest } = resolveSummaryManifest(row.manifest);
+    if (
+      declarationState !== "current" ||
+      typeof manifest.connector_id !== "string" ||
+      !manifest.connector_id ||
+      !Array.isArray(manifest.streams)
+    ) {
+      unreadableConnectorIds.push(row.connector_id);
+      continue;
+    }
+    // Enrollment can write a catalog placeholder before a connector is installed.
+    if (manifest.streams.length > 0) {
+      data.push(manifest);
+    }
+  }
+  return { data, unreadable_connector_ids: unreadableConnectorIds };
 }
 
 // Exported for the run-history backfill stage's legacy connector-wide
@@ -7701,7 +7735,7 @@ function connectorImplementationForSummary(
     return null;
   }
   const state = states === "failed" ? undefined : states.get(connectorId);
-  return { connector_id: connectorId, state: state ?? "unknown" };
+  return { connector_id: state === "not_installed" ? currentConnectorInstallId(connectorId) : connectorId, state: state ?? "unknown" };
 }
 
 // Project one configured connection into its summary, or `null` when the

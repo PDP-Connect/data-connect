@@ -372,6 +372,32 @@ test("an invalid call counts against the step cap", async () => {
 	assert.equal(exchange.status, "step-cap");
 	assert.equal(received.length, 4);
 	assert.equal(fake.callsTo("lookup").length, 0);
+	assert.equal(exchange.details.timeToFirstTokenMs, null);
+});
+
+test("first word measures the wait from the question to streamed words", async () => {
+	let now = 100;
+	const fake = createFakeMcp({
+		tools: [lookupTool("lookup", { readOnlyHint: true })],
+	});
+	const { harness } = harnessFor(
+		(_input, turn) => {
+			if (turn === 0) {
+				now += 6_000;
+				return {
+					calls: [{ arguments: { q: "filters" }, name: "lookup" }],
+					usage: { timeToFirstTokenMs: 150 },
+				};
+			}
+			now += 2_000;
+			return { reasoning: ["Found it."], text: ["One filter."] };
+		},
+		fake.fetch,
+		{ now: () => now },
+	);
+	const exchange = await ask(harness, "Which filter?");
+	assert.equal(exchange.status, "answered");
+	assert.equal(exchange.details.timeToFirstTokenMs, 8_000);
 });
 
 test("Stop mid-stream keeps the text already shown", async () => {
