@@ -4,8 +4,14 @@
 /** The one label for running a sync again after a failure, on every page that offers it. */
 export const RETRY_AFTER_FAILURE_LABEL = "Try again";
 
+const REJECTED_SIGN_IN = /\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_rejected|credential_invalid|credentials_invalid|stored_credential_rejected)\b/;
+
 export interface SyncCauseEvidence { reason?: string | null; error?: string | null; connector_error?: unknown }
 export interface SyncCause { sentence: string; action: "Sign in again" | "Try again" | null; known: boolean; needsPerson: boolean; /** The service itself did not answer (retryable). Not a fault in DataConnect's program. */ unavailable?: boolean; /** The service refused the saved credential. */ credentialRejected?: boolean; /** The service asked DataConnect to slow down: waiting is the remedy, not another try now. */ slowDown?: boolean }
+export function unknownSyncStop(name: string): string {
+  return `Something stopped ${name} from syncing.`;
+}
+
 /** Stored evidence only. Raw text selects an authored sentence; it is never displayed. */
 export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): SyncCause {
   const values: string[] = [evidence.reason ?? "", evidence.error ?? ""];
@@ -18,7 +24,9 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   visit(evidence.connector_error,0);
   const text = values.join("\n").toLowerCase();
   if (/(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
-  if (/\b(auth_failed|invalid_credentials|authentication_failed|login_failed|credential_invalid|credentials_invalid|stored_credential_rejected)\b/.test(text)) return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
+  if (REJECTED_SIGN_IN.test(text)) {
+    return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
+  }
   if (/\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn't let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
   if (/\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
   if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
@@ -35,7 +43,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string): Syn
   if (/\blaunch_failed\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
   if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
   if (/\brun_timed_out\b/.test(text)) return { sentence: "DataConnect stopped the sync because it took too long.", action: null, known: true, needsPerson: false };
-  return { sentence: `Something stopped ${name} from syncing.`, action: "Try again", known: false, needsPerson: false };
+  return { sentence: unknownSyncStop(name), action: "Try again", known: false, needsPerson: false };
 }
 
 export function copiedRecords(count: number): string {

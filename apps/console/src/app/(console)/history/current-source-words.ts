@@ -8,7 +8,7 @@ import type {HistorySource} from "./source-names.ts";
 const FINAL_STOP = /\.$/;
 /** History keeps the past event and the present answer as separate facts. */
 export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,_sources:HistorySource[],offset?:number,now=new Date()) {
-  const answer=sourceAnswer(row,{now,offset});
+  const answer=sourceAnswer(row,{now,offset,streams:source.kinds});
   return {currentKinds:Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind=>[kind,sourceKindLine(row,kind)])),currentAnswer:answer,currentProblem:answer.problem,
     currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.${answer.action ? ` See ${source.name} for the next step.` : ""}`};
 }

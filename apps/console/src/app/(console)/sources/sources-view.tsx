@@ -12,8 +12,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useCallback, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
-import type { RunNowResult } from "./actions.ts";
-import { connectorReinstallWords } from "../lib/source-status-words.ts";
+import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
+import { sourcesNeedsLabel, connectorReinstallWords } from "../lib/source-status-words.ts";
 import { VIEW_SYNC_LABEL } from "./sources-copy.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
@@ -43,7 +43,7 @@ type ToastState =
   | { kind: "error"; message: string; setupHref?: string };
 
 type FormAction = (formData: FormData) => void | Promise<void>;
-type RunNowAction = (connectorId: string, connectionId?: string | null) => Promise<RunNowResult>;
+type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
 export function SourcesView({
   instances,
@@ -78,6 +78,9 @@ export function SourcesView({
       </section>
     );
   }
+
+  const needsRows = filteredRows.filter(instance => instance.statusWords.needsYou);
+  const otherRows = filteredRows.filter(instance => !instance.statusWords.needsYou);
 
   return (
     <>
@@ -114,29 +117,39 @@ export function SourcesView({
         ) : null}
 
 
-        {[true, false].map((needsYou) => <div className={needsYou && filteredRows.some(instance => instance.statusWords.needsYou) ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
-        {(!needsYou || filteredRows.some(instance => instance.statusWords.needsYou)) ? <RowGroup label={needsYou ? "Needs you" : undefined}>
-        <ul className="rr-s-list">
-          {filteredRows.filter(instance => instance.statusWords.needsYou === needsYou).map((instance, index) => (
-            <SourceRow
-              instance={instance}
-              primary={needsYou && index === 0}
-              interactive={interactive}
-              key={instance.id}
-              reactivateAction={reactivateAction}
-              resumeAction={resumeAction}
-              resumeScheduleAction={resumeScheduleAction}
-              resumeSetupAction={resumeSetupAction}
-              revokeAction={revokeAction}
-              runNowAction={runNowAction}
-            />
-          ))}
-          {!needsYou && filteredRows.length === 0 ? (
-            <li className="rr-s-no-results">
-              {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
-            </li>
-          ) : null}
-        </ul></RowGroup> : null}</div>)}
+        {[needsRows, otherRows].map((rows) => {
+          const needsYou = rows === needsRows;
+          if (needsYou && rows.length === 0) {
+            return null;
+          }
+          return (
+            <div className={needsYou ? "rr-s-needs-you" : undefined} key={String(needsYou)}>
+              <RowGroup label={needsYou ? sourcesNeedsLabel(pagingInPlay ? null : rows.length) : undefined}>
+                <ul className="rr-s-list">
+                  {rows.map((instance, index) => (
+                    <SourceRow
+                      instance={instance}
+                      primary={needsYou && index === 0}
+                      interactive={interactive}
+                      key={instance.id}
+                      reactivateAction={reactivateAction}
+                      resumeAction={resumeAction}
+                      resumeScheduleAction={resumeScheduleAction}
+                      resumeSetupAction={resumeSetupAction}
+                      revokeAction={revokeAction}
+                      runNowAction={runNowAction}
+                    />
+                  ))}
+                  {!needsYou && filteredRows.length === 0 ? (
+                    <li className="rr-s-no-results">
+                      {query ? "No data sources match. Clear the filter to see them." : onlyDisconnected ? "No data sources are connected." : "No data sources on this page."}
+                    </li>
+                  ) : null}
+                </ul>
+              </RowGroup>
+            </div>
+          );
+        })}
 
       <SourceGroup instances={archived} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Archived" note="These data sources no longer sync. Their records stay available." />
       <SourceGroup instances={setupNotCompleted} interactive={interactive} reactivateAction={reactivateAction} resumeAction={resumeAction} resumeScheduleAction={resumeScheduleAction} resumeSetupAction={resumeSetupAction} revokeAction={revokeAction} runNowAction={runNowAction} label="Setup unfinished" note="No records were collected." />
@@ -170,12 +183,13 @@ function SourceRow({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
-  const startSync = useCallback((reprocess = false) => {
+  const startSync = useCallback((reprocess = false, retryOlderItems?: true) => {
     setToast({ kind: "none" });
     startTransition(async () => {
       const result = await runNowAction(
         instance.connectorId,
-        instance.connectionId ?? instance.connectorInstanceId ?? null
+        instance.connectionId ?? instance.connectorInstanceId ?? null,
+        retryOlderItems ? { retryOlderItems } : undefined
       );
       if (result.ok) {
         setToast({
@@ -205,7 +219,7 @@ function SourceRow({
         instance={instance}
         interactive={interactive}
         pending={pending}
-        onSync={() => startSync()}
+        onSync={() => startSync(false, instance.statusWords.action?.retryOlderItems)}
         resumeAction={resumeAction}
         resumeScheduleAction={resumeScheduleAction}
         resumeSetupAction={resumeSetupAction}

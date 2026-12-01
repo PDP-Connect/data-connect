@@ -32,6 +32,7 @@ interface Props {
   connectorId: string;
   displayName: string;
   force?: boolean;
+  retryOlderItems?: boolean;
   idleLabel?: string;
   initialRunning: boolean;
   /**
@@ -65,6 +66,7 @@ export function SyncNowButton({
   connectorId,
   displayName,
   force = false,
+  retryOlderItems,
   idleLabel = "Sync now",
   initialRunning,
   installPromptShown = false,
@@ -123,7 +125,7 @@ export function SyncNowButton({
     setToast(null);
     setRepair(null);
     startTransition(async () => {
-      const res: RunNowResult = await runConnectorNowAction(connectorId, connectionId, { force });
+      const res: RunNowResult = await runConnectorNowAction(connectorId, connectionId, { force, retryOlderItems });
       if (res.ok === true) {
         const runId =
           "run_id" in res && typeof res.run_id === "string" && res.run_id.trim().length > 0
@@ -182,7 +184,7 @@ export function SyncNowButton({
         tone: "error",
       });
     });
-  }, [connectionId, connectorId, displayName, force, installPromptShown, router, syncToastScopeId]);
+  }, [connectionId, connectorId, displayName, force, retryOlderItems, installPromptShown, router, syncToastScopeId]);
 
   // The feedback flows below the button inside its own box. It used to be
   // absolutely positioned and right-anchored with `w-max`, so on a narrow

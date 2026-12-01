@@ -15,10 +15,12 @@ import { Button } from "../components/button.tsx";
 export function AppsGroups({
   apps,
   demo,
+  now,
   waiting,
 }: {
   apps: AppAccess[];
   demo?: string;
+  now: number;
   waiting?: { name: string; place: string; node: React.ReactNode }[];
 }) {
   const router = useRouter();
@@ -31,7 +33,7 @@ export function AppsGroups({
   const [failed, setFailed] = useState<string[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const reading = apps.filter((app) => app.state === "reading" && !removed.includes(app.hrefId));
-  const unused = unusedApps(reading);
+  const unused = unusedApps(reading, now);
   const chosen = unused.filter(app => selected.includes(app.hrefId)).sort((a,b) => (a.since || "").localeCompare(b.since || ""));
   const recent = reading.filter((app) => !unused.includes(app));
   const matches = (app: AppAccess) => `${app.name} ${app.place}`.toLowerCase().includes(query.trim().toLowerCase());
@@ -79,7 +81,7 @@ export function AppsGroups({
       {reading.length ? (
         <>
         <RowGroup label={`Can read your data${reading.length > 5 ? ` · ${reading.length}` : ""}`}>
-          {recent.length ? <AppAccessList apps={recent} demo={demo} query={query} /> : null}
+          {recent.length ? <AppAccessList apps={recent} demo={demo} now={now} query={query} /> : null}
         </RowGroup>
           {unused.length ? (
             <RowGroup
@@ -116,7 +118,7 @@ export function AppsGroups({
                   </Button>
                 </div>
               ) : null}
-              {choosing ? unused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} />}
+              {choosing ? unused.filter(matches).map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={showAll ? unused.filter(matches) : unused.filter(matches).slice(0, 5)} demo={demo} now={now} />}
               {!(choosing || showAll ) && unused.filter(matches).length > 5 ? (
                 <Row name={`Show all ${unused.filter(matches).length}`} onClick={() => setShowAll(true)} />
               ) : null}
@@ -130,7 +132,7 @@ export function AppsGroups({
       )}
       {stopped.length ? (
         <RowGroup label="No longer have access">
-          <AppAccessList apps={stopped} demo={demo} query={query} stopped />
+          <AppAccessList apps={stopped} demo={demo} now={now} query={query} stopped />
         </RowGroup>
       ) : null}
     </>

@@ -220,7 +220,7 @@ async function describeState(page: Page, viewport: { width: number; height: numb
 async function capture(
   browser: Browser,
   owner: BrowserContext,
-  stack: Stack & { proxies: { delayMs: number }[] },
+  stack: Stack & { proxies: { delayMs: number; failRead?: RegExp | undefined }[] },
   scene: Scene,
   seeded: Seeded,
   options: ShootOptions,
@@ -238,6 +238,8 @@ async function capture(
       await context.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
         const path = fillPath(scenePage.path, seeded)
+        const asProxy = stack.proxies[0]
+        if (asProxy) asProxy.failRead = scenePage.failRead ? new RegExp(scenePage.failRead) : undefined
         const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         for (const loading of options.loading ? [true, false] : [false]) {
           const page = await context.newPage()
@@ -298,6 +300,16 @@ async function capture(
               await page.waitForLoadState(waitUntil)
             }
             status = response?.status() ?? null
+            if (scenePage.approveRequest) {
+              const { as, readStream } = scenePage.approveRequest
+              await page.getByRole("link", { name: "See what it wants to read" }).waitFor()
+              const token = await seeded.approveRequest(as)
+              if (readStream) {
+                await page.getByRole("heading", { name: /can read your data now/ }).waitFor()
+                await page.locator('html[data-live-state="live"]').waitFor({ state: "attached" })
+                await seeded.readAsApp(token, readStream)
+              }
+            }
             if (scenePage.press) await page.getByRole("button", { exact: true, name: scenePage.press }).click()
             await waitForSceneText(page, scenePage.expect)
           }
@@ -463,7 +475,7 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
   const queue = options.scenes.flatMap(scene => {
-    if (!scene.pages.some(page => page.press)) return [{ scene, options, suffix: "" }]
+    if (!scene.pages.some(page => page.press || page.approveRequest)) return [{ scene, options, suffix: "" }]
     return options.sizes.flatMap(size => options.themes.map(theme => ({
       scene,
       options: { ...options, sizes: [size], themes: [theme] },

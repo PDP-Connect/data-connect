@@ -5,7 +5,7 @@ import test from "node:test";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { type AppAccess, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -139,7 +139,7 @@ test("connection names and the all-sources phrase come only from a complete inve
   assert.equal(groupGrantAccessByApp([registration()], Date.now(), [], names)[0]?.readsAllSources, false);
 });
 
-test("the app summary and detail count the same connection rows even when labels are identical", () => {
+test("the app counts distinct connections even when the names are identical", () => {
   const registrations = [registration()];
   const first = registrations[0]!;
   first.sources = [
@@ -147,8 +147,8 @@ test("the app summary and detail count the same connection rows even when labels
     { ...first.sources[0]!, source: { ...first.sources[0]!.source, connection_id: "two" } },
   ];
   const app = groupGrantAccessByApp(registrations)[0]!;
-  assert.equal(app.sources.length, app.sourceAccess.filter((source) => source.in_force).length);
-  assert.equal(app.sources.length, 2);
+  assert.deepEqual(app.sources, ["Gmail"]);
+  assert.equal(appSourceCount(app), 2);
 });
 
 test("all-data access has one row per inventory source including service-wide duplicates", () => {
@@ -198,6 +198,29 @@ test("kinds from an expired grant never join the kinds an active grant can read"
   assert.deepEqual(groupGrantAccessByApp([active, second], now)[0]?.sourceAccess[0]?.kinds, ["owned_games", "steam_profile"]);
 });
 
+test("an app lists equivalent grant sources once across registrations", () => {
+  const bare = registration("bare");
+  const registry = registration("registry");
+  const [row] = registry.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/gmail";
+  row.source.connector_id = null;
+  const [app] = groupGrantAccessByApp([bare, registry]);
+  assert.deepEqual(app?.sources, ["Gmail"]);
+  assert.deepEqual(app?.sourceAccess[0]?.active_grant_ids, ["bare", "registry"]);
+});
+
+test("app access uses the installed connector's display name", () => {
+  const app = registration();
+  const [row] = app.sources;
+  assert.ok(row);
+  row.source.id = "https://registry.pdpp.dev/connectors/heb";
+  row.source.connector_id = null;
+  row.connector_display_name = "H-E-B";
+  const [access] = groupGrantAccessByApp([app]);
+  assert.deepEqual(access?.sources, ["H-E-B"]);
+});
+
 test("the legacy owner key stays in Activity and is excluded from app access", () => {
   const label = "PDPP Polyfill Owner Bootstrap";
   const owner = registration("pdpp-polyfill-owner-bootstrap", { client_name: label, return_host: null });
@@ -210,4 +233,26 @@ test("the legacy owner key stays in Activity and is excluded from app access", (
   const named = groupAppHistory(reads, activity);
   assert.equal(named.find((row) => row.client_id === owner.client_id)?.app.name, "You (owner key)");
   assert.equal(named.find((row) => row.client_id === app.client_id)?.app.name, label);
+});
+
+test("an app's access names each account once when its permissions overlap", () => {
+  const row = registration();
+  const [base] = row.sources;
+  assert.ok(base);
+  row.sources = [
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: "mail" } },
+    { ...base, source: { ...base.source, id: "usaa", connector_id: "usaa", connection_id: null }, all_accounts: true, connection_ids: ["mail", "other"] },
+  ];
+  const names = new Map([["mail", "USAA - Household"], ["other", "USAA - Savings"], ["unshared", "Contacts"]]);
+  const [app] = groupGrantAccessByApp([row], Date.now(), [], names);
+  assert.deepEqual(app?.sources, ["USAA - Household", "USAA - Savings"]);
+  assert.equal(app?.sourceAccess[0]?.source.connection_id, null, "removing service-wide access keeps its existing scope");
+});
+
+
+test("package naming prefers the account name and falls back to the installed service name", () => {
+  const name = appSourceNamer([{ connector_id: "gmail", display_name: "Gmail" }]);
+  const source = { kind: "connector", id: "gmail", connection_id: "opaque-account-id" } as const;
+  assert.equal(name(source, new Map([["opaque-account-id", "Personal mail"]])), "Personal mail");
+  assert.equal(name(source, new Map()), "Gmail");
 });
