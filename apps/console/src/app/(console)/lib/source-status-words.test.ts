@@ -847,3 +847,22 @@ test("an older quarantined gap offers Try again and needs the person", () => {
   assert.equal(answer.needsYou, true);
   assert.equal(sourceAnswer(sourceWithOlderGap("exhausted"), { now: NOW }).words, "Some older items could not be copied.");
 });
+
+test("a past dispatch time leaves an older item pending without promising recovery", () => {
+  const value = sourceWithOlderGap("pending");
+  const { schedule } = value;
+  assert.ok(schedule);
+  const answer = sourceAnswer({ ...value, schedule: { ...schedule, next_due_at: SUCCESS } }, { now: NOW, scheduleConfirmed: true });
+  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+});
+
+test("a failed fresh schedule read leaves an older item pending despite a saved future dispatch", () => {
+  const answer = sourceAnswer(sourceWithOlderGap("pending"), { now: NOW, scheduleConfirmed: false });
+  assert.equal(answer.words, "A few older items have not been copied yet.");
+  assert.equal(answer.tone, "plain");
+  assert.equal(answer.needsYou, false);
+  assert.equal(answer.action, null);
+});

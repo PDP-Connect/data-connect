@@ -26,7 +26,8 @@ test("a kind with no count reaches history as 'Not counted yet' with a null coun
  assert.deepEqual(current && {count:current.count,line:current.line},{count:null,line:"Not counted yet"});
 });
 
-test("a finished sync keeps the outstanding retry on its own line", () => {
+test("a finished sync keeps the outstanding retry on its own line", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-24T12:00:00.000Z") });
   const [base] = buildSourcesDemoSummaries("mixed");
   assert.ok(base?.schedule);
   const entry = {

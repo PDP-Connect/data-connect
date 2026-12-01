@@ -61,7 +61,7 @@ export interface SourceStateSentence {
 }
 
 export interface SourceStatusOptions {
-  /** A failed fresh schedule read invalidates cadence promises from older snapshots. */
+  /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
   /**
@@ -339,18 +339,18 @@ function savedKeyRejected(source: RefConnectorSummary, options: SourceStatusOpti
   return cause.credentialRejected === true && source.source_binding_kind === "static_secret" && options.credentialKind !== "username_password";
 }
 
-/** A schedule is intent. Its backoff decision or a queued gap with a next dispatch proves a retry. */
-function automaticRetry(source: RefConnectorSummary, retry?: "older_items"): boolean {
+/** A schedule is intent. Older items also need a dispatch time still in the future. */
+function automaticRetry(source: RefConnectorSummary, olderItemsAt?: Date): boolean {
   const { schedule } = source;
   if (schedule?.enabled !== true || schedule.effective_mode !== "automatic" ||
       schedule.human_attention_needed || schedule.ineligibility_reason) {
     return false;
   }
   const backoff = schedule.scheduler_backoff;
-  if (retry === "older_items") {
+  if (olderItemsAt) {
     const nextRun = backoff?.next_run_at ?? schedule.next_due_at;
     return backoff?.recommended_health_state !== "blocked" &&
-      Boolean(nextRun && Number.isFinite(Date.parse(nextRun)));
+      Date.parse(nextRun ?? "") > olderItemsAt.getTime();
   }
   return backoff?.backoff_applied === true && backoff.recommended_health_state === "cooling_off";
 }
@@ -448,11 +448,13 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
       sentence: { text: words, slot: null },
     };
   }
-  const lateness = source.connection_health.lateness?.state;
-  if (gaps.length > 0 && gaps.every(entry => entry.coverage_condition === "retryable_gap" && entry.detail_gap_retry === "pending") &&
-      lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" &&
-      automaticRetry(source, "older_items")) {
-    return retryingStatus(source, options, name, true);
+  if (gaps.length > 0 && gaps.every(entry => entry.coverage_condition === "retryable_gap" && entry.detail_gap_retry === "pending")) {
+    const lateness = source.connection_health.lateness?.state;
+    if (lastSuccessfulSync(source) && lateness !== "late" && lateness !== "overdue" && automaticRetry(source, options.now)) {
+      return retryingStatus(source, options, name, true);
+    }
+    const words = "A few older items have not been copied yet.";
+    return { row: 16, words, tone: "plain", action: null, sentence: { text: words, slot: null }, problem: false };
   }
   return null;
 }
