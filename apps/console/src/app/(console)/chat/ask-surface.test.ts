@@ -173,6 +173,8 @@ function engineRig(
 		settings.markVerified(entry.id, { bytes: entry.sizeBytes, sha256: entry.sha256 });
 	}
 	const provider = m.createModelManager({
+		checkedWeightCredit: async () => ({ bytes: 0 }),
+		savedWeightBytes: async () => 0,
 		device: {
 			hashFile: async () => ({ bytes: entry.sizeBytes, sha256: entry.sha256 ?? "" }),
 			probe: async () => ({

@@ -10,20 +10,13 @@ import { AssistantRows } from "../../connect/assistant-rows.tsx";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { StateMark } from "../state-mark.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
-import type { HomeData, HomeSourceRow } from "./standing-view-model.ts";
+import type { HomeData } from "./standing-view-model.ts";
 import { ADD_SOURCE_INTRO } from "./home-copy.ts";
 import { SkipSetup } from "./skip-setup.tsx";
 export function HomeSetup({ data }: { data: HomeData }) {
   const noSources = data.firstRun || data.noSources;
-  const sources: HomeSourceRow[] = [
-    ...data.dataSources,
-    ...data.needs.flatMap((need) =>
-      need.source && need.status
-        ? [{ id: need.id, name: need.name, source: need.source, status: need.status, href: need.href }]
-        : []
-    ),
-  ];
-  const needingSources = sources.filter((source) => source.status.needsYou).length;
+  const sources = [...data.dataSources, ...data.needingSources];
+  const needingSources = data.needingSources.length;
   return (
     <TaskPage
       title="Set up DataConnect"
@@ -50,9 +43,9 @@ export function HomeSetup({ data }: { data: HomeData }) {
               </>
             ) : (
               <>
-                {sources.length > 2 ? (
+                {data.setupSourceCount > 2 ? (
                   <Row
-                    name={`${sources.length} data sources`}
+                    name={`${data.setupSourceCount} data sources`}
                     href={data.sourcesHref}
                     second={needingSources > 0 ? <StateMark tone="attention">{needingSources} need you</StateMark> : undefined}
                   />

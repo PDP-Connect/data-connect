@@ -49,6 +49,7 @@ export function AskModelSettings({
 	const status: ModelStatus = snap.statuses[entry.id] ?? { kind: "absent" };
 	const settings = provider.getSettings(entry.id);
 	const working =
+		status.kind === "checking-storage" ||
 		status.kind === "downloading" ||
 		status.kind === "verifying" ||
 		status.kind === "loading";
@@ -281,31 +282,38 @@ function StatusBlock({
 					</p>
 				</div>
 			);
+		case "checking-storage":
 		case "downloading":
 		case "verifying":
 		case "loading": {
-			const pct =
-				status.kind === "loading"
+			const checkingStorage = status.kind === "checking-storage";
+			const saved = status.kind === "verifying" && status.saved;
+			const checkedDownload = status.kind === "verifying" && !saved;
+			const pct = checkingStorage
+				? 0
+				: status.kind === "loading"
 					? Math.round(status.progress * 100)
 					: percent(status.loaded, status.total);
-			const label =
-				status.kind === "downloading"
+			const label = checkingStorage
+				? "Checking storage…"
+				: status.kind === "downloading"
 					? "Downloading"
 					: status.kind === "verifying"
-						? "Checking the file"
+						? saved
+							? "Checking the saved model"
+							: "Checking the file"
 						: "Loading into memory";
 			return (
 				<div className="space-y-2">
-					<p>
-						{status.kind === "verifying" ? label : `${label}: ${pct}%`}
+					<p role={checkingStorage ? "status" : undefined}>
+						{checkingStorage || checkedDownload ? label : `${label}: ${pct}%`}
 						{status.kind === "downloading"
 							? ` (${gb(status.loaded)} of ${gb(size)})`
 							: ""}
 					</p>
-					<ProgressBar
-						label={label}
-						percent={status.kind === "verifying" ? 100 : pct}
-					/>
+					{checkingStorage ? null : (
+						<ProgressBar label={label} percent={checkedDownload ? 100 : pct} />
+					)}
 					<button
 						className={buttonClass}
 						onClick={() => provider.cancel()}
