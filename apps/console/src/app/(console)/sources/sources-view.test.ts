@@ -152,7 +152,7 @@ test("View this device links to the data source page when the list has no device
 test("source row success toast links to the concrete sync page", async () => {
   const src = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
   assert.match(src, /syncHref: result\.run_id \? `\/syncs\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
-  assert.match(src, /<Link href=\{toast\.syncHref\}>See this sync<\/Link>/);
+  assert.match(src, /<Link href=\{toast\.syncHref\}>\{VIEW_SYNC_LABEL\}<\/Link>/);
 });
 
 // DIRECTION.md, “Data sources /sources”: an already-running response keeps the server message and active sync link.
@@ -361,6 +361,13 @@ test("archived and unfinished setups do not trigger the duplicate-label notice",
   assert.doesNotMatch(renderSourcesView(copies), /sources-duplicate-review/);
   const live = [1, 2].map((n) => ({ ...base, id: `live-${n}`, needsOwnerLabel: true }));
   assert.match(renderSourcesView(live), /sources-duplicate-review/);
+});
+
+test("unfinished setup is not shown in data sources", () => {
+  const [base] = seededViews("mixed").instances;
+  assert.ok(base);
+  const html = renderSourcesView([{ ...base, archived: false, revoked: false, setupFailed: true, setupAttemptVisibility: "hide" }]);
+  assert.doesNotMatch(html, /Setup unfinished|No records were collected\./);
 });
 
 test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {

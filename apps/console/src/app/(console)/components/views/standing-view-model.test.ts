@@ -1,3 +1,4 @@
+import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -595,7 +596,7 @@ test("needs-you rows contain their source or request details and follow the requ
   // Lead decision (home-pictures 1): the sync-started time follows the status words, in lower case.
   assert.match(data.needs[0]?.syncNote ?? "", /^sync started /);
   // Lead decision (home-pictures 1): status words sit on their own line, capital first, as the wording function gives them.
-  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "The Amazon connection in DataConnect is no longer installed. It must be installed again before Amazon can sync.");
+  assert.equal(data.needs.find((need) => need.name === "Amazon")?.status?.words, "Amazon needs to be installed again before it can sync.");
   // Each waiting request opens its own review page, never the Apps list.
   assert.deepEqual(
     data.needs.filter((need) => need.kind === "approval").map((need) => need.actionHref),
@@ -670,7 +671,7 @@ test("Needs you lists sources with a current action and leaves out retired setup
     assert.deepEqual(
       demo.needs.filter((need) => need.source).map((need) => need.id).sort(),
       inputs.sourcePage.sources
-        .filter((source) => source.source_visibility !== "setup_failed" && sourceStatusWords(source, { now: inputs.now }).needsYou)
+        .filter((source) => setupAttemptVisibility(source) !== "hide" && sourceStatusWords(source, { now: inputs.now }).needsYou)
         .map((source) => source.connection_id)
         .sort(),
     );
@@ -710,7 +711,7 @@ test("Home names a waiting request from the app name in its grants read", () => 
 test("each seeded sample's counts agree with its own rows", () => {
   for (const scenario of ["calm", "alarm", "decide"] as const) {
     const inputs = buildDemoInputs(scenario, HREFS);
-    const rows = inputs.sourcePage.sources;
+    const rows = inputs.sourcePage.sources.filter((source) => setupAttemptVisibility(source) !== "hide");
     const records = rows.reduce((sum, source) => sum + (source.total_records ?? 0), 0);
     // Lead decision (home-pictures 6): "N data sources · N records" is made from the rows the sample shows.
     assert.equal(

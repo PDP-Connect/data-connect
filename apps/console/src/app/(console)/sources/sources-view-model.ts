@@ -1,3 +1,4 @@
+import { setupAttemptVisibility } from "../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -204,6 +205,7 @@ export interface SourceInstanceView {
   revoked: boolean;
   /** The server classified this connection as a retired setup attempt. */
   setupFailed: boolean;
+  setupAttemptVisibility: "ordinary" | "hide" | "show";
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -795,6 +797,7 @@ export function toSourceInstanceView(
     revoked,
     fusedStatus,
     setupFailed,
+    setupAttemptVisibility: setupAttemptVisibility(summary),
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,

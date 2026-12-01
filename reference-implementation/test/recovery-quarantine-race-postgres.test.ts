@@ -7,8 +7,9 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createPostgresConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";
 import { maybeQuarantineGap } from "../server/stores/terminal-gap-classifier.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_ID = "quarantine_cas_race";
 const INSTANCE_ID = "cin_quarantine_cas_race";
 

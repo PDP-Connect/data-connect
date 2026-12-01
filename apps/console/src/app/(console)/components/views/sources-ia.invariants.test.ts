@@ -5,6 +5,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { buildSourcesDemoSummaries, statusSampleConnectionId } from "../../sources/sources-demo-data.ts";
+import { toSourcesView } from "../../sources/sources-view-model.ts";
+import { SourcesView } from "../../sources/sources-view.tsx";
+
+Object.assign(globalThis, { React });
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SOURCES = `${HERE}../../sources/`;
@@ -81,7 +89,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L14 details", /Open this data source/],
     ["L15 revoke", /Confirm revoke/],
     ["L16 reactivate", /Reactivate resumes collection/],
-    ["L17 sync link", /See this sync/],
+    ["L17 sync link", /VIEW_SYNC_LABEL/],
     // round-4.md: kind rows link directly into filtered Explore.
     ["L18 explore records", /href=\{`\/explore\?connection=\$\{encodeURIComponent\(connectionId\)\}&stream=\$\{encodeURIComponent\(stream\.name\)\}`\}/],
     ["L19/L20 paging", /<ConnectorSummaryPager/],
@@ -246,4 +254,29 @@ test("Connect apps stays a read-access page that points setup to Sources", async
   assert.match(technical, /href=\{dashboardRoutes\.section\.addSource\}[\s\S]{0,50}Add a data source/);
   assert.doesNotMatch(connect, LIST_CONNECTOR_MANIFESTS_RE);
   assert.doesNotMatch(connect, ADD_SOURCE_TITLE_RE);
+});
+
+
+test("setup group shows evidenced attempts once per source and hides retired-looking attempts", () => {
+  const sample = (["mixed", "healthy", "attention"] as const).flatMap(buildSourcesDemoSummaries).find((source) => source.connection_id === statusSampleConnectionId(9));
+  assert.ok(sample);
+  const empty = { ...sample, connection_id: "retired-attempt", total_records: 0, total_records_state: "known_zero" as const, stream_records: [], connection_health: { ...sample.connection_health, conditions: [] } };
+  const withRecords = { ...empty, connection_id: "with-records", total_records: 3, total_records_state: "known" as const };
+  const another = { ...withRecords, connection_id: "same-kind" };
+  const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
+  const action = async () => {};
+  const run = async () => ({ ok: true as const, run_id: "run", trace_id: "trace" });
+  const render = (summaries: Parameters<typeof toSourcesView>[0]) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: router as never }, createElement(SourcesView, { instances: toSourcesView(summaries), interactive: false, reactivateAction: action, resumeAction: action, resumeScheduleAction: action, revokeAction: action, runNowAction: run })));
+  const retired = render([empty]);
+  assert.doesNotMatch(retired, /Setup unfinished|retired-attempt/);
+  const mixed = render([empty, withRecords, another]);
+  assert.match(mixed, /Setup unfinished/);
+  assert.doesNotMatch(mixed, /retired-attempt/);
+  assert.match(mixed, /data-source-row="same-kind"/);
+  assert.doesNotMatch(mixed, /data-source-row="with-records"/);
+  const condition = { type: "CredentialsValid", status: "true", current: true, expires_at: null, id: "sign-in", message: "", observed_at: null, origin: "test", reason: "", remediation: null, sensitivity: "owner", severity: "info" } as const;
+  const signedIn = { ...empty, connection_id: "signed-in", connection_health: { ...empty.connection_health, conditions: [condition] } };
+  assert.match(render([signedIn]), /Setup unfinished/);
+  const expired = { ...signedIn, connection_health: { ...signedIn.connection_health, conditions: [{ ...condition, expires_at: "2000-01-01T00:00:00Z" }] } };
+  assert.doesNotMatch(render([expired]), /Setup unfinished|signed-in/);
 });

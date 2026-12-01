@@ -1,8 +1,9 @@
+import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanizeFieldLabel, isSetupFailedSource } from "@pdpp/display";
+import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName, UNKNOWN_APP_NAME } from "../../grants/app-access.ts";
 import { pendingClientLine } from "../../grants/app-access-words.ts";
 import { DAMAGED_REQUEST_LINE } from "../../grants/damaged-request-words.ts";
@@ -212,7 +213,7 @@ function lastSuccessfulSync(source: RefConnectorSummary): string | null {
 }
 
 function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, offset?:number): PreparedSource[] {
-  const visible = sources.filter((source) => !isSetupFailedSource(source));
+  const visible = sources.filter((source) => setupAttemptVisibility(source) !== "hide");
   const disambiguators = connectionNameDisambiguators(visible);
   return visible.map((source) => ({
     actionSurface: sourceActionSurface(source),
