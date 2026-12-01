@@ -40,12 +40,14 @@ export function RefreshConnect({
   if (!outcome && !practice && model.approvedGrantIds?.length) {
     return <LiveConnectRead model={model} grantIds={model.approvedGrantIds} appId={appId} />;
   }
-  // An approved request's questions come from its own app, since a fresh load has no wait list.
-  const outcomeApp = outcome?.state === "approved" && outcome.clientId
-    ? model.apps.find((app) => app.state === "reading" && app.clientIds.includes(outcome.clientId!))
-    : undefined;
-  const heldKinds = outcomeApp ? connectedRecordKinds([outcomeApp], model.heldSources) : model.heldKinds;
-  return <ConnectView {...model} heldKinds={heldKinds} appId={appId} remoteAccess={remoteAccess} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+  return <ConnectView {...model} heldKinds={outcomeHeldKinds(model, outcome)} appId={appId} remoteAccess={remoteAccess} outcome={outcome} onStartAgain={() => setOutcome(null)} />;
+}
+
+/** An approved request's questions come only from its own reading app: a fresh load has no wait list, and another app's kinds are not this request's. */
+export function outcomeHeldKinds(model: Pick<ConnectModel, "apps" | "heldKinds" | "heldSources">, outcome: { state: string; clientId?: string | null } | null): string[] {
+  if (outcome?.state !== "approved") return model.heldKinds;
+  const app = outcome.clientId ? model.apps.find((candidate) => candidate.state === "reading" && candidate.clientIds.includes(outcome.clientId!)) : undefined;
+  return app ? connectedRecordKinds([app], model.heldSources) : [];
 }
 
 function LiveConnectRead({ model, grantIds, appId }: { model: ConnectModel; grantIds: string[]; appId?: string }) {
