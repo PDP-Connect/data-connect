@@ -5,7 +5,7 @@ import test from "node:test";
 import { groupAppHistory } from "../history/history-apps.ts";
 import { appSourceCount } from "./unused-apps.ts";
 import type { AppAccess as Registration } from "../lib/ref-client.ts";
-import { type AppAccess, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
+import { type AppAccess, appSourceNamer, deriveAppReadingView, groupGrantAccessByApp, UNKNOWN_APP_NAME } from "./app-access.ts";
 
 function registration(id = "one", patch: Partial<Registration> = {}): Registration {
   return {
@@ -247,4 +247,12 @@ test("an app's access names each account once when its permissions overlap", () 
   const [app] = groupGrantAccessByApp([row], Date.now(), [], names);
   assert.deepEqual(app?.sources, ["USAA - Household", "USAA - Savings"]);
   assert.equal(app?.sourceAccess[0]?.source.connection_id, null, "removing service-wide access keeps its existing scope");
+});
+
+
+test("package naming prefers the account name and falls back to the installed service name", () => {
+  const name = appSourceNamer([{ connector_id: "gmail", display_name: "Gmail" }]);
+  const source = { kind: "connector", id: "gmail", connection_id: "opaque-account-id" } as const;
+  assert.equal(name(source, new Map([["opaque-account-id", "Personal mail"]])), "Personal mail");
+  assert.equal(name(source, new Map()), "Gmail");
 });

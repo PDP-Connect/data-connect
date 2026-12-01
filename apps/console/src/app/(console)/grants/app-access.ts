@@ -96,13 +96,14 @@ export function appSourceName(
   );
 }
 
-export type AppSourceNamer = (source: SourceDisplayInput | null | undefined) => string | null;
+export type AppSourceNamer = (source: SourceDisplayInput | null | undefined, sourceNames?: ReadonlyMap<string, string>) => string | null;
 
-export function appSourceNamer(manifests: readonly { display_name?: string | null }[]): AppSourceNamer {
+export function appSourceNamer(manifests: readonly { connector_id?: string; display_name?: string | null }[]): AppSourceNamer {
   const names = connectorDisplayNamesFromManifests(manifests);
-  return (source) => {
+  return (source, sourceNames) => {
     const key = appAccessConnectorKey(source);
-    return appSourceName(source, key ? names.get(key) : undefined);
+    const accountName = source?.connection_id ? sourceNames?.get(source.connection_id) : undefined;
+    return appSourceName(source, accountName || (key ? names.get(key) : undefined));
   };
 }
 
