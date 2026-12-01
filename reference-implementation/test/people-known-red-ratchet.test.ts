@@ -115,6 +115,8 @@ test("the shipped manifest is well formed", () => {
  * the red set.
  */
 const KNOWN_RED_BASELINE = [
+	"review-8-uninstall-does-not-disclose-foreign-run",
+	"review-8-uninstall-does-not-disclose-source-count",
 	"review-8-deployment-requires-admin",
 	"review-8-provider-app-settings-require-admin",
 	"review-13-semantic-query-cache-separates-people",

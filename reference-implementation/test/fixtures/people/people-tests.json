@@ -1,5 +1,19 @@
 {
 	"tests": {
+		"review-8-uninstall-does-not-disclose-foreign-run": {
+			"failsWith": "uninstall disclosed another person's active run",
+			"file": "people-risks.test.ts",
+			"reason": "Connector uninstall reports the ID of a run belonging to another person.",
+			"slice": "S3",
+			"status": "known_red"
+		},
+		"review-8-uninstall-does-not-disclose-source-count": {
+			"failsWith": "uninstall disclosed the number of sources",
+			"file": "people-risks.test.ts",
+			"reason": "Connector uninstall reports how many sources use the connector across all people.",
+			"slice": "S3",
+			"status": "known_red"
+		},
 		"review-8-deployment-requires-admin": {
 			"failsWith": "non-admin can read deployment progress",
 			"file": "people-risks.test.ts",

@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { configureSemanticBackend, getSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
+import { createConnectorInstallStore } from "../server/connector-install/index.ts";
 
 import { canonicalCollectorQueuePath } from "../../packages/local-collector/src/durable-state.ts";
 import { purgeLocalBrowserProfiles } from "../server/browser-profile-purge.ts";
@@ -91,6 +92,47 @@ peopleTest("review-8-provider-app-settings-require-admin", async () => {
 	assert.equal(response.status, 403, "non-admin can read shared provider settings");
 });
 
+async function withInstalledGmail(fn: () => Promise<void>) {
+	const store = createConnectorInstallStore();
+	const connectorId = A().connectorId;
+	const previous = await store.getActive(connectorId);
+	await store.activate({
+		activatedAt: "2026-01-01T00:00:00.000Z", bindings: {}, configDigest: "test", connectorId,
+		digest: "test", entrypointPath: "test", entrypointSha256: "test", manifest: { connector_id: connectorId },
+		manifestPath: "test", manifestSha256: "test", provenancePath: "test", provenanceSha256: "test",
+		registry: "ghcr.io", repository: "test", root: "test", tier: null, version: null,
+	});
+	try { await fn(); }
+	finally {
+		if (previous) await store.activate(previous);
+		else await store.deactivate(connectorId);
+	}
+}
+
+peopleTest("review-8-uninstall-does-not-disclose-foreign-run", async () => {
+	await withInstalledGmail(async () => {
+		const run = "review-8-private-run";
+		await sqlAll("INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING run_id", ["review-8-instance", A().connectorId, run, "trace-review-8", "scenario-review-8", "2026-01-01T00:00:00Z"]);
+		try {
+			const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+			const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+			assert.equal(response.status, 409, `control: uninstall is refused while a run is active: ${response.text}`);
+			assert.ok(!response.text.includes(run), "uninstall disclosed another person's active run");
+		} finally {
+			await sqlAll("DELETE FROM controller_active_runs WHERE run_id = ? RETURNING run_id", [run]);
+		}
+	});
+});
+
+peopleTest("review-8-uninstall-does-not-disclose-source-count", async () => {
+	await withInstalledGmail(async () => {
+		const b = actAs(world, credentialActor("B", B().subject, "owner_token"));
+		const response = await b.rs("/v1/owner/connector-install/uninstall", { method: "POST", body: { connector_key: A().connectorId } });
+		assert.equal(response.status, 409, `control: uninstall is refused while sources exist: ${response.text}`);
+		assert.doesNotMatch(response.text, /\b\d+ sources? still use/, "uninstall disclosed the number of sources");
+	});
+});
+
 test("recovery kit export requires an active admin owner bearer", async () => {
 	const key = process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY;
 	process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY = "test-recovery-kit-key";
@@ -139,6 +181,12 @@ test("pending run interactions are available only to their owner", async () => {
 	] as const;
 	try {
 		assert.equal((await a.as(`/_ref/inbox/${run}.json`)).status, 200);
+		assert.equal((await b.as(`/_ref/inbox/${run}.json`)).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}`)).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}/respond`, { method: "POST", body: { interaction_id: "interaction-private" } })).status, 404);
+		assert.equal((await b.as(`/_ref/inbox/${run}/dismiss`, { method: "POST", body: { interaction_id: "interaction-private" } })).status, 404);
+		assert.equal((await b.as(`/_ref/runs/${run}/interaction`, { method: "POST", body: { interaction_id: "interaction-private", status: "success" } })).status, 404);
+		assert.equal((await b.as(`/_ref/runs/${run}/run-interaction-stream/reach-failure`, { method: "POST", body: { interaction_id: "wrong" } })).status, 404);
 		for (const { path, ...init } of calls) {
 			const foreign = await b.as(path, init);
 			const absent = await b.as(path.replace(run, "unknown-run"), init);

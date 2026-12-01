@@ -412,14 +412,16 @@
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS GET /_ref/inbox/:runId.json": {
 			"class": "person",
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS GET /_ref/manual-upload/artifacts/:artifactId": {
 			"class": "person",
@@ -1040,14 +1042,16 @@
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS POST /_ref/inbox/:runId/respond": {
 			"class": "person",
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS POST /_ref/owner-live/sessions": {
 			"class": "person",
@@ -1092,7 +1096,8 @@
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS POST /_ref/runs/:runId/run-interaction-stream": {
 			"class": "person",
@@ -1107,7 +1112,8 @@
 			"evidence": "isolation",
 			"reason": "The caller can access only a run owned by their person; foreign and unknown runs are refused.",
 			"result": "green_guard",
-			"readAuthority": "function"
+			"readAuthority": "function",
+			"test": { "file": "test/people-risks.test.ts", "name": "pending run interactions are available only to their owner" }
 		},
 		"AS POST /_ref/web-push/subscriptions": {
 			"class": "person",
@@ -1436,9 +1442,8 @@
 		"RS DELETE /v1/event-subscriptions/:subscription_id": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, delete answers 204 and removes it (probed).",
-			"result": "known_red",
-			"slice": "S2",
+			"result": "refused",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS DELETE /v1/owner/connections/:connectionId": {
@@ -1508,7 +1513,7 @@
 		"RS GET /v1/blobs/:blob_id": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/connectors": {
 			"class": "person",
@@ -1521,17 +1526,16 @@
 		"RS GET /v1/event-subscriptions": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so the list shows every person's subscriptions: B's list holds A's (probed; before this the check found nothing because A had none on this listener).",
-			"result": "known_red",
-			"slice": "S2",
+			"reason": "The list includes subscriptions for the caller and excludes other people sharing the client.",
+			"result": "claimed_not_tested",
+			"status": 200,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/event-subscriptions/:subscription_id": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, read answers 200 with A's subscription id (probed).",
-			"result": "known_red",
-			"slice": "S2",
+			"result": "refused",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS GET /v1/owner/app-config": {
@@ -1782,39 +1786,38 @@
 		"RS GET /v1/streams": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/streams/:stream": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/streams/:stream/aggregate": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/streams/:stream/records": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/streams/:stream/records/:id": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS GET /v1/streams/:stream/records/:id/field-window": {
 			"evidence": "replayed",
 			"result": "refused",
-			"status": 403
+			"status": 404
 		},
 		"RS PATCH /v1/event-subscriptions/:subscription_id": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, patch changes it (probed).",
-			"result": "known_red",
-			"slice": "S2",
+			"result": "refused",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS PATCH /v1/owner/connections/:connectionId": {
@@ -1852,9 +1855,8 @@
 		"RS POST /v1/event-subscriptions/:subscription_id/test-event": {
 			"class": "person",
 			"evidence": "replayed",
-			"note": "Owner tokens act as one trusted owner agent (client pdpp_cli), so subscriptions are not kept per person: B's call on A's subscription, test-event answers 202 and sends to it (probed).",
-			"result": "known_red",
-			"slice": "S2",
+			"result": "refused",
+			"status": 404,
 			"readAuthority": "pending:S2"
 		},
 		"RS POST /v1/ingest/:stream": {
