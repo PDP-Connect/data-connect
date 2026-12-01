@@ -10,12 +10,18 @@ import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardMo
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 
+/** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
+export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "other-computer";
+
+const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "other-computer": 4 };
+
 export interface AddSourceRow {
   readonly accountCount: number;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
   readonly connectorKey: string;
   readonly displayName: string;
+  readonly group: SetupGroup;
   readonly icon: ConnectorIconLike | null | undefined;
   readonly method: string | null;
   readonly publicTier: ConnectorCatalogEntry["publicTier"];
@@ -146,15 +152,32 @@ export function isKeySetup(entry: ConnectorCatalogEntry): boolean {
   return entry.setupModality === "static_secret" && !browserBoundWithStoredCredentials(entry);
 }
 
-function setupMethod(entry: ConnectorCatalogEntry): string | null {
-  if (entry.modality === "browser_bound" || entry.setupModality === "provider_authorization") return "Sign in";
+/** A connector that declares no way of connecting the list knows is `unspecified`: it keeps its place by name after the files. */
+export function setupGroup(entry: ConnectorCatalogEntry): SetupGroup {
+  if (entry.modality === "browser_bound" || entry.setupModality === "provider_authorization") return "sign-in";
   switch (entry.setupModality) {
-    case "browser_bound": return "Sign in";
-    case "manual_or_upload": return "Import a file";
-    case "static_secret": return "Enter a key";
-    case "local_collector": return "Set up on another computer";
-    default: return null;
+    case "browser_bound": return "sign-in";
+    case "static_secret": return "key";
+    case "manual_or_upload": return "file";
+    case "local_collector": return "other-computer";
+    default: return "unspecified";
   }
+}
+
+const SETUP_METHOD: Readonly<Record<SetupGroup, string | null>> = {
+  "sign-in": "Sign in",
+  key: "Enter a key",
+  file: "Import a file",
+  unspecified: null,
+  "other-computer": "Set up on another computer",
+};
+
+function setupMethod(entry: ConnectorCatalogEntry): string | null {
+  return SETUP_METHOD[setupGroup(entry)];
+}
+
+function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
+  return SETUP_GROUP_ORDER[a.group] - SETUP_GROUP_ORDER[b.group] || compareByName(a, b);
 }
 
 /** The page of a data source the person already has (also where "You already have ..." links). */
@@ -217,6 +240,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       block,
       connectorKey: entry.connectorKey,
       displayName: entry.displayName,
+      group: setupGroup(entry),
       icon: entry.icon,
       method,
       publicTier: entry.publicTier,
@@ -236,12 +260,13 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       block: null,
       connectorKey,
       displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey,
+      group: "unspecified",
       icon: null,
       method: null,
       publicTier: "development",
     });
   }
-  rows.sort(compareByName);
+  rows.sort(compareByGroupThenName);
   blocked.sort(compareByName);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
@@ -271,14 +296,16 @@ export const ADD_SOURCE_COPY = {
   backToSources: { href: "/sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
-  empty: "No services are available on this server yet.",
+  empty: "No services are installed on this server yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
-  loadFailed: "Couldn't load services from DataConnect.",
+  loadFailed: "Couldn't load the list of services.",
+  otherComputer: "On another computer",
+  otherComputerNote: "These run a short command on the computer that has the data, not on this one.",
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a service",
-  serverSettings: { href: "/deployment", label: "Server settings" },
+  serverSettings: { href: "/deployment", label: "Open server settings" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
   unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",

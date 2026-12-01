@@ -17,7 +17,6 @@ import {
 } from "./add-source-list-model.ts";
 import { Button } from "../../components/button.tsx";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
-import { keyStorageSettings } from "./connect-copy.ts";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
@@ -44,9 +43,8 @@ function ServiceRow({ row, canChooseAnother = true }: { row: AddSourceRow; canCh
         {block ? (
           <div className="rr-g-stack">
             <p className="rr-g-second">{block.message}</p>
-            {block.settings?.length ? <p className="rr-g-second break-words">{keyStorageSettings(block.settings)}</p> : null}
             {blockLinks.length || block.checkAgain ? (
-              <div className="rr-g-buttons">
+              <div className="rr-g-stack">
                 {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
                 {block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
               </div>
@@ -92,6 +90,9 @@ export function AddSourceList({
   useEffect(() => input.current?.focus(), []);
   const developerMode = useDeveloperMode();
   const result = searchAddSourceList(model, searchText, developerMode);
+  const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
+  const ownComputerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "other-computer") : [];
+  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "other-computer") : [];
   const allServicesBlocked =
     !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
@@ -104,20 +105,24 @@ export function AddSourceList({
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
       {model.accountsNotInCatalog ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
-      <label className="sr-only" htmlFor="source_q">
-        {ADD_SOURCE_COPY.searchPlaceholder}
-      </label>
-      <IcInput
-        autoComplete="off"
-        className="min-w-0"
-        id="source_q"
-        name="source_q"
-        onChange={(event) => update(event.currentTarget.value)}
-        placeholder={ADD_SOURCE_COPY.searchPlaceholder}
-        ref={input}
-        type="search"
-        value={searchText}
-      />
+      {nothingToSearch ? null : (
+        <>
+          <label className="sr-only" htmlFor="source_q">
+            {ADD_SOURCE_COPY.searchPlaceholder}
+          </label>
+          <IcInput
+            autoComplete="off"
+            className="min-w-0"
+            id="source_q"
+            name="source_q"
+            onChange={(event) => update(event.currentTarget.value)}
+            placeholder={ADD_SOURCE_COPY.searchPlaceholder}
+            ref={input}
+            type="search"
+            value={searchText}
+          />
+        </>
+      )}
       {result.kind === "no-match" ? (
         model.catalogTransientlyUnavailable ? null : (
           <p className="rr-g-second" data-testid="add-source-empty" role="status">
@@ -126,14 +131,22 @@ export function AddSourceList({
         )
       ) : (
         <>
-          {result.rows.length ? (
+          {mainRows.length ? (
             <ul className={LIST_COLUMNS} data-testid="add-source-list">
-              {result.rows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
             </ul>
-          ) : !result.blocked.length && !notFresh && !model.catalogTransientlyUnavailable ? (
-            <div className="grid justify-items-start">
+          ) : null}
+          {ownComputerRows.length ? (
+            <RowGroup label={ADD_SOURCE_COPY.otherComputer} note={ADD_SOURCE_COPY.otherComputerNote}>
+              <ul className={LIST_COLUMNS} data-testid="add-source-other-computer">
+                {ownComputerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              </ul>
+            </RowGroup>
+          ) : null}
+          {!result.rows.length && !result.blocked.length && !notFresh && !model.catalogTransientlyUnavailable ? (
+            <div className="rr-g-stack">
               <EmptyRows note={ADD_SOURCE_COPY.empty} />
-              <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="plain" />
+              <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="outlined" />
             </div>
           ) : null}
           {result.blocked.length ? (
@@ -164,7 +177,6 @@ export function AddSourceLoadFailed({ onRetry }: { onRetry?: () => void } = {}) 
         {onRetry ? (
           <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
         ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} />}
-        <SourceSetupLink link={ADD_SOURCE_COPY.serverSettings} tone="outlined" />
       </div>
     </div>
   );
