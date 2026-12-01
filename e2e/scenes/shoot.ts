@@ -151,6 +151,7 @@ export function fillPath(path: string, seeded: Seeded): string {
     .replace(/\{trace:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.traces[as] ?? `missing-${as}`))
     .replace(/\{request:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.requests[as] ?? `missing-${as}`))
     .replace(/\{approval:([\w-]+)\}/g, (_, as) => encodeURIComponent(seeded.approvals[as] ?? `missing-${as}`))
+    .replace(/\{picker:([\w-]+)\}/g, (_, as) => seeded.pickerQueries[as] ?? "")
     .replace(/\{date\}/g, () => new Date(seeded.sceneNow()).toISOString().slice(0, 10))
 }
 
@@ -230,7 +231,23 @@ async function capture(
             shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
             for (const proxy of stack.proxies) proxy.delayMs = 0
           } else {
+            if (scenePage.pickerForm) {
+              const csrf = (await context.cookies()).find(cookie => cookie.name === "pdpp_owner_csrf")?.value ?? ""
+              await page.route(url => url.pathname === "/oauth/authorize/mcp-package", route => {
+                const params = new URL(route.request().url()).searchParams
+                params.set("_csrf", csrf)
+                return route.continue({
+                  method: "POST",
+                  postData: params.toString(),
+                  headers: { ...route.request().headers(), "content-type": "application/x-www-form-urlencoded" },
+                })
+              }, { times: 1 })
+            }
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil: "networkidle" }).catch(() => null)
+            for (const action of scenePage.actions ?? []) {
+              await page.getByRole(action.role, { name: action.name, exact: action.role === "button" }).first().click({ timeout: 8_000 })
+              await page.waitForLoadState("networkidle")
+            }
             status = response?.status() ?? null
             // Streaming pages can settle the network before their content arrives.
             await page.getByText(scenePage.expect).first().waitFor({ timeout: 15_000 }).catch(() => null)

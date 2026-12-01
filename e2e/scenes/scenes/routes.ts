@@ -7,7 +7,7 @@
  * so every console route is photographed (coverage.ts, Routes). Data is invented.
  */
 
-import { defineScene } from "../scene-types.ts"
+import { defineScene, done, record } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
 export const routeScenes = [
@@ -70,10 +70,47 @@ export const routeScenes = [
   defineScene({
     id: "routes-app-request",
     pages: [
-      { expect: "Scene Assistant wants to read Steam", name: "consent", path: "/consent?request_uri={request:r}" },
-      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:r}" },
+      { expect: "Scene Assistant", name: "consent", path: "/consent?request_uri={request:r}" },
+      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "Scene Assistant wants to read Steam", name: "approval", path: "/grants/approvals/{approval:reviewed}" },
+      { expect: "Scene Assistant wants to read Steam", name: "console-confirmation", path: "/grants/approvals/{approval:reviewed}?confirm=1" },
     ],
-    steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } }],
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"] } },
+      { request: { as: "reviewed", client: "Scene Assistant", source: "steam", streams: ["owned_games"], review: true } },
+    ],
     title: "Routes: an app asks for Steam data and waits for the owner (the consent page and the pending approval)",
+  }),
+  defineScene({
+    id: "approval-two-sources",
+    title: "An app asks for data from Steam and Amazon",
+    steps: [
+      steam("a", steamRun(2)),
+      { as: "b", connect: "amazon", first: { messages: [record("orders", "order-1", { id: "order-1", order_date: "2026-09-20" }), done(1)] }, secret: { password: "scene-password", username: "sam@example.com" } },
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], extra: { source: "amazon", streams: ["orders"] } } },
+    ],
+    pages: [
+      { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
+      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+    ],
+  }),
+  defineScene({
+    id: "approval-two-accounts",
+    title: "An app requests games played since a date from two Steam accounts",
+    steps: [
+      steam("a", steamRun(2), "Personal", "76561190000000001"),
+      steam("b", steamRun(2), "Work", "76561190000000002"),
+      { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
+      { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
+      { picker: { as: "p", client: "Scene Assistant" } },
+    ],
+    pages: [
+      { expect: "Scene Assistant", name: "server-request", path: "/consent?request_uri={request:r}" },
+      { expect: "This is what I want to share.", name: "server-review", path: "/consent?request_uri={request:reviewed}" },
+      { expect: "Scene Assistant", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Share data from Steam, Personal" }, { role: "checkbox", name: "Share data from Steam, Work" }] },
+      { expect: "Scene Assistant", name: "server-picker", pickerForm: true, path: "/oauth/authorize/mcp-package?{picker:p}", actions: [{ role: "checkbox", name: "Personal" }, { role: "checkbox", name: "Work" }] },
+    ],
   }),
 ]
